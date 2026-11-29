@@ -8,7 +8,7 @@ using UnityEngine;
 // EN: `project_n:gura_burst_area` (Docs/GuraCharacter.md 4.4, D2/D5): the tide of Gura's Burst. A new area class (not the time-scale area) that shares its service: enemies take the time-scale Buff and projectiles / blasts / areas
 //     take owned clock modifiers (-reduction) through the world's PNTimeTargets; every PLAYER inside gets the `gura_blessing` Buff (re-applied while inside, so it lapses soon after leaving). It carries the trait
 //     `solizeitastronhringur` (one such area per world instance; a newer one ends the older with `Replaced`). It ends with the caster's Burst (the Burst state going out), at its `duration`, or when its owner is lost.
-//     The registered payload {pollPeriod, slowBuffId, blessingId, burstStateId}; the input {radius, reduction, minimumReduction, duration}. Authority only: a copy draws nothing yet (VFX is later work).
+//     The registered payload {pollPeriod, slowBuffId, blessingId, burstStateId}; the input {radius, reduction, minimumReduction, duration}. Effects are the authority's only; every machine, copies included, draws the tide from the area's age (PNGuraTideVisual), also through its short Ending.
 // VI: Vung thuy trieu cua Burst Gura: lop area moi dung chung dich vu time scale. Quai nhan Buff lam cham, dan/blast/area bi cham dong ho; nguoi choi trong vung nhan Buff `gura_blessing`. Ket thuc cung trang thai Burst.
 public sealed class PNGuraTideSettings
 {
@@ -43,7 +43,10 @@ public sealed class PNGuraTideArea : PNAreaInstance
     private EveId slowBuffId, blessingId, burstStateId;
     private float pollPeriod, pollElapsed, radius; private double elapsed;
     private PNSkill ownerSkill;
+    private PNGuraTideVisual picture;
+    private float endedFor;
     public float Radius => radius;
+    public override float EndingDuration => PNGuraTideVisual.EndingSeconds;
     public override bool AffectedByTime => false;
     public override float ProgressSeconds => (float)elapsed;
     public static void ValidateDefinition(JToken token, EveRegistryHub hub) => PNGuraTideSettings.ValidateDefinition(token, hub);
@@ -55,17 +58,31 @@ public sealed class PNGuraTideArea : PNAreaInstance
         burstStateId = EveId.Parse(PNBuffContentBatch.String(data, "burstStateId")); pollPeriod = (float)PNBuffContentBatch.Number(data, "pollPeriod");
         elapsed = 0; pollElapsed = pollPeriod; slowed.Clear(); clockGrants.Clear();
         ownerSkill = context.Owner != null ? context.Owner.GetComponent<PNSkill>() : null;
+        endedFor = 0f;
+        picture ??= new PNGuraTideVisual(transform);
+        picture.Hide();
     }
     protected override void OnPerform(float gameDelta)
     {
         if (!IsRunning) return;
         elapsed += gameDelta;
         if (elapsed >= settings.Duration) { Finish(PNAreaEndReason.Expired); return; }
+        SeeWaders();
+        picture?.Draw(radius, (float)elapsed, -1f);
         if (IsReplica) return;
         // The tide ends with the Burst (a grace of a moment lets the casting behavior raise the state first).
         if (elapsed > 0.5 && (ownerSkill == null || !StateOn(ownerSkill.Abilities))) { Finish(PNAreaEndReason.OwnerUnavailable); return; }
         pollElapsed += gameDelta; if (pollElapsed < pollPeriod) return;
         pollElapsed %= pollPeriod; Poll(); PollClocks();
+    }
+    private readonly List<PNStat> about = new List<PNStat>();
+    // Presentation only, on every machine: whoever stands about stirs the water. Positions are the ones this machine shows.
+    private void SeeWaders()
+    {
+        if (picture == null || World == null) return;
+        picture.Waders.Clear(); about.Clear();
+        PNWorldEntityIndex.For(World).Near(transform.position, radius, about);
+        foreach (var stat in about) if (stat != null && stat.isActiveAndEnabled) picture.Waders.Add((stat.GetEntityId().GetHashCode(), stat.transform.position));
     }
     private bool StateOn(PNAbilityCollection abilities)
     {
@@ -125,7 +142,9 @@ public sealed class PNGuraTideArea : PNAreaInstance
         if (release?.Error != null) throw release.Error;
     }
     protected override void OnEnd(PNAreaEndReason reason) => ReleaseEffects();
-    protected override void OnCancel(PNAreaEndReason reason) => ReleaseEffects();
+    // The area really finished: it affects no one any more; only the picture takes its time to go.
+    protected override void OnEnding(float delta) { endedFor += delta; picture?.Draw(radius, (float)elapsed + endedFor, endedFor); }
+    protected override void OnCancel(PNAreaEndReason reason) { picture?.Hide(); ReleaseEffects(); }
     private void ReleaseEffects()
     {
         var failures = new List<Exception>();
@@ -134,7 +153,8 @@ public sealed class PNGuraTideArea : PNAreaInstance
         clockInside.Clear(); clockHits.Clear(); seen.Clear();
         if (failures.Count > 0) throw new AggregateException("Tide cleanup remains pending.", failures);
     }
-    protected override void Cleanup() { ReleaseEffects(); ownerSkill = null; }
+    protected override void Cleanup() { picture?.Hide(); ReleaseEffects(); ownerSkill = null; }
+    public override void DisposePooledResources() { picture?.Dispose(); picture = null; }
     public override void OnPoolRelease() { Array.Clear(buffer, 0, buffer.Length); settings = null; request = null; ownerSkill = null; radius = 0; base.OnPoolRelease(); }
 }
 #else

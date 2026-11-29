@@ -7,13 +7,15 @@ using UnityEngine;
 //     the landing), water kicks up where she takes off, the landing shakes the view (her own player only), thin strands wind after her through the leap and
 //     straighten on the way down, and where she lands the water crown breaks out to the hit radius, then falls and is gone before the Action ends. View only: the leap and
 //     the hit belong to the Action. The camera draws back with the height of the leap and comes in again as she lands (her own player's view only: the
-//     camera decides that). Everything is drawn from the Action's age, so a late or replayed view shows the same frame.
+//     camera decides that). Everything is drawn from the Action's age, so a late or replayed view shows the same frame. The Burst's magic stars (PNGuraStarFx) are drawn in at the wind-up, left
+//     behind through the leap and thrown out where she lands: this cast is what opens the Burst, so it always has them.
 // VI: Hinh cua cu nhay Burst: nuoc ban luc bat chan, dai nuoc xoan theo nguoi roi keo thang khi bo xuong, dap dat thi vuong mien nuoc no ra dung ban kinh danh roi tan het. Camera lui ra theo do cao cu nhay va tien lai khi dap.
 internal sealed class PNGuraBurstLeap : IDisposable
 {
     // Takeoff water, the trail she drags, and how the pack's impact (which strikes at 1.18 s) is read from her landing.
     private const float CoatRise = .09f, TakeoffSeconds = .36f, TrailSeconds = .2f, ImpactFrom = 1.18f, ImpactRate = 1.25f, BodyHeight = .55f;
     private const int Strands = 3, Points = 36;
+    private const int TrailStars = 10;
     // How much farther the camera goes per metre of the leap's apex (7 m -> x1.56, about the farthest the zoom profile allows).
     private const float ZoomPerMetre = .08f;
 
@@ -35,6 +37,10 @@ internal sealed class PNGuraBurstLeap : IDisposable
     private Material coatMaterial, ringMaterial;
     private PNGuraEchoRush.Silhouette coat, ring;
     private PNVisualActor coated;
+    // Where each star of the leap was left (only those she was seen passing).
+    private readonly PNGuraStarFx stars;
+    private readonly Vector3[] starAt = new Vector3[TrailStars];
+    private readonly bool[] starLeft = new bool[TrailStars];
 
     // `takeoffAt` / `landAt`: when her step leaves the floor and ends on it (before `takeoffAt` is the wind-up); `height`: the registered apex of that step; `radius`: the scaled hit radius.
     internal PNGuraBurstLeap(Transform owner, float takeoffAt, float landAt, float height, float radius, float duration)
@@ -47,6 +53,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
         this.duration = duration;
         water = new PNGuraWaterFx(owner, "Gura burst leap water");
         crown = PNGuraWaterParticles.Create(owner, "burst_land");
+        stars = new PNGuraStarFx(owner) { Size = 2.3f };
     }
 
     // The water climbs from her feet as she takes off, covers her through the leap and melts from the head down once she is down.
@@ -115,6 +122,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
             takeoff = origin - Vector3.up * lift;
             samples.Clear();
             ages.Clear();
+            Array.Clear(starLeft, 0, TrailStars);
             landed = false;
             placed = true;
         }
@@ -156,11 +164,34 @@ internal sealed class PNGuraBurstLeap : IDisposable
         if (age >= takeoffAt && age < landAt) Leap(origin, age, view, viewer);
         if (landed) Landing(age - landAt, view, viewer, right, up);
         water.Draw();
+        Stars(origin, age, seeking);
 
         float since = age - landAt;
         if (landed && since >= 0f && age < duration)
             crown?.Sample(landing + Vector3.up * .03f, Vector3.zero, new Vector3(radius * .34f, radius * .27f, radius * .34f), ImpactFrom + since * ImpactRate, seeking);
         else crown?.Hide();
+    }
+
+    private float StarAge(int i) => Mathf.Lerp(takeoffAt, landAt, (i + .5f) / TrailStars);
+
+    private void Stars(Vector3 origin, float age, bool seeking)
+    {
+        stars.Begin();
+        if (age < takeoffAt) stars.Gather(takeoff + Vector3.up * .45f, age, Mathf.Clamp01(age / takeoffAt * 1.6f), 12, 1.3f, 41);
+        for (int i = 0; i < TrailStars; i++)
+        {
+            float at = StarAge(i);
+            // Not seen passing (a view that starts or jumps later): that star is not replayed.
+            if (!starLeft[i] && !seeking && age >= at && age < at + .1f) { starAt[i] = origin + Vector3.up * BodyHeight; starLeft[i] = true; }
+            if (starLeft[i]) stars.Left(starAt[i], age - at, 43 + i);
+        }
+        if (landed)
+        {
+            float since = age - landAt;
+            stars.Scatter(landing + Vector3.up * .35f, since, 12, radius * .55f, 47);
+            stars.Rim(landing, radius, since, 12, 53);
+        }
+        stars.Draw(age);
     }
 
     // The wind-up: a ring of water draws in to her feet and the pool under her fills, tighter and brighter until she goes.
@@ -317,6 +348,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
         previousAge = float.PositiveInfinity;
         HideCoat();
         water.Hide();
+        stars.Hide();
         crown?.Hide();
     }
 
@@ -333,6 +365,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
             if (material != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(material); else UnityEngine.Object.DestroyImmediate(material); }
         coatMaterial = ringMaterial = null;
         water.Dispose();
+        stars.Dispose();
         crown?.Dispose();
     }
 }

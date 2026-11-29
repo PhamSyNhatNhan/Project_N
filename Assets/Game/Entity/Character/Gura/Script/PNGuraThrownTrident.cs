@@ -72,6 +72,7 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
         if (impact.Kind != PNImpactKind.Target) return;
         struck = true; struckAt = impact.Point; struckAge = 0f;
         weapon?.Hide(); sheath?.Hide(); water?.Hide();
+        PNGuraTidePool.Splash(struckAt, .85f);
     }
 
     public override float EndingDuration => struck ? StrikeSeconds : 0f;

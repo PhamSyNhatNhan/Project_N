@@ -331,7 +331,7 @@
                   "areaId": "project_n:gura_burst_area",
                   "followCaster": false,
                   "input": {
-                    "radius": 4,
+                    "radius": 6,
                     "reduction": 0.2,
                     "minimumReduction": 0.2,
                     "duration": 600

@@ -13,6 +13,10 @@ internal sealed class PNGuraStarFx : IDisposable
 
     private readonly PNGuraTideLayer layer;
     private Vector3 right, up;
+    // The size of all her magic stars against how they were first drawn (the user, 2026-11-30: a little smaller in every skill).
+    internal const float Trim = .75f;
+    // Multiplies every star's size: a strike the camera sees from far away needs larger ones.
+    internal float Size = 1f;
 
     internal PNGuraStarFx(Transform owner) => layer = new PNGuraTideLayer(owner, "Star");
 
@@ -87,8 +91,31 @@ internal sealed class PNGuraStarFx : IDisposable
             float turn = i * 2.39996f + age * 2.5f;
             Vector3 from = new Vector3(Mathf.Cos(turn), .9f * Hash(k + 2) - .25f, Mathf.Sin(turn)) * (reach * (.6f + .4f * Hash(k + 3)));
             Vector3 at = target + from * (1f - q * q);
-            float size = Mathf.Lerp(.1f, .19f, Hash(k + 4)) * (1f - .5f * q);
+            float size = Size * Trim * Mathf.Lerp(.1f, .19f, Hash(k + 4)) * (1f - .5f * q);
             layer.Sprite(at, size, Fade(Tint(k), strength * Mathf.Sin(Mathf.PI * q)), right, up);
+        }
+    }
+
+    // One left where something passed: it hangs, sinks a little and goes out.
+    internal void Left(Vector3 at, float since, int seed)
+    {
+        float q = since / (.28f + .18f * Hash(seed * 61));
+        if (q < 0f || q >= 1f) return;
+        Star(at + new Vector3((Hash(seed * 61 + 1) - .5f) * .5f, (Hash(seed * 61 + 2) - .5f) * .35f - .16f * q, (Hash(seed * 61 + 3) - .5f) * .3f), Mathf.Lerp(.14f, .26f, Hash(seed * 61 + 4)), seed, q);
+    }
+
+    // Rising off the edge of a ring as it reaches its place.
+    internal void Rim(Vector3 centre, float radius, float since, int count, int seed)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int k = seed * 61 + i;
+            float q = (since - .06f - .06f * Hash(k)) / (.28f + .16f * Hash(k + 1));
+            if (q < 0f || q >= 1f) continue;
+            float turn = (i + .6f * Hash(k + 2)) / count * Mathf.PI * 2f;
+            Vector3 at = centre + new Vector3(Mathf.Cos(turn), 0f, Mathf.Sin(turn)) * (radius * Mathf.Lerp(.88f, 1.04f, Hash(k + 3)))
+                + Vector3.up * (.1f + (.5f + .9f * Hash(k + 4)) * (1f - (1f - q) * (1f - q)));
+            Star(at, Mathf.Lerp(.15f, .28f, Hash(k + 5)), k, q);
         }
     }
 
@@ -111,7 +138,7 @@ internal sealed class PNGuraStarFx : IDisposable
     private void Star(Vector3 at, float size, int k, float q)
     {
         float twinkle = .75f + .25f * Mathf.Sin(q * 19f + k * 1.7f);
-        layer.Sprite(at, size * twinkle * (1f - .45f * q), Fade(Tint(k), Mathf.Clamp01(q / .1f) * (1f - q * q)), right, up);
+        layer.Sprite(at, Size * Trim * size * twinkle * (1f - .45f * q), Fade(Tint(k), Mathf.Clamp01(q / .1f) * (1f - q * q)), right, up);
     }
 
     private static Color Tint(int k) => (k % 3) switch { 0 => White, 1 => Foam, _ => Teal };

@@ -107,6 +107,9 @@ internal sealed class PNGuraTideSlam : IDisposable
         if (age >= hitAt) Impact(age - hitAt, feet, view, right, up);
         water.Draw();
         foreach (var layer in layers) layer.Draw(age);
+        // The blow reaches into her tide's water along its whole length (once, as it lands; not when a view is only seeked here).
+        if (!seeking && previousAge < hitAt && age >= hitAt)
+            for (int i = 1; i <= 3; i++) PNGuraTidePool.Splash(feet + forward * (length * (.3f * i - .1f)), 1f);
         previousAge = age;
     }
 
@@ -246,7 +249,7 @@ internal sealed class PNGuraTideSlam : IDisposable
         {
             Vector3 at = PNGuraAttackWeapon.At(pose, Prongs[i]);
             glow.Sprite(at, (.1f + .1f * charge + .08f * Beat(age) + .05f * Quiet(age)) * scale, Fade(Foam, lit), right, up);
-            stars.Sprite(at, (.09f + .1f * charge) * scale, Fade(White, lit * (.6f + .4f * Mathf.Sin(age * 21f + i * 2.1f))), right, up);
+            stars.Sprite(at, (.09f + .1f * charge) * scale * PNGuraStarFx.Trim, Fade(White, lit * (.6f + .4f * Mathf.Sin(age * 21f + i * 2.1f))), right, up);
         }
     }
 
@@ -388,7 +391,7 @@ internal sealed class PNGuraTideSlam : IDisposable
             Vector3 at = Vector3.Lerp(start, core, t) + Vector3.up * (Mathf.Sin(Mathf.PI * t) * .35f * scale);
             float twinkle = .6f + .4f * Mathf.Sin(age * 23f + i * 1.7f);
             float glint = (.18f + .2f * Hash(seed + 6)) * scale * twinkle * (1f - .45f * t);
-            stars.Sprite(at, glint, Fade(Color.Lerp(Foam, White, t), Ease(0f, .15f, q) * (1f - Ease(.9f, 1f, q)) * keep), right, up);
+            stars.Sprite(at, glint * PNGuraStarFx.Trim, Fade(Color.Lerp(Foam, White, t), Ease(0f, .15f, q) * (1f - Ease(.9f, 1f, q)) * keep), right, up);
         }
         float on = Ease(.25f, .7f, age) * keep;
         const int motes = 36;
@@ -432,7 +435,7 @@ internal sealed class PNGuraTideSlam : IDisposable
             float q = Mathf.Repeat(age * (1.2f + Hash(i)) + Hash(i * 7), 1f);
             float turn = Hash(i * 3 + 1) * Mathf.PI * 2f + age * 3f;
             Vector3 at = root + axis * (q * Mathf.Min(tall, 7f * scale)) + (across * Mathf.Cos(turn) + Vector3.Cross(axis, across) * Mathf.Sin(turn)) * (half * (1.3f + .7f * Hash(i + 4)));
-            stars.Sprite(at, (.08f + .14f * Hash(i + 2)) * scale, Fade(i % 3 == 0 ? Teal : White, fade * Mathf.Sin(Mathf.PI * q)), sparkRight, sparkUp);
+            stars.Sprite(at, (.08f + .14f * Hash(i + 2)) * scale * PNGuraStarFx.Trim, Fade(i % 3 == 0 ? Teal : White, fade * Mathf.Sin(Mathf.PI * q)), sparkRight, sparkUp);
         }
         Tube(root, axis, across, tall, half * .45f, Fade(White, fade), Fade(Foam, 0f), .31f);
         // An unbroken heart, so the column never reads as pieces.
