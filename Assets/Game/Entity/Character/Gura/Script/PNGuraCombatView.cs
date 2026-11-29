@@ -52,8 +52,9 @@ internal sealed class PNGuraCombatView : IPNActionView
     private readonly PNGuraSharkBite shark;
     private readonly PNGuraDiveVisual dive;
     private readonly PNGuraBurstLeap leap;
-    // The Burst finisher: its own picture of the rectangle, the growing trident and the slam.
+    // The Burst finisher: its own picture of the rectangle, the trident, the ball of water and the slam.
     private readonly PNGuraTideSlam slam;
+    private readonly int chainStars, milestoneStars;
     // The pose it borrows until it has a motion of its own: attack 4, wound up while she charges and swung so its hit falls on the slam.
     private const float SlamPoseDuration = .85f, SlamPoseWound = .2f, SlamPoseHit = .32f, SlamPoseSwing = .15f;
     private readonly float duration, radius, angle;
@@ -76,8 +77,12 @@ internal sealed class PNGuraCombatView : IPNActionView
     private IPNCameraHandle finisherShake;
     private readonly PNGuraDashVisual dash;
     private bool dashTail;
+    // The finisher cut by a Dash: its picture breaks up where it was.
+    private PNGuraTideSlamTail slamTail;
+    // The magic stars of Burst: only when she was in Burst as this Action began (PNGuraStarFx).
+    private readonly PNGuraStarFx stars;
     // The Dash goes on playing after its 0.16 s: the picture advances itself from there.
-    public bool HasTail => dashTail && dash != null || surfTail && surf != null || shark != null && shark.HasTail;
+    public bool HasTail => dashTail && dash != null || surfTail && surf != null || shark != null && shark.HasTail || slamTail != null && slamTail.Running;
     public bool Lead { private get; set; } = true;
 
     public static IPNActionView CreateStrike(PNActionViewBuild build) =>
@@ -163,6 +168,11 @@ internal sealed class PNGuraCombatView : IPNActionView
         }
         if (state == "shark") shark = PNGuraSharkBite.Create(owner);
         if (fixedSweep && payload["chain"] is JObject look) chain = new PNGuraChainFx(owner, look["tier"].Value<int>(), look["up"].Value<bool>());
+        // A strike of the held chain throws more from each milestone on, and a cluster on the cut that reaches one.
+        int tier = payload["chain"]?["tier"]?.Value<int>() ?? -1;
+        chainStars = tier < 0 ? 6 : tier == 0 ? 7 : tier == 1 ? 9 : 12;
+        milestoneStars = tier >= 0 && payload["chain"]["up"].Value<bool>() ? 8 + 3 * tier : 0;
+        if ((attack || rush || lunge || state == "throw") && PNGuraStarFx.InBurst(owner)) stars = new PNGuraStarFx(owner);
         if (attack && !rush || state == "throw" || lunge) weapon = new PNGuraAttackWeapon(owner, state == "throw" ? "Gura windup trident" : "Gura attack trident");
         if (attack && !rush)
         {
@@ -221,6 +231,7 @@ internal sealed class PNGuraCombatView : IPNActionView
                 water.Ripple(feetAt, Mathf.Lerp(.7f, .18f, phase), .05f, Mathf.Sin(Mathf.PI * phase));
                 // Beads drawn to the prongs.
                 Vector3 prong = pose.At(1f);
+                if (stars != null) { stars.Begin(); stars.Gather(prong, t, charge, 12, .75f, 3); stars.Draw(t); }
                 for (int i = 0; i < 14; i++)
                 {
                     float seed = Mathf.Repeat(i * .618034f + .15f, 1f);
@@ -230,11 +241,13 @@ internal sealed class PNGuraCombatView : IPNActionView
                     water.Bead(Vector3.Lerp(from, prong, in_ * in_), (.018f + .026f * seed) * (1f - in_ * .5f), charge * Mathf.Sin(Mathf.PI * in_), right, up);
                 }
             }
+            else stars?.Hide();
             water.Draw();
             return;
         }
 
         water?.Begin();
+        stars?.Begin();
         accents?.Begin();
         if (dive != null)
         {
@@ -250,13 +263,37 @@ internal sealed class PNGuraCombatView : IPNActionView
         }
         else if (echo != null)
         {
-            if (Lead) echo.Draw(t, resuming);
+            if (Lead) { echo.Draw(t, resuming); EchoStars(t); }
             else echo.Hide();
         }
         else if (lunge) DrawLunge(origin,t,resuming);
         else DrawAttack(origin,t,resuming);
         water?.Draw();
         accents?.Draw();
+        if (Lead) stars?.Draw(t);
+        else stars?.Hide();
+    }
+
+    // Attack 3 has no crescent of its own: a few stars where each of its hits lands, more when the cuts burst.
+    private void EchoStars(float age)
+    {
+        if (stars == null) return;
+        Vector3 focus = echo.Focus + Vector3.up * .3f;
+        for (int i = 0; i < hitAges.Length; i++) stars.Scatter(focus, age - hitAges[i], 3, radius * .55f, i + 1);
+        stars.Scatter(focus, age - echo.BurstAt, 6, radius * .8f, 9);
+    }
+
+    // The near form of the Skill: drawn in before the first slash (the two slashes throw their own), a pair on every cut of the shadows and a cluster on the last.
+    private void WhirlStars(float age)
+    {
+        stars.Gather(owner.position + Vector3.up * .35f, age, 1f - Mathf.InverseLerp(hitAges[0] - .06f, hitAges[0], age), 10, .85f, 5);
+        if (hitDirections.Length < 2) return;
+        Vector3 target = hitOrigins[1] + hitDirections[1] * nearStand + Vector3.up * .3f;
+        for (int i = 2; i < hitAges.Length; i++)
+        {
+            bool last = i == hitAges.Length - 1;
+            stars.Scatter(target, age - hitAges[i], last ? 10 : 2, hitRadii[i] * (last ? .35f : .2f), i);
+        }
     }
 
     // EN: The Skill's two strikes have no motion of their own yet (rough pictures): they borrow the attack motions, each placed so that its blow falls on the Skill's hit.
@@ -322,6 +359,12 @@ internal sealed class PNGuraCombatView : IPNActionView
             float dissolve = rising ? Mathf.Lerp(.995f, 0f, rise) : melt;
             coat?.Draw(actor, age, dissolve, true, .96f, rising);
             coatRing?.Draw(actor, age, dissolve, true, .9f * (1f - melt), rising, 1f, .03f);
+        }
+
+        if (stars != null)
+        {
+            stars.Gather(origin + Vector3.up * .3f, age, arrived ? 0f : Mathf.Clamp01(age / Mathf.Max(.01f, pause)), 10, .8f, 6);
+            if (arrived && hitAges.Length > 0) stars.Scatter(origin + facing * (radius * .55f) + Vector3.up * .3f, age - (arrive + hitAges[0] - pause), 13, radius * .8f, 7);
         }
 
         surf ??= PNGuraRushSurf.Create(owner, pause);
@@ -474,6 +517,7 @@ internal sealed class PNGuraCombatView : IPNActionView
             if (!whirl || i < 2) DrawSweep(i, since);
             if (finisher) DrawFinisherWater(i, since);
         }
+        if (stars != null && whirl) WhirlStars(age);
 
         float water_ = 0f;
         if (whirl && hitAges.Length >= PNGuraShadowCuts.FirstHit + PNGuraShadowCuts.Cuts)
@@ -516,6 +560,9 @@ internal sealed class PNGuraCombatView : IPNActionView
         float radius = hitRadii[hit], angle = hitAngles[hit];
         var lift = sweepLift;
         slashes[hit]?.Draw(centre, aim, radius, innerRadius, angle, side, since, lift);
+        stars?.Sweep(centre, aim, radius, angle, side, lift, since, chainStars, hit + 1);
+        if (milestoneStars > 0)
+            stars?.Scatter(centre + Quaternion.AngleAxis(side * angle * .3f, Vector3.up) * aim * (radius * .8f) + Vector3.up * .2f, since, milestoneStars, radius * .45f, 31);
         float swept = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-PNGuraSlashArc.Lead, 0f, since));
         float fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.012f, .085f, since));
         water.SectorEdge(centre, aim, radius, angle, side, swept, lift, finisher ? fade * .72f : fade);
@@ -694,6 +741,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         ReleasePose();
         water?.Hide();
         accents?.Hide();
+        stars?.Hide();
         slam?.Hide();
         echo?.Hide();
         shadows?.Hide();
@@ -724,6 +772,8 @@ internal sealed class PNGuraCombatView : IPNActionView
                 if (dash != null) dash.Remove();
                 if (surf != null) surf.Remove();
                 if (shark != null) shark.Dispose();
+                slamTail?.Remove();
+                slamTail = null;
             }
             return;
         }
@@ -740,11 +790,13 @@ internal sealed class PNGuraCombatView : IPNActionView
         shadows?.Dispose();
         water?.Dispose();
         accents?.Dispose();
+        stars?.Dispose();
         echo?.Dispose();
         finisherShake?.Dispose();
         particles?.Dispose();
         leap?.Dispose();
-        slam?.Dispose();
+        if (slam != null && kind == PNActionViewEnd.Cancelled && !hidden && Lead && slam.Release()) slamTail = PNGuraTideSlamTail.Begin(owner, slam);
+        else slam?.Dispose();
         weapon?.Dispose();
         DisposeLunge();
         chain?.Dispose();

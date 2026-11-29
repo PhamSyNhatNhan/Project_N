@@ -71,6 +71,8 @@ public sealed class PNGuraDashVisual : MonoBehaviour
     private PNGuraEchoRush.Silhouette flash;
     private PNGuraWaterGhosts ghosts;
     private PNGuraWaterFx water;
+    // Burst only (PNGuraStarFx): a trail of stars left along the way.
+    private PNGuraStarFx stars;
     private Material material;
     private Vector3 direction, start, head;
     private float duration, distance, age;
@@ -94,6 +96,7 @@ public sealed class PNGuraDashVisual : MonoBehaviour
         visual.water = new PNGuraWaterFx(node.transform, "Gura dash streak");
         visual.material = PNGuraEchoRush.CreateMaterial("Gura Dash flash");
         visual.ghosts = new PNGuraWaterGhosts(node.transform, Ghosts, .30f);
+        if (PNGuraStarFx.InBurst(owner)) visual.stars = new PNGuraStarFx(node.transform);
         return visual;
     }
 
@@ -204,6 +207,10 @@ public sealed class PNGuraDashVisual : MonoBehaviour
             water.EdgeSpray(start + Vector3.up * .05f, -direction, .24f, 150f, age, 10, .22f);
         }
         water.Draw();
+        if (stars == null) return;
+        stars.Begin();
+        stars.Along(start, direction, Mathf.Max(distance, travelled), travelled, age, duration, 11, 11);
+        stars.Draw(age);
     }
 
     public void Hide()
@@ -212,6 +219,7 @@ public sealed class PNGuraDashVisual : MonoBehaviour
         flash?.Hide();
         ghosts?.Hide();
         water?.Hide();
+        stars?.Hide();
         gameObject.SetActive(false);
     }
 
@@ -229,6 +237,7 @@ public sealed class PNGuraDashVisual : MonoBehaviour
         flash?.Dispose(); flash = null; covered = null;
         ghosts?.Dispose(); ghosts = null;
         water?.Dispose(); water = null;
+        stars?.Dispose(); stars = null;
         if (material != null) { if (Application.isPlaying) Destroy(material); else DestroyImmediate(material); }
         material = null;
     }

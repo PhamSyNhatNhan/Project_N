@@ -29,6 +29,8 @@ public static class PNGuraContent
         VortexSkill = EveId.Parse("project_n:gura_vortex"), RushSkill = EveId.Parse("project_n:gura_rush"),
         SharkSkill = EveId.Parse("project_n:gura_shark"), DiveSkill = EveId.Parse("project_n:gura_dive"), LeapSkill = EveId.Parse("project_n:gura_leap"), FangsSkill = EveId.Parse("project_n:gura_fangs"), BurstSlamSkill = EveId.Parse("project_n:gura_burst_slam"),
         FangAction = EveId.Parse("project_n:gura_fang_action"), TideArea = EveId.Parse("project_n:gura_burst_area");
+    // The finisher's All In 1 materials, compiled under the transition cover instead of on the first beat 5.
+    public static readonly EveId TideSlamPrewarm = EveId.Parse("project_n:prewarm_gura_tide_slam");
     public static readonly EveId BurstStack = EveId.Parse("project_n:gura_burst_stack"), WaveStack = EveId.Parse("project_n:gura_wave_stack"), FangStack = EveId.Parse("project_n:gura_fang_stack"),
         BurstState = EveId.Parse("project_n:gura_burst_state"), UltimateReady = EveId.Parse("project_n:gura_ultimate_ready"),
         BurstUltimateReady = EveId.Parse("project_n:gura_burst_ultimate_ready"), ChainCount = EveId.Parse("project_n:gura_chain_count"), ChainState = EveId.Parse("project_n:gura_chain_state"),
@@ -52,6 +54,9 @@ public static class PNGuraContent
         combat.WithView(PNGuraCombatView.CreateStrike, PNContentIds.MeleeScale);
         dash.WithView(PNGuraCombatView.CreateDash);
         throwing.WithView(PNGuraCombatView.CreateThrow);
+        var prewarm = hub.GetOrCreate<PNPrewarmDefinition>();
+        prewarm.Register(new PNPrewarmDefinition(TideSlamPrewarm, PNGuraTideLayer.Warm));
+        prewarm.RegisterBase(EveId.Parse("base:prewarm_gura_tide_slam"), TideSlamPrewarm, "project_n");
 #else
         combat.NoView(); dash.NoView(); throwing.NoView();
 #endif

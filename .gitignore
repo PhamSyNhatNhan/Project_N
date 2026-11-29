@@ -74,3 +74,9 @@ InitTestScene*.unity*
 # Python cache
 __pycache__/
 *.pyc
+
+# Third-party VFX authoring tool, kept local only (VFX made with it live in Assets/VFX)
+/Assets/Pack/AllIn1VfxToolkit/
+/Assets/Pack/AllIn1VfxToolkit.meta
+/Assets/Pack/VFXMeshLab/
+/Assets/Pack/VFXMeshLab.meta

@@ -12,6 +12,9 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
     private Vector3 struckAt;
     private float struckAge;
     private bool struck;
+    // Burst only: the shooter was in Burst when it left; a cluster of stars where it strikes.
+    private PNGuraStarFx stars;
+    private bool burst;
 
     public override void OnPoolCreated()
     {
@@ -25,6 +28,8 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
     {
         base.OnStart(spawn);
         struck = false; struckAge = 0f;
+        burst = PNGuraStarFx.InBurst(Launch.SourceId);
+        if (burst) stars ??= new PNGuraStarFx(transform);
     }
 
     private void LateUpdate()
@@ -87,6 +92,10 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
         // The mark: a ring closing in on the struck body, where the rush will arrive.
         water.Ripple(ground + Vector3.up * .01f, Mathf.Lerp(.65f, .26f, p), .05f, fade);
         water.Draw();
+        if (!burst) return;
+        stars.Begin();
+        stars.Scatter(struckAt + Vector3.up * .05f, struckAge, 14, .8f, 13);
+        stars.Draw(struckAge);
     }
 
     protected override void Cleanup()
@@ -94,6 +103,7 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
         water?.Hide();
         weapon?.Hide();
         sheath?.Hide();
+        stars?.Hide();
         struck = false;
         base.Cleanup();
     }
@@ -103,6 +113,8 @@ public sealed class PNGuraThrownTrident : PNHomingProjectile
         water?.Dispose();
         weapon?.Dispose();
         sheath?.Dispose();
+        stars?.Dispose();
+        stars = null;
         water = null;
         weapon = sheath = null;
         base.DisposePooledResources();

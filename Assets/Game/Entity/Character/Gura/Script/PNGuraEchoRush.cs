@@ -73,7 +73,9 @@ internal sealed class PNGuraEchoRush : IDisposable
         return created;
     }
 
-    private float BurstAt => times[Doubles - 1] + BurstAfter;
+    internal float BurstAt => times[Doubles - 1] + BurstAfter;
+    // Where the cuts cross: the enemy, ahead of where the approach ended.
+    internal Vector3 Focus => anchor + forward * EnemyAhead;
 
     public void Draw(float age, bool seeking)
     {

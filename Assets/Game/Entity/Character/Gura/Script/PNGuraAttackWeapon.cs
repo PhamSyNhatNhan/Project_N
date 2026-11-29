@@ -38,10 +38,22 @@ internal sealed class PNGuraAttackWeapon : IDisposable
         volume.Mesh.MarkDynamic();
     }
 
-    public void Draw(in Pose pose, float opacity = 1f)
+    // Where a point of the model (x across, y out of the blade's plane, z along it) lies for `pose`.
+    public static Vector3 At(in Pose pose, Vector3 model)
+    {
+        float shoulder = pose.Shoulder;
+        float t = model.z <= .67f
+            ? model.z * shoulder / .67f
+            : Mathf.Lerp(shoulder, 1f, (model.z - .67f) / .33f);
+        Vector3 normal = Vector3.Cross(pose.Axis, pose.Across).normalized;
+        Vector3 right = Vector3.Cross(normal, pose.Tangent(t));
+        return pose.At(t) + (right * model.x + normal * model.y) * pose.Width;
+    }
+
+    // `reveal` (along the blade, from `pose.Tail`'s share to 1): what lies past it is drawn together into that point, so the weapon can form from its butt to its prongs.
+    public void Draw(in Pose pose, float opacity = 1f, float reveal = float.MaxValue)
     {
         if (opacity <= 0f) { Hide(); return; }
-        Vector3 normal = Vector3.Cross(pose.Axis, pose.Across).normalized;
         float shoulder = pose.Shoulder;
         for (int i = 0; i < vertices.Length; i++)
         {
@@ -49,8 +61,7 @@ internal sealed class PNGuraAttackWeapon : IDisposable
             float t = vertex.z <= .67f
                 ? vertex.z * shoulder / .67f
                 : Mathf.Lerp(shoulder, 1f, (vertex.z - .67f) / .33f);
-            Vector3 right = Vector3.Cross(normal, pose.Tangent(t));
-            Vector3 world = pose.At(t) + (right * vertex.x + normal * vertex.y) * pose.Width;
+            Vector3 world = t > reveal ? pose.At(reveal) : At(pose, vertex);
             vertices[i] = volume.Transform.InverseTransformPoint(world);
         }
         Shape.Apply(volume.Mesh, vertices);
