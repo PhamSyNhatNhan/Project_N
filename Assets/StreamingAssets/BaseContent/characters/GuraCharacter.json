@@ -283,12 +283,12 @@
               "id": "project_n:gura_combat_strike",
               "start": {},
               "perform": {
-                "visualState": "burst",
+                "visualState": "burst", "lockMovement": true,
                 "tags": [
                   "base:physical",
                   "base:burst"
                 ],
-                "duration": 1.0,
+                "duration": 1.45,
                 "radius": 3.0,
                 "angle": 360,
                 "thickness": 1.5,
@@ -296,7 +296,7 @@
                 "canCrit": true,
                 "hits": [
                   {
-                    "at": 0.5,
+                    "at": 0.95,
                     "value": {
                       "amount": 300,
                       "statId": "base:attack_power"
@@ -304,8 +304,8 @@
                   }
                 ],
                 "step": {
-                  "at": 0.0,
-                  "duration": 0.5,
+                  "at": 0.35,
+                  "duration": 0.6,
                   "distance": 5,
                   "stopDistance": 0.5,
                   "retreat": false,
@@ -343,7 +343,7 @@
           }
         },
         {
-          "id": "project_n:gura_skill_burst",
+          "id": "project_n:gura_attack_5",
           "data": {
             "skill": {
               "reward": {
@@ -358,8 +358,9 @@
               "perform": {
                 "tags": [
                   "base:physical",
-                  "base:skill"
+                  "base:attack"
                 ],
+                "lockMovement": true,
                 "duration": 0.9,
                 "radius": 3.5,
                 "angle": 120,
@@ -389,7 +390,7 @@
               "cancel": {}
             },
             "categoryIds": [
-              "base:skill"
+              "base:attack"
             ],
             "affectedByAttackSpeed": false
           }
@@ -446,7 +447,7 @@
             "skill": {
               "reward": {
                 "burst": 10,
-                "wave": 4,
+                "wave": 6,
                 "cut": 2.5,
                 "once": true
               },
@@ -727,7 +728,7 @@
                   "showInUI": false,
                   "iconPath": "",
                   "displayOrder": 0,
-                  "maximum": 3,
+                  "maximum": 4,
                   "initialAmount": 0,
                   "clock": "Game"
                 },
@@ -858,6 +859,15 @@
                   "clock": "Game"
                 },
                 {
+                  "id": "project_n:gura_chain_exhausted",
+                  "kind": "State",
+                  "showInUI": false,
+                  "iconPath": "",
+                  "displayOrder": 0,
+                  "reapply": "Keep",
+                  "clock": "Game"
+                },
+                {
                   "id": "project_n:gura_chain_12",
                   "kind": "State",
                   "showInUI": false,
@@ -876,19 +886,6 @@
                   "maximum": 1,
                   "initialAmount": 1,
                   "cooldown": 25,
-                  "recovery": "PerStack",
-                  "autoRecover": true,
-                  "clock": "Game"
-                },
-                {
-                  "id": "project_n:gura_burst_skill_ready",
-                  "kind": "Cooldown",
-                  "showInUI": true,
-                  "iconPath": "",
-                  "displayOrder": 0,
-                  "maximum": 1,
-                  "initialAmount": 1,
-                  "cooldown": 6,
                   "recovery": "PerStack",
                   "autoRecover": true,
                   "clock": "Game"
@@ -1059,6 +1056,430 @@
               "base:dash"
             ],
             "affectedByAttackSpeed": false
+          }
+        },
+        {
+          "id": "project_n:gura_chain_right_0",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_1",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 0,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_left_0",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_2",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 0,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_right_1",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_1",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 1,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_left_1",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_2",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 1,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_right_2",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_1",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 2,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_left_2",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_2",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 2,
+                  "up": false
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_up_1",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_2",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 1,
+                  "up": true
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
+          }
+        },
+        {
+          "id": "project_n:gura_chain_up_2",
+          "data": {
+            "skill": {},
+            "action": {
+              "id": "project_n:gura_combat_strike",
+              "start": {},
+              "perform": {
+                "visualState": "attack_2",
+                "lockMovement": true,
+                "tags": [
+                  "base:physical",
+                  "base:attack"
+                ],
+                "duration": 0.45,
+                "recoveryCancelAt": 0.34,
+                "radius": 1.6,
+                "angle": 270,
+                "thickness": 0.7,
+                "height": 0.3,
+                "canCrit": true,
+                "hits": [
+                  {
+                    "at": 0.17,
+                    "value": {
+                      "amount": 100,
+                      "statId": "base:attack_power"
+                    }
+                  }
+                ],
+                "step": {
+                  "at": 0.0,
+                  "duration": 0.14,
+                  "distance": 2.0,
+                  "stopDistance": 0.6,
+                  "retreat": false,
+                  "permissionId": "base:motion_voluntary",
+                  "actorCollision": "IgnoreAllActors"
+                },
+                "chain": {
+                  "tier": 2,
+                  "up": true
+                }
+              },
+              "exit": {},
+              "cancel": {}
+            },
+            "categoryIds": [
+              "base:attack"
+            ],
+            "affectedByAttackSpeed": true
           }
         },
         {

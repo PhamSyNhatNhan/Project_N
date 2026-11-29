@@ -4,15 +4,18 @@ using System.Linq;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-// EN: Gura's Attack slot (Docs/GuraCharacter.md 4.1): four strikes in a row. The next-strike flag starts at the third. Profile data {comboStepId, comboWindowId, nextFourId, reach, steps[4]}: the combo counter says which strike is next while the combo
+// EN: Gura's Attack slot (Docs/GuraCharacter.md 4.1): four strikes in a row, and in Burst a fifth (the trident slam). The next-strike flag starts at the third. Profile data {comboStepId, comboWindowId, nextFourId, reach, steps[5]}: the combo counter says which strike is next while the combo
 //     window (a timed State) lasts; the next-strike flag (`nextFourId`) makes the next press the third strike straight away and is spent by it. Each strike is a registered `combo_strike_action` (its numbers are the skill
 //     data). The behavior makes one decision per press (`attack_target`: the nearest enemy in reach, `invocation.Choose`), runs the strike over several frames (`Advance`, scaled by attack speed) and ends the cast when
-//     the strike ends. It has no network code: the owner's guess advances through the binding layer's predicted-behavior path (H1) and the authority replays the same.
-// VI: O Attack cua Gura: bon nhat chem lien tiep. Moi lan bam co mot quyet dinh (muc tieu gan nhat trong tam), Action chay nhieu khung qua Advance.
+//     the strike ends. Whether a combo strike is paced by attack speed is its own skill data (`affectedByAttackSpeed`; the fifth is not). It has no network code: the owner's guess advances through the binding layer's predicted-behavior path (H1) and the authority replays the same.
+//     Held in Burst the slot is the chain (like Eve's): a held press is a wide cut (one of two sides, by milestone tier) that spends one Wave and pays nothing when it hits; the next one follows while the button
+//     is held. Spending the last Wave marks the chain exhausted: held presses do nothing until a new press.
+// VI: O Attack cua Gura: bon nhat chem lien tiep, trong Burst them nhat thu nam. Moi lan bam co mot quyet dinh (muc tieu gan nhat trong tam), Action chay nhieu khung qua Advance.
 public sealed class GuraAttackBehavior : PNSkillBehavior
 {
     public const string DecisionPoint = "attack_target";
-    public const int Steps = 4;
+    public const int Steps = 5;
+    public const int BurstSteps = 1;   // the last strikes of the list that exist only in Burst
     public const int FlagStep = 2;     // the next-strike flag starts the combo at the third strike, which goes on to the fourth
     private readonly PNSkillBehaviorContext context;
     private readonly EveId stepId, windowId, nextFourId;
@@ -21,7 +24,8 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     private readonly int[] gainBurst = new int[Steps], gainWave = new int[Steps]; private readonly double[] gainCut = new double[Steps];
     private readonly EveId freeId; private readonly int freeBurst, freeWave;
     private readonly double[] milestones; private readonly double fangPerMilestone;
-    private PNSkillAction action; private PNSkillActionContext actionContext; private bool casting;
+    private readonly EveId exhaustedId; private readonly EveId[][] chainStrikes = new EveId[3][]; private readonly EveId[] chainUps = new EveId[2];
+    private PNSkillAction action; private PNSkillActionContext actionContext; private bool casting, paced;
     private PNStat stat;
     public static int Casts, NoTarget, Cancels;
     public bool IsCasting => casting;
@@ -37,6 +41,9 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         for (int i = 0; i < Steps; i++) { var g = (JObject)gains[i]; gainBurst[i] = PNBuffContentBatch.Integer(g, "burst"); gainWave[i] = PNBuffContentBatch.Integer(g, "wave"); gainCut[i] = PNBuffContentBatch.Number(g, "cut"); }
         freeId = EveId.Parse(PNBuffContentBatch.String(data, "freeSkillId")); var free = (JObject)data["free"]; freeBurst = PNBuffContentBatch.Integer(free, "burst"); freeWave = PNBuffContentBatch.Integer(free, "wave");
         var chain = (JObject)data["chain"]; milestones = ((JArray)chain["milestones"]).Select(x => x.Value<double>()).ToArray(); fangPerMilestone = PNBuffContentBatch.Number(chain, "fang");
+        exhaustedId = EveId.Parse(PNBuffContentBatch.String(chain, "exhaustedId"));
+        for (int tier = 0; tier < 3; tier++) chainStrikes[tier] = chain["strikes"][tier].Select(x => EveId.Parse(x.Value<string>())).ToArray();
+        for (int i = 0; i < 2; i++) chainUps[i] = EveId.Parse(chain["ups"][i].Value<string>());
     }
     public static void Validate(JToken data, EveRegistryHub hub)
     {
@@ -48,14 +55,19 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         if (!(obj["gains"] is JArray gains) || gains.Count != Steps) throw new FormatException("gura_attack needs one gain entry per step.");
         foreach (var token in gains) { var g = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(g, "burst", "wave", "cut"); if (PNBuffContentBatch.Integer(g, "burst") < 0 || PNBuffContentBatch.Integer(g, "wave") < 0 || PNBuffContentBatch.Number(g, "cut") < 0d) throw new FormatException("gura_attack gains are not negative."); }
         EveId.Parse(PNBuffContentBatch.String(obj, "freeSkillId")); var freeGain = PNBuffContentBatch.Object(obj["free"]); PNBuffContentBatch.Fields(freeGain, "burst", "wave"); PNBuffContentBatch.Integer(freeGain, "burst"); PNBuffContentBatch.Integer(freeGain, "wave");
-        var chain = PNBuffContentBatch.Object(obj["chain"]); PNBuffContentBatch.Fields(chain, "milestones", "fang");
+        var chain = PNBuffContentBatch.Object(obj["chain"]); PNBuffContentBatch.Fields(chain, "milestones", "fang", "exhaustedId", "strikes", "ups");
         if (!(chain["milestones"] is JArray ms) || ms.Count != 3) throw new FormatException("gura_attack chain needs three milestones."); PNBuffContentBatch.Number(chain, "fang");
+        EveId.Parse(PNBuffContentBatch.String(chain, "exhaustedId"));
+        if (!(chain["strikes"] is JArray tiers) || tiers.Count != 3 || tiers.Any(t => !(t is JArray pair) || pair.Count != 2 || pair.Any(x => x.Type != JTokenType.String))) throw new FormatException("gura_attack chain needs three tiers of two strikes.");
+        if (!(chain["ups"] is JArray ups) || ups.Count != 2 || ups.Any(x => x.Type != JTokenType.String)) throw new FormatException("gura_attack chain needs two milestone strikes.");
     }
     public static void ValidateReferences(PNContentReferenceContext context, JToken data)
     {
         var obj = PNBuffContentBatch.Object(data);
         foreach (var item in (JArray)obj["steps"]) context.Require<EveSkillDefinition>(item, "steps");
         context.Require<EveSkillDefinition>(obj["freeSkillId"], "freeSkillId");
+        foreach (var tier in (JArray)obj["chain"]["strikes"]) foreach (var item in (JArray)tier) context.Require<EveSkillDefinition>(item, "chain.strikes");
+        foreach (var item in (JArray)obj["chain"]["ups"]) context.Require<EveSkillDefinition>(item, "chain.ups");
     }
 
     public override void Input(PNSkillInputEvent input)
@@ -69,6 +81,9 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     // Public so a fixture can strike without input.
     public bool Cast(bool held = false)
     {
+        // A new press ends the exhaustion; a held one waits for it (checked first, so the strike in flight is not cut short).
+        if (!held) GuraResources.End(context.Abilities, exhaustedId);
+        else if (IsOn(context.Abilities, exhaustedId)) return false;
         // A press during the recovery of a strike (all its hits done) cuts the recovery short and starts the next strike; during the hits it is ignored.
         if (casting)
         {
@@ -82,23 +97,33 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         {
             stat = context.Skill.GetComponent<PNStat>();
             var target = context.Skill.CurrentInvocation.Choose<PNStat>(DecisionPoint, () => Nearest(), null, reach);
-            // The next strike: the flag makes it the third at once; otherwise the combo goes on while the window lasts and starts over after it.
-            bool flagged = IsOn(abilities, nextFourId);
-            int index = flagged ? FlagStep : IsOn(abilities, windowId) ? Math.Min(step.Current, Steps - 1) : 0;
-            if (target == null) NoTarget++;
-            Vector3 direction = AimAt(target);
-            // A held strike in Burst spends Wave (the chain); the one that would reach the last milestone is the free Skill Burst instead of a strike.
+            // The next strike. In the chain (held, in Burst, with Wave): the n-th cut, one of the two sides by turns, with more water from each milestone on; the one that reaches the last milestone is the free
+            // fifth strike. Otherwise the combo: the flag makes it the third at once, and the combo goes on while the window lasts and starts over after it (the fifth only in Burst). The chain leaves the combo and the flag alone.
             var waveCounter = abilities.GetCounter(PNGuraContent.WaveStack); var chainCount = abilities.GetCounter(PNGuraContent.ChainCount);
             bool chainStrike = held && GuraResources.InBurst(abilities) && waveCounter.Current > 0;
-            bool final = chainStrike && (IsOn(abilities, PNGuraContent.ChainState) ? chainCount.Current : 0) + 1 >= (int)milestones[2];
-            action = context.CreateAction(final ? freeId : steps[index], out actionContext, target != null ? new[] { target } : Array.Empty<PNStat>(), direction);
+            int n = chainStrike ? (IsOn(abilities, PNGuraContent.ChainState) ? chainCount.Current : 0) + 1 : 0;
+            bool final = chainStrike && n >= (int)milestones[2];
+            bool flagged = !chainStrike && IsOn(abilities, nextFourId);
+            // Outside Burst the combo is shorter: a combo left waiting for a Burst strike starts over.
+            int count = GuraResources.InBurst(abilities) ? Steps : Steps - BurstSteps;
+            int index = flagged ? FlagStep : IsOn(abilities, windowId) && step.Current < count ? step.Current : 0;
+            if (target == null) NoTarget++;
+            Vector3 direction = AimAt(target);
+            EveId skill = final ? freeId : chainStrike ? ChainStrike(n) : steps[index];
+            // The chain keeps the slot's pace; a combo strike follows its own data.
+            paced = chainStrike || PNSkillMetadata.Parse(context.Registry.Skills.GetEffective(skill).Data, context.Registry).AffectedByAttackSpeed;
+            action = context.CreateAction(skill, out actionContext, target != null ? new[] { target } : Array.Empty<PNStat>(), direction);
             (action as IPNSkillMotionAction)?.BindMovementOwner(() => context.Skill.CancelBindingExecution());
             context.Skill.GetComponent<PNPlayerMove>()?.FaceSkillDirection(new Vector2(direction.x, direction.z));
             action.Start(actionContext); action.Perform(actionContext);
             if (flagged) foreach (var on in abilities.Find(nextFourId)) if (on is PNAbilityState s && s.IsActive) s.End();
-            step.SetAmount((index + 1) % Steps);
-            Reward(abilities, index, chainStrike, final, flagged, actionContext.Mode == PNSkillMode.Authority);
-            abilities.GrantState(windowId);
+            if (chainStrike) SpendChain(abilities, n, final);
+            else
+            {
+                step.SetAmount((index + 1) % count);
+                if (flagged) PayFlagged(abilities, index, actionContext.Mode == PNSkillMode.Authority);
+                abilities.GrantState(windowId);
+            }
             context.Commit(target != null ? new[] { target } : null, direction);
             if (actionContext.Mode == PNSkillMode.Authority) Casts++;
             failed = false;
@@ -107,27 +132,38 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         finally { if (failed) { try { action?.Cancel(actionContext); } catch { } Finish(true); } }
     }
 
-    // The strike's reward. In Burst a HELD strike spends one Wave (the chain): the count reaches 6, 12, 18 (each +Fang, the first two keep the bonus state alive, the last gives the free Skill Burst); any other strike
-    // gives the table's BurstStack / Wave. The chain lives while its short State is refreshed; when it lapses the milestone states (the bonuses) lapse with it.
-    private void Reward(PNAbilityCollection abilities, int index, bool chainStrike, bool final, bool flagged, bool authority)
+    // The flagged strike needs no hit: it pays when it is cast (and its hits pay nothing more). Any other strike pays per hit (PNGuraSkill.OnHitConfirmed).
+    private void PayFlagged(PNAbilityCollection abilities, int index, bool authority)
+    {
+        GuraResources.Gain(abilities, gainBurst[index], gainWave[index], gainCut[index], authority);
+        context.Skill.GetComponent<PNGuraSkill>()?.Prepaid(actionContext);
+    }
+
+    private EveId ChainStrike(int n)
+    {
+        if (n == (int)milestones[0]) return chainUps[0];
+        if (n == (int)milestones[1]) return chainUps[1];
+        int tier = n > (int)milestones[1] ? 2 : n > (int)milestones[0] ? 1 : 0;
+        return chainStrikes[tier][(n - 1) % 2];
+    }
+
+    // One Wave per cut. The count reaches the milestones (each +Fang; the first two keep their bonus state alive; the last one is the free fifth strike). The chain lives while its short State is refreshed;
+    // when it lapses the milestone states (the bonuses) lapse with it. Its cuts have no `skill.reward`, so a hit pays nothing back; the free fifth strike pays what the fifth strike pays.
+    private void SpendChain(PNAbilityCollection abilities, int n, bool final)
     {
         var wave = abilities.GetCounter(PNGuraContent.WaveStack);
-        if (!(chainStrike && wave.TryConsume(1)))
-        {
-            // The flagged strike needs no hit: it pays when it is cast (and its hits pay nothing more). Any other strike pays per hit (PNGuraSkill.OnHitConfirmed).
-            if (flagged) { GuraResources.Gain(abilities, gainBurst[index], gainWave[index], gainCut[index], authority); context.Skill.GetComponent<PNGuraSkill>()?.Prepaid(actionContext); }
-            return;
-        }
+        if (!wave.TryConsume(1)) return;
         var count = abilities.GetCounter(PNGuraContent.ChainCount);
         if (!GuraResources.IsOn(abilities, PNGuraContent.ChainState)) { count.SetAmount(0); GuraResources.End(abilities, PNGuraContent.Chain6); GuraResources.End(abilities, PNGuraContent.Chain12); }
-        int n = count.Current + 1; count.SetAmount(n);
+        count.SetAmount(n);
         abilities.GrantState(PNGuraContent.ChainState);
         var fang = abilities.GetCounter(PNGuraContent.FangStack);
         if (n >= (int)milestones[0]) abilities.GrantState(PNGuraContent.Chain6);
         if (n >= (int)milestones[1]) abilities.GrantState(PNGuraContent.Chain12);
         for (int i = 0; i < milestones.Length; i++) if (n == (int)milestones[i]) fang.Add((int)fangPerMilestone);
-        // The last milestone: the free Skill Burst gives what a Skill Burst gives (Wave, the next-strike flag) and no cooldown; the chain starts over.
+        // The last milestone: the next-strike flag; the chain starts over.
         if (final) { count.SetAmount(0); GuraResources.End(abilities, PNGuraContent.ChainState); abilities.GrantState(nextFourId); }
+        if (wave.Current == 0) abilities.GrantState(exhaustedId);
     }
 
     // Reads work on the owner's guess too (a replica); the states are only written through the collection's own grant, which a guess may do.
@@ -157,7 +193,7 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     {
         if (!casting || action == null) return;
         // The strike's clock is attack speed (a normal attack): the registered speed stat, 100 = normal.
-        double speed = context.Skill.CurrentInvocation?.Metadata.AffectedByAttackSpeed == true && stat != null ? Math.Max(0d, stat.Evaluate(PNContentIds.AttackSpeed) / 100d) : 1d;
+        double speed = paced && context.Skill.CurrentInvocation?.Metadata.AffectedByAttackSpeed == true && stat != null ? Math.Max(0d, stat.Evaluate(PNContentIds.AttackSpeed) / 100d) : 1d;
         bool done = false;
         try
         {

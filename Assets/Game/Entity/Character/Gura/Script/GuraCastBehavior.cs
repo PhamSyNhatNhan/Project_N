@@ -6,17 +6,17 @@ using UnityEngine;
 // EN: Gura's Skill slot (Docs/GuraCharacter.md 4.2). Outside Burst it has two forms, picked once per press (`cast_form`, a decision, so the owner's guess and the authority take the same one): an enemy nearer than
 //     `formRange` (to the edge of its body) gets the near form (`meleeActionDataId`, the vortex); a farther one, or none within `reach`, gets the throw (`actionDataId`). A throw that hits an enemy which is still
 //     alive goes on, in the same cast, with the rush (`rushActionDataId`, a strike that walks to it); a miss, a kill or no right to move ends the cast. The next-strike flag of these two forms is not
-//     given here but by their hits (skill data `flagOnHit`). Each form has its own cooldown (the near one `meleeCooldownAbilityId`) and the slot answers only when BOTH are ready. In Burst the slot is the Skill Burst (`inBurst`): one Action, and `afterStateId` is raised when it ends.
-//     Profile data {cooldownAbilityId, meleeCooldownAbilityId, actionDataId, meleeActionDataId, rushActionDataId, formRange, reach, afterStateId, inBurst}. It has no network code.
-// VI: O Skill cua Gura. Ngoai Burst co hai dang chon mot lan luc bam: quai gan thi xoay nuoc, quai xa thi nem dinh ba, trung quai con song thi lao toi. Trong Burst la Skill Burst.
+//     given here but by their hits (skill data `flagOnHit`). Each form has its own cooldown (the near one `meleeCooldownAbilityId`) and the slot answers only when BOTH are ready. The slot is the same in Burst.
+//     Profile data {cooldownAbilityId, meleeCooldownAbilityId, actionDataId, meleeActionDataId, rushActionDataId, formRange, reach}. It has no network code.
+// VI: O Skill cua Gura. Ngoai Burst co hai dang chon mot lan luc bam: quai gan thi xoay nuoc, quai xa thi nem dinh ba, trung quai con song thi lao toi. Trong Burst y nhu ngoai Burst.
 public sealed class GuraCastBehavior : PNSkillBehavior
 {
     public const string DecisionPoint = "cast_target";
     public const string FormPoint = "cast_form";
     private readonly PNSkillBehaviorContext context;
-    private readonly EveId cooldownId, meleeCooldownId, throwId, meleeId, rushId, afterId, burstCooldownId, burstActionId;
+    private readonly EveId cooldownId, meleeCooldownId, throwId, meleeId, rushId;
     private readonly float reach, formRange;
-    private PNSkillAction action; private PNSkillActionContext actionContext; private bool casting, inBurst; private PNStat stat;
+    private PNSkillAction action; private PNSkillActionContext actionContext; private bool casting; private PNStat stat;
     public static int Casts, Cancels, Melees, Throws, Rushes;
     public bool IsCasting => casting;
 
@@ -27,22 +27,18 @@ public sealed class GuraCastBehavior : PNSkillBehavior
         cooldownId = EveId.Parse(PNBuffContentBatch.String(data, "cooldownAbilityId")); meleeCooldownId = EveId.Parse(PNBuffContentBatch.String(data, "meleeCooldownAbilityId")); throwId = EveId.Parse(PNBuffContentBatch.String(data, "actionDataId"));
         meleeId = EveId.Parse(PNBuffContentBatch.String(data, "meleeActionDataId")); rushId = EveId.Parse(PNBuffContentBatch.String(data, "rushActionDataId"));
         reach = (float)PNBuffContentBatch.Number(data, "reach"); formRange = (float)PNBuffContentBatch.Number(data, "formRange");
-        afterId = EveId.Parse(PNBuffContentBatch.String(data, "afterStateId"));
-        var burst = (JObject)data["inBurst"]; burstCooldownId = EveId.Parse(PNBuffContentBatch.String(burst, "cooldownAbilityId")); burstActionId = EveId.Parse(PNBuffContentBatch.String(burst, "actionDataId"));
     }
     public static void Validate(JToken data, EveRegistryHub hub)
     {
-        var obj = PNBuffContentBatch.Object(data); PNBuffContentBatch.Fields(obj, "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId", "formRange", "reach", "afterStateId", "inBurst");
-        foreach (var key in new[] { "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId", "afterStateId" }) EveId.Parse(PNBuffContentBatch.String(obj, key));
+        var obj = PNBuffContentBatch.Object(data); PNBuffContentBatch.Fields(obj, "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId", "formRange", "reach");
+        foreach (var key in new[] { "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId" }) EveId.Parse(PNBuffContentBatch.String(obj, key));
         double r = PNBuffContentBatch.Number(obj, "reach"); if (!(r > 0d && r <= 50d)) throw new FormatException("gura_cast reach must be in (0, 50].");
         double near = PNBuffContentBatch.Number(obj, "formRange"); if (!(near >= 0d && near <= r)) throw new FormatException("gura_cast formRange must be in [0, reach].");
-        var burst = PNBuffContentBatch.Object(obj["inBurst"]); PNBuffContentBatch.Fields(burst, "cooldownAbilityId", "actionDataId"); EveId.Parse(PNBuffContentBatch.String(burst, "cooldownAbilityId")); EveId.Parse(PNBuffContentBatch.String(burst, "actionDataId"));
     }
     public static void ValidateReferences(PNContentReferenceContext context, JToken data)
     {
         var obj = PNBuffContentBatch.Object(data);
         foreach (var key in new[] { "actionDataId", "meleeActionDataId", "rushActionDataId" }) context.Require<EveSkillDefinition>(obj[key], key);
-        context.Require<EveSkillDefinition>(PNBuffContentBatch.Object(obj["inBurst"])["actionDataId"], "inBurst.actionDataId");
     }
 
     public override void Input(PNSkillInputEvent input) { if (input.Interaction == PNSkillInteraction.Tap && input.Phase == PNSkillInputPhase.Started) Cast(); }
@@ -50,25 +46,19 @@ public sealed class GuraCastBehavior : PNSkillBehavior
     public bool Cast()
     {
         if (casting) return false;
-        // In Burst the Skill is the Skill Burst: its own action and its own cooldown.
-        inBurst = GuraResources.InBurst(context.Abilities);
-        var cooldown = context.Abilities.GetCooldown(inBurst ? burstCooldownId : cooldownId);
-        // Outside Burst the slot waits for both forms' cooldowns, whichever form the press would take; the form taken spends its own.
-        var meleeCooldown = inBurst ? null : context.Abilities.GetCooldown(meleeCooldownId);
-        if (!cooldown.CanConsume() || meleeCooldown != null && !meleeCooldown.CanConsume() || !context.TryBegin()) return false;
+        var cooldown = context.Abilities.GetCooldown(cooldownId);
+        // The slot waits for both forms' cooldowns, whichever form the press would take; the form taken spends its own.
+        var meleeCooldown = context.Abilities.GetCooldown(meleeCooldownId);
+        if (!cooldown.CanConsume() || !meleeCooldown.CanConsume() || !context.TryBegin()) return false;
         casting = true; bool failed = true;
         try
         {
             stat = context.Skill.GetComponent<PNStat>();
             var target = context.Skill.CurrentInvocation.Choose<PNStat>(DecisionPoint, () => Nearest(), null, reach);
             Vector3 direction = AimAt(target);
-            var useAction = burstActionId;
-            if (!inBurst)
-            {
-                bool melee = context.Skill.CurrentInvocation.Choose<bool>(FormPoint, () => target != null && Gap(target) <= formRange);
-                useAction = melee ? meleeId : throwId;
-                if (melee) { Melees++; cooldown = meleeCooldown; } else Throws++;
-            }
+            bool melee = context.Skill.CurrentInvocation.Choose<bool>(FormPoint, () => target != null && Gap(target) <= formRange);
+            var useAction = melee ? meleeId : throwId;
+            if (melee) { Melees++; cooldown = meleeCooldown; } else Throws++;
             Begin(useAction, target, direction);
             if (!cooldown.TryConsume()) throw new InvalidOperationException("Cast cooldown changed during the cast.");
             context.Commit(target != null ? new[] { target } : null, direction);
@@ -147,8 +137,6 @@ public sealed class GuraCastBehavior : PNSkillBehavior
             failed = false;
         }
         finally { if (failed) { try { action?.Cancel(actionContext); } catch { } Finish(true); } }
-        // The Skill Burst gives its flag when it ends; the two forms of the Skill give theirs by hitting.
-        if (inBurst) context.Abilities.GrantState(afterId);
         Finish(false);
     }
 

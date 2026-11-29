@@ -40,6 +40,8 @@ internal sealed class PNGuraCombatView : IPNActionView
     private readonly float sweepHeight;
     private readonly System.Func<float, float, float> sweepLift;
     private readonly PNGuraSlashArc[] slashes;
+    // A strike of the held chain adds its own water (data `chain {tier, up}`).
+    private readonly PNGuraChainFx chain;
     private readonly float[] hitAges;
     // When the near form lets its two flying slashes go (empty otherwise).
     private readonly float[] shotAges;
@@ -118,7 +120,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         if (state == "dash") dash = PNGuraDashVisual.Create(owner, direction, duration, payload["distance"]?.Value<float>() ?? 0f);
         else if (state != "shark" && state != "dive" && state != "burst") water = new PNGuraWaterFx(owner);
         if (state == "burst" && PNComboStrikeAction.Steps(payload["step"]) is { Count: > 0 } jump)
-            leap = new PNGuraBurstLeap(owner, jump[0]["at"].Value<float>() + jump[0]["duration"].Value<float>(), jump[0]["height"]?.Value<float>() ?? 0f, radius, duration);
+            leap = new PNGuraBurstLeap(owner, jump[0]["at"].Value<float>(), jump[0]["at"].Value<float>() + jump[0]["duration"].Value<float>(), jump[0]["height"]?.Value<float>() ?? 0f, radius, duration);
         if (finisher) accents = new PNGuraWaterFx(owner, "Gura finisher water accents");
         if (rush)
         {
@@ -133,7 +135,9 @@ internal sealed class PNGuraCombatView : IPNActionView
             innerRadius = PNHitCapture.ScaleLength(payload["innerRadius"]?.Value<float>() ?? 0f, build.Scale);
             halfThickness = PNHitCapture.ScaleLength(payload["thickness"]?.Value<float>() ?? .45f, build.Scale) * .5f;
             float sweepAngle = angle;
-            if (fixedSweep) sweepLift = (swing, reach) => PNGuraSlashArc.TiltLift(swing, reach, sweepAngle);
+            // A wide, long cut of the chain would put its low side under the floor: it stops just above it.
+            if (fixedSweep && payload["chain"] != null) sweepLift = (swing, reach) => Mathf.Max(-.24f, PNGuraSlashArc.TiltLift(swing, reach, sweepAngle));
+            else if (fixedSweep) sweepLift = (swing, reach) => PNGuraSlashArc.TiltLift(swing, reach, sweepAngle);
             else if (whirl)
             {
                 // Her two slashes of the near form run close to the floor.
@@ -148,6 +152,7 @@ internal sealed class PNGuraCombatView : IPNActionView
             for (int i = 0; i < (whirl ? System.Math.Min(2, slashes.Length) : slashes.Length); i++) slashes[i] = PNGuraSlashArc.Create(owner, finisher, 1f);
         }
         if (state == "shark") shark = PNGuraSharkBite.Create(owner);
+        if (fixedSweep && payload["chain"] is JObject look) chain = new PNGuraChainFx(owner, look["tier"].Value<int>(), look["up"].Value<bool>());
         if (attack && !rush || state == "throw" || lunge) weapon = new PNGuraAttackWeapon(owner, state == "throw" ? "Gura windup trident" : "Gura attack trident");
         if (attack && !rush)
         {
@@ -418,6 +423,7 @@ internal sealed class PNGuraCombatView : IPNActionView
             if (slashes != null) foreach (var slash in slashes) slash?.Hide();
             particles?.Hide();
             shadows?.Hide();
+            chain?.Hide();
             gripCount = gripNext = 0;
             return;
         }
@@ -463,6 +469,12 @@ internal sealed class PNGuraCombatView : IPNActionView
         // While she is water there is no trident either (it is whole or gone: a part-faded solid reads as a black shape).
         if (water_ > .5f) alpha = 0f;
         weapon.Draw(BladeAt(current, age), alpha);
+        if (chain != null)
+        {
+            Vector3 centre = hitOrigins[0] + Vector3.up * sweepHeight;
+            chain.Draw(age, age - hitAges[0], new Vector3(hitOrigins[0].x, feet.y + .045f, hitOrigins[0].z), centre, hitDirections[0], hitRadii[0], hitAngles[0],
+                state == "attack_2" ? -1f : 1f, sweepLift, BladeAt(current, age), alpha);
+        }
         for (int i = 0; i < ghosts.Length; i++)
         {
             float past = age - (.019f + i*.018f);
@@ -672,6 +684,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         if (dive != null) dive.Hide();
         leap?.Hide();
         HideLunge();
+        chain?.Hide();
         PNGuraSubmerge.Release(body, this);
         if (dash != null) dash.Hide();
         if (ghosts != null) foreach (var ghost in ghosts) ghost.Hide();
@@ -711,6 +724,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         leap?.Dispose();
         weapon?.Dispose();
         DisposeLunge();
+        chain?.Dispose();
         if (shark != null && (kind != PNActionViewEnd.Completed || !shark.Release())) shark.Dispose();
         // Letting go of the dive cancels it, so its short way out plays however it ended.
         if (dive != null && !dive.Release()) dive.Dispose();

@@ -33,7 +33,7 @@ registry.Register(new PNPrewarmDefinition(id2, budgetMs => StepMyPool(budgetMs),
 registry.RegisterBase(EveId.Parse("base:prewarm_myeffect"), id, "project_n");  // game content only; mods use their own namespace
 ```
 - A skill, Action, Buff visual, game system or mod registers its own entry in its content module (the game's own list is `PNPrewarmContent` in `PNShaderWarmup.cs`, called from
-  `PNGameplayContentModule`). Currently: `prewarm_lorica_shatter` (`PNLoricaShatter.Warm`) and `prewarm_eve_sweep` (`EveSweepVisual.Warm`: materials, dynamic mesh, trail, particle system and
+  `PNGameplayContentModule`). Currently: `prewarm_lorica_shatter` (`PNLoricaShatter.Warm`), `prewarm_damage_popup` (`PNDamagePopup.Warm`: one number built and dropped, so TextMeshPro, the font and the icons are ready before the first hit) and `prewarm_eve_sweep` (`EveSweepVisual.Warm`: materials, dynamic mesh, trail, particle system and
   one emit of an Eve slash).
 - Runs once per content generation, in `Pump`, before the shader variants of that frame, within the same 6 ms/frame budget as the atlas preload (the first call of a Pump always happens, so the
   queue moves). An unfinished entry continues next frame. A step that throws is logged and dropped: it never blocks the session. `IsDone` and `Fraction` include the entries.

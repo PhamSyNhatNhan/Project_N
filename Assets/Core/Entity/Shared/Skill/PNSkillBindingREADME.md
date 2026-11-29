@@ -47,6 +47,7 @@ JSON schemaVersion1, extensions.project_n.skillBindingProfiles là array các ob
 id, entrySkillId, behaviorId, data, input, actionDataIds, abilities, displayAbilityIds,
 resetAbilitiesOnDeath. Input dùng tên CanTap/PressImmediately/HoldMode/TapDuration/
 HoldDuration/SlowTapDuration/RepeatDelay/RepeatInterval. Unknown fields/types bị từ chối.
+`PressImmediately: true` đi cùng `HoldMode` khác None cũng bị từ chối (xem PNPlayerSkillREADME).
 skillBaseBindings là array {characterId,slots:{"project_n:slot_attack":"addon:profile"}}.
 ID thuộc namespace pack, foreign reference cần dependency. JSON không chỉ CLR class;
 factory được code đăng ký. Validation hoàn tất trước bootstrap publication; skill aliases

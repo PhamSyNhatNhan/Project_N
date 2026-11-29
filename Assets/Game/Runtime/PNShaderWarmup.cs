@@ -60,6 +60,7 @@ public static class PNPrewarmContent
 #if UNITY_5_3_OR_NEWER
         Add("lorica_shatter", PNLoricaShatter.Warm);                  // materials, environment image and meshes of the lorica break
         Add("eve_sweep", EveSweepVisual.Warm);                        // the parts an Eve slash builds on its first use (trail, mesh, particles)
+        Add("damage_popup", PNDamagePopup.Warm);                      // TextMeshPro, font and icons of the first damage number
 #endif
     }
 }

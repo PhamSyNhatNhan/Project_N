@@ -35,6 +35,10 @@ RepeatDelay dùng defaultHoldTime, RepeatInterval dùng 0.1 giây. Chỉ chế �
 được áp dụng; các giá trị của chế độ khác vẫn lưu. Mặc định chỉ bật Tap.
 CanTap=false và HoldMode=None sẽ tắt nút và xóa interaction override cũ.
 
+`PressImmediately` không được đi cùng một HoldMode (`Validate` báo lỗi): interaction `press` giữ action tới khi nhả nên
+kiểu giữ không bao giờ tới skill. Nút vừa đánh ngay lúc nhấn vừa lặp khi giữ thì để `PressImmediately=false`,
+`HoldMode=Repeat`, và ra đòn ở phase `Started` của Tap (tap báo Started ngay khi nhấn xuống).
+
 ```csharp
 SkillInput.CanTap = true;
 SkillInput.HoldMode = PlayerSkillHoldMode.SlowTap;

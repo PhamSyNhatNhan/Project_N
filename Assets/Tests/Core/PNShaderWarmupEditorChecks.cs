@@ -73,7 +73,7 @@ public static class PNShaderWarmupEditorChecks
         Check(PNShaderWarmup.IsDone && log.Count == 5, "the same content generation is not prewarmed twice");
         // The game's own entries run clean and leave nothing behind.
         var gameHub = new EveRegistryHub(); PNPrewarmContent.Register(gameHub);
-        Check(gameHub.Get<PNPrewarmDefinition>().Count == 2 && gameHub.Get<PNPrewarmDefinition>().Get(EveId.Parse("base:prewarm_eve_sweep")) != null && gameHub.Get<PNPrewarmDefinition>().Get(EveId.Parse("base:prewarm_lorica_shatter")) != null, "the game registers the lorica break and the Eve slash with base aliases");
+        Check(gameHub.Get<PNPrewarmDefinition>().Count == 3 && gameHub.Get<PNPrewarmDefinition>().Get(EveId.Parse("base:prewarm_damage_popup")) != null && gameHub.Get<PNPrewarmDefinition>().Get(EveId.Parse("base:prewarm_eve_sweep")) != null && gameHub.Get<PNPrewarmDefinition>().Get(EveId.Parse("base:prewarm_lorica_shatter")) != null, "the game registers the lorica break, the Eve slash and the damage number with base aliases");
         foreach (var entry in gameHub.Get<PNPrewarmDefinition>().Snapshot().Values.OrderBy(x => x.Order)) Check(entry.Step(6), entry.Id + " runs to the end in one call without throwing");
         Check(Resources.FindObjectsOfTypeAll<GameObject>().All(x => x.name != "Eve sweep warm-up" && x.name != "Sword sparks"), "the Eve slash prewarm leaves no object behind");
         string seconds = PNShaderWarmup.Seconds.ToString("0.000");

@@ -31,6 +31,10 @@ public class PlayerSkillInputConfig
         foreach (float value in new[] { TapDuration, HoldDuration, SlowTapDuration, RepeatDelay, RepeatInterval })
             if (float.IsNaN(value) || float.IsInfinity(value) || value < 0f)
                 throw new ArgumentOutOfRangeException(nameof(value), "Input durations must be finite and nonnegative.");
+        // EN: A press interaction keeps the action until release, so a hold mode beside it would never reach the skill.
+        // VI: press giữ action tới khi nhả nên kiểu giữ đi kèm không bao giờ tới skill.
+        if (CanTap && PressImmediately && HoldMode != PlayerSkillHoldMode.None)
+            throw new ArgumentException("PressImmediately cannot be combined with a HoldMode: use a tap (PressImmediately false), whose Started phase already fires on key-down.");
     }
 
     public virtual string BuildInteractions()

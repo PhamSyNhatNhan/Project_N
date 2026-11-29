@@ -3,34 +3,45 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// EN: The picture of Gura's Burst slam (Docs/GuraCharacter.md 4.4), after Water_Impact: water climbs over her whole body (it melts off after the landing), water kicks up where she takes off, thin strands wind after her through the leap and
+// EN: The picture of Gura's Burst slam (Docs/GuraCharacter.md 4.4), after Water_Impact: first the wind-up (she crouches, a ring of water draws in to her feet, water climbs over her whole body; it melts off after
+//     the landing), water kicks up where she takes off, the landing shakes the view (her own player only), thin strands wind after her through the leap and
 //     straighten on the way down, and where she lands the water crown breaks out to the hit radius, then falls and is gone before the Action ends. View only: the leap and
-//     the hit belong to the Action. Everything is drawn from the Action's age, so a late or replayed view shows the same frame.
-// VI: Hinh cua cu nhay Burst: nuoc ban luc bat chan, dai nuoc xoan theo nguoi roi keo thang khi bo xuong, dap dat thi vuong mien nuoc no ra dung ban kinh danh roi tan het.
+//     the hit belong to the Action. The camera draws back with the height of the leap and comes in again as she lands (her own player's view only: the
+//     camera decides that). Everything is drawn from the Action's age, so a late or replayed view shows the same frame.
+// VI: Hinh cua cu nhay Burst: nuoc ban luc bat chan, dai nuoc xoan theo nguoi roi keo thang khi bo xuong, dap dat thi vuong mien nuoc no ra dung ban kinh danh roi tan het. Camera lui ra theo do cao cu nhay va tien lai khi dap.
 internal sealed class PNGuraBurstLeap : IDisposable
 {
     // Takeoff water, the trail she drags, and how the pack's impact (which strikes at 1.18 s) is read from her landing.
     private const float CoatRise = .09f, TakeoffSeconds = .36f, TrailSeconds = .2f, ImpactFrom = 1.18f, ImpactRate = 1.25f, BodyHeight = .55f;
     private const int Strands = 3, Points = 36;
+    // How much farther the camera goes per metre of the leap's apex (7 m -> x1.56, about the farthest the zoom profile allows).
+    private const float ZoomPerMetre = .08f;
 
     private readonly Transform owner;
     private readonly PNGuraWaterFx water;
     private readonly PNGuraWaterParticles crown;
-    private readonly float landAt, height, radius, duration;
+    private readonly float takeoffAt, landAt, height, radius, duration;
+    private Transform squashed;
+    private Vector3 restScale;
+    private float previousAge = float.PositiveInfinity;
+    private bool shook;
+    private IPNCameraHandle shake;
     private readonly List<Vector3> samples = new(64), strand = new(Points);
     private readonly List<float> ages = new(64);
     private Vector3 takeoff, landing;
-    private bool placed, landed;
+    private bool placed, landed, zoomed;
+    private IPNCameraHandle zoom;
     // The water over her whole body (the sheet of attack 3 and the Skill's rush) and its ring of light.
     private Material coatMaterial, ringMaterial;
     private PNGuraEchoRush.Silhouette coat, ring;
     private PNVisualActor coated;
 
-    // `landAt`: when her step ends on the floor; `height`: the registered apex of that step; `radius`: the scaled hit radius.
-    internal PNGuraBurstLeap(Transform owner, float landAt, float height, float radius, float duration)
+    // `takeoffAt` / `landAt`: when her step leaves the floor and ends on it (before `takeoffAt` is the wind-up); `height`: the registered apex of that step; `radius`: the scaled hit radius.
+    internal PNGuraBurstLeap(Transform owner, float takeoffAt, float landAt, float height, float radius, float duration)
     {
         this.owner = owner;
-        this.landAt = Mathf.Max(.05f, landAt);
+        this.takeoffAt = Mathf.Max(0f, takeoffAt);
+        this.landAt = Mathf.Max(this.takeoffAt + .05f, landAt);
         this.height = height;
         this.radius = radius;
         this.duration = duration;
@@ -56,7 +67,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
             ring = new PNGuraEchoRush.Silhouette(actor, ringMaterial, "Gura burst coat ring", true);
             coated = actor;
         }
-        float rise = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(age / CoatRise));
+        float rise = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(age / Mathf.Max(CoatRise, takeoffAt * .85f)));
         float melt = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(landAt + .06f, landAt + .3f, age));
         bool rising = rise < 1f && melt <= 0f;
         float dissolve = rising ? Mathf.Lerp(.995f, 0f, rise) : melt;
@@ -70,10 +81,34 @@ internal sealed class PNGuraBurstLeap : IDisposable
         ring?.Hide();
     }
 
+    // One request shaped like the leap itself: the ease-out up and down over half the flight each is the parabola she flies, so the camera is farthest at the top and back when she is down
+    // (the camera's own smoothing trails it a little). Asked once, early in the flight (a hitch on the first cast can skip most of the way up, so the window reaches past the top).
+    private void Zoom(float age)
+    {
+        float flight = landAt - age;
+        if (zoomed || height <= 0f || age < takeoffAt || age >= takeoffAt + (landAt - takeoffAt) * .75f) return;
+        zoomed = true;
+        zoom = PNCameraServices.Current.RequestZoom(owner, "gura.burst_leap",
+            PNZoomRequest.Factor(1f + height * ZoomPerMetre, flight, flight * .5f, 0, PNCameraEase.EaseOut));
+    }
+
+    private void DropShake()
+    {
+        shake?.Dispose();
+        shake = null;
+    }
+
+    private void DropZoom()
+    {
+        zoom?.Dispose();
+        zoom = null;
+        zoomed = false;
+    }
+
     internal void Draw(float age, bool seeking, PNVisualActor actor)
     {
         Vector3 origin = owner.position;
-        float f = Mathf.Clamp01(age / landAt);
+        float f = Mathf.Clamp01((age - takeoffAt) / (landAt - takeoffAt));
         float lift = height * 4f * f * (1f - f);
         if (!placed || seeking)
         {
@@ -88,7 +123,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
             landing = new Vector3(origin.x, takeoff.y, origin.z);
             landed = true;
         }
-        if (age <= landAt && (ages.Count == 0 || age > ages[ages.Count - 1]))
+        if (age >= takeoffAt && age <= landAt && (ages.Count == 0 || age > ages[ages.Count - 1]))
         {
             samples.Add(origin + Vector3.up * BodyHeight);
             ages.Add(age);
@@ -96,6 +131,16 @@ internal sealed class PNGuraBurstLeap : IDisposable
         while (ages.Count > 1 && ages[1] < age - TrailSeconds) { ages.RemoveAt(0); samples.RemoveAt(0); }
 
         Coat(age, actor);
+        Squash(age, actor);
+        Zoom(age);
+        // The landing, felt: only when the floor is reached while playing (a view that starts later does not shake).
+        if (!shook && !seeking && previousAge < landAt && age >= landAt && Application.isPlaying)
+        {
+            shook = true;
+            shake = PNCameraServices.Current.RequestShake(owner.gameObject, "gura.burst_land",
+                new PNShakeSpec(.16f, 23f, .3f, .22f, 0f, PNShakeShape.Recoil, .68f, 1f, .12f, 7f, PNShakeFalloff.Quadratic));
+        }
+        previousAge = age;
 
         var camera = PNViewCamera.Current;
         Vector3 view = camera != null ? camera.transform.forward : Vector3.forward;
@@ -105,9 +150,10 @@ internal sealed class PNGuraBurstLeap : IDisposable
         viewer = viewer.sqrMagnitude < 1e-6f ? Vector3.back : viewer.normalized;
 
         water.Begin();
-        if (age < TakeoffSeconds) Takeoff(age, view, right, up);
+        if (age < takeoffAt) WindUp(age / takeoffAt, age, right, up);
+        else if (age - takeoffAt < TakeoffSeconds) Takeoff(age - takeoffAt, view, right, up);
         Trail(age, view);
-        if (age < landAt) Leap(origin, age, view, viewer);
+        if (age >= takeoffAt && age < landAt) Leap(origin, age, view, viewer);
         if (landed) Landing(age - landAt, view, viewer, right, up);
         water.Draw();
 
@@ -115,6 +161,49 @@ internal sealed class PNGuraBurstLeap : IDisposable
         if (landed && since >= 0f && age < duration)
             crown?.Sample(landing + Vector3.up * .03f, Vector3.zero, new Vector3(radius * .34f, radius * .27f, radius * .34f), ImpactFrom + since * ImpactRate, seeking);
         else crown?.Hide();
+    }
+
+    // The wind-up: a ring of water draws in to her feet and the pool under her fills, tighter and brighter until she goes.
+    private void WindUp(float p, float age, Vector3 right, Vector3 up)
+    {
+        Vector3 floor = takeoff + Vector3.up * .03f;
+        float draw = p * p;
+        water.Pool(floor, Mathf.Lerp(.3f, .65f, p), age, .75f * p);
+        water.Ripple(floor + Vector3.up * .01f, Mathf.Lerp(2f, .3f, draw), Mathf.Lerp(.06f, .14f, p), Mathf.Clamp01(p * 2.5f));
+        float late = Mathf.InverseLerp(.35f, 1f, p);
+        if (late > 0f) water.Ripple(floor + Vector3.up * .012f, Mathf.Lerp(1.5f, .25f, late * late), .08f, late);
+        water.Mist(floor, Mathf.Lerp(.9f, .5f, p), age, right, up);
+    }
+
+    // The puppet itself: pressed down through the wind-up, stretched as she leaves the floor, pressed again for a moment as she lands. Only its scale (its origin is at the feet), put back afterwards.
+    private void Squash(float age, PNVisualActor actor)
+    {
+        Transform puppet = actor != null ? actor.transform : null;
+        if (puppet != squashed) { Unsquash(); if (puppet != null) { squashed = puppet; restScale = puppet.localScale; } }
+        if (squashed == null) return;
+        float wide = 0f, tall = 0f;
+        if (age < takeoffAt)
+        {
+            float down = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(age / (takeoffAt * .8f)));
+            wide = .16f * down; tall = -.28f * down;
+        }
+        else if (age < takeoffAt + .16f)
+        {
+            float out_ = 1f - Mathf.Clamp01((age - takeoffAt) / .16f);
+            wide = -.14f * out_; tall = .24f * out_;
+        }
+        else if (age >= landAt && age < landAt + .2f)
+        {
+            float hit = 1f - Mathf.SmoothStep(0f, 1f, (age - landAt) / .2f);
+            wide = .18f * hit; tall = -.26f * hit;
+        }
+        squashed.localScale = Vector3.Scale(restScale, new Vector3(1f + wide, 1f + tall, 1f));
+    }
+
+    private void Unsquash()
+    {
+        if (squashed != null) squashed.localScale = restScale;
+        squashed = null;
     }
 
     private void Takeoff(float age, Vector3 view, Vector3 right, Vector3 up)
@@ -146,7 +235,7 @@ internal sealed class PNGuraBurstLeap : IDisposable
                 Vector3 side = Vector3.Cross(view, tangent);
                 side = side.sqrMagnitude < 1e-6f ? Vector3.right : side.normalized;
                 Vector3 other = Vector3.Cross(tangent, side).normalized;
-                float falling = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(landAt * .4f, landAt * .8f, at));
+                float falling = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(takeoffAt + (landAt - takeoffAt) * .4f, takeoffAt + (landAt - takeoffAt) * .8f, at));
                 float turn = k * Mathf.PI * 2f / Strands + at * Mathf.Lerp(30f, 9f, falling);
                 float reach = Mathf.Lerp(.46f, .17f, falling) * (.4f + .6f * Mathf.Sin(Mathf.PI * Mathf.Lerp(.15f, .9f, u)));
                 strand.Add(point + (side * Mathf.Cos(turn) + other * Mathf.Sin(turn)) * reach);
@@ -166,7 +255,8 @@ internal sealed class PNGuraBurstLeap : IDisposable
 
     private void Leap(Vector3 origin, float age, Vector3 view, Vector3 viewer)
     {
-        float apex = landAt * .5f;
+        float apex = (landAt - takeoffAt) * .5f;
+        age -= takeoffAt;
         // Going up: two ribbons turning about her.
         float rising = Mathf.Clamp01(age / .05f) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(apex * .8f, apex * 1.4f, age)));
         for (int i = 0; i < 2; i++)
@@ -221,6 +311,10 @@ internal sealed class PNGuraBurstLeap : IDisposable
     internal void Hide()
     {
         placed = false;
+        DropZoom();
+        DropShake();
+        Unsquash();
+        previousAge = float.PositiveInfinity;
         HideCoat();
         water.Hide();
         crown?.Hide();
@@ -228,6 +322,9 @@ internal sealed class PNGuraBurstLeap : IDisposable
 
     public void Dispose()
     {
+        DropZoom();
+        DropShake();
+        Unsquash();
         coat?.Dispose();
         ring?.Dispose();
         coat = ring = null;

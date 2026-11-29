@@ -28,6 +28,7 @@ using UnityEngine;
 //       guard {at, duration, buffId} (optional)   a registered Buff on the caster for that part of the strike (its apply input takes the duration), given through the context's Buff door; a cancel
 //            is cleaned up by the skill data's own OnCancel remove
 //       canCrit, tags
+//       chain (optional): data only a view reads; the Action ignores it (Gura: {tier, up}, PNGuraChainFx)
 //     The behavior supplies the aim (Direction) and the target (Targets, may be empty: the strike then happens in place). The Action has no network code: the melee hitbox, the body motion and the damage service
 //     decide by role (Authority sweeps, Predicted reports, Observed nothing); the Action advances through `AdvanceAuxiliary` like every timeline Action.
 // VI: Mot nhat chem cua combo dang timeline: moi so lieu la payload dang ky. Hanh vi cap huong ngam va muc tieu; Action khong co ma mang.
@@ -37,7 +38,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
     public static void Validate(PNSkillActionData data, EveRegistryHub hub)
     {
         var p = PNBuffContentBatch.Object(data.Perform);
-        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots");
+        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots", "chain");
         if (p["reaim"] != null && p["reaim"].Type != JTokenType.Boolean) throw new FormatException("reaim must be a boolean.");
         if (p["lockMovement"] != null && p["lockMovement"].Type != JTokenType.Boolean)
             throw new FormatException("lockMovement must be a boolean.");

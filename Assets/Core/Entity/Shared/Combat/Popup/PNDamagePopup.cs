@@ -190,5 +190,27 @@ public sealed class PNDamagePopup : MonoBehaviour
             foreach (var renderer in renderers) if (renderer != null) renderer.SetPropertyBlock(block);
     }
     public void DetachClock() => clock = null;
+    // Prewarm (PNPrewarmContent, under the transition cover): builds and drops one number the way a hit does (default prefab, digits, crit and element icons, mesh), so that the first
+    // hit of a session does not pay for starting TextMeshPro and loading the font, materials and icons. It makes no pool and leaves nothing in the scene.
+    public static void Warm()
+    {
+        var prefab = Resources.Load<GameObject>("PNUI/PNDamagePopup")?.GetComponent<PNDamagePopup>();
+        if (prefab == null) throw new InvalidOperationException("Missing Resources/PNUI/PNDamagePopup prefab.");
+        Resources.Load<GameObject>("PNUI/PNDamagePopupBloom");
+        var popup = Instantiate(prefab);
+        try
+        {
+            popup.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            var elements = prefab.Elements ?? Array.Empty<ElementStyle>();
+            var ids = new List<EveId>(elements.Length);
+            foreach (var style in elements) if (style != null) ids.Add(EveId.Parse(style.ElementId));
+            popup.Begin(1234567890d, Vector3.zero, Color.white, null, true, ids.ToArray());
+        }
+        finally
+        {
+            popup.gameObject.SetActive(false);
+            if (Application.isPlaying) Destroy(popup.gameObject); else DestroyImmediate(popup.gameObject);
+        }
+    }
 }
 #endif

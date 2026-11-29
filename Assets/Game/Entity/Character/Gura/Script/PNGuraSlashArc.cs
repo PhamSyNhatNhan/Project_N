@@ -391,6 +391,14 @@ internal sealed class PNGuraSlashArc : IDisposable
         return this;
     }
 
+    // The innermost crescent of the chain: darker water under the other two.
+    public PNGuraSlashArc Deepened()
+    {
+        brightTint = new Color(.16f, .55f, .95f);
+        deepTint = new Color(.09f, .24f, .62f);
+        return this;
+    }
+
     private bool disposed;
     public void Dispose()
     {
