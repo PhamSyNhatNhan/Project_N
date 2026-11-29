@@ -98,9 +98,9 @@ public sealed partial class PNAbilityCounter : PNAbility
     {
         RequireAttached(); var before = Snapshot(); Initialize(); Changed(PNAbilityChangeReason.Reset, before);
     }
-    internal override void Advance(double delta)
+    internal override void Advance(double delta, PNAbilityHoldParts held)
     {
-        if (delta == 0) return;
+        if (delta == 0 || (held & PNAbilityHoldParts.Expiry) != 0) return;
         var expiring = grants.Where(g => g.Remaining.HasValue && g.Remaining.Value <= delta)
             .OrderBy(g => g.Remaining).ThenBy(g => g.Id).ToArray();
         foreach (var grant in grants)

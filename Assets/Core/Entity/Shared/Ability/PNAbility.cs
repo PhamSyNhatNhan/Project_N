@@ -1,7 +1,7 @@
 using System;
 using EveEngine;
 
-public enum PNAbilityChangeReason { Created, Added, Used, Recovered, Expired, Activated, Ended, Refreshed, Reset, Reconfigured, Removed }
+public enum PNAbilityChangeReason { Created, Added, Used, Recovered, Expired, Activated, Ended, Refreshed, Reset, Reconfigured, Removed, Held, Released }
 
 // EN: Scoped to one runtime collection; stale/foreign handles cannot address new instances.
 // VI: Gắn với một tập runtime; handle cũ/khác entity không trỏ vào instance mới.
@@ -27,8 +27,11 @@ public sealed class PNAbilitySnapshot
     public bool IsActive { get; }
     public double CooldownRemaining { get; }
     public double? DurationRemaining { get; }
+    // The parts of its clocks that were not running (Docs/AbilityHoldPlan.md).
+    public PNAbilityHoldParts HeldParts { get; }
     internal PNAbilitySnapshot(PNAbility ability)
     {
+        HeldParts = ability.Owner?.HeldParts(ability) ?? PNAbilityHoldParts.None;
         Id = ability.Id; Handle = ability.Handle; Kind = ability.Definition.Kind;
         Amount = ability.Amount; Maximum = ability.Maximum; IsActive = ability.IsActive;
         CooldownRemaining = ability.CooldownRemaining; DurationRemaining = ability.DurationRemaining;
@@ -76,7 +79,11 @@ public abstract partial class PNAbility
         owner.Notify(new PNAbilityChange(reason, before, Snapshot(), quantity));
     }
     internal void Detach() => owner = null;
-    internal abstract void Advance(double delta);
+    // On a replica: the parts the authority's latest image says are held (always None on the authority).
+    internal PNAbilityHoldParts ImageHeld;
+    public PNAbilityHoldParts HeldParts => owner?.HeldParts(this) ?? PNAbilityHoldParts.None;
+    // `held`: the parts of this instance's clocks that do not run during this step.
+    internal abstract void Advance(double delta, PNAbilityHoldParts held);
     public abstract void Reset();
     public abstract bool CanConsume(int amount = 1);
     public abstract bool TryConsume(int amount = 1);

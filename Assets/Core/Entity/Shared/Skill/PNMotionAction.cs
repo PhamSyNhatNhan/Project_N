@@ -6,6 +6,8 @@ using EveEngine;
 // EN: Motion parameters are registered action data; skills only evaluate a shorter distance.
 // VI: Tham số di chuyển nằm trong dữ liệu action đã đăng ký; skill chỉ giới hạn khoảng cách.
 public interface IPNSkillMotionAction { void BindMovementOwner(Action cancel); }
+// An Action the player's Dash may cut (it is taken back, the Dash starts). `slack` is extra Action time the engine grants a Dash that arrives from another machine.
+public interface IPNDashCuttableAction { bool CanCutForDash(float slack); }
 public enum PNMotionOutcome { Running, Completed, Blocked, Cancelled, BudgetExceeded, InvalidLanding }
 public interface IPNSkillActionOutcome { PNMotionOutcome Outcome { get; } }
 public interface IPNSkillDeferredCleanup { bool CleanupPending { get; } }

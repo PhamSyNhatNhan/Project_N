@@ -86,19 +86,21 @@ public sealed partial class PNAbilityState : PNAbility
         var before = Snapshot(); cooldownRemaining = Math.Max(0, cooldownRemaining - delta);
         if (cooldownRemaining == 0) Changed(PNAbilityChangeReason.Recovered, before);
     }
-    internal override void Advance(double delta)
+    // A held part takes no time this step; with nothing held both parts take the whole step, as before.
+    internal override void Advance(double delta, PNAbilityHoldParts held)
     {
-        if (active && duration.HasValue && duration.Value <= delta)
+        double timed = PNAbilityHolds.Primary(PNAbilityKind.State, held, delta), cooling = PNAbilityHolds.Secondary(PNAbilityKind.State, held, delta);
+        if (active && duration.HasValue && timed > 0 && duration.Value <= timed)
         {
             double untilEnd = duration.Value;
-            AdvanceCooldown(untilEnd); duration = 0;
+            AdvanceCooldown(Math.Min(untilEnd, cooling)); duration = 0;
             EndInternal(PNAbilityChangeReason.Expired);
-            AdvanceCooldown(delta - untilEnd);
+            AdvanceCooldown(Math.Max(0, cooling - untilEnd));
         }
         else
         {
-            AdvanceCooldown(delta);
-            if (active && duration.HasValue) duration -= delta;
+            AdvanceCooldown(cooling);
+            if (active && duration.HasValue) duration -= timed;
         }
     }
 }

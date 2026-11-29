@@ -24,6 +24,10 @@ using UnityEngine;
 //       shots [{at, projectile}] (optional, up to MaxShots, in time order): at that age a volley is fired the way of the cast aim through the registered `create_projectile` Operation
 //            (`projectile` is its payload, damage included); what was fired flies on whatever happens to the strike. The recovery cannot be cut before the last shot.
 //       lockMovement (optional)  blocks manual controls through recovery; scripted motion keeps its own permission
+//       box {width, length} (optional, m)   instead of the sector: each hit is a rectangle lying from the caster's feet along its direction (`melee_scale` sizes both and the thickness). Then radius,
+//            innerRadius, angle and the per-hit shape fields are not written.
+//       holdAbilities (optional)   a `hold_ability` payload: those Ability clocks stand still while the strike runs (let go when it ends or is cancelled)
+//       dashCancelUntil (s, optional)   the player's Dash may cut the strike (it is taken back) before this age; without it the Dash is refused while the strike runs
 //       hits[].radius, hits[].innerRadius, hits[].angle, hits[].thickness (optional)   that hit's own sector; a missing one is the strike's
 //       guard {at, duration, buffId} (optional)   a registered Buff on the caster for that part of the strike (its apply input takes the duration), given through the context's Buff door; a cancel
 //            is cleaned up by the skill data's own OnCancel remove
@@ -32,19 +36,33 @@ using UnityEngine;
 //     The behavior supplies the aim (Direction) and the target (Targets, may be empty: the strike then happens in place). The Action has no network code: the melee hitbox, the body motion and the damage service
 //     decide by role (Authority sweeps, Predicted reports, Observed nothing); the Action advances through `AdvanceAuxiliary` like every timeline Action.
 // VI: Mot nhat chem cua combo dang timeline: moi so lieu la payload dang ky. Hanh vi cap huong ngam va muc tieu; Action khong co ma mang.
-public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
+public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, IPNDashCuttableAction
 {
     public const int MaxHits = 12, MaxSteps = 4, MaxShots = 4;
     public static void Validate(PNSkillActionData data, EveRegistryHub hub)
     {
         var p = PNBuffContentBatch.Object(data.Perform);
-        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots", "chain");
+        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots", "chain", "box", "holdAbilities", "dashCancelUntil");
         if (p["reaim"] != null && p["reaim"].Type != JTokenType.Boolean) throw new FormatException("reaim must be a boolean.");
         if (p["lockMovement"] != null && p["lockMovement"].Type != JTokenType.Boolean)
             throw new FormatException("lockMovement must be a boolean.");
         if (p["visualState"] != null && p["visualState"].Type != JTokenType.String)
             throw new FormatException("visualState must be a string.");
-        Positive(p, "duration", 10); Positive(p, "radius", 20); Positive(p, "angle", 360); Positive(p, "thickness", 10);
+        Positive(p, "duration", 10); Positive(p, "thickness", 10);
+        bool box = p["box"] != null;
+        if (box)
+        {
+            var size = PNBuffContentBatch.Object(p["box"]); PNBuffContentBatch.Fields(size, "width", "length");
+            Positive(size, "width", 20); Positive(size, "length", 40);
+            if (p["radius"] != null || p["angle"] != null || p["innerRadius"] != null) throw new FormatException("A box strike has no radius, innerRadius or angle.");
+        }
+        else { Positive(p, "radius", 20); Positive(p, "angle", 360); }
+        if (p["holdAbilities"] != null) PNHoldAbilityOperation.Parse(p["holdAbilities"]);
+        if (p["dashCancelUntil"] != null)
+        {
+            double until = PNBuffContentBatch.Number(p, "dashCancelUntil");
+            if (!(until > 0d && until <= PNBuffContentBatch.Number(p, "duration"))) throw new FormatException("dashCancelUntil must be inside the Action duration.");
+        }
         if (p["innerRadius"] != null && !(PNBuffContentBatch.Number(p, "innerRadius") >= 0d && PNBuffContentBatch.Number(p, "innerRadius") < PNBuffContentBatch.Number(p, "radius"))) throw new FormatException("innerRadius must be in [0, radius).");
         if (p["height"] != null) { double h = PNBuffContentBatch.Number(p, "height"); if (!(h >= 0d && h <= 5d)) throw new FormatException("height must be in [0, 5]."); }
         if (p["canCrit"]?.Type != JTokenType.Boolean) throw new FormatException("canCrit required.");
@@ -98,6 +116,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
         foreach (var token in hits)
         {
             var hit = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(hit, "at", "value", "iframeDuration", "yawDegrees", "radius", "innerRadius", "angle", "thickness");
+            if (box && (hit["radius"] != null || hit["innerRadius"] != null || hit["angle"] != null)) throw new FormatException("A box strike's hits have no radius, innerRadius or angle.");
             if (hit["radius"] != null) Positive(hit, "radius", 20);
             if (hit["angle"] != null) Positive(hit, "angle", 360);
             if (hit["thickness"] != null) Positive(hit, "thickness", 10);
@@ -152,11 +171,12 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
     private float travel, travelled, travelExtra; private bool holding, reaim;
     private Vector3 stepDirection, aim, focus; private PNStat followed; private bool hasFocus;
     private PNBodyMotion motor;
-    private PNSkillOperation movementLock;
+    private PNSkillOperation movementLock, abilityHold;
+    private float dashCancelUntil, boxWidth, boxLength;
     private float[] shotAt; private JToken[] shotData; private int shotNext;
     private readonly System.Collections.Generic.List<PNSkillOperation> volleys = new();
     private float[] hitAt; private PNSkillMeleeHitbox[] boxes; private bool[] swept;
-    private struct Shape { public float Radius, Inner, Angle, Thickness; }
+    private struct Shape { public float Radius, Inner, Angle, Thickness, Width, Length; }
     private Shape[] shapes; private float guardAt, guardSeconds; private EveId guardBuff; private bool guardPending;
     private Vector3[] hitDirections;
     private PNStat caster; private bool ended;
@@ -173,6 +193,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
         }
     }
     public void BindMovementOwner(Action cancel) { if (context != null || ended) throw new InvalidOperationException("Bind before Start."); cancelOwner = cancel ?? throw new ArgumentNullException(nameof(cancel)); }
+    public bool CanCutForDash(float slack) => context != null && !ended && dashCancelUntil > 0f && age < dashCancelUntil + slack;
 
     public override void Start(PNSkillActionContext c)
     {
@@ -180,7 +201,9 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
         Validate(c.Data.Action, c.Registry);
         if (!c.Direction.HasValue) throw new InvalidOperationException("Combo strike direction required");
         var p = (JObject)c.Data.Action.Perform;
-        duration = p["duration"].Value<float>(); radius = p["radius"].Value<float>(); angle = p["angle"].Value<float>(); thickness = p["thickness"].Value<float>();
+        duration = p["duration"].Value<float>(); radius = p["radius"]?.Value<float>() ?? 0f; angle = p["angle"]?.Value<float>() ?? 0f; thickness = p["thickness"].Value<float>();
+        boxWidth = p["box"]?["width"].Value<float>() ?? 0f; boxLength = p["box"]?["length"].Value<float>() ?? 0f;
+        dashCancelUntil = p["dashCancelUntil"]?.Value<float>() ?? 0f;
         innerRadius = p["innerRadius"] == null ? 0f : p["innerRadius"].Value<float>(); height = p["height"] == null ? .3f : p["height"].Value<float>();
         bool canCrit = p["canCrit"].Value<bool>();
         var motions = Steps(p["step"]);
@@ -210,6 +233,11 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
                 movementLock = CreateOperation(c, EveId.Parse("base:lock_movement"));
                 movementLock.Execute(c, null);
             }
+            if (p["holdAbilities"] != null)
+            {
+                abilityHold = CreateOperation(c, EveId.Parse("base:hold_ability"));
+                abilityHold.Execute(c, p["holdAbilities"]);
+            }
             var hits = (JArray)p["hits"]; hitAt = new float[hits.Count]; boxes = new PNSkillMeleeHitbox[hits.Count]; swept = new bool[hits.Count];
             hitDirections = new Vector3[hits.Count]; shapes = new Shape[hits.Count];
             var shots = p["shots"] as JArray; shotAt = new float[shots?.Count ?? 0]; shotData = new JToken[shotAt.Length];
@@ -223,13 +251,18 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
                 hitDirections[i] = HitDirection(aim, hits[i]);
                 boxes[i] = new PNSkillMeleeHitbox(c, caster, PNSkillValues.Parse(hits[i]["value"]), PNDamage.ParseIFrameDuration((JObject)hits[i]), canCrit, i);
                 float inner = hits[i]["innerRadius"]?.Value<float>() ?? innerRadius;
+                if (boxLength > 0f)
+                {
+                    shapes[i] = new Shape { Width = boxes[i].ScaleLength(boxWidth), Length = boxes[i].ScaleLength(boxLength), Thickness = boxes[i].ScaleLength(hits[i]["thickness"]?.Value<float>() ?? thickness) };
+                    continue;
+                }
                 shapes[i] = new Shape
                 {
                     Radius = boxes[i].ScaleLength(hits[i]["radius"]?.Value<float>() ?? radius), Thickness = boxes[i].ScaleLength(hits[i]["thickness"]?.Value<float>() ?? thickness),
                     Inner = inner > 0f ? boxes[i].ScaleLength(inner) : 0f, Angle = hits[i]["angle"]?.Value<float>() ?? angle
                 };
             }
-            if (boxes.Length > 0) { radius = boxes[0].ScaleLength(radius); thickness = boxes[0].ScaleLength(thickness); if (innerRadius > 0f) innerRadius = boxes[0].ScaleLength(innerRadius); }
+            if (boxes.Length > 0 && boxLength <= 0f) { radius = boxes[0].ScaleLength(radius); thickness = boxes[0].ScaleLength(thickness); if (innerRadius > 0f) innerRadius = boxes[0].ScaleLength(innerRadius); }
             else if (c.Registry.Actions().Get(c.Data.Action.Id).PresentationScaleTag.HasValue) c.CommitPresentationScale(1d);
         }
         catch { Dispose(); throw; }
@@ -254,7 +287,16 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
         }
         var origin = context.Skill.transform.position + Vector3.up * height;
         var shape = shapes[index];
-        boxes[index].Open(EveHitboxShape.Sector(shape.Radius, shape.Thickness, shape.Angle, shape.Inner), origin, shape.Radius, 0, (point, outcome) => { },
+        EveHitboxShape area; float reach;
+        if (shape.Length > 0f)
+        {
+            // The rectangle starts at the feet, so its pose is its middle; a report is checked against the way to its far corners.
+            origin += hitDirections[index] * (shape.Length * .5f);
+            area = EveHitboxShape.Box(new Vector3(shape.Length, shape.Thickness, shape.Width));
+            reach = new Vector2(shape.Length * .5f, shape.Width * .5f).magnitude;
+        }
+        else { area = EveHitboxShape.Sector(shape.Radius, shape.Thickness, shape.Angle, shape.Inner); reach = shape.Radius; }
+        boxes[index].Open(area, origin, reach, 0, (point, outcome) => { },
             target => !target.IsDead && PNWorldGameplay.CanTarget(context.Skill, target));
         boxes[index].ReportTime = age;
         boxes[index].Sample(EveHitboxPose.Planar(origin, hitDirections[index]), age);
@@ -360,6 +402,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
         foreach (var volley in volleys) volley.Dispose();
         volleys.Clear();
         movementLock?.Dispose(); movementLock = null;
+        abilityHold?.Dispose(); abilityHold = null;
         context = null;
     }
 #else
@@ -370,5 +413,6 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction
     public override void Cancel(PNSkillActionContext c) { }
     public void BindMovementOwner(Action cancel) { }
     public bool IsRecovering => false;
+    public bool CanCutForDash(float slack) => false;
 #endif
 }

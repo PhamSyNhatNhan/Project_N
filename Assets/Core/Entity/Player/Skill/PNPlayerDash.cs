@@ -65,7 +65,10 @@ public partial class PNPlayerSkill
     }
     public virtual bool TryDash()
     {
-        if(!CanStartPlayerDash() || !CanActivateSkill(PNControlIds.Dash,PlayerDashSkillId) || !Controls.IsAllowed(PNControlIds.VoluntaryMotion) || DashRecovery==null || !DashRecovery.CanConsume())return false;
+        if(!CanStartPlayerDash() || !Controls.IsAllowed(PNControlIds.VoluntaryMotion) || DashRecovery==null || !DashRecovery.CanConsume())return false;
+        // Cut only for a Dash that would be admitted, so a locked Dash does not cost the running cast.
+        if(Controls.IsAllowed(PNControlIds.Dash) && Controls.IsAllowed(PNControlIds.SkillAll))CutBindingForDash();
+        if(!CanActivateSkill(PNControlIds.Dash,PlayerDashSkillId))return false;
         PNMotionAction created=null;PNSkillActionContext context=null;
         // G6b: on the owner's client (no authority) the same Dash is a Predicted cast: the admission above opened it as one, the services read its mode, the charge is spent inside its scope.
         bool guess=!EveRegistrySession.Context.HasAuthority;

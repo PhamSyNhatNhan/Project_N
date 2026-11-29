@@ -13,9 +13,12 @@ public sealed class PNAbilityDisplay
     public bool IsAvailable { get; }
     public double Remaining { get; }
     public double Progress { get; }
+    // The parts of its clocks that stand still now (Docs/AbilityHoldPlan.md): the HUD can show the clock as paused.
+    public PNAbilityHoldParts HeldParts { get; }
     private PNAbilityDisplay(PNAbilityDefinition definition, PNAbility[] instances)
     {
         Definition = definition;
+        foreach(var a in instances) HeldParts|=a.HeldParts;
         var active = instances.Where(a=>a.IsActive).ToArray();
         ActiveInstances = active.Length; HasPermanentInstance=active.Any(a=>!a.DurationRemaining.HasValue);
         Amount = instances.Sum(a=>a.Amount??0); Maximum=instances.FirstOrDefault()?.Maximum??definition.Maximum;

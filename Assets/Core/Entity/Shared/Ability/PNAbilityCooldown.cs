@@ -79,7 +79,7 @@ public sealed partial class PNAbilityCooldown : PNAbility
     {
         RequireAttached(); PNAbilityDefinition.RequireSeconds(seconds, true);
         if (!recovering || seconds == 0) return;
-        if (seconds >= remaining) { Advance(seconds); return; }
+        if (seconds >= remaining) { Advance(seconds, PNAbilityHoldParts.None); return; }
         var before = Snapshot(); remaining -= seconds;
         Changed(PNAbilityChangeReason.Reconfigured, before);
     }
@@ -101,9 +101,9 @@ public sealed partial class PNAbilityCooldown : PNAbility
         if (period == 0) { current = maximum; Stop(); }
         else { recovering = true; remaining = period; }
     }
-    internal override void Advance(double delta)
+    internal override void Advance(double delta, PNAbilityHoldParts held)
     {
-        if (!recovering) return;
+        if (!recovering || (held & PNAbilityHoldParts.Recovery) != 0) return;
         if (delta < remaining) { remaining -= delta; return; }
         var before = Snapshot(); double surplus = delta - remaining;
         if (Definition.Recovery == PNAbilityRecovery.AllAtOnce) { current = maximum; Stop(); }

@@ -89,8 +89,12 @@ public static class PNGuraContent
         {
             case "attack_1": case "attack_2": case "attack_3": case "attack_4": case "shark": case "dive": case "vortex": case "rush": case "burst":
                 break;
+            // The Burst finisher draws the rectangle it hits.
+            case "tide_slam":
+                if (payload["box"] == null) throw new FormatException("Gura tide_slam needs a box.");
+                break;
             default:
-                throw new FormatException("Gura combat strike requires an attack, vortex, rush, burst, shark or dive visualState.");
+                throw new FormatException("Gura combat strike requires an attack, vortex, rush, burst, shark, dive or tide_slam visualState.");
         }
         // View only: how much water a strike of the held chain carries, and whether it reaches a milestone.
         if (payload["chain"] != null)

@@ -237,6 +237,7 @@ public sealed partial class PNAbilityCollection : IDisposable
         var localDelta = new PNAbilityClockValues(gameDeltaTime, gameDeltaTime * entityScale, gameDeltaTime * Math.Max(0, rawScale));
         var truthDelta = authorityDelta ?? localDelta;
         var deltas = work.Select(a => truthDelta.Read(a.Definition.Clock)).ToArray();
+        var held = work.Select(HeldParts).ToArray();
         foreach (double delta in deltas) PNAbilityDefinition.RequireSeconds(delta, true);
         prediction?.ClearPending();
         ClockValues = new PNAbilityClockValues(ClockValues.Game + gameDeltaTime, ClockValues.Entity + gameDeltaTime * entityScale,
@@ -248,7 +249,7 @@ public sealed partial class PNAbilityCollection : IDisposable
             advancing = true;
             try
             {
-                for (int i = 0; i < work.Count; i++) work[i].Advance(deltas[i]);
+                for (int i = 0; i < work.Count; i++) work[i].Advance(deltas[i], held[i]);
                 foreach (var state in work.OfType<PNAbilityState>())
                     if (state.Transient && !state.IsActive && state.CooldownRemaining == 0 && !IsReplica) Remove(state.Handle);
             }
@@ -288,7 +289,7 @@ public sealed partial class PNAbilityCollection : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        predictionLayers.Clear(); predictionTruth = null; prediction = null;
+        predictionLayers.Clear(); predictionTruth = null; prediction = null; ClearHolds();
         foreach (var ability in instances.Values) ability.Detach();
         instances.Clear(); definitions.Clear(); notices.Clear(); Changed = null; ObserverFailed = null;
     }

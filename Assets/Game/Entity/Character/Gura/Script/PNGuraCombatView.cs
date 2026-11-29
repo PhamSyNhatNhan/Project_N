@@ -52,6 +52,10 @@ internal sealed class PNGuraCombatView : IPNActionView
     private readonly PNGuraSharkBite shark;
     private readonly PNGuraDiveVisual dive;
     private readonly PNGuraBurstLeap leap;
+    // The Burst finisher: its own picture of the rectangle, the growing trident and the slam.
+    private readonly PNGuraTideSlam slam;
+    // The pose it borrows until it has a motion of its own: attack 4, wound up while she charges and swung so its hit falls on the slam.
+    private const float SlamPoseDuration = .85f, SlamPoseWound = .2f, SlamPoseHit = .32f, SlamPoseSwing = .15f;
     private readonly float duration, radius, angle;
     private readonly PNGuraWaterFx water;
     private readonly PNGuraWaterFx accents;
@@ -118,7 +122,13 @@ internal sealed class PNGuraCombatView : IPNActionView
             dive = PNGuraDiveVisual.Create(owner, direction);
         }
         if (state == "dash") dash = PNGuraDashVisual.Create(owner, direction, duration, payload["distance"]?.Value<float>() ?? 0f);
-        else if (state != "shark" && state != "dive" && state != "burst") water = new PNGuraWaterFx(owner);
+        else if (state != "shark" && state != "dive" && state != "burst" && state != "tide_slam") water = new PNGuraWaterFx(owner);
+        if (state == "tide_slam")
+        {
+            var box = (JObject)payload["box"];
+            slam = new PNGuraTideSlam(owner, direction, PNHitCapture.ScaleLength(box["width"].Value<float>(), build.Scale),
+                PNHitCapture.ScaleLength(box["length"].Value<float>(), build.Scale), hitAges[0], payload["dashCancelUntil"]?.Value<float>() ?? 0f, duration);
+        }
         if (state == "burst" && PNComboStrikeAction.Steps(payload["step"]) is { Count: > 0 } jump)
             leap = new PNGuraBurstLeap(owner, jump[0]["at"].Value<float>(), jump[0]["at"].Value<float>() + jump[0]["duration"].Value<float>(), jump[0]["height"]?.Value<float>() ?? 0f, radius, duration);
         if (finisher) accents = new PNGuraWaterFx(owner, "Gura finisher water accents");
@@ -233,6 +243,11 @@ internal sealed class PNGuraCombatView : IPNActionView
         }
         else if (shark != null) DrawBite(origin,t,resuming);
         else if (leap != null) leap.Draw(t, resuming, Lead && body != null ? body.Actor : null);
+        else if (slam != null)
+        {
+            if (Lead) slam.Draw(t, resuming, body != null && body.Actor != null ? body.Actor.transform.position : origin);
+            else slam.Hide();
+        }
         else if (echo != null)
         {
             if (Lead) echo.Draw(t, resuming);
@@ -267,6 +282,12 @@ internal sealed class PNGuraCombatView : IPNActionView
             return body.PlayActionAt(second ? "attack_2" : "attack_1", System.Math.Max(0d, System.Math.Min(.45, local)), .45, seeking);
         }
         if (lunge) return body.PlayActionAt("attack_1", System.Math.Max(0d, System.Math.Min(.45, .17 + age - (Arrival + hitAges[0] - pause))), .45, seeking);
+        if (slam != null)
+        {
+            double from = hitAges[0] - SlamPoseSwing;
+            double local = age < from ? SlamPoseWound * System.Math.Min(1d, age / .3) : SlamPoseWound + (age - from) * (SlamPoseHit - SlamPoseWound) / SlamPoseSwing;
+            return body.PlayActionAt("attack_4", System.Math.Min(SlamPoseDuration, local), SlamPoseDuration, seeking);
+        }
         return body.PlayActionAt(state, age, state == "throw" ? duration * 2.2f : duration, seeking);
     }
 
@@ -673,6 +694,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         ReleasePose();
         water?.Hide();
         accents?.Hide();
+        slam?.Hide();
         echo?.Hide();
         shadows?.Hide();
         finisherShake?.Dispose();
@@ -722,6 +744,7 @@ internal sealed class PNGuraCombatView : IPNActionView
         finisherShake?.Dispose();
         particles?.Dispose();
         leap?.Dispose();
+        slam?.Dispose();
         weapon?.Dispose();
         DisposeLunge();
         chain?.Dispose();

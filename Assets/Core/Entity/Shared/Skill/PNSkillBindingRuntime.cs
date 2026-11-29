@@ -250,6 +250,15 @@ public partial class PNSkill
     {if(executingBehavior==null||!ReferenceEquals(executingBehavior.Context,context))return;executingBehavior=null;executingSlot=default;EndActivation(cancelled);}
     protected void TrackLegacyBindingExecution()
     {if(inputBehavior!=null&&LegacyBindingBusy){executingBehavior=inputBehavior;executingSlot=inputSlot;}}
+    // The Dash cutting a running cast: only a cast that says so, and only from a slot input other than its own. A Dash another machine pressed gets a little more time (its way here may jitter).
+    protected const float DashCutSlack = .15f;
+    protected void CutBindingForDash()
+    {
+        var value = executingBehavior;
+        if (value == null || ReferenceEquals(inputBehavior, value)) return;
+        float slack = HasGameplayAuthority && PendingGuessed ? DashCutSlack : 0f;
+        if (value.Behavior.CanBeCutByDash(slack)) CancelBindingExecution();
+    }
     public bool CancelBindingExecution()
     {
         var value=executingBehavior;if(value==null)return false;

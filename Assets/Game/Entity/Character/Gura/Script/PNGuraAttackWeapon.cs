@@ -16,14 +16,18 @@ internal sealed class PNGuraAttackWeapon : IDisposable
     {
         public readonly Vector3 Grip, Axis, Across;
         public readonly float Length, Width, Bend;
-        public Pose(Vector3 grip, Vector3 axis, Vector3 across, float length, float width, float bend)
+        // The head's share of `Length`; 0 keeps the usual rule (the head stops growing, a long pose stretches only the shaft).
+        public readonly float Head;
+        // The shares of the model at its own proportions: the head a third of the length, the width .314 of it (a pose grown evenly uses both).
+        public const float ModelHead = .33f, ModelWidth = .314f;
+        public Pose(Vector3 grip, Vector3 axis, Vector3 across, float length, float width, float bend, float head = 0f)
         {
             Grip = grip; Axis = axis; Across = across;
-            Length = length; Width = width; Bend = bend;
+            Length = length; Width = width; Bend = bend; Head = head;
         }
 
         public Vector3 Tail => At(TailFraction * Shoulder / .67f);
-        public float Shoulder => 1f - Mathf.Min(.33f, .39f / Length);
+        public float Shoulder => 1f - (Head > 0f ? Head : Mathf.Min(ModelHead, .39f / Length));
         public Vector3 At(float t) => Grip + Axis * (Length * t) + Across * (Bend * t * t);
         public Vector3 Tangent(float t) => (Axis * Length + Across * (2f * Bend * t)).normalized;
     }

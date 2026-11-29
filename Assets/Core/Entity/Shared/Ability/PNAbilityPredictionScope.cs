@@ -64,7 +64,7 @@ public sealed partial class PNAbilityCollection
     private PNAbilityPredictionScope prediction;
     private readonly List<PNAbilityPredictionScope> predictionLayers = new List<PNAbilityPredictionScope>();
     private Dictionary<PNAbility, PNAbilityReplicaItem> predictionTruth;
-    private PNAbilityClockValues truthAt;
+    private PNAbilityClockValues truthAt, truthAtLocal;
     private long predictionWrite, predictionGrant;
     private bool composingPrediction;
     internal bool ComposingPrediction => composingPrediction;
@@ -79,15 +79,19 @@ public sealed partial class PNAbilityCollection
         if (!IsReplica) throw new InvalidOperationException("Only a replica of the authority's Abilities is written as a guess.");
         if (prediction != null) throw new InvalidOperationException("A prediction scope is already open.");
         if (predictionLayers.Count >= 64) throw new InvalidOperationException("Prediction scope limit exceeded.");
-        if (predictionLayers.Count == 0) { predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; }
+        if (predictionLayers.Count == 0) { predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; }
         prediction = new PNAbilityPredictionScope(this); predictionLayers.Add(prediction); return prediction;
     }
     internal void EndPrediction(PNAbilityPredictionScope scope) { if (ReferenceEquals(prediction, scope)) prediction = null; }
     internal void RemovePrediction(PNAbilityPredictionScope scope)
     {
         if (disposed || !predictionLayers.Remove(scope)) return;
+        var work = Instances; var before = work.Select(a => a.Snapshot()).ToArray();
+        DiscardGuesses(scope);
         RecomposePrediction();
-        if (predictionLayers.Count == 0) predictionTruth = null;
+        for (int i = 0; i < work.Count; i++)
+            if (work[i].IsAttached && before[i].HeldParts != work[i].HeldParts) Notify(new PNAbilityChange(PNAbilityChangeReason.Released, before[i], work[i].Snapshot()));
+        if (predictionLayers.Count == 0) { predictionTruth = null; endedGuesses.Clear(); }
     }
     // A result ACK alone never removes an overlay before its matching image.
     public int ApplyAuthorityReplica(IEnumerable<PNAbilityReplicaItem> items, long capturedCastKey)
@@ -102,12 +106,13 @@ public sealed partial class PNAbilityCollection
         Batch(() =>
         {
             SynchronizeReplicaShape(copy);
-            foreach (var scope in predictionLayers)
-                if (scope.CastKey > 0 && scope.CastKey <= capturedCastKey) scope.AcceptImage();
+            foreach (var scope in predictionLayers.ToArray())
+                if (scope.CastKey > 0 && scope.CastKey <= capturedCastKey) { scope.AcceptImage(); SettleGuesses(scope); }
             result = ApplyReplica(copy);
         });
-        predictionLayers.RemoveAll(s => !s.IsRecording && s.Writes.Count == 0);
-        if (predictionLayers.Count == 0) predictionTruth = null;
+        // A layer still guessing a hold stays until the authority answers its cast.
+        predictionLayers.RemoveAll(s => !s.IsRecording && s.Writes.Count == 0 && !HasLiveGuesses(s));
+        if (predictionLayers.Count == 0) { predictionTruth = null; endedGuesses.Clear(); }
         return result;
     }
     private int ReplacePredictionTruth(PNAbilityReplicaItem[] items)
@@ -120,7 +125,7 @@ public sealed partial class PNAbilityCollection
             Batch(() =>
             {
                 count = ApplyReplicaCore(items);
-                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks;
+                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; ForgetEndedGuesses();
                 RecomposePrediction();
             });
             return count;
@@ -133,8 +138,17 @@ public sealed partial class PNAbilityCollection
         bool was = composingPrediction; composingPrediction = true;
         try
         {
-            var state = predictionTruth.Where(p => p.Key.IsAttached).ToDictionary(p => p.Key,
-                p => PNAbilityReplicaProjection.Advance(p.Value, p.Key.Definition, ReplicaTruthClocks.Since(truthAt, p.Key.Definition.Clock)));
+            // The truth ages by the authority's clocks, less the spans this machine's guessed holds stood a part still (Docs/AbilityHoldPlan.md 6).
+            var state = predictionTruth.Where(p => p.Key.IsAttached).ToDictionary(p => p.Key, p =>
+            {
+                var definition = p.Key.Definition; double elapsed = ReplicaTruthClocks.Since(truthAt, definition.Clock);
+                var parts = PNAbilityHolds.PartsOf(definition.Kind);
+                var first = definition.Kind == PNAbilityKind.State ? PNAbilityHoldParts.Duration : definition.Kind == PNAbilityKind.Counter ? PNAbilityHoldParts.Expiry : PNAbilityHoldParts.None;
+                var second = parts & ~first;
+                double primary = first == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(p.Key, first, truthAtLocal, ClockValues));
+                double secondary = second == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(p.Key, second, truthAtLocal, ClockValues));
+                return PNAbilityReplicaProjection.Advance(p.Value, definition, primary, secondary);
+            });
             var written = new HashSet<PNAbility>();
             foreach (var write in predictionLayers.SelectMany(s => s.Writes).OrderBy(w => w.Order))
                 if (state.TryGetValue(write.Ability, out var current))

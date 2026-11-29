@@ -212,6 +212,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         operations.Register(new PNSkillOperationDefinition(EveId.Parse("project_n:change_buff_stacks"), typeof(PNChangeBuffStacksOperation), (data, content) => { PNTriggerBuffOperation.Validate(data, content, true); }, PNSkillContextRequirements.None,
             (data, context) => context.Require<PNBuffDefinition>(PNBuffContentBatch.Object(data)["buffId"], "buffId"), sourceIndependent: true));
         operations.Register(new PNSkillOperationDefinition(LockMovementOperation, typeof(PNLockMovementOperation)));
+        // Ability hold (Docs/AbilityHoldPlan.md): chosen parts of the caster's Ability clocks stand still while it runs.
+        operations.Register(new PNSkillOperationDefinition(PNHoldAbilityOperation.Id, typeof(PNHoldAbilityOperation), (data, content) => { PNHoldAbilityOperation.Parse(data); }));
         operations.Register(new PNSkillOperationDefinition(HealOperation, typeof(PNHealOperation), (data, content) => PNHealSettings.Parse(data).ValidateContent(content)));
         // Body motion (Docs/BodyMotionPlan.md M4): the host moves the bodies a skill hit; the strength goes through the crowd_control tag.
         operations.Register(new PNSkillOperationDefinition(ForcedMotionOperation, typeof(PNForcedMotionOperation), (data, content) => PNForcedMotionSettings.Parse(data), PNSkillContextRequirements.Targets));

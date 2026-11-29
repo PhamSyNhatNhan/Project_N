@@ -6,7 +6,7 @@ using UnityEngine;
 
 // EN: Gura's Attack slot (Docs/GuraCharacter.md 4.1): four strikes in a row, and in Burst a fifth (the trident slam). The next-strike flag starts at the third. Profile data {comboStepId, comboWindowId, nextFourId, reach, steps[5]}: the combo counter says which strike is next while the combo
 //     window (a timed State) lasts; the next-strike flag (`nextFourId`) makes the next press the third strike straight away and is spent by it. Each strike is a registered `combo_strike_action` (its numbers are the skill
-//     data). The behavior makes one decision per press (`attack_target`: the nearest enemy in reach, `invocation.Choose`), runs the strike over several frames (`Advance`, scaled by attack speed) and ends the cast when
+//     data). The behavior makes one decision per press (`attack_target`: the nearest enemy in reach, `invocation.Choose`; a strike whose data has `skill.aimReach` looks that far instead of the slot's `reach`), runs the strike over several frames (`Advance`, scaled by attack speed) and ends the cast when
 //     the strike ends. Whether a combo strike is paced by attack speed is its own skill data (`affectedByAttackSpeed`; the fifth is not). It has no network code: the owner's guess advances through the binding layer's predicted-behavior path (H1) and the authority replays the same.
 //     Held in Burst the slot is the chain (like Eve's): a held press is a wide cut (one of two sides, by milestone tier) that spends one Wave and pays nothing when it hits; the next one follows while the button
 //     is held. Spending the last Wave marks the chain exhausted: held presses do nothing until a new press.
@@ -68,6 +68,8 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         context.Require<EveSkillDefinition>(obj["freeSkillId"], "freeSkillId");
         foreach (var tier in (JArray)obj["chain"]["strikes"]) foreach (var item in (JArray)tier) context.Require<EveSkillDefinition>(item, "chain.strikes");
         foreach (var item in (JArray)obj["chain"]["ups"]) context.Require<EveSkillDefinition>(item, "chain.ups");
+        foreach (var item in ((JArray)obj["steps"]).Append(obj["freeSkillId"]))
+            if (context.Registry.Skills.TryGet(EveId.Parse(item.Value<string>()), out var strike)) AimReach(strike.Data, 1f);
     }
 
     public override void Input(PNSkillInputEvent input)
@@ -96,7 +98,6 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         try
         {
             stat = context.Skill.GetComponent<PNStat>();
-            var target = context.Skill.CurrentInvocation.Choose<PNStat>(DecisionPoint, () => Nearest(), null, reach);
             // The next strike. In the chain (held, in Burst, with Wave): the n-th cut, one of the two sides by turns, with more water from each milestone on; the one that reaches the last milestone is the free
             // fifth strike. Otherwise the combo: the flag makes it the third at once, and the combo goes on while the window lasts and starts over after it (the fifth only in Burst). The chain leaves the combo and the flag alone.
             var waveCounter = abilities.GetCounter(PNGuraContent.WaveStack); var chainCount = abilities.GetCounter(PNGuraContent.ChainCount);
@@ -107,11 +108,15 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
             // Outside Burst the combo is shorter: a combo left waiting for a Burst strike starts over.
             int count = GuraResources.InBurst(abilities) ? Steps : Steps - BurstSteps;
             int index = flagged ? FlagStep : IsOn(abilities, windowId) && step.Current < count ? step.Current : 0;
+            EveId skill = final ? freeId : chainStrike ? ChainStrike(n) : steps[index];
+            var strikeData = context.Registry.Skills.GetEffective(skill).Data;
+            // The target is looked for after the strike is known: a long strike looks further.
+            float within = AimReach(strikeData, reach);
+            var target = context.Skill.CurrentInvocation.Choose<PNStat>(DecisionPoint, () => Nearest(within), null, within);
             if (target == null) NoTarget++;
             Vector3 direction = AimAt(target);
-            EveId skill = final ? freeId : chainStrike ? ChainStrike(n) : steps[index];
-            // The chain keeps the slot's pace; a combo strike follows its own data.
-            paced = chainStrike || PNSkillMetadata.Parse(context.Registry.Skills.GetEffective(skill).Data, context.Registry).AffectedByAttackSpeed;
+            // A chain cut keeps the slot's pace; a strike of the list (the chain's last one too) follows its own data.
+            paced = chainStrike && !final || PNSkillMetadata.Parse(strikeData, context.Registry).AffectedByAttackSpeed;
             action = context.CreateAction(skill, out actionContext, target != null ? new[] { target } : Array.Empty<PNStat>(), direction);
             (action as IPNSkillMotionAction)?.BindMovementOwner(() => context.Skill.CancelBindingExecution());
             context.Skill.GetComponent<PNPlayerMove>()?.FaceSkillDirection(new Vector2(direction.x, direction.z));
@@ -169,10 +174,18 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     // Reads work on the owner's guess too (a replica); the states are only written through the collection's own grant, which a guess may do.
     private static bool IsOn(PNAbilityCollection abilities, EveId id) => GuraResources.IsOn(abilities, id);
 
-    private PNStat Nearest()
+    // `skill.aimReach` of the strike's own data, else the slot's reach.
+    private static float AimReach(object strikeData, float otherwise)
+    {
+        if (!(PNSkillData.Parse(strikeData).Skill is JObject skill) || skill["aimReach"] == null) return otherwise;
+        double value = PNBuffContentBatch.Number(skill, "aimReach");
+        if (!(value > 0d && value <= 50d)) throw new FormatException("skill.aimReach must be in (0, 50].");
+        return (float)value;
+    }
+    private PNStat Nearest(float within)
     {
 #if UNITY_5_3_OR_NEWER
-        return PNAutoTarget.For(stat).Resolve(reach, stat.TargetLayers.Mask, PNTargetRule.Autotarget(PNTargetMode.Nearest));
+        return PNAutoTarget.For(stat).Resolve(within, stat.TargetLayers.Mask, PNTargetRule.Autotarget(PNTargetMode.Nearest));
 #else
         return null;
 #endif
@@ -205,6 +218,8 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         if (!done) return;
         try { action.Exit(actionContext); } finally { Finish(false); }
     }
+
+    public override bool CanBeCutByDash(float slack) => casting && action is IPNDashCuttableAction cut && cut.CanCutForDash(slack);
 
     // Cancelled by the binding layer (an interruption, death, a changed binding, the body motion lost): the strike is taken back.
     public override void Cancel()

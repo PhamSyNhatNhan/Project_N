@@ -157,6 +157,46 @@ instances retire automatically once inactive AND cooldown complete; handle is
 invalidated. Untimed instances require explicit End/Remove. `CreateInstance`
 explicitly creates a retained State instance; use a handle if several coexist.
 
+## Holds (Docs/AbilityHoldPlan.md, RulesVersion205 / NetworkVersion49)
+
+A hold stops chosen clock parts of some instances until its handle is released:
+`Hold(handle, parts, source)`, `Hold(ids, parts, source)` (1-32 known ids),
+`Hold(clocks, parts, source)` and `HoldAll(parts, source)`. Ids, Clocks and All also
+cover instances created after the hold began. Parts (`PNAbilityHoldParts`): State
+`Duration` and `Cooldown`, Cooldown `Recovery`, Counter `Expiry`; a part that does not
+fit an instance's kind is ignored for it, an empty set is refused. Several holds on a
+part add up: it runs again when the last one is released. At most 64 live holds per
+collection. `source` names the holder (diagnostics only).
+
+A held part takes no time from Advance (whatever its clock); `ClockValues` still move.
+A hold never blocks an explicit change (End, consume, Refresh/Extend, ReduceRemaining,
+Reset), never keeps an instance alive and never re-enables `SetAutoRecovery(false)`.
+With nothing held, State still moves same-step surplus into an OnEnd cooldown.
+Changes are told as `Held` / `Released` (the snapshot's `HeldParts`);
+`PNAbility.HeldParts` and `PNAbilityDisplay.HeldParts` are reads for the HUD.
+
+`PNAbilityHold.Dispose` never throws (cleanup paths), also while the authority may not
+mutate for a moment; disposing twice or after unload is harmless. Unload ends every
+hold. Checkpoints store no holds; live holds keep covering what they cover.
+
+Network: the authority holds for real. Each owner image row (`skill_owner` schema3,
+14th column) carries the parts the authority holds; the owner's projection and its
+ticking between images skip them. A hold made on the owner's replica is a guess
+(`IsGuess`), allowed only inside a guessed cast (an open prediction scope) and bound to
+that cast's layer. It adds to the image until the authority answers: an image whose
+cast watermark includes the cast settles it (from then on the image alone decides,
+even if the holder still runs), a refusal discards it together with the span it
+covered. Its holder still disposes it; that is harmless afterwards. A layer with a live
+guess is kept until the answer. While a prediction is composed, the truth ages less
+the spans guesses covered (ended guesses are kept until an image is newer than their
+end). After the authority releases, the owner's copy can stand still for about half a
+round trip longer, until the next image. Observers receive no owner image. Writes that a guess makes
+to an instance it also holds age without that hold until the next image.
+
+Data: the registered Operation `project_n:hold_ability` (`base:` alias) holds while it
+runs and releases on Cancel/Dispose; payload `{target: Ids|Clocks|All, ids, clocks,
+parts}` (see `PNHoldAbilityOperation`). An Observed replay holds nothing.
+
 ## Clocks, lifecycle and notifications
 
 Every definition selects one source (default `Game`):

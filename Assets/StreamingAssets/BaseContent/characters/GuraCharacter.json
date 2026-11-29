@@ -334,7 +334,7 @@
                     "radius": 4,
                     "reduction": 0.2,
                     "minimumReduction": 0.2,
-                    "duration": 15
+                    "duration": 600
                   }
                 },
                 "position": "Self"
@@ -350,40 +350,45 @@
                 "burst": 0,
                 "wave": 4,
                 "cut": 0
-              }
+              },
+              "aimReach": 8
             },
             "action": {
-              "id": "project_n:combo_strike_action",
+              "id": "project_n:gura_combat_strike",
               "start": {},
               "perform": {
                 "tags": [
                   "base:physical",
                   "base:attack"
                 ],
+                "visualState": "tide_slam",
                 "lockMovement": true,
-                "duration": 0.9,
-                "radius": 3.5,
-                "angle": 120,
+                "duration": 2.4,
+                "box": {
+                  "width": 3.0,
+                  "length": 10.0
+                },
                 "thickness": 1.0,
                 "height": 0.3,
                 "canCrit": true,
                 "hits": [
                   {
-                    "at": 0.4,
+                    "at": 1.85,
                     "value": {
-                      "amount": 220,
+                      "amount": 500,
                       "statId": "base:attack_power"
                     }
                   }
                 ],
-                "step": {
-                  "at": 0.0,
-                  "duration": 0.25,
-                  "distance": 1.5,
-                  "stopDistance": 1.2,
-                  "retreat": true,
-                  "permissionId": "base:motion_voluntary",
-                  "actorCollision": "IgnoreAllActors"
+                "dashCancelUntil": 1.5,
+                "holdAbilities": {
+                  "target": "Ids",
+                  "ids": [
+                    "project_n:gura_burst_state"
+                  ],
+                  "parts": [
+                    "Duration"
+                  ]
                 }
               },
               "exit": {},

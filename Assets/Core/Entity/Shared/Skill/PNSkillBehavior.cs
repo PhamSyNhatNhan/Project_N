@@ -9,6 +9,8 @@ public abstract class PNSkillBehavior:IDisposable
     public virtual void Input(PNSkillInputEvent input) { }
     public virtual void Advance(float delta) { }
     public virtual void Cancel() { }
+    // Whether the player's Dash may cut the cast this behavior is running now (it gets Cancel). Default: a running cast refuses the Dash.
+    public virtual bool CanBeCutByDash(float slack) => false;
     public virtual void Dispose() { }
 }
 public sealed class PNSkillBehaviorContext

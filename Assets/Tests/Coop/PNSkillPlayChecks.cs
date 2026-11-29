@@ -150,6 +150,8 @@ namespace ProjectN.Coop.Tests
             if (PNBuffViewPlayChecks.Enabled) { yield return PNBuffViewPlayChecks.Run(folder, name, e1); yield break; }
             if (PNObjectSyncPlayChecks.Enabled) { yield return PNObjectSyncPlayChecks.Run(folder, name, e1); yield break; }
             if (PNAbilityTimePlayChecks.Enabled) { yield return PNAbilityTimePlayChecks.Run(folder, name, e1); yield break; }
+            if (PNGuraFinisherPeerChecks.Enabled) { yield return PNGuraFinisherPeerChecks.Run(folder, name, e1); yield break; }
+            if (PNAbilityHoldPlayChecks.Enabled) { yield return PNAbilityHoldPlayChecks.Run(folder, name, e1); yield break; }
             if (PNTimeBaselineChecks.Enabled) { yield return PNTimeBaselineChecks.Run(folder, name, e1); yield break; }
             // ---- owner-only block ----
             if (!host)

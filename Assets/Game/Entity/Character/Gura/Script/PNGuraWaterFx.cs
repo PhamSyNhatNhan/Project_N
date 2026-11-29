@@ -278,6 +278,19 @@ internal sealed class PNGuraWaterFx : IDisposable
     }
 
     // A thin speed line: pointed at both ends, fullest near its head, turned toward `view` so it keeps its width from a tilted camera.
+    // A flat four-cornered sheet in plain colour: `from` along the edge a-b, `to` along the edge c-d.
+    public void Panel(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color from, Color to)
+    {
+        if (from.a <= .002f && to.a <= .002f) return;
+        int start = points.Count;
+        // v = 2 asks the shader for the flat vertex colour.
+        Vertex(a, new Vector2(0f, 2f), from.linear);
+        Vertex(b, new Vector2(1f, 2f), from.linear);
+        Vertex(d, new Vector2(0f, 2f), to.linear);
+        Vertex(c, new Vector2(1f, 2f), to.linear);
+        Join(start, start + 1, start + 2, start + 3);
+    }
+
     public void Streak(Vector3 tail, Vector3 head, float width, float alpha, Vector3 view)
     {
         Vector3 along = head - tail;

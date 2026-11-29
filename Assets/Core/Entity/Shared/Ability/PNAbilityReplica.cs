@@ -22,6 +22,8 @@ public readonly struct PNAbilityReplicaItem
     public double ReductionPercent { get; }
     public bool AutoRecover { get; }
     public bool Transient { get; }
+    // The parts the authority holds (Docs/AbilityHoldPlan.md); the receiver does not run them.
+    public PNAbilityHoldParts HeldParts { get; }
     private readonly IReadOnlyList<PNAbilityReplicaGrant> grants;
     public IReadOnlyList<PNAbilityReplicaGrant> Grants => grants ?? Array.Empty<PNAbilityReplicaGrant>();
     public double ActualCooldown => PNAbilityDefinition.CalculateCooldown(BaseCooldown, ReductionFlat, ReductionPercent);
@@ -32,11 +34,11 @@ public readonly struct PNAbilityReplicaItem
         if (double.IsNaN(cooldownRemaining) || double.IsInfinity(cooldownRemaining) || cooldownRemaining < 0 || double.IsNaN(durationRemaining) || double.IsInfinity(durationRemaining) || durationRemaining < 0)
             throw new ArgumentOutOfRangeException(nameof(cooldownRemaining), "Times must be finite and not negative.");
         Id = id; Index = index; Amount = amount; Maximum = maximum; Active = active; CooldownRemaining = cooldownRemaining; HasDuration = hasDuration; DurationRemaining = durationRemaining;
-        HasConfiguration = false; BaseCooldown = ReductionFlat = ReductionPercent = 0; AutoRecover = false; Transient = false; grants = null;
+        HasConfiguration = false; BaseCooldown = ReductionFlat = ReductionPercent = 0; AutoRecover = false; Transient = false; grants = null; HeldParts = PNAbilityHoldParts.None;
     }
     public PNAbilityReplicaItem(EveId id, int index, int amount, int maximum, bool active, double cooldownRemaining,
         bool hasDuration, double durationRemaining, double baseCooldown, double reductionFlat, double reductionPercent,
-        bool autoRecover, IEnumerable<PNAbilityReplicaGrant> grants, bool transient = false)
+        bool autoRecover, IEnumerable<PNAbilityReplicaGrant> grants, bool transient = false, PNAbilityHoldParts heldParts = PNAbilityHoldParts.None)
         : this(id, index, amount, maximum, active, cooldownRemaining, hasDuration, durationRemaining)
     {
         PNAbilityDefinition.RequireSeconds(baseCooldown, true);
@@ -45,7 +47,8 @@ public readonly struct PNAbilityReplicaItem
         if (copy.Length > 256 || copy.Select(g => g.Id).Distinct().Count() != copy.Length || copy.Any(g => g.Id == 0 || g.Amount < 1))
             throw new ArgumentException("Bounded unique counter grants required.");
         HasConfiguration = true; BaseCooldown = baseCooldown; ReductionFlat = reductionFlat; ReductionPercent = reductionPercent;
-        AutoRecover = autoRecover; Transient = transient; this.grants = Array.AsReadOnly(copy);
+        if ((heldParts & ~PNAbilityHolds.Every) != 0) throw new ArgumentOutOfRangeException(nameof(heldParts));
+        AutoRecover = autoRecover; Transient = transient; this.grants = Array.AsReadOnly(copy); HeldParts = heldParts;
     }
     internal PNAbilityReplicaItem WithConfiguration(PNAbilityDefinition definition)
         => HasConfiguration ? this : new PNAbilityReplicaItem(Id, Index, Amount, Maximum, Active, CooldownRemaining,
@@ -53,7 +56,7 @@ public readonly struct PNAbilityReplicaItem
             definition.Kind == PNAbilityKind.Counter && Amount > 0 ? new[] { new PNAbilityReplicaGrant(1, Amount, HasDuration ? DurationRemaining : (double?)null) } : null);
     internal PNAbilityReplicaItem Copy(int amount, bool active, double remaining, bool timed, double duration, IEnumerable<PNAbilityReplicaGrant> values)
         => new PNAbilityReplicaItem(Id, Index, amount, Maximum, active, remaining, timed, duration,
-            BaseCooldown, ReductionFlat, ReductionPercent, AutoRecover, values, Transient);
+            BaseCooldown, ReductionFlat, ReductionPercent, AutoRecover, values, Transient, HeldParts);
 }
 
 public sealed partial class PNAbilityCollection
@@ -118,16 +121,18 @@ public abstract partial class PNAbility
 {
     internal bool IsReplica => owner != null && owner.IsReplica;
     internal abstract PNAbilityReplicaItem CaptureReplica(int index);
+    // What an image says is held: the authority's own holds. A replica's capture (a guess's before/after) keeps the image's value, not its local guesses.
+    private protected PNAbilityHoldParts CapturedHeld => owner == null ? PNAbilityHoldParts.None : owner.IsReplica ? ImageHeld : owner.HeldParts(this);
     internal abstract void ApplyReplica(PNAbilityReplicaItem item);
 }
 
 public sealed partial class PNAbilityCooldown
 {
     internal override PNAbilityReplicaItem CaptureReplica(int index) => new PNAbilityReplicaItem(Id, index, current, maximum, recovering, remaining, false, 0,
-        baseCooldown, reduceFlat, reducePercent, autoRecover, null);
+        baseCooldown, reduceFlat, reducePercent, autoRecover, null, false, CapturedHeld);
     internal override void ApplyReplica(PNAbilityReplicaItem item)
     {
-        var before = Snapshot(); maximum = Math.Max(1, item.Maximum); current = Math.Min(item.Amount, maximum);
+        var before = Snapshot(); ImageHeld = item.HeldParts; maximum = Math.Max(1, item.Maximum); current = Math.Min(item.Amount, maximum);
         recovering = item.Active && current < maximum; remaining = recovering ? item.CooldownRemaining : 0;
         if (item.HasConfiguration) { baseCooldown = item.BaseCooldown; reduceFlat = item.ReductionFlat; reducePercent = item.ReductionPercent; autoRecover = item.AutoRecover; }
         Changed(PNAbilityChangeReason.Refreshed, before);
@@ -140,11 +145,11 @@ public sealed partial class PNAbilityCounter
     {
         var timed = DurationRemaining;
         return new PNAbilityReplicaItem(Id, index, current, maximum, false, 0, timed.HasValue, timed ?? 0,
-            0, 0, 0, false, grants.Select(g => new PNAbilityReplicaGrant(g.Id, g.Count, g.Remaining)));
+            0, 0, 0, false, grants.Select(g => new PNAbilityReplicaGrant(g.Id, g.Count, g.Remaining)), false, CapturedHeld);
     }
     internal override void ApplyReplica(PNAbilityReplicaItem item)
     {
-        var before = Snapshot(); maximum = Math.Max(1, item.Maximum); grants.Clear(); current = 0;
+        var before = Snapshot(); ImageHeld = item.HeldParts; maximum = Math.Max(1, item.Maximum); grants.Clear(); current = 0;
         int amount = Math.Min(item.Amount, maximum);
         if (item.HasConfiguration)
         {
@@ -158,10 +163,10 @@ public sealed partial class PNAbilityCounter
 public sealed partial class PNAbilityState
 {
     internal override PNAbilityReplicaItem CaptureReplica(int index) => new PNAbilityReplicaItem(Id, index, active ? 1 : 0, 1, active, cooldownRemaining, duration.HasValue, duration ?? 0,
-        cooldown, reduceFlat, reducePercent, false, null, Transient);
+        cooldown, reduceFlat, reducePercent, false, null, Transient, CapturedHeld);
     internal override void ApplyReplica(PNAbilityReplicaItem item)
     {
-        var before = Snapshot(); active = item.Active; duration = active && item.HasDuration ? item.DurationRemaining : (double?)null; cooldownRemaining = item.CooldownRemaining;
+        var before = Snapshot(); ImageHeld = item.HeldParts; active = item.Active; duration = active && item.HasDuration ? item.DurationRemaining : (double?)null; cooldownRemaining = item.CooldownRemaining;
         if (item.HasConfiguration) { cooldown = item.BaseCooldown; reduceFlat = item.ReductionFlat; reducePercent = item.ReductionPercent; }
         Changed(PNAbilityChangeReason.Refreshed, before);
     }

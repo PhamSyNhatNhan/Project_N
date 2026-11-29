@@ -92,7 +92,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
         var values = abilities.ClockValues; var rates = manager.ClockRates;
         var bindings = new JObject();
         if (skill?.Bindings != null) foreach (var pair in skill.Bindings.Snapshot().OrderBy(p => p.Key.ToString(), StringComparer.Ordinal)) bindings[pair.Key.ToString()] = pair.Value.ToString();
-        return new JObject { ["v"] = 2, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
+        return new JObject { ["v"] = 3, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
             ["n"] = world?.Incarnation ?? 1, ["i"] = target.Entity.Value, ["g"] = target.Generation, ["t"] = sample.Local,
             ["c"] = new JArray(values.Game, values.Entity, values.Raw), ["q"] = new JArray(rates.Game, rates.Entity, rates.Raw),
             ["k"] = skill?.LastCastKey ?? 0, ["r"] = GetComponent<PNSkillRemoteInput>()?.CaptureOwnerResult() ?? new JObject { ["ack"] = 0, ["p"] = 0, ["rej"] = new JArray() },
@@ -100,7 +100,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
     }
     public static List<PNAbilityReplicaItem> Parse(JToken value, out IReadOnlyDictionary<EveId, EveId> bindings)
     {
-        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 2 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema2.");
+        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 3 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema3.");
         GuidId(o["e"]); GuidId(o["w"]);
         if (PNAbilityReplicaWire.Long(o["n"]) < 1 || PNAbilityReplicaWire.Long(o["i"]) < 1 || PNAbilityReplicaWire.Long(o["g"]) < 1 || PNAbilityReplicaWire.Long(o["k"]) < 0) throw new FormatException("Ability owner identity.");
         PNAbilityReplicaWire.Nonnegative(o["t"]); Vector(o["c"]); Vector(o["q"]); PNSkillRemoteInput.ValidateOwnerResult(o["r"]);

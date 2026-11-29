@@ -4,21 +4,21 @@ using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 
-// skill_owner schema2 rows. The sync block's 4096B bound also applies to grants.
+// skill_owner schema3 rows (schema2 + the held parts, Docs/AbilityHoldPlan.md). The sync block's 4096B bound also applies to grants.
 public static class PNAbilityReplicaWire
 {
     public static JArray Capture(IEnumerable<PNAbilityReplicaItem> items)
         => new JArray(items.Select(i => (object)new JArray(i.Id.ToString(), i.Index, i.Amount, i.Maximum, i.Active ? 1 : 0,
             i.CooldownRemaining, i.HasDuration ? i.DurationRemaining : -1d, i.BaseCooldown, i.ReductionFlat, i.ReductionPercent,
             i.AutoRecover ? 1 : 0, i.Transient ? 1 : 0,
-            new JArray(i.Grants.Select(g => (object)new JArray(g.Id, g.Amount, g.Remaining ?? -1))))));
+            new JArray(i.Grants.Select(g => (object)new JArray(g.Id, g.Amount, g.Remaining ?? -1))), (int)i.HeldParts)));
     public static List<PNAbilityReplicaItem> Parse(JArray rows)
     {
         if (rows == null || rows.Count > 256) throw new FormatException("Bounded Ability rows required.");
         var result = new List<PNAbilityReplicaItem>(); var seen = new HashSet<(EveId, int)>(); int grants = 0;
         foreach (var value in rows)
         {
-            if (!(value is JArray r) || r.Count != 13 || r[0].Type != JTokenType.String || !(r[12] is JArray groups)) throw new FormatException("Ability schema2 row.");
+            if (!(value is JArray r) || r.Count != 14 || r[0].Type != JTokenType.String || !(r[12] is JArray groups)) throw new FormatException("Ability schema3 row.");
             var id = EveId.Parse((string)r[0]); int index = Integer(r[1]), amount = Integer(r[2]), maximum = Integer(r[3]);
             if (index < 0 || amount < 0 || maximum < 1 || amount > maximum || !seen.Add((id, index))) throw new FormatException("Ability identity/quantity.");
             double duration = Number(r[6]); if (duration < 0 && duration != -1) throw new FormatException("Ability duration sentinel.");
@@ -30,8 +30,9 @@ public static class PNAbilityReplicaWire
                 if (key <= previous || count < 1 || seconds < 0 && seconds != -1) throw new FormatException("Ability grant.");
                 previous = key; groupsList.Add(new PNAbilityReplicaGrant(key, count, seconds == -1 ? (double?)null : seconds));
             }
+            int held = Integer(r[13]); if (held < 0 || (held & ~(int)PNAbilityHolds.Every) != 0) throw new FormatException("Ability held parts.");
             var item = new PNAbilityReplicaItem(id, index, amount, maximum, Flag(r[4]), Nonnegative(r[5]), duration >= 0, Math.Max(0, duration),
-                Nonnegative(r[7]), Nonnegative(r[8]), Number(r[9]), Flag(r[10]), groupsList, Flag(r[11]));
+                Nonnegative(r[7]), Nonnegative(r[8]), Number(r[9]), Flag(r[10]), groupsList, Flag(r[11]), (PNAbilityHoldParts)held);
             if (groupsList.Count > 0 && groupsList.Sum(g => (long)g.Amount) != amount) throw new FormatException("Ability grant sum.");
             result.Add(item);
         }

@@ -28,37 +28,41 @@ public static class PNAbilityReplicaProjection
         if (definition.Kind == PNAbilityKind.State && item.Amount != (item.Active ? 1 : 0)) throw new FormatException("State flag/amount.");
     }
     public static PNAbilityReplicaItem Advance(PNAbilityReplicaItem item, PNAbilityDefinition definition, double elapsed)
+        => Advance(item, definition, elapsed, elapsed);
+    // `primary` ages a State's duration or a Counter's grants, `secondary` a State's cooldown or a Cooldown's recovery; a part the item says is held takes none of it (Docs/AbilityHoldPlan.md).
+    internal static PNAbilityReplicaItem Advance(PNAbilityReplicaItem item, PNAbilityDefinition definition, double primary, double secondary)
     {
-        PNAbilityDefinition.RequireSeconds(elapsed, true);
+        PNAbilityDefinition.RequireSeconds(primary, true); PNAbilityDefinition.RequireSeconds(secondary, true);
         var value = item.WithConfiguration(definition);
         Validate(value, definition);
+        double timedElapsed = PNAbilityHolds.Primary(definition.Kind, value.HeldParts, primary), coolElapsed = PNAbilityHolds.Secondary(definition.Kind, value.HeldParts, secondary);
         int amount = value.Amount; bool active = value.Active, timed = value.HasDuration;
         double remaining = value.CooldownRemaining, duration = value.DurationRemaining;
         var grants = value.Grants;
-        if (definition.Kind == PNAbilityKind.Cooldown && active && elapsed >= remaining)
+        if (definition.Kind == PNAbilityKind.Cooldown && active && coolElapsed > 0 && coolElapsed >= remaining)
         {
-            double surplus = elapsed - remaining, period = value.ActualCooldown;
+            double surplus = coolElapsed - remaining, period = value.ActualCooldown;
             if (definition.Recovery == PNAbilityRecovery.AllAtOnce || period == 0) amount = value.Maximum;
             else amount += (int)Math.Min(value.Maximum - amount, 1 + Math.Floor(surplus / period));
             active = amount < value.Maximum;
             remaining = active ? period - surplus % period : 0;
         }
-        else if (definition.Kind == PNAbilityKind.Cooldown && active) remaining -= elapsed;
+        else if (definition.Kind == PNAbilityKind.Cooldown && active) remaining -= coolElapsed;
         else if (definition.Kind == PNAbilityKind.State)
         {
-            if (active && timed && duration <= elapsed)
+            if (active && timed && timedElapsed > 0 && duration <= timedElapsed)
             {
-                double after = elapsed - duration;
+                double after = Math.Max(0, coolElapsed - duration);
                 remaining = definition.CooldownStart == PNAbilityCooldownStart.OnEnd
-                    ? Math.Max(0, value.ActualCooldown - after) : Math.Max(0, remaining - elapsed);
+                    ? Math.Max(0, value.ActualCooldown - after) : Math.Max(0, remaining - coolElapsed);
                 active = timed = false; duration = 0; amount = 0;
             }
-            else { remaining = Math.Max(0, remaining - elapsed); if (active && timed) duration -= elapsed; }
+            else { remaining = Math.Max(0, remaining - coolElapsed); if (active && timed) duration -= timedElapsed; }
         }
         else if (definition.Kind == PNAbilityKind.Counter)
         {
-            grants = grants.Where(g => !g.Remaining.HasValue || g.Remaining.Value > elapsed)
-                .Select(g => new PNAbilityReplicaGrant(g.Id, g.Amount, g.Remaining.HasValue ? g.Remaining - elapsed : null)).ToArray();
+            grants = grants.Where(g => !g.Remaining.HasValue || g.Remaining.Value > timedElapsed)
+                .Select(g => new PNAbilityReplicaGrant(g.Id, g.Amount, g.Remaining.HasValue ? g.Remaining - timedElapsed : null)).ToArray();
             amount = grants.Sum(g => g.Amount);
             double? next = grants.Where(g => g.Remaining.HasValue).Select(g => g.Remaining).OrderBy(t => t).FirstOrDefault();
             timed = next.HasValue; duration = next ?? 0;
@@ -133,6 +137,6 @@ public static class PNAbilityReplicaProjection
             amount = active ? 1 : 0;
         }
         return new PNAbilityReplicaItem(truth.Id, truth.Index, amount, maximum, active, remaining, timed, duration,
-            baseCd, flat, percent, auto, grants, truth.Transient);
+            baseCd, flat, percent, auto, grants, truth.Transient, truth.HeldParts);
     }
 }
