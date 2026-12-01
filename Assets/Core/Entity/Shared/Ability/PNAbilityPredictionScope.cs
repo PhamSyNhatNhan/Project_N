@@ -183,6 +183,8 @@ public sealed partial class PNAbilityCollection
         finally { composingPrediction = was; }
     }
     internal void RecordPredictionWrite(PNAbility ability) { if (!composingPrediction) prediction?.Complete(ability); }
+    // A replica that may not write now and has no guess open: ending a state is the authority's to do (PNAbilityState.End). A held authority is not this: it still refuses.
+    internal bool LeavesEndToAuthority => !disposed && prediction == null && IsReplica && canMutate != null && !canMutate();
     internal void RequireMutable(PNAbility who)
     {
         if (prediction != null && who != null && !disposed && IsReplica) { prediction.Record(who); return; }

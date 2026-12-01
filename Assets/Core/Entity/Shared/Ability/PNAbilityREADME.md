@@ -219,6 +219,18 @@ removal, recreate a known definition with `CreateInstance` if needed. Unload/des
 dispose runtime and observers. A new load restores definitions and a new handle
 scope. Session end makes manager inaccessible until unload/reload.
 
+Retiring: a module call may write, both while loading and while an entity is retired
+(`InvalidateAndHide` and `Unload` invalidate the context first, then switch skills off
+or unload them inside a module call). A cast cancelled there can run its Ability
+clean-up to the end, with the normal change notices, on a collection about to be
+dropped. Outside a module call a retired entity still refuses.
+
+Ending a state on a replica: where a write would be refused because this machine is a
+replica with no guess open, `PNAbilityState.End()` returns false and writes nothing;
+the authority's image ends the state. Skill code that cleans up when a button is let
+go needs no network branch. Inside a guess the end is written and can be rolled back.
+Every other write still refuses there, and a held authority still refuses `End()`.
+
 The manager passes a stable replica-role delegate independently of its mutation
 permission. A paused/held authority is still authority: it cannot ApplyReplica,
 AdvanceReplica or BeginPrediction just because CanMutate temporarily became false.

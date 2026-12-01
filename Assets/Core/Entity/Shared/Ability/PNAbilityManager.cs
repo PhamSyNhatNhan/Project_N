@@ -93,7 +93,8 @@ public class PNAbilityManager : MonoBehaviour, EveIEntityLoadStep
             if(entries!=null)content.AddRange(PNAbilityDefinition.Parse(entries.ToString()));
         }
         definitions = definitions.Concat(content);
-        abilities = new PNAbilityCollection(definitions, () => context.CanMutate || context.IsValid && context.AllowsModuleAccess, () => !context.Session.HasAuthority);
+        // A module call may write: loading, and also retiring (the context is invalid first, then skills are switched off and unloaded), so a cancel's clean-up runs to its end on a collection about to be dropped.
+        abilities = new PNAbilityCollection(definitions, () => context.CanMutate || context.AllowsModuleAccess, () => !context.Session.HasAuthority);
         this.context = context; clock = GetComponent<EveTimeScale>();
         abilities.Changed += ForwardChange;
         abilities.ObserverFailed += ReportObserver;

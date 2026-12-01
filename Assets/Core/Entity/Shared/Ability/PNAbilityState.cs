@@ -58,8 +58,10 @@ public sealed partial class PNAbilityState : PNAbility
         RequireAttached(); var before = Snapshot(); cooldownRemaining = ActualCooldown;
         Changed(PNAbilityChangeReason.Reconfigured, before);
     }
+    // False when nothing was ended: the state was off, or this machine leaves the end to the authority (a replica outside a guess, e.g. a button let go after the guessed cast ended): its image ends the state.
     public bool End()
     {
+        if (IsAttached && Owner.LeavesEndToAuthority) return false;
         RequireAttached(); if (!active) return false;
         EndInternal(PNAbilityChangeReason.Ended); return true;
     }

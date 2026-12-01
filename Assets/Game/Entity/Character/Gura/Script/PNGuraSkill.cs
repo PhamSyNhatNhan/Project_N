@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -6,7 +7,7 @@ using UnityEngine;
 // EN: Gura's own skill class (Docs/GuraCharacter.md). Every slot is a registered behavior binding (PNGuraContent); the shared player logic keeps the Dash, but with Gura's own Dash data
 //     (2 charges, 7 s each, `gura_dash_charge`). The Dash gestures are Gura's: a tap is the plain Dash; keeping the button held dashes once and puts the water coat on her (move speed, a timed State whose
 //     registered `stateEffects` apply and take back the bonus). The coat lasts while the button is held, at most its own duration; a stun or a menu counts as letting go. When it ends - either way -
-//     it raises the next-strike flag (the next Attack press is the third strike); death takes the coat with no flag. The states are Ability state, so the flag and the coat follow the entity on every machine.
+//     it raises the next-strike flag (the next Attack press is the third strike). Death takes every Ability of her moveset back to its start (the coat gives no flag). The states are Ability state, so the flag and the coat follow the entity on every machine.
 // VI: Class skill rieng cua Gura: moi o la binding dang ky; Dash dung logic chung voi du lieu Dash cua Gura. Tap = Dash thuong; giu = Dash mot lan + ao nuoc den khi buong (toi da theo thoi luong), ao tat moi cap co.
 [DisallowMultipleComponent]
 public class PNGuraSkill : PNPlayerSkill
@@ -18,12 +19,16 @@ public class PNGuraSkill : PNPlayerSkill
     private PNStat owner;
     private PNControlState controlled;
     private bool heldDashed;
+    private EveId[] movesetAbilities = Array.Empty<EveId>();
 
     public override void Load(EveEntityLoadContext context)
     {
         base.Load(context);
         // The Ability states are declared by the moveset skill data (loaded with the character before this skill); the effects bound to them are declared there too.
-        BindStateEffects(Abilities, PNStateEffectData.ParseAll((GetData(PNGuraContent.Moveset).Skill as JObject)?["stateEffects"]));
+        var moveset = GetData(PNGuraContent.Moveset).Skill as JObject;
+        var declared = moveset?["abilities"];
+        movesetAbilities = declared == null ? Array.Empty<EveId>() : PNAbilityDefinition.Parse(declared.ToString()).Select(d => d.Id).ToArray();
+        BindStateEffects(Abilities, PNStateEffectData.ParseAll(moveset?["stateEffects"]));
         owner = GetComponent<PNStat>(); if (owner != null) owner.Died += OnOwnerDied;
         controlled = Controls; controlled.Changed += OnControlsChanged;
     }
@@ -48,7 +53,13 @@ public class PNGuraSkill : PNPlayerSkill
 
     // A stun (every skill locked) counts as letting go.
     private void OnControlsChanged() { if (controlled != null && !controlled.IsAllowed(PNControlIds.SkillAll)) EndCoat(); }
-    private void OnOwnerDied(PNDamageResult result) => EndCoat();
+    // Death resets what the moveset declares, whatever it declares (the Burst and with it its bonus and Ultimate, stacks, flags, chain, cooldowns). The cast and the held input are already stopped by the
+    // framework's own death handlers, which listen first; the Dash charges are the shared Dash's reset.
+    private void OnOwnerDied(PNDamageResult result)
+    {
+        foreach (var id in movesetAbilities)
+            foreach (var ability in Abilities.Find(id)) ability.Reset();
+    }
     private void EndCoat()
     {
         if (Abilities != null && GuraResources.IsOn(Abilities, PNGuraContent.WaterCoat)) GuraResources.End(Abilities, PNGuraContent.WaterCoat);
