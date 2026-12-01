@@ -14,6 +14,8 @@ public partial class PNSkill
     private readonly Dictionary<EveId,BehaviorState> bindingBehaviors=new Dictionary<EveId,BehaviorState>();
     private readonly Dictionary<(EveId Profile,EveId Slot),BehaviorState> slotBehaviors=new Dictionary<(EveId,EveId),BehaviorState>();
     private readonly Dictionary<EveId,BehaviorState> gestures=new Dictionary<EveId,BehaviorState>();
+    // The gestures a running cast took through its profile's `borrowSlots` (Docs/SkillSlotBorrowPlan.md); they stay with that behavior until released.
+    private readonly HashSet<EveId> borrowedGestures=new HashSet<EveId>();
     // G3b. The held gestures: a gesture that has Performed (a hold, a repeat) and not yet Canceled. The binding layer owns this state, on every side: the authority records it as it dispatches the input, a
     // client as it forwards it (it has no behavior to dispatch to). A skill reads `IsGestureHeld`; the release hook of its behavior keeps its own side effects.
     // VI: Cử chỉ đang giữ: đã Performed, chưa Canceled. Lớp binding giữ trạng thái này ở mọi phía; skill chỉ đọc.
@@ -40,6 +42,8 @@ public partial class PNSkill
     public PNSkillBindingState Bindings {get;private set;}
     public PNSkillBindingProfile BindingProfile(EveId id)=>registry.Get<PNSkillBindingProfile>().GetEffective(id);
     public EveId ExecutingProfile=>executingBehavior?.Profile.Id??default;
+    // Another slot's cast runs and would not take a press of `slot` (it does not borrow it).
+    public bool IsBusyWithOtherSlot(EveId slot)=>executingBehavior!=null&&CurrentInvocation!=null&&executingSlot!=slot&&!executingBehavior.Profile.Borrows(slot);
     public event Action<PNSkillBindingChange> BindingChanged;
     private IReadOnlyCollection<EveId> bindingAbilityView=Array.Empty<EveId>(),selectedAbilityView=Array.Empty<EveId>();
     public IReadOnlyCollection<EveId> BindingAbilityIds=>bindingAbilityView;
@@ -203,27 +207,40 @@ public partial class PNSkill
         return DispatchSlot(slot,input);
     }
     // The one path a slot input takes through the binding layer, on the authority and (as a guess) on the owner's client.
+    // Borrowing (Docs/SkillSlotBorrowPlan.md): a press that starts while a cast runs whose profile lists the slot in `borrowSlots` goes to that cast's behavior for the whole gesture (its release too,
+    // even after the cast ended); the slot's own profile never sees it. Both machines route the same way because both run this method, so nothing about it travels.
     private bool DispatchSlot(EveId slot,PNSkillInputEvent input)
     {
         if(Bindings==null||Bindings.IsFaulted||bindingsDisposed||input.Phase!=PNSkillInputPhase.Canceled&&!AllowsBindingInput)return false;
         if(!Bindings.TryGet(slot,out var profile))return false;
         BehaviorState value;
-        if(input.Phase==PNSkillInputPhase.Started){if(gestures.ContainsKey(slot))CancelGesture(slot,false);value=Behavior(profile,slot);gestures[slot]=value;gestureInteractions[slot]=input.Interaction;}
+        if(input.Phase==PNSkillInputPhase.Started)
+        {
+            if(gestures.ContainsKey(slot))CancelGesture(slot,false);
+            var running=executingBehavior;
+            if(running!=null&&!running.Faulted&&slot!=executingSlot&&running.Profile.Borrows(slot)){value=running;borrowedGestures.Add(slot);}
+            else value=Behavior(profile,slot);
+            gestures[slot]=value;gestureInteractions[slot]=input.Interaction;
+        }
         else if(!gestures.TryGetValue(slot,out value))return false;
         TrackHold(slot,input);
-        bool result=SendInput(value,slot,input);
-        if(input.Phase==PNSkillInputPhase.Canceled){gestures.Remove(slot);gestureInteractions.Remove(slot);}return result;
+        bool result=SendInput(value,slot,input,borrowedGestures.Contains(slot));
+        if(input.Phase==PNSkillInputPhase.Canceled){gestures.Remove(slot);gestureInteractions.Remove(slot);borrowedGestures.Remove(slot);}return result;
     }
     public bool RequestExact(EveId profile,PNSkillInputEvent input)
     {if(!IsReady||!HasGameplayAuthority||!AllowsBindingInput) return false;return SendInput(Behavior(profile),default,input);}
-    private bool SendInput(BehaviorState value,EveId slot,PNSkillInputEvent input)
+    // Counts the presses (each phase) a running cast took through `borrowSlots`. The authority reads it to tell a borrowed press, which begins no activation, from a declined one.
+    public long BorrowedInputSerial {get;private set;}
+    private bool SendInput(BehaviorState value,EveId slot,PNSkillInputEvent input,bool borrowed=false)
     {
         if(value.Faulted)return false;
-        if(inputBehavior!=null)throw new InvalidOperationException("Reentrant Skill input.");inputBehavior=value;inputSlot=slot;inputPhase=input.Phase;
+        if(inputBehavior!=null)throw new InvalidOperationException("Reentrant Skill input.");
+        if(borrowed)BorrowedInputSerial++;
+        inputBehavior=value;inputSlot=slot;inputPhase=input.Phase;input=input.Dispatched(slot,borrowed);
         try{value.Behavior.Input(input);return true;}catch(Exception error){if(ReferenceEquals(executingBehavior,value))CancelBindingExecution();BindingError(error);return false;}finally{inputBehavior=null;inputSlot=default;while(bindingChanges.Count>0)ApplyBindingChange(bindingChanges.Dequeue());}
     }
     private void CancelGesture(EveId slot,bool changed)
-    {if(!gestures.TryGetValue(slot,out var owner))return;var interaction=gestureInteractions[slot];gestures.Remove(slot);gestureInteractions.Remove(slot);heldGestures.Remove((slot,interaction));SendInput(owner,slot,new PNSkillInputEvent(PNSkillInputPhase.Canceled,interaction,changed));}
+    {if(!gestures.TryGetValue(slot,out var owner))return;var interaction=gestureInteractions[slot];bool borrowed=borrowedGestures.Remove(slot);gestures.Remove(slot);gestureInteractions.Remove(slot);heldGestures.Remove((slot,interaction));SendInput(owner,slot,new PNSkillInputEvent(PNSkillInputPhase.Canceled,interaction,changed),borrowed);}
     private void BindingsChanged(PNSkillBindingChange change)
     {if(inputBehavior!=null){bindingChanges.Enqueue(change);return;}ApplyBindingChange(change);}
     private void ApplyBindingChange(PNSkillBindingChange change)
@@ -286,7 +303,7 @@ public partial class PNSkill
         var failures=new List<Exception>();
         bindingsDisposed=true;try{CancelBindingInputs();}finally{
             var stat=GetComponent<PNStat>();if(stat!=null)stat.Died-=BindingDeath;
-            Bindings?.Dispose();Bindings=null;foreach(var value in bindingBehaviors.Values.Concat(slotBehaviors.Values))try{value.Dispose();}catch(Exception e){failures.Add(e);}bindingBehaviors.Clear();slotBehaviors.Clear();gestures.Clear();gestureInteractions.Clear();bindingChanges.Clear();stateSchemas.Clear();stateDeathPolicies.Clear();bindingAbilityIds.Clear();bindingAbilityView=selectedAbilityView=Array.Empty<EveId>();BindingChanged=null;
+            Bindings?.Dispose();Bindings=null;foreach(var value in bindingBehaviors.Values.Concat(slotBehaviors.Values))try{value.Dispose();}catch(Exception e){failures.Add(e);}bindingBehaviors.Clear();slotBehaviors.Clear();gestures.Clear();borrowedGestures.Clear();gestureInteractions.Clear();bindingChanges.Clear();stateSchemas.Clear();stateDeathPolicies.Clear();bindingAbilityIds.Clear();bindingAbilityView=selectedAbilityView=Array.Empty<EveId>();BindingChanged=null;
         }
         if(failures.Count>0)throw new AggregateException("Skill binding cleanup failed.",failures);
     }

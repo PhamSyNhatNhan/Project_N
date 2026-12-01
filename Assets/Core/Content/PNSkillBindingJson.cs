@@ -10,7 +10,7 @@ public sealed partial class PNBuffContentBatch
     {
         foreach(var token in Array(root["skillBindingProfiles"]))
         {
-            var obj=Object(token);Fields(obj,"id","entrySkillId","behaviorId","data","input","actionDataIds","abilities","resetAbilitiesOnDeath","displayAbilityIds");
+            var obj=Object(token);Fields(obj,"id","entrySkillId","behaviorId","data","input","actionDataIds","abilities","resetAbilitiesOnDeath","displayAbilityIds","borrowSlots");
             var id=Owned(String(obj,"id"),document);
             if(skillProfiles.ContainsKey(id)||hub.Get<PNSkillBindingProfile>().TryGet(id,out _))throw new FormatException("Duplicate binding profile: "+id);
             var inputObj=Object(obj["input"]);Fields(inputObj,"CanTap","PressImmediately","HoldMode","TapDuration","HoldDuration","SlowTapDuration","RepeatDelay","RepeatInterval");
@@ -23,7 +23,8 @@ public sealed partial class PNBuffContentBatch
             var input=inputObj.ToObject<PlayerSkillInputConfig>();input.Validate();
             var ids=Array(obj["actionDataIds"]).Select(x=>EveId.Parse(x.Value<string>())).ToArray();
             var profile=new PNSkillBindingProfile(id,EveId.Parse(String(obj,"entrySkillId")),EveId.Parse(String(obj,"behaviorId")),obj["data"],input,ids,
-                obj["abilities"]==null?System.Array.Empty<PNAbilityDefinition>():PNAbilityDefinition.Parse(obj["abilities"].ToString()),Bool(obj,"resetAbilitiesOnDeath"),Array(obj["displayAbilityIds"]).Select(x=>EveId.Parse(x.Value<string>())));
+                obj["abilities"]==null?System.Array.Empty<PNAbilityDefinition>():PNAbilityDefinition.Parse(obj["abilities"].ToString()),Bool(obj,"resetAbilitiesOnDeath"),Array(obj["displayAbilityIds"]).Select(x=>EveId.Parse(x.Value<string>())),
+                obj["borrowSlots"]==null?null:Array(obj["borrowSlots"]).Select(x=>{if(x.Type!=JTokenType.String)throw new FormatException("borrowSlots holds slot ids.");return EveId.Parse(x.Value<string>());}).ToArray());
             skillProfiles.Add(id,profile);
             profile.SourceDocument=document;
             checks.Add(()=>{

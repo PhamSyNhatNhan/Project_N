@@ -77,7 +77,16 @@ public static class EveSkillRemoteInputChecks
             service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(6, PNSkillSlots.Attack, PNSkillInputPhase.Started, PNSkillInteraction.Tap, attackProfile));
             service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(7, PNSkillSlots.Attack, PNSkillInputPhase.Canceled, PNSkillInteraction.Tap, attackProfile));
             Check(remote.QueuedCount == 0 && remote.AckedKey == 7, "a normal attack press during an attack is accepted at once and acknowledged (ack " + remote.AckedKey + ")");
+            // a press the owner's copy began a cast with waits while another slot's cast still runs here (this machine is behind), and is not used up
+            var guessed = Input(12, PNSkillSlots.Skill, PNSkillInputPhase.Started, PNSkillInteraction.Tap, skillProfile); guessed["g"] = 1;
+            Check(skill.IsBusyWithOtherSlot(PNSkillSlots.Skill) && !skill.IsBusyWithOtherSlot(PNSkillSlots.Attack), "(setup) the attack cast still runs: busy for the Skill slot, not for its own");
+            service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, guessed);
+            Check(remote.QueuedCount == 1 && remote.AckedKey < 12, "a guessed Skill press waits for the running attack (queued " + remote.QueuedCount + ", ack " + remote.AckedKey + ")");
+            for (int i = 0; i < 60 && remote.QueuedCount > 0; i++) Frame(.005f);
+            Check(remote.QueuedCount == 0 && remote.AckedKey == 12, "and is delivered when the attack ends, or after the queue limit (queued " + remote.QueuedCount + ", ack " + remote.AckedKey + ")");
+            service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(13, PNSkillSlots.Skill, PNSkillInputPhase.Canceled, PNSkillInteraction.Tap, skillProfile));
             int frames = 0; while (skill.IsBusy && frames++ < 1000) Frame(.005f);
+            skill.SkillRecovery.ResetToFull();
 
             // a press that stays impossible is refused after 0.25 s: Skill goes on cooldown, a second Skill press cannot start
             service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(8, PNSkillSlots.Skill, PNSkillInputPhase.Started, PNSkillInteraction.Tap, skillProfile));

@@ -61,7 +61,14 @@ internal static class PNSkillObjectSpawn
         if (!ReferenceEquals(manager.Session.Registry, context.Registry)) throw new InvalidOperationException("Projectile operation session mismatch.");
         var position = context.Position ?? caster.transform.position;
         var aim = context.Direction.Value; PNStat aimTarget = null;
-        if (settings.AimRadius.HasValue)
+        var chosen = settings.AimContextTarget && context.Targets.Count > 0 ? context.Targets[0] : null;
+        if (chosen != null && chosen.IsReady && !chosen.IsDead)
+        {
+            aimTarget = chosen;
+            var toChosen = chosen.transform.position - position; toChosen.y = 0;
+            if (toChosen.sqrMagnitude > 1e-8f) aim = toChosen;
+        }
+        else if (settings.AimRadius.HasValue)
         {
             aimTarget = PNTargetSelector.Select(manager.Targets.Acquire(context.World), new PNTargetQuery
             {
@@ -83,7 +90,8 @@ internal static class PNSkillObjectSpawn
                 var side = Vector3.Cross(Vector3.up, heading);
                 if (side.sqrMagnitude > 1e-8f) heading = Quaternion.AngleAxis(-(float)settings.Pitches[i], side.normalized) * heading;
             }
-            var receipt = manager.Create(launch, new PNProjectileSpawn(scene, position, heading, aimTarget, Math.Min(i, PNProjectileManager.MaxReportedIndex)));
+            int index = context.Invocation != null ? context.Invocation.TakeProjectileIndex(PNProjectileManager.MaxReportedIndex + 1) : Math.Min(i, PNProjectileManager.MaxReportedIndex);
+            var receipt = manager.Create(launch, new PNProjectileSpawn(scene, position, heading, aimTarget, index));
             results.Add(receipt);
             if (receipt.Status == PNProjectileStatus.Failed) throw new InvalidOperationException("Projectile creation failed.", receipt.Error);
         }

@@ -189,6 +189,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
         manager.MarkReplicaReconciled();
         replicaRates = rates;
         AppliedRevision = pendingRevision; AppliedAge = age; Bindings = pendingBindings; Prepared = true; deadline = 0; lastImageLocal = sample.Local;
+        skill?.Bindings?.MirrorReplica(Bindings);
         pending = null; pendingItems = null; pendingBindings = null;
         Applied?.Invoke(); GetComponent<PNSkillRemoteInput>()?.CompleteOwnerImage();
     }

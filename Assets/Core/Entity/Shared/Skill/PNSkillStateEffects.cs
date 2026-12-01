@@ -21,6 +21,13 @@ public sealed class PNStateEffectData
     // Content writes `"look": "<id>"` or `"look": ["<id>", ...]`. `LookId` is the first one (or none).
     public IReadOnlyList<EveId> LookIds { get; private set; } = Array.Empty<EveId>();
     public EveId LookId => LookIds.Count > 0 ? LookIds[0] : default;
+    // Optional slot binding that lasts exactly as long as the state (Docs/SkillSlotBorrowPlan.md B2): `"binding": {slot, profileId, priority?, applyTransition?, releaseTransition?}`.
+    public EveId BindingSlot { get; private set; }
+    public EveId BindingProfileId { get; private set; }
+    public int BindingPriority { get; private set; }
+    public PNSkillTransition BindingApply { get; private set; }
+    public PNSkillTransition BindingRelease { get; private set; }
+    public bool HasBinding => BindingSlot.IsValid;
 
     public static IReadOnlyList<PNStateEffectData> ParseAll(JToken token)
     {
@@ -39,7 +46,7 @@ public sealed class PNStateEffectData
     {
         if (!(token is JObject obj)) throw new FormatException("A stateEffects entry must be an object.");
         foreach (var property in obj.Properties())
-            if (property.Name != "state" && property.Name != "statSource" && property.Name != "buffs" && property.Name != "look")
+            if (property.Name != "state" && property.Name != "statSource" && property.Name != "buffs" && property.Name != "look" && property.Name != "binding")
                 throw new FormatException("Unknown stateEffects field: " + property.Name);
         if (obj["state"]?.Type != JTokenType.String) throw new FormatException("stateEffects entry needs a state ID.");
         var data = new PNStateEffectData { State = EveId.Parse(obj["state"].Value<string>()) };
@@ -85,7 +92,26 @@ public sealed class PNStateEffectData
             }
             data.LookIds = looks;
         }
-        if (!data.SourceId.IsValid && data.BuffIds.Count == 0 && data.LookIds.Count == 0) throw new FormatException("A stateEffects entry needs a statSource, buffs or a look.");
+        if (obj["binding"] != null)
+        {
+            if (!(obj["binding"] is JObject binding)) throw new FormatException("A stateEffects binding must be an object.");
+            foreach (var property in binding.Properties())
+                if (property.Name != "slot" && property.Name != "profileId" && property.Name != "priority" && property.Name != "applyTransition" && property.Name != "releaseTransition")
+                    throw new FormatException("Unknown stateEffects binding field: " + property.Name);
+            if (binding["slot"]?.Type != JTokenType.String || binding["profileId"]?.Type != JTokenType.String) throw new FormatException("A stateEffects binding needs slot and profileId.");
+            if (binding["priority"] != null && binding["priority"].Type != JTokenType.Integer) throw new FormatException("A stateEffects binding priority is an integer.");
+            PNSkillTransition Transition(string field)
+            {
+                var token2 = binding[field];
+                if (token2 == null) return PNSkillTransition.FinishCurrent;
+                if (token2.Type == JTokenType.String && token2.Value<string>() == "FinishCurrent") return PNSkillTransition.FinishCurrent;
+                if (token2.Type == JTokenType.String && token2.Value<string>() == "CancelCurrent") return PNSkillTransition.CancelCurrent;
+                throw new FormatException("Unknown binding transition: " + field);
+            }
+            data.BindingSlot = EveId.Parse(binding["slot"].Value<string>()); data.BindingProfileId = EveId.Parse(binding["profileId"].Value<string>());
+            data.BindingPriority = binding["priority"]?.Value<int>() ?? 0; data.BindingApply = Transition("applyTransition"); data.BindingRelease = Transition("releaseTransition");
+        }
+        if (!data.SourceId.IsValid && data.BuffIds.Count == 0 && data.LookIds.Count == 0 && !data.HasBinding) throw new FormatException("A stateEffects entry needs a statSource, buffs, a look or a binding.");
         return data;
     }
     // Content check: every modifier resolves, every Buff and look exists.
@@ -104,6 +130,7 @@ public sealed class PNStateEffectData
         }
         foreach (var id in BuffIds) hub.Buffs().Get(id);
         foreach (var id in LookIds) hub.Get<PNLookDefinition>().Get(id);
+        if (HasBinding) hub.Get<PNSkillBindingProfile>().Get(BindingProfileId);
     }
 }
 
@@ -114,8 +141,10 @@ public partial class PNSkill
         public PNStateEffectData Data; public PNSkill Owner; public PNStat Stat; public bool Held;
         public readonly List<IDisposable> Buffs = new List<IDisposable>();
         public bool Statted;
+        public PNSkillBindingLease Binding;
         public void Dispose()
         {
+            var lease = Binding; Binding = null; lease?.Dispose();
             for (int i = Buffs.Count - 1; i >= 0; i--) { var buff = Buffs[i]; Buffs.RemoveAt(i); buff.Dispose(); }
             if (Statted) { Statted = false; if (Stat != null && Stat.IsReady) Stat.RemoveSource(Data.SourceId); }
         }
@@ -182,6 +211,14 @@ public partial class PNSkill
         {
             if (data.SourceId.IsValid) { effect.Stat.SetSource(data.SourceId, data.Modifiers); effect.Statted = true; }
             foreach (var id in data.BuffIds) effect.Buffs.Add(StartStateBuff(id));
+            if (data.HasBinding)
+            {
+                if (Bindings == null) throw new InvalidOperationException("stateEffects binds a slot on a skill with no bindings.");
+                var receipt = Bindings.AcquireOverride("state:" + data.State, new PNSkillOverrideRequest(new[] { new KeyValuePair<EveId, EveId>(data.BindingSlot, data.BindingProfileId) },
+                    data.BindingPriority, data.BindingApply, data.BindingRelease));
+                effect.Binding = receipt.Lease;
+                if (receipt.Status == PNSkillBindingReceiptStatus.Failed) throw receipt.Error;
+            }
         }
         catch { activeStateEffects.Remove(data.State); effect.Dispose(); throw; }
     }

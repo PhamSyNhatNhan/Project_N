@@ -8,7 +8,8 @@ using UnityEngine;
 public sealed class PNSkillBindingFixtureModule:EveIContentModule,EveIContentFinalizeModule
 {
     public static readonly EveId Behavior=EveId.Parse("fixture:charge_logic"),Profile=EveId.Parse("fixture:charge"),
-        Hybrid=EveId.Parse("fixture:hybrid"), Recovery=EveId.Parse("fixture:recovery"),Entry=EveId.Parse("fixture:entry"), Buff=EveId.Parse("fixture:binding_buff");
+        Hybrid=EveId.Parse("fixture:hybrid"), Recovery=EveId.Parse("fixture:recovery"),Entry=EveId.Parse("fixture:entry"), Buff=EveId.Parse("fixture:binding_buff"),
+        Borrow=EveId.Parse("fixture:borrow");
     public void Register(EveRegistryHub hub)
     {
         var entry=(JObject)hub.Skills.Get(PNGameplayContentModule.PlayerDash).Data;
@@ -18,6 +19,11 @@ public sealed class PNSkillBindingFixtureModule:EveIContentModule,EveIContentFin
         foreach(var id in new[]{Profile,Hybrid,EveId.Parse("fixture:death_reset")})hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(id,Entry,Behavior,
             input:new PlayerSkillInputConfig{CanTap=false,HoldMode=PlayerSkillHoldMode.Hold,HoldDuration=.1f},
             actionDataIds:new[]{PNGameplayContentModule.PlayerDash},abilities:new[]{new PNAbilitySettings{Id=Recovery.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=2,InitialAmount=2,Cooldown=3,Clock=PNAbilityClock.Game,ShowInUI=true}.Create()},resetAbilitiesOnDeath:id.Path=="death_reset"));
+        // The same charge behavior, taking the Skill slot's presses while it runs (Docs/SkillSlotBorrowPlan.md).
+        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(Borrow,Entry,Behavior,
+            input:new PlayerSkillInputConfig{CanTap=false,HoldMode=PlayerSkillHoldMode.Hold,HoldDuration=.1f},
+            actionDataIds:new[]{PNGameplayContentModule.PlayerDash},abilities:new[]{new PNAbilitySettings{Id=Recovery.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=2,InitialAmount=2,Cooldown=3,Clock=PNAbilityClock.Game,ShowInUI=true}.Create()},
+            resetAbilitiesOnDeath:false,borrowSlots:new[]{PNSkillSlots.Skill}));
         var template=hub.Buffs().Get(EveId.Parse("project_n:buff_skill_binding_template"));
         var data=(JObject)template.Payload;data["duration"]=1;data["profileId"]=Profile.ToString();
         hub.Buffs().Register(template.Derive(Buff,data,Array.Empty<EveId>(),false,1,PNBuffInstanceScope.Target,true));
@@ -35,12 +41,14 @@ public sealed class PNSkillChargeFixture:PNSkillBehavior
     private bool charging;
     private PNMotionAction action;
     private PNSkillActionContext actionContext;
-    public static int Starts,Ends,Cancels,SelectionLeases,InputStarts;
+    public static int Starts,Ends,Cancels,SelectionLeases,InputStarts,BorrowedInputs;
+    public static EveId BorrowedSlot;
     public PNSkillChargeFixture(PNSkillBehaviorContext context){this.context=context;}
     public override void SelectionChanged(bool selected)
     {if(selected){SelectionLeases++;context.SelectionResources.Own(new PNBuffRelease(()=>SelectionLeases--));}}
     public override void Input(PNSkillInputEvent input)
     {
+        if(input.Borrowed){BorrowedInputs++;BorrowedSlot=input.Slot;return;}
         if(input.Phase==PNSkillInputPhase.Started){InputStarts++;charging=true;return;}
         if(input.Phase==PNSkillInputPhase.Canceled){charging=false;return;}
         if(!charging||action!=null)return;

@@ -25,6 +25,15 @@ public sealed class PNBodyMotion : IDisposable
     // True for a body whose pose the host sends to its owner's machine to run (the host does not write it): the host runs the clock of a voluntary motion there.
     public static bool IsRemoteOwnerBody(PNMove move) => move != null && move.NetworkRole == PNMoveNetworkRole.RemoteOwnerHost;
 
+    // On the host's view of a client's player nothing is written here, but the owner's poses of this motion must be legal while the cast holds Walk (`lock_movement`): without a declared motion the host
+    // refuses them and puts the owner back. The caller holds this for the time the owner may still be moving. Null for every other body, and when another motion already holds this one.
+    public static IDisposable DeclareRemote(PNMove move, EveEngine.EveId permission, Action cancelled)
+    {
+        if (!IsRemoteOwnerBody(move)) return null;
+        try { return move.RegisterMotion(permission, cancelled); }
+        catch (InvalidOperationException) { return null; }
+    }
+
     private readonly PNMove move;
     private readonly CapsuleCollider capsule;
     private readonly PNMotionActorCollision actors;

@@ -80,6 +80,14 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
     public bool PullingUp => pullPending;
 
     public PNVisualActor Actor => actor;
+    // Draws the puppet away from its body (a hover, a leap that is only a picture), in the body's local space. Zero puts it back; the gameplay position never moves.
+    private Vector3 lift, placed;
+    private Action<Vector3> footPlace;
+    public void SetLift(Vector3 offset)
+    {
+        if (actor == null || offset == lift) return;
+        lift = offset; footPlace?.Invoke(placed);
+    }
     public bool Active => actor != null;
 
     // Returns false (and changes nothing) when the character has no body.visual.
@@ -104,7 +112,10 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
         if (!TryGetComponent(out pose)) pose = gameObject.AddComponent<PNPhysicsPose>();
         // The puppet's camera facing re-places it from its foot anchor after the camera moved, so the anchor is what carries the offset.
         var drawnFacing = child.GetComponent<PNCameraFacingTarget>();
-        pose.Bind(offset => { if (child == null) return; drawnFacing.FootAnchor = feet + offset; child.transform.localPosition = feet + offset; });
+        // `lift` is a picture's own offset (SetLift): the puppet is drawn away from its body, which stays where it is.
+        placed = Vector3.zero; lift = Vector3.zero;
+        footPlace = offset => { if (child == null) return; drawnFacing.FootAnchor = feet + offset + lift; child.transform.localPosition = feet + offset + lift; };
+        pose.Bind(offset => { placed = offset; footPlace(offset); });
         stillTimer = moveSpeed = 0f;
         if (capsule != null)
         {

@@ -351,6 +351,23 @@ internal sealed class PNGuraWaterFx : IDisposable
         }
     }
 
+    // A thin ring of water standing in the plane of `right` and `up` (a ripple that does not lie on the floor).
+    public void Halo(Vector3 centre, Vector3 right, Vector3 up, float radius, float thickness, float fade)
+    {
+        if (fade <= .001f || radius <= .002f) return;
+        const int sections = 36;
+        int start = points.Count;
+        for (int i = 0; i <= sections; i++)
+        {
+            float u = i / (float)sections;
+            float a = u * Mathf.PI * 2f;
+            Vector3 outward = right * Mathf.Cos(a) + up * Mathf.Sin(a);
+            Vertex(centre + outward * Mathf.Max(0f, radius - thickness), new Vector2(u, 2f), WithAlpha(Aqua.linear, 0f));
+            Vertex(centre + outward * radius, new Vector2(u, 2f), WithAlpha(Foam.linear, fade));
+            if (i != 0) Strip(start + i * 2);
+        }
+    }
+
     // The bright core of a straight cut: thick in the middle, pointed at both ends.
     public void Cut(Vector3 from, Vector3 to, float width, float alpha)
     {

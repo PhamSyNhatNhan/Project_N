@@ -464,7 +464,7 @@ namespace ProjectN.Coop.Tests
                 if (name == "client1")
                 {
                     yield return Wait(() => FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Any(x => (x.transform.position - e1.transform.position).sqrMagnitude < 3.2f * 3.2f), "the enemy shows near client1's Gura"); if (failed) yield break;
-                    long guraSent = 0; var before = e1.transform.position; float guraBest = 0f, guraGap3 = -1f, guraGap4 = -1f; string guraTrace = "";
+                    long guraSent = 0; var before = e1.transform.position; float guraBest = 0f, guraGap2 = -1f, guraGap3 = -1f, guraGap4 = -1f; string guraTrace = "";
                     for (int strike = 0; strike < 4; strike++)
                     {
                         yield return Wait(() => guraSkill.CurrentInvocation == null && remote1.PendingPredictions == 0, "Gura idle before strike " + (strike + 1)); if (failed) yield break;
@@ -476,9 +476,9 @@ namespace ProjectN.Coop.Tests
                             guraSkill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Canceled, PNSkillInteraction.Tap)); guraSent = remote1.LastSentKey;
                         } catch (Exception e) { Fail(e); yield break; }
                         yield return Wait(() => remote1.AckedKey >= guraSent && remote1.PendingPredictions == 0 && guraSkill.CurrentInvocation == null, "the host answered strike " + (strike + 1) + ": " + Diag(remote1, e1)); if (failed) yield break;
-                        guraBest = Mathf.Max(guraBest, (e1.transform.position - before).x); var guraEnemy = FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Where(x => x.IsReady).OrderBy(x => (x.transform.position - e1.transform.position).sqrMagnitude).FirstOrDefault(); if (guraEnemy != null) { var flat = guraEnemy.transform.position - e1.transform.position; flat.y = 0; if (strike == 2) guraGap3 = flat.magnitude; if (strike == 3) guraGap4 = flat.magnitude; } guraTrace += " " + (e1.transform.position - before).x.ToString("F2") + "(rb" + remote1.RolledBackCount + " ref" + remote1.Refusals.Count + " nul" + GuraAttackBehavior.NoTarget + " lost" + GuraAttackBehavior.Cancels + " enemy" + FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Where(x => x.IsReady).Select(x => (x.transform.position - e1.transform.position).x.ToString("F2")).FirstOrDefault() + ")";
+                        guraBest = Mathf.Max(guraBest, (e1.transform.position - before).x); var guraEnemy = FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Where(x => x.IsReady).OrderBy(x => (x.transform.position - e1.transform.position).sqrMagnitude).FirstOrDefault(); if (guraEnemy != null) { var flat = guraEnemy.transform.position - e1.transform.position; flat.y = 0; if (strike == 1) guraGap2 = flat.magnitude; if (strike == 2) guraGap3 = flat.magnitude; if (strike == 3) guraGap4 = flat.magnitude; } guraTrace += " " + (e1.transform.position - before).x.ToString("F2") + "(rb" + remote1.RolledBackCount + " ref" + remote1.Refusals.Count + " nul" + GuraAttackBehavior.NoTarget + " lost" + GuraAttackBehavior.Cancels + " enemy" + FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Where(x => x.IsReady).Select(x => (x.transform.position - e1.transform.position).x.ToString("F2")).FirstOrDefault() + ")";
                     }
-                    try { Check(guraGap3 >= 0f && guraGap3 < .9f && Mathf.Abs(guraGap4 - 1.2f) < .35f, "client1 closed on the enemy to about 0.6 m by strike 3 and stood 1.2 m away after strike 4 (gaps " + guraGap3.ToString("F2") + " and " + guraGap4.ToString("F2") + "; " + guraTrace + ")"); Mark("client1-gura"); } catch (Exception e) { Fail(e); yield break; }
+                    try { Check(guraGap2 >= 0f && guraGap2 < .9f && Mathf.Abs(guraGap3 - 2.2f) < .35f && Mathf.Abs(guraGap4 - 2.2f) < .35f, "client1 closed on the enemy to about 0.6 m by strike 2 and ended strikes 3 and 4 about 2.2 m away (gaps " + guraGap2.ToString("F2") + ", " + guraGap3.ToString("F2") + " and " + guraGap4.ToString("F2") + "; " + guraTrace + ")"); Mark("client1-gura"); } catch (Exception e) { Fail(e); yield break; }
                 }
                 if (host)
                 {
@@ -618,28 +618,54 @@ namespace ProjectN.Coop.Tests
                 {
                     yield return Wait(() => Has("gura-chain-sent"), "client1 held the attack"); if (failed) yield break;
                     yield return new WaitForSeconds(.5f);
+                    // The chain's last strike (the free Skill Burst) may still run here after the client's own copy is over.
+                    yield return Wait(() => guraSkill.CurrentInvocation == null, "the host finished the chain"); if (failed) yield break;
                     try
                     {
                         int waveLeft = guraSkill.Abilities.GetCounter(PNGuraContent.WaveStack).Current, fang = guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current;
                         Check(waveLeft < 18 && fang >= 6, "the held attack spent Wave through all three milestones, the last one the free Skill Burst (" + waveLeft + " Wave left, " + fang + " Fang)");
-                        guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).SetAmount(3); guraSkill.Abilities.GrantState(PNGuraContent.BurstState); Mark("gura-chain-ok");
+                        guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).SetAmount(3); GuraResources.End(guraSkill.Abilities, PNGuraContent.BurstState); guraSkill.Abilities.GrantState(PNGuraContent.BurstState); Mark("gura-chain-ok"); // a fresh Burst: the one of G3 may be about to run out
                     } catch (Exception e) { Fail(e); yield break; }
                 }
                 yield return Wait(() => Has("gura-chain-ok"), "the host verified the chain"); if (failed) yield break;
-                // ---- Gura G4: the Ultimate inside Burst ends it and spends every Fang ----
+                // ---- Gura G4: the Ultimate inside Burst is fired by taps of the borrowed Attack button; one Fang shot shows on every machine for each, then the Burst ends ----
+                var guraId = e1.GetComponent<EveEntityIdentity>().Id; int guraLaunches = 0; double guraLaunchedAt = -1d;
+                // Two in one frame or so count once: on this machine's own loopback the host's record can arrive before the guess of that same shot is made; the copy it made starts, then the guess that takes its place.
+                Action<EveEntityId, Vector3> guraLaunched = (source, at) => { if (!source.Equals(guraId)) return; double now = Time.realtimeSinceStartupAsDouble; if (now - guraLaunchedAt > .05d) guraLaunches++; guraLaunchedAt = now; };
+                PNGuraFangProjectile.Launched += guraLaunched; Mark("gura-fang-listen-" + name);
+                yield return Wait(() => Has("gura-fang-listen-host") && Has("gura-fang-listen-client1") && Has("gura-fang-listen-client2"), "everyone listens for the Fang shots"); if (failed) yield break;
                 if (name == "client1")
                 {
                     yield return Wait(() => guraSkill.CurrentInvocation == null && remote1.PendingPredictions == 0 && GuraResources.InBurst(guraSkill.Abilities) && guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current == 3, "client1 sees the Burst and the Fangs"); if (failed) yield break;
-                    try { guraSkill.RequestSlot(PNSkillSlots.Ultimate, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)); guraSkill.RequestSlot(PNSkillSlots.Ultimate, new PNSkillInputEvent(PNSkillInputPhase.Performed, PNSkillInteraction.Tap)); Mark("gura-fang-sent"); } catch (Exception e) { Fail(e); yield break; }
+                    yield return Wait(() => guraSkill.Bindings.Snapshot().Values.Any(x => x.Equals(EveId.Parse("project_n:binding_gura_ultimate_burst"))), "client1's Ultimate slot follows the host to the Burst profile", () => string.Join(",", guraSkill.Bindings.Snapshot().Select(x => x.Key + "=" + x.Value))); if (failed) yield break;
+                    try { bool started = guraSkill.RequestSlot(PNSkillSlots.Ultimate, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)), performed = guraSkill.RequestSlot(PNSkillSlots.Ultimate, new PNSkillInputEvent(PNSkillInputPhase.Performed, PNSkillInteraction.Tap)); Check(started && performed, "client1 pressed the Burst Ultimate"); } catch (Exception e) { Fail(e); yield break; }
+                    yield return new WaitForSeconds(1.6f);
+                    for (int shot = 0; shot < 3; shot++)
+                    {
+                        try { guraSkill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)); guraSkill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Canceled, PNSkillInteraction.Tap)); } catch (Exception e) { Fail(e); yield break; }
+                        yield return new WaitForSeconds(.18f); // closer than the trip there and back: the next guess is made before the host's record of this shot
+                    }
+                    Mark("gura-fang-sent");
                     yield return Wait(() => remote1.PendingPredictions == 0 && guraSkill.CurrentInvocation == null, "the host answered the Burst Ultimate: " + Diag(remote1, e1)); if (failed) yield break;
                 }
                 if (host)
                 {
-                    yield return Wait(() => Has("gura-fang-sent") && GuraUltimateBehavior.BurstCasts >= 1, "the host cast the Burst Ultimate (" + GuraUltimateBehavior.BurstCasts + ")"); if (failed) yield break;
-                    yield return Wait(() => !GuraResources.InBurst(guraSkill.Abilities) && guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current == 0, "the Burst ended and the Fangs were spent (" + guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current + " Fang, burst " + GuraResources.InBurst(guraSkill.Abilities) + ")"); if (failed) yield break; Mark("gura-fang-ok");
+                    string seen = "", last = ""; double t0 = Time.realtimeSinceStartupAsDouble;
+                    Func<string> state = () => "casting=" + (guraSkill.CurrentInvocation != null) + " executing=" + guraSkill.ExecutingProfile + " ack=" + remote1.AckedKey + " fang=" + guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current + " burst=" + GuraResources.InBurst(guraSkill.Abilities) + " casts=" + GuraBurstUltimateBehavior.Casts + " ult=" + GuraUltimateBehavior.Casts + " bind=" + string.Join(",", guraSkill.Bindings.Snapshot().Where(x => x.Key.Equals(PNSkillSlots.Ultimate)).Select(x => x.Value.ToString()));
+                    yield return Wait(() => { var now = state(); if (now != last && seen.Length < 4000) { last = now; seen += " [" + (Time.realtimeSinceStartupAsDouble - t0).ToString("F2") + " " + now + "]"; } return GuraBurstUltimateBehavior.Casts >= 1; }, "the host cast the Burst Ultimate", () => seen); if (failed) yield break;
+                    double castAt = Time.realtimeSinceStartupAsDouble;
+                    yield return Wait(() => guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current == 0, "the Fangs were fired (" + guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current + " left)"); if (failed) yield break;
+                    try { double took = Time.realtimeSinceStartupAsDouble - castAt; Check(took < 4.5, "the borrowed Attack taps fired every Fang before she would have fired by herself (" + took.ToString("F2") + " s)"); } catch (Exception e) { Fail(e); yield break; }
+                    yield return Wait(() => !GuraResources.InBurst(guraSkill.Abilities) && guraSkill.CurrentInvocation == null, "the Burst ended after the shark"); if (failed) yield break; Mark("gura-fang-ok");
                 }
                 yield return Wait(() => Has("gura-fang-ok"), "the host verified the Burst Ultimate"); if (failed) yield break;
                 yield return new WaitForSeconds(3f); // the Fang projectiles and the shark blast finish before the next scenario counts hit reports
+                PNGuraFangProjectile.Launched -= guraLaunched;
+                try { Check(guraLaunches == 3, "exactly one Fang shot showed here for each Fang (" + guraLaunches + ")"); } catch (Exception e) { Fail(e); yield break; }
+                if (name == "client1")
+                {
+                    yield return Wait(() => !GuraResources.InBurst(guraSkill.Abilities) && guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current == 0, "client1 sees the Burst over and no Fang left"); if (failed) yield break;
+                }
             }
             int baseApplied = host ? remote1.HitsApplied : 0, baseRejected = host ? remote1.HitsRejected : 0;
             if (host) Mark("host-base");

@@ -23,6 +23,9 @@ using UnityEngine;
 //       hits [{at, value, iframeDuration?, yawDegrees?}]   each opens a separate melee hitbox at its own age; yawDegrees rotates the sector relative to cast aim (default 0)
 //       shots [{at, projectile}] (optional, up to MaxShots, in time order): at that age a volley is fired the way of the cast aim through the registered `create_projectile` Operation
 //            (`projectile` is its payload, damage included); what was fired flies on whatever happens to the strike. The recovery cannot be cut before the last shot.
+//       area {at, data} (optional): at that age an area is created through the registered `create_area` Operation (`data` is its payload) where the strike's step lands: where the caster stands after
+//            walking it, or, on a machine that does not walk this body (the host of a remote player), where the step was bound to end. Without a step it is where the caster stands. What was created
+//            stays whatever happens to the strike. The recovery cannot be cut before it.
 //       lockMovement (optional)  blocks manual controls through recovery; scripted motion keeps its own permission
 //       box {width, length} (optional, m)   instead of the sector: each hit is a rectangle lying from the caster's feet along its direction (`melee_scale` sizes both and the thickness). Then radius,
 //            innerRadius, angle and the per-hit shape fields are not written.
@@ -42,7 +45,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
     public static void Validate(PNSkillActionData data, EveRegistryHub hub)
     {
         var p = PNBuffContentBatch.Object(data.Perform);
-        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots", "chain", "box", "holdAbilities", "dashCancelUntil");
+        PNBuffContentBatch.Fields(p, "duration", "radius", "innerRadius", "angle", "thickness", "height", "step", "hits", "canCrit", "tags", "visualState", "lockMovement", "recoveryCancelAt", "guard", "reaim", "shots", "chain", "box", "holdAbilities", "dashCancelUntil", "area");
         if (p["reaim"] != null && p["reaim"].Type != JTokenType.Boolean) throw new FormatException("reaim must be a boolean.");
         if (p["lockMovement"] != null && p["lockMovement"].Type != JTokenType.Boolean)
             throw new FormatException("lockMovement must be a boolean.");
@@ -151,6 +154,13 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
                 PNCreateProjectileOperation.Validate(shot["projectile"], hub);
             }
         }
+        if (p["area"] != null)
+        {
+            var area = PNBuffContentBatch.Object(p["area"]); PNBuffContentBatch.Fields(area, "at", "data");
+            double at = PNBuffContentBatch.Number(area, "at");
+            if (!(at >= 0d && at <= duration)) throw new FormatException("area.at must be inside the Action duration.");
+            PNCreateAreaOperation.Validate(area["data"], hub);
+        }
         new PNStatSet(hub).ResolveDamageType(data.PerformTags);
     }
     // `step` as a list, whether the data wrote one motion or several.
@@ -171,10 +181,16 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
     private float travel, travelled, travelExtra; private bool holding, reaim;
     private Vector3 stepDirection, aim, focus; private PNStat followed; private bool hasFocus;
     private PNBodyMotion motor;
+    // A step of a body another machine writes: declared until the owner's last pose of it has had time to arrive.
+    private const float RemoteStepGrace = .3f;
+    private IDisposable remoteStep; private float remoteStepUntil;
     private PNSkillOperation movementLock, abilityHold;
     private float dashCancelUntil, boxWidth, boxLength;
     private float[] shotAt; private JToken[] shotData; private int shotNext;
     private readonly System.Collections.Generic.List<PNSkillOperation> volleys = new();
+    private float areaAt; private JToken areaData; private bool areaPending;
+    // Where the last step that set off ends, and whether this machine walked the body there.
+    private Vector3 landing; private bool hasLanding, walked;
     private float[] hitAt; private PNSkillMeleeHitbox[] boxes; private bool[] swept;
     private struct Shape { public float Radius, Inner, Angle, Thickness, Width, Length; }
     private Shape[] shapes; private float guardAt, guardSeconds; private EveId guardBuff; private bool guardPending;
@@ -187,7 +203,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
     {
         get
         {
-            if (swept == null || age < cancelAt || shotAt != null && shotNext < shotAt.Length) return false;
+            if (swept == null || age < cancelAt || areaPending || shotAt != null && shotNext < shotAt.Length) return false;
             foreach (var done in swept) if (!done) return false;
             return cancelOwner == null || steps == null || stepIndex >= steps.Length;
         }
@@ -242,6 +258,8 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
             hitDirections = new Vector3[hits.Count]; shapes = new Shape[hits.Count];
             var shots = p["shots"] as JArray; shotAt = new float[shots?.Count ?? 0]; shotData = new JToken[shotAt.Length];
             for (int i = 0; i < shotAt.Length; i++) { shotAt[i] = shots[i]["at"].Value<float>(); shotData[i] = shots[i]["projectile"]; }
+            var place = p["area"] as JObject; areaPending = place != null;
+            if (areaPending) { areaAt = place["at"].Value<float>(); areaData = place["data"]; }
             var guard = p["guard"] as JObject; guardPending = guard != null;
             if (guardPending) { guardAt = guard["at"].Value<float>(); guardSeconds = guard["duration"].Value<float>(); guardBuff = EveId.Parse(guard["buffId"].Value<string>()); }
             // One hitbox per hit, each with its own damage capture taken now, so Buffs gained during the strike change none of its hits.
@@ -318,6 +336,13 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
                 stepStarted = true;
                 var self = context.Skill.transform.position;
                 bool known = followed != null || stepIndex > 0 && hasFocus;
+                if (context.Skill.Controls.IsAllowed(step.Permission))
+                {
+                    // Declared whether or not this machine sees a way to walk: the owner measures from where its own screen has the target.
+                    remoteStep?.Dispose();
+                    remoteStep = PNBodyMotion.DeclareRemote(context.Skill.GetComponent<PNMove>(), step.Permission, cancelOwner);
+                    remoteStepUntil = step.At + Mathf.Max(step.Seconds, step.Speed > 0f ? step.Distance / step.Speed : 0f) + RemoteStepGrace;
+                }
                 if (!context.Skill.Controls.IsAllowed(step.Permission) || !known && step.Height <= 0f) { CloseStep(); continue; }
                 // A jump with no target rises and falls on the spot, facing the aim.
                 var toward = known ? focus - self : aim; toward.y = 0; float distance = toward.magnitude;
@@ -334,8 +359,11 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
                 stepAmount = gap >= 0f ? Mathf.Min(step.Distance, gap) : step.Retreat ? -Mathf.Min(step.Distance, -gap) : 0f;
                 if (Mathf.Abs(stepAmount) < .001f && step.Height <= 0f) { CloseStep(); continue; }
                 stepDirection = toward.normalized * (stepAmount < 0f ? -1f : 1f); stepAmount = Mathf.Abs(stepAmount); stepDone = 0f;
+                // Noted before the motion is asked for: a machine that does not walk this body still knows where the step ends.
+                if (areaPending) { landing = self + stepDirection * Reach(self, step); hasLanding = true; walked = false; }
                 try { motor = new PNBodyMotion(context.Skill.GetComponent<PNMove>(), step.Permission, step.Collision, step.Height > 0f, cancelOwner); }
                 catch (InvalidOperationException) { motor = null; CloseStep(); continue; }     // no local motion rights (a replica or a held body): the strike still happens in place
+                walked = true;
                 bool paced = step.Speed > 0f;
                 if (paced)
                 {
@@ -345,11 +373,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
                 }
                 if ((paced || PresentFirstStepEnd && stepIndex == 0) && context.CanPresent)
                 {
-                    var hits = new RaycastHit[32];
-                    var capsule = context.Skill.GetComponent<CapsuleCollider>();
-                    float reach = PNBodyMotion.Clip(capsule.gameObject.scene, capsule, context.Skill,
-                        stepDirection, stepAmount, step.Collision, PNBodyMotion.TrajectorySkin, ref hits, out _);
-                    Vector3 end = motor.Position + stepDirection * reach;
+                    Vector3 end = motor.Position + stepDirection * Reach(motor.Position, step);
                     if (paced) context.Present(TravelFact, travel, end.x, end.y, end.z);
                     else context.Present(StepEndFact, end.x, end.y, end.z);
                 }
@@ -364,6 +388,25 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
             else break;
         }
     }
+    // How far the step gets from where the body is, walls and bodies in the way counted.
+    private float Reach(Vector3 from, StepData step)
+    {
+        var capsule = context.Skill.GetComponent<CapsuleCollider>();
+        if (capsule == null) return stepAmount;
+        var hits = new RaycastHit[32];
+        return PNBodyMotion.Clip(capsule.gameObject.scene, capsule, context.Skill, stepDirection, stepAmount, step.Collision, PNBodyMotion.TrajectorySkin, ref hits, out _);
+    }
+    private static readonly EveId CreateAreaId = EveId.Parse("project_n:create_area");
+    private void PlaceArea()
+    {
+        areaPending = false;
+        var at = !hasLanding || walked ? context.Skill.transform.position : landing;
+        // The Operation decides by role: the real area, the owner's guess, or nothing.
+        var place = new PNSkillActionContext(context.Skill, context.SkillId, context.Data, context.Registry, context.Targets, context.Direction, context.Invocation, false, at);
+        place.Mode = context.Mode;
+        using var create = CreateOperation(place, CreateAreaId);
+        create.Execute(place, areaData);
+    }
     private void CloseStep()
     {
         // The clock goes on from the arrival with what was left of this frame.
@@ -375,6 +418,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
     {
         if (ended) return true;
         if (holding) travelled += dt; else age += dt;
+        if (remoteStep != null && age >= remoteStepUntil) { remoteStep.Dispose(); remoteStep = null; }
         Step();
         if (guardPending && age >= guardAt)
         {
@@ -390,6 +434,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
             volleys.Add(volley);
             volley.Execute(context, shotData[shotNext++]);
         }
+        if (areaPending && age >= areaAt) PlaceArea();
         return age >= duration;
     }
     public override void Exit(PNSkillActionContext c) { try { c.CompleteAction(); } finally { Dispose(); } }
@@ -398,7 +443,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
     {
         if (ended) return; ended = true;
         if (boxes != null) foreach (var box in boxes) box?.Dispose();
-        motor?.Dispose(); motor = null; followed = null;
+        motor?.Dispose(); motor = null; followed = null; remoteStep?.Dispose(); remoteStep = null;
         foreach (var volley in volleys) volley.Dispose();
         volleys.Clear();
         movementLock?.Dispose(); movementLock = null;

@@ -25,9 +25,10 @@ public static class PNGuraContent
     public static readonly EveId SkillProfile = EveId.Parse("project_n:binding_gura_skill"), SkillBehavior = EveId.Parse("project_n:gura_cast"),
         TridentSkill = EveId.Parse("project_n:gura_trident"), TridentAction = EveId.Parse("project_n:gura_trident_action"), TridentProjectile = EveId.Parse("project_n:gura_trident"),
         SkillReady = EveId.Parse("project_n:gura_skill_ready"), MeleeReady = EveId.Parse("project_n:gura_melee_ready"),
-        UltimateProfile = EveId.Parse("project_n:binding_gura_ultimate"), UltimateBehavior = EveId.Parse("project_n:gura_ultimate"), BurstProfile = EveId.Parse("project_n:binding_gura_burst"), BurstBehavior = EveId.Parse("project_n:gura_burst"),
+        UltimateProfile = EveId.Parse("project_n:binding_gura_ultimate"), UltimateBehavior = EveId.Parse("project_n:gura_ultimate"),
+        BurstUltimateProfile = EveId.Parse("project_n:binding_gura_ultimate_burst"), BurstUltimateBehavior = EveId.Parse("project_n:gura_burst_ultimate"), BurstProfile = EveId.Parse("project_n:binding_gura_burst"), BurstBehavior = EveId.Parse("project_n:gura_burst"),
         VortexSkill = EveId.Parse("project_n:gura_vortex"), RushSkill = EveId.Parse("project_n:gura_rush"),
-        SharkSkill = EveId.Parse("project_n:gura_shark"), DiveSkill = EveId.Parse("project_n:gura_dive"), LeapSkill = EveId.Parse("project_n:gura_leap"), FangsSkill = EveId.Parse("project_n:gura_fangs"), BurstSlamSkill = EveId.Parse("project_n:gura_burst_slam"),
+        SharkSkill = EveId.Parse("project_n:gura_shark"), DiveSkill = EveId.Parse("project_n:gura_dive"), FangsSkill = EveId.Parse("project_n:gura_fangs"), BurstSlamSkill = EveId.Parse("project_n:gura_burst_slam"),
         FangAction = EveId.Parse("project_n:gura_fang_action"), TideArea = EveId.Parse("project_n:gura_burst_area");
     // The finisher's All In 1 materials, compiled under the transition cover instead of on the first beat 5.
     public static readonly EveId TideSlamPrewarm = EveId.Parse("project_n:prewarm_gura_tide_slam");
@@ -74,8 +75,15 @@ public static class PNGuraContent
         hub.Instances().Register(new PNProjectileDefinition(SlashWave, typeof(PNGuraSlashWave), slashWave, PNDirectionalSettings.ValidateDefinition, PNGuraSlashWave.ValidateLaunch));
         hub.Instances().Register(new PNBlastDefinition(TridentSplash, typeof(PNGuraTridentSplash), new JObject(),
             (token, _) => PNBuffContentBatch.Fields(PNBuffContentBatch.Object(token)), input => PNCylinderBlast.Validate(input)));
-        hub.Actions().Register(new PNSkillActionDefinition(FangAction, typeof(PNGuraFangAction), (a, h) => PNGuraFangAction.Validate(a, h), PNSkillContextRequirements.Direction).NoView());
+        var fangsAction = new PNSkillActionDefinition(FangAction, typeof(PNGuraFangAction), (a, h) => PNGuraFangAction.Validate(a, h), PNSkillContextRequirements.Direction);
+#if UNITY_5_3_OR_NEWER
+        fangsAction.WithView(PNGuraUltimateView.Create);
+#else
+        fangsAction.NoView();
+#endif
+        hub.Actions().Register(fangsAction);
         hub.Get<PNSkillBehaviorDefinition>().Register(new PNSkillBehaviorDefinition(UltimateBehavior, UltimateBehavior, c => new GuraUltimateBehavior(c), GuraUltimateBehavior.Validate, GuraUltimateBehavior.ValidateReferences));
+        hub.Get<PNSkillBehaviorDefinition>().Register(new PNSkillBehaviorDefinition(BurstUltimateBehavior, BurstUltimateBehavior, c => new GuraBurstUltimateBehavior(c), GuraBurstUltimateBehavior.Validate, GuraBurstUltimateBehavior.ValidateReferences));
         hub.Get<PNSkillBehaviorDefinition>().Register(new PNSkillBehaviorDefinition(BurstBehavior, BurstBehavior, c => new GuraBurstBehavior(c), GuraBurstBehavior.Validate, GuraBurstBehavior.ValidateReferences));
         // The tide of the Burst: its own area class, carrying the one-per-world trait (D2).
         hub.Instances().Register(new PNAreaDefinition(TideArea, typeof(PNGuraTideArea), JObject.Parse("{'pollPeriod':0.2,'slowBuffId':'base:timescale_reduction_area','blessingId':'project_n:gura_blessing','burstStateId':'project_n:gura_burst_state'}"),
@@ -130,11 +138,13 @@ public static class PNGuraContent
             ["formRange"] = 2.0, ["reach"] = 8.0 };
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(SkillProfile, TridentSkill, SkillBehavior, skillData, new PlayerSkillInputConfig { PressImmediately = true }, actionDataIds: new[] { TridentSkill, VortexSkill, RushSkill }));
         var ultimateData = new JObject { ["cooldownAbilityId"] = UltimateReady.ToString(), ["reach"] = 3.0, ["shark"] = SharkSkill.ToString(), ["dive"] = DiveSkill.ToString(),
-            ["gain"] = new JObject { ["burst"] = 15, ["wave"] = 0, ["cut"] = 0 },
-            ["inBurst"] = new JObject { ["leap"] = LeapSkill.ToString(), ["fangs"] = FangsSkill.ToString(), ["fangId"] = FangStack.ToString(), ["burstStateId"] = BurstState.ToString() } };
+            ["gain"] = new JObject { ["burst"] = 15, ["wave"] = 0, ["cut"] = 0 } };
         // Tap on release; a hold fires once held long enough and its release (Canceled) lets go of the dive.
         var ultimateInput = new PlayerSkillInputConfig { TapDuration = .2f, HoldMode = PlayerSkillHoldMode.Hold, HoldDuration = .2f };
-        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(UltimateProfile, SharkSkill, UltimateBehavior, ultimateData, ultimateInput, actionDataIds: new[] { SharkSkill, DiveSkill, LeapSkill, FangsSkill }));
+        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(UltimateProfile, SharkSkill, UltimateBehavior, ultimateData, ultimateInput, actionDataIds: new[] { SharkSkill, DiveSkill }, borrowSlots: new[] { PNSkillSlots.Attack }));
+        // In Burst the Burst state binds the Ultimate slot to this profile (the moveset's `stateEffects`). Its taps of Attack fire the Fangs.
+        var burstUltimateData = new JObject { ["reach"] = 12.0, ["fangs"] = FangsSkill.ToString(), ["fangId"] = FangStack.ToString(), ["burstStateId"] = BurstState.ToString() };
+        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(BurstUltimateProfile, SharkSkill, BurstUltimateBehavior, burstUltimateData, ultimateInput, actionDataIds: new[] { FangsSkill }, borrowSlots: new[] { PNSkillSlots.Attack }));
         var burstData = new JObject { ["actionDataId"] = BurstSlamSkill.ToString(), ["reach"] = 6.0, ["cost"] = 125, ["startWave"] = 10, ["burstStateId"] = BurstState.ToString(), ["stackId"] = BurstStack.ToString(), ["waveId"] = WaveStack.ToString() };
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(BurstProfile, BurstSlamSkill, BurstBehavior, burstData, new PlayerSkillInputConfig { PressImmediately = true }, actionDataIds: new[] { BurstSlamSkill }));
         if (!hub.Get<PNSkillBaseBindings>().TryGet(Character, out _))

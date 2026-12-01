@@ -27,7 +27,7 @@ public static class EveSkillPredictionChecks
         if (EditorApplication.isPlaying || EveRegistrySession.State != EveSessionState.Stopped) throw new InvalidOperationException("Idle stopped Edit Mode required.");
         int n = 0; void Check(bool ok, string what) { if (!ok) throw new Exception("Skill prediction check " + n + ": " + what); n++; }
         var docs = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "Mods"), Array.Empty<string>()).ReadDocuments().ToArray();
-        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, docs);
+        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), new PNSkillBindingFixtureModule() }, docs);
         const long owner = 5; var target = PNSyncTarget.ForEntity(new EveEntityId(995030), 1);
 
         (GameObject root, EveClientRoleProbeSkill skill) Eve(Scene preview, string name)
@@ -71,6 +71,20 @@ public static class EveSkillPredictionChecks
             Check(skill.DashRecovery.Current == 0, "the Dash charges are spent");
             serial = skill.ActivationSerial; Tap(4);
             Check(skill.ActivationSerial == serial && remote.AckedKey == 6 && remote.Refusals.Any(r => r.Key == 4 && r.Reason == "declined"), "a Dash press with no charge is delivered but declined, and the refusal names its Started key (refusals " + string.Join(";", remote.Refusals.Select(r => r.Key + ":" + r.Reason)) + ")");
+
+            // A press a running cast takes through `borrowSlots` begins no activation but is used: it is acknowledged and never declined (Docs/SkillSlotBorrowPlan.md).
+            var borrowLease = skill.Bindings.AcquireOverride("borrow", new PNSkillOverrideRequest(new[] { new KeyValuePair<EveId, EveId>(PNSkillSlots.Attack, PNSkillBindingFixtureModule.Borrow) })).Lease;
+            skill.Bindings.TryGet(PNSkillSlots.Skill, out var skillProfile);
+            JObject Held(long key, PNSkillInputPhase phase) { var o = Input(key, PNSkillSlots.Attack, phase, PNSkillBindingFixtureModule.Borrow); o["i"] = (int)PNSkillInteraction.Hold; return o; }
+            serial = skill.ActivationSerial; long borrowedSerial = skill.BorrowedInputSerial;
+            service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Held(7, PNSkillInputPhase.Started)); service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Held(8, PNSkillInputPhase.Performed));
+            Check(skill.ActivationSerial == serial + 1 && skill.ExecutingProfile == PNSkillBindingFixtureModule.Borrow, "a remote press casts the borrowing profile (" + skill.ExecutingProfile + ")");
+            service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(9, PNSkillSlots.Skill, PNSkillInputPhase.Started, skillProfile));
+            service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Input(10, PNSkillSlots.Skill, PNSkillInputPhase.Canceled, skillProfile));
+            Check(skill.BorrowedInputSerial == borrowedSerial + 2 && skill.ActivationSerial == serial + 1 && remote.AckedKey == 10, "the running cast took the remote Skill press and its release (borrowed " + (skill.BorrowedInputSerial - borrowedSerial) + ")");
+            Check(!remote.Refusals.Any(r => r.Key >= 7), "a borrowed press is not declined (refusals " + string.Join(";", remote.Refusals.Select(r => r.Key + ":" + r.Reason)) + ")");
+            skill.CancelBindingExecution(); service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, Held(11, PNSkillInputPhase.Canceled)); borrowLease.Dispose();
+            Check(!remote.Refusals.Any(r => r.Key >= 7), "the cast press that ended is not declined either");
 
             remote.RefreshPause(); Check(!remote.IsPausing, "a healthy owner is not asked to pause");
             skill.GetComponent<PNStat>().SetCurrent(PNContentIds.Health, 0); remote.RefreshPause();

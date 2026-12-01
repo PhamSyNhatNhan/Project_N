@@ -59,7 +59,8 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     private readonly Dictionary<long, Press> presses = new Dictionary<long, Press>();
     private readonly Dictionary<EveId, long> openPress = new Dictionary<EveId, long>();
     // Authority: for each slot, the key of the press being held and how many activations the skill had committed when it began.
-    private readonly Dictionary<EveId, KeyValuePair<long, long>> track = new Dictionary<EveId, KeyValuePair<long, long>>();
+    // Per slot: the open press's key and the skill's activation and borrowed-input serials before it ran.
+    private readonly Dictionary<EveId, (long Key, long Activations, long Borrowed)> track = new Dictionary<EveId, (long, long, long)>();
     private bool pausing;
     // Authority: hits already taken ((cast key, step, target) once each) and decisions waiting for their point.
     private readonly HashSet<(long, int, long)> takenHits = new HashSet<(long, int, long)>();
@@ -425,10 +426,13 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         {
             var head = queue[0]; bool ok;
             if (!sync.IsAuthority || skill == null) { queue.Clear(); return; }
-            long serial = skill.ActivationSerial;
+            // A press the owner's copy began a cast with: that machine was free. While another slot's cast still runs here (this machine is a little behind) the press waits for it instead of being used up
+            // with nothing begun. The shared Dash is not held: it cuts casts.
+            if (head.Guessed && head.Input.Phase != PNSkillInputPhase.Canceled && head.Slot != PNSkillSlots.Dash && head.Waited < QueueSeconds && skill.IsBusyWithOtherSlot(head.Slot)) return;
+            long serial = skill.ActivationSerial, borrowed = skill.BorrowedInputSerial;
             skill.PendingCastKey = head.Key; skill.PendingGuessed = head.Guessed;
             try { ok = skill.RequestSlot(head.Slot, head.Input); } finally { skill.PendingCastKey = 0; skill.PendingGuessed = false; }
-            if (ok) { Observe(head, serial); Ack(head.Key); queue.RemoveAt(0); continue; }
+            if (ok) { Observe(head, serial, borrowed); Ack(head.Key); queue.RemoveAt(0); continue; }
             if (head.Input.Phase != PNSkillInputPhase.Started) { queue.RemoveAt(0); continue; } // no gesture to continue (its press was refused): nothing to do
             if (head.Waited < QueueSeconds) return;                                           // still hoping: the press may become valid
             Refuse(head.Key, "refused"); queue.RemoveAt(0);
@@ -436,13 +440,14 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     }
 
     // A press that was delivered but began nothing (no cooldown, no charge, a blocked skill) is declined: the owner guessed a cast that never happened and must take it back (S3, N7).
-    private void Observe(Pending head, long serialBefore)
+    // A press a running cast took through `borrowSlots` began no activation but was used: it is not declined (Docs/SkillSlotBorrowPlan.md).
+    private void Observe(Pending head, long serialBefore, long borrowedBefore)
     {
-        if (head.Input.Phase == PNSkillInputPhase.Started) track[head.Slot] = new KeyValuePair<long, long>(head.Key, serialBefore);
+        if (head.Input.Phase == PNSkillInputPhase.Started) track[head.Slot] = (head.Key, serialBefore, borrowedBefore);
         else if (head.Input.Phase == PNSkillInputPhase.Canceled && track.TryGetValue(head.Slot, out var open))
         {
             track.Remove(head.Slot);
-            if (skill.ActivationSerial == open.Value) Refuse(open.Key, "declined");
+            if (skill.ActivationSerial == open.Activations && skill.BorrowedInputSerial == open.Borrowed) Refuse(open.Key, "declined");
         }
     }
     private void Ack(long key) { if (key > AckedKey) { AckedKey = key; Touch(); } }

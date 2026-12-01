@@ -99,8 +99,36 @@ public static class PNObjectSyncO3EditorChecks
                 if (client.ReplicaCount != 0) Advance(.01f);
             }
 
+            // Gura's own kinds, flown from their real definitions: free flight, and for the two that home, a chase of a standing enemy. Each copy replays the authority's path with the corrections held back.
+            PNStat Enemy(Vector3 position)
+            {
+                var obj = new GameObject("O3 enemy"); objects.Add(obj); obj.SetActive(false); obj.layer = PNLayers.Enemy; SceneManager.MoveGameObjectToScene(obj, scene); obj.transform.position = position;
+                var id = obj.AddComponent<EveEntityIdentity>(); id.Assign(new EveEntityId(990402), EveId.Parse("project_n:dummy"), 0); id.BindWorld(world, "chunk-1");
+                obj.AddComponent<CapsuleCollider>().height = 2; obj.AddComponent<EveTimeScale>();
+                var stat = obj.AddComponent<PNEnemyStat>(); obj.AddComponent<EveEntityLoader>().Load(hub); obj.SetActive(true); obj.GetComponent<PNBuffManager>().Advance(0); return stat;
+            }
+            var prey = Enemy(new Vector3(6, 1, 83)); Physics.SyncTransforms();
+            foreach (var (id, chases) in new[] { ("project_n:gura_slash_wave", false), ("project_n:gura_trident", false), ("project_n:gura_trident", true), ("project_n:gura_thrown_trident", false), ("project_n:gura_thrown_trident", true) })
+            {
+                wire.All.Clear(); wire.Paused = false;
+                // Away from the enemy at first when free (nothing within reach of a search), toward it but off its line when chasing.
+                var start = chases ? new Vector3(3, 1, 80) : new Vector3(0, 1, 140);
+                var made = host.Create(new PNProjectileLaunch(EveId.Parse(id), null, source, PNTargetLayers.Of(PNLayers.Enemy)), new PNProjectileSpawn(scene, start, Vector3.right, chases ? prey : null));
+                var flying = scene.GetRootGameObjects().SelectMany(x => x.GetComponentsInChildren<PNProjectileInstance>()).Where(x => x.IsRunning).ToArray();
+                Check(made.Status == PNProjectileStatus.Created && flying.Length == 2, "(setup) " + id + " and its copy fly (" + flying.Length + ")");
+                var r = flying.Single(x => !x.IsReplica); var c = flying.Single(x => x.IsReplica); wire.Paused = true; float worst = 0f, turned = 0f; int steps = 0;
+                for (int i = 0; i < 27 && made.Handle.IsAlive; i++)
+                {
+                    Advance(1f / 30f); if (!made.Handle.IsAlive || !r.IsRunning || !c.IsRunning) break;
+                    worst = Mathf.Max(worst, Vector3.Distance(r.Position, c.Position)); turned = Mathf.Max(turned, Vector3.Angle(Vector3.right, r.Forward)); steps++;
+                }
+                Check(r.SyncDeterministic && steps >= 3 && worst < .02f && (!chases || turned > 20f), "the copy of " + id + (chases ? " chasing" : " flying free") + " replays the authority's path (worst gap " + worst.ToString("0.0000") + " over " + steps + " steps, turned " + turned.ToString("0") + ")");
+                wire.Paused = false; if (made.Handle.IsAlive) made.Handle.End();
+                for (int i = 0; i < 30 && (client.Snapshot().Count != 0 || host.Snapshot().Count != 0); i++) Advance(.05f);
+            }
+
             // 4.3a: every movement kind in the game is covered. A new one (a curve, a bounce, a boomerang) must be added here with a scenario above before the build passes.
-            var covered = new HashSet<string> { "PNDirectionalProjectile", "PNHomingProjectile", "PNTrailHomingProjectile", "PNStarweaverProjectile", "PNStarreaperProjectile", "PNStarforgerBoltProjectile" };
+            var covered = new HashSet<string> { "PNDirectionalProjectile", "PNHomingProjectile", "PNTrailHomingProjectile", "PNStarweaverProjectile", "PNStarreaperProjectile", "PNStarforgerBoltProjectile", "PNGuraSlashWave", "PNGuraFangProjectile", "PNGuraThrownTrident" };
             var unknown = AppDomain.CurrentDomain.GetAssemblies().SelectMany(x => { try { return x.GetTypes(); } catch (Exception) { return Type.EmptyTypes; } })
                 .Where(x => typeof(PNProjectileInstance).IsAssignableFrom(x) && !x.IsAbstract && x != typeof(PNProjectileInstance) && !covered.Contains(x.Name) && (x.Assembly.GetName().Name == "ProjectN.Game" || x.Assembly.GetName().Name == "ProjectN.Core"))
                 .Select(x => x.FullName).ToArray();
@@ -113,6 +141,9 @@ public static class PNObjectSyncO3EditorChecks
         {
             try { if (host != null) host.ObjectSync = null; if (client != null) client.ObjectSync = null; } catch (Exception error) { Debug.LogException(error); }
             foreach (var manager in new[] { host, client }) try { manager?.Shutdown(); } catch (Exception error) { Debug.LogException(error); }
+            // An entity keeps a lease on its world until it is unloaded and gives its identity back.
+            foreach (var obj in objects.ToArray())
+                if (obj != null && obj.GetComponent<EveEntityLoader>() != null) { try { obj.GetComponent<EveEntityLoader>().Unload(); obj.GetComponent<EveEntityIdentity>()?.ResetIdentity(); } catch (Exception error) { Debug.LogException(error); } UnityEngine.Object.DestroyImmediate(obj); }
             hostSync?.Dispose(); clientSync?.Dispose();
             try { if (EveRegistrySession.State != EveSessionState.Stopped) EveRegistrySession.End(); }
             finally { foreach (var obj in objects) if (obj != null) UnityEngine.Object.DestroyImmediate(obj); EditorSceneManager.ClosePreviewScene(anchor); PNProbeProjectile.Reset(); }

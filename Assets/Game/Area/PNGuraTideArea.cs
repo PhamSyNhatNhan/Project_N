@@ -45,6 +45,7 @@ public sealed class PNGuraTideArea : PNAreaInstance
     private PNSkill ownerSkill;
     private PNGuraTideVisual picture;
     private float endedFor;
+    private const double StateGrace = 1.0;
     public float Radius => radius;
     public override float EndingDuration => PNGuraTideVisual.EndingSeconds;
     public override bool AffectedByTime => false;
@@ -70,8 +71,8 @@ public sealed class PNGuraTideArea : PNAreaInstance
         SeeWaders();
         picture?.Draw(radius, (float)elapsed, -1f);
         if (IsReplica) return;
-        // The tide ends with the Burst (a grace of a moment lets the casting behavior raise the state first).
-        if (elapsed > 0.5 && (ownerSkill == null || !StateOn(ownerSkill.Abilities))) { Finish(PNAreaEndReason.OwnerUnavailable); return; }
+        // The tide ends with the Burst (the area is created at the landing and the casting behavior raises the state when its Action ends: the grace covers that).
+        if (elapsed > StateGrace && (ownerSkill == null || !StateOn(ownerSkill.Abilities))) { Finish(PNAreaEndReason.OwnerUnavailable); return; }
         pollElapsed += gameDelta; if (pollElapsed < pollPeriod) return;
         pollElapsed %= pollPeriod; Poll(); PollClocks();
     }

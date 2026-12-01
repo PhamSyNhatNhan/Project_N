@@ -19,8 +19,14 @@ public readonly struct PNSkillInputEvent
     public PNSkillInputPhase Phase {get;}
     public PNSkillInteraction Interaction {get;}
     public bool BindingChanged {get;}
+    // Set by the binding layer as it dispatches: the slot that was pressed, and whether a running cast took it through its profile's `borrowSlots` (Docs/SkillSlotBorrowPlan.md).
+    public EveId Slot {get;}
+    public bool Borrowed {get;}
     public PNSkillInputEvent(PNSkillInputPhase phase,PNSkillInteraction interaction,bool bindingChanged=false)
-    {Phase=phase;Interaction=interaction;BindingChanged=bindingChanged;}
+    {Phase=phase;Interaction=interaction;BindingChanged=bindingChanged;Slot=default;Borrowed=false;}
+    private PNSkillInputEvent(PNSkillInputEvent input,EveId slot,bool borrowed)
+    {Phase=input.Phase;Interaction=input.Interaction;BindingChanged=input.BindingChanged;Slot=slot;Borrowed=borrowed;}
+    internal PNSkillInputEvent Dispatched(EveId slot,bool borrowed)=>new PNSkillInputEvent(this,slot,borrowed);
 }
 public sealed class PNSkillBehaviorDefinition : EveIIdentified
 {
@@ -50,9 +56,11 @@ public sealed class PNSkillBindingProfile : EveIIdentified
     public IReadOnlyList<PNAbilityDefinition> Abilities {get;}
     public IReadOnlyList<EveId> DisplayAbilityIds {get;}
     public bool ResetAbilitiesOnDeath {get;}
+    // Slots whose presses go to this profile's behavior while a cast of it runs (the slot's own profile does not see them). Never the Dash slot (the Dash cuts casts by its own rule).
+    public IReadOnlyList<EveId> BorrowSlots {get;}
     [JsonIgnore] internal EveContentExtensionDocument SourceDocument {get;set;}
     public PNSkillBindingProfile(EveId id,EveId entrySkillId,EveId behaviorId,JToken data=null,PlayerSkillInputConfig input=null,
-        IEnumerable<EveId> actionDataIds=null,IEnumerable<PNAbilityDefinition> abilities=null,bool resetAbilitiesOnDeath=true,IEnumerable<EveId> displayAbilityIds=null)
+        IEnumerable<EveId> actionDataIds=null,IEnumerable<PNAbilityDefinition> abilities=null,bool resetAbilitiesOnDeath=true,IEnumerable<EveId> displayAbilityIds=null,IEnumerable<EveId> borrowSlots=null)
     {
         if(!id.IsValid||!entrySkillId.IsValid||!behaviorId.IsValid)throw new ArgumentException("Binding profile identities required.");
         Id=id;EntrySkillId=entrySkillId;BehaviorId=behaviorId;this.data=data?.DeepClone();this.input=Copy(input??new PlayerSkillInputConfig());this.input.Validate();
@@ -60,7 +68,12 @@ public sealed class PNSkillBindingProfile : EveIIdentified
         Abilities=Array.AsReadOnly((abilities??Array.Empty<PNAbilityDefinition>()).ToArray());ResetAbilitiesOnDeath=resetAbilitiesOnDeath;
         DisplayAbilityIds=Array.AsReadOnly(Abilities.Select(x=>x.Id).Concat(displayAbilityIds??Array.Empty<EveId>()).Distinct().ToArray());
         if(Abilities.Any(x=>x==null)||Abilities.Select(x=>x.Id).Distinct().Count()!=Abilities.Count)throw new ArgumentException("Duplicate/null profile Ability.");
+        BorrowSlots=Array.AsReadOnly((borrowSlots??Array.Empty<EveId>()).ToArray());
+        if(BorrowSlots.Any(x=>!x.IsValid))throw new ArgumentException("Borrowed slot required.");
+        if(BorrowSlots.Distinct().Count()!=BorrowSlots.Count)throw new ArgumentException("Duplicate borrowed slot.");
+        if(BorrowSlots.Contains(PNSkillSlots.Dash))throw new ArgumentException("The Dash slot cannot be borrowed.");
     }
+    public bool Borrows(EveId slot)=>slot.IsValid&&BorrowSlots.Contains(slot);
     public static PlayerSkillInputConfig Copy(PlayerSkillInputConfig x)=>new PlayerSkillInputConfig{CanTap=x.CanTap,PressImmediately=x.PressImmediately,HoldMode=x.HoldMode,TapDuration=x.TapDuration,HoldDuration=x.HoldDuration,SlowTapDuration=x.SlowTapDuration,RepeatDelay=x.RepeatDelay,RepeatInterval=x.RepeatInterval};
     public void Validate(EveRegistryHub hub)
     {

@@ -136,6 +136,18 @@ public static class PNObjectSyncO4EditorChecks
             Advance((float)PNProjectileManager.OrphanSeconds); Advance(.05f);
             Check(!orphan.Handle.IsAlive && client.Snapshot().Count == 0, "a guess that no record takes over goes after the orphan time");
 
+            // The record can also come first (a round trip shorter than a frame): the copy gives way to the guess, which takes the record.
+            var first = host.Create(Real(7025, true), Spawn(new Vector3(0, 1, 35), Vector3.right)); Advance(.02f);
+            Check(first.Status == PNProjectileStatus.Created && client.Snapshot().Count == 1 && client.ReplicaCount == 1, "(setup) the record of cast 7025 made a copy before any guess");
+            int adopted = client.Adoptions;
+            var lateGuess = client.Create(Guess(7025, null), Spawn(new Vector3(0, 1, 35), Vector3.right)); Advance(.02f);
+            var left = Instances().Where(x => x.Launch.CastKey == 7025).ToArray();
+            Check(lateGuess.Handle.IsAlive && client.Snapshot().Count == 1 && client.ReplicaCount == 1 && client.Adoptions == adopted + 1 && left.Count(x => x.IsPrediction) == 1 && left.Length == 2, "a later guess takes the copy's place: still one projectile on the shooter's machine (" + client.Snapshot().Count + ")");
+            Advance((float)PNProjectileManager.OrphanSeconds); Advance(.05f);
+            Check(lateGuess.Handle.IsAlive, "it holds a record, so it is not taken for an orphan");
+            first.Handle.End(); Advance(.1f);
+            Check(!lateGuess.Handle.IsAlive && client.Snapshot().Count == 0, "the record's end ends it");
+
             // 4.4a 5: a guess that ended before its record came swallows the record, so no second projectile shows.
             var early = client.Create(Guess(7030, null), Spawn(new Vector3(0, 1, 40), Vector3.right)); Advance(.05f);
             early.Handle.End(); Advance(.05f);

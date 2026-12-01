@@ -45,7 +45,7 @@ nhân vật mới viết `PNSkillBehavior` riêng.
 
 JSON schemaVersion1, extensions.project_n.skillBindingProfiles là array các object:
 id, entrySkillId, behaviorId, data, input, actionDataIds, abilities, displayAbilityIds,
-resetAbilitiesOnDeath. Input dùng tên CanTap/PressImmediately/HoldMode/TapDuration/
+resetAbilitiesOnDeath, borrowSlots. Input dùng tên CanTap/PressImmediately/HoldMode/TapDuration/
 HoldDuration/SlowTapDuration/RepeatDelay/RepeatInterval. Unknown fields/types bị từ chối.
 `PressImmediately: true` đi cùng `HoldMode` khác None cũng bị từ chối (xem PNPlayerSkillREADME).
 skillBaseBindings là array {characterId,slots:{"project_n:slot_attack":"addon:profile"}}.
@@ -74,6 +74,16 @@ TryDash/TryBurst giữ Skill cụ thể. Input dùng slot; phases giữ cast, re
 action ô đổi. FinishCurrent mặc định cho committed cast tự chạy; charge chưa commit hủy
 theo cancellation. CancelCurrent là opt-in cho grant/release có origin slot liên quan.
 Không hoàn tiền cost đã commit; một main execution theo actor. Dash giữ luật interruption.
+
+Mượn ô (2026-11-30, `Docs/SkillSlotBorrowPlan.md`): profile có `borrowSlots` (tùy chọn; không Dash, không trùng).
+Khi cast của profile đang chạy, lần bấm của ô được liệt kê đi vào Input của behavior đó trong cả cử chỉ (kể cả thả nút
+sau khi cast xong); skill gốc của ô không thấy. `PNSkillInputEvent.Slot` / `Borrowed` cho behavior phân biệt;
+`PNSkill.BorrowedInputSerial` đếm các lần được nhận (host dựa vào đó để không báo declined).
+
+Ô theo trạng thái (2026-11-30): một mục `stateEffects` có thể mang
+`binding: {slot, profileId, priority?, applyTransition?, releaseTransition?}`. Authority giữ lease đúng bằng thời gian
+state đang bật; client của chủ nhân chép theo lựa chọn của authority (`PNSkillBindingState.MirrorReplica`, gồm cả
+ghi đè do Buff). Skill không viết mã binding hay mã mạng. Ví dụ: ultimate trong Burst của Gura (`gura_burst_state`).
 
 Eve empowerment chỉ Eve attack consume; replacement không tự hưởng/tiêu. Timer vẫn chạy;
 restore còn hạn có thể dùng. Thay ô không unload moveset/reset Burst/gauge/passive khác.

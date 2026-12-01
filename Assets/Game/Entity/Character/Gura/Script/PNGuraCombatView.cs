@@ -79,10 +79,13 @@ internal sealed class PNGuraCombatView : IPNActionView
     private bool dashTail;
     // The finisher cut by a Dash: its picture breaks up where it was.
     private PNGuraTideSlamTail slamTail;
+    // The finisher whose recovery the next press cut: its water plays on (PNGuraStrikeTail), at the age and pace the strike had.
+    private PNGuraStrikeTail strikeTail;
+    private float lastAge, lastRate = 1f;
     // The magic stars of Burst: only when she was in Burst as this Action began (PNGuraStarFx).
     private readonly PNGuraStarFx stars;
     // The Dash goes on playing after its 0.16 s: the picture advances itself from there.
-    public bool HasTail => dashTail && dash != null || surfTail && surf != null || shark != null && shark.HasTail || slamTail != null && slamTail.Running;
+    public bool HasTail => dashTail && dash != null || surfTail && surf != null || shark != null && shark.HasTail || slamTail != null && slamTail.Running || strikeTail != null && strikeTail.Running;
     public bool Lead { private get; set; } = true;
 
     public static IPNActionView CreateStrike(PNActionViewBuild build) =>
@@ -186,6 +189,8 @@ internal sealed class PNGuraCombatView : IPNActionView
     {
         if (ended || owner == null) return;
         float t = (float)age;
+        lastAge = t;
+        if (rate > 0d) lastRate = (float)rate;
         Vector3 origin = owner.position;
         bool resuming = hidden || seeking;
         hidden = false;
@@ -774,6 +779,8 @@ internal sealed class PNGuraCombatView : IPNActionView
                 if (shark != null) shark.Dispose();
                 slamTail?.Remove();
                 slamTail = null;
+                strikeTail?.Remove();
+                strikeTail = null;
             }
             return;
         }
@@ -788,11 +795,10 @@ internal sealed class PNGuraCombatView : IPNActionView
         surfTail = surf != null && kind == PNActionViewEnd.Completed && !hidden && surf.gameObject.activeInHierarchy;
         if (surfTail) surf.Release();
         shadows?.Dispose();
-        water?.Dispose();
-        accents?.Dispose();
-        stars?.Dispose();
+        // Cut after its blow, the finisher's water is not taken away: the trident and the pose go to the next strike, the rest plays out.
+        bool rest = finisher && kind == PNActionViewEnd.Cancelled && !hidden && owner != null && Struck();
+        if (!rest) DisposeWater();
         echo?.Dispose();
-        finisherShake?.Dispose();
         particles?.Dispose();
         leap?.Dispose();
         if (slam != null && kind == PNActionViewEnd.Cancelled && !hidden && Lead && slam.Release()) slamTail = PNGuraTideSlamTail.Begin(owner, slam);
@@ -805,6 +811,42 @@ internal sealed class PNGuraCombatView : IPNActionView
         if (dive != null && !dive.Release()) dive.Dispose();
         PNGuraSubmerge.Release(body, this);
         if (ghosts != null) foreach (var ghost in ghosts) ghost.Dispose();
+        if (rest) strikeTail = PNGuraStrikeTail.Begin(owner, lastAge, lastRate, DrawRest, DisposeWater);
+    }
+
+    // Every blow has landed and been drawn, and the strike still had time to run.
+    private bool Struck()
+    {
+        if (sweepAnchored == null || sweepAnchored.Length == 0 || lastAge >= duration) return false;
+        foreach (var anchored in sweepAnchored) if (!anchored) return false;
+        return true;
+    }
+
+    private bool DrawRest(float age)
+    {
+        if (owner == null || age >= duration) return false;
+        water.Begin();
+        stars?.Begin();
+        accents.Begin();
+        for (int i = 0; i < hitAges.Length; i++)
+        {
+            DrawSweep(i, age - hitAges[i]);
+            DrawFinisherWater(i, age - hitAges[i]);
+        }
+        water.Draw();
+        accents.Draw();
+        stars?.Draw(age);
+        return true;
+    }
+
+    // What the strike draws its water with.
+    private void DisposeWater()
+    {
+        water?.Dispose();
+        accents?.Dispose();
+        stars?.Dispose();
+        finisherShake?.Dispose();
+        finisherShake = null;
         if (slashes != null) foreach (var slash in slashes) slash?.Dispose();
     }
 }

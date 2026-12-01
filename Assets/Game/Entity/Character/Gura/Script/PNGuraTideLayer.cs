@@ -12,6 +12,9 @@ internal sealed class PNGuraTideLayer : IDisposable
 {
     private const string Exported = "PNVfx/GuraTideSlam/";
     private const string Authored = "Assets/VFX/AllIn1/Materials/GuraTideSlam/";
+    // The materials of the Ultimate inside Burst: flowing water and its froth (exported as Resources/PNVfx/GuraUlt; the finisher's floor band stands in if they are missing).
+    private const string UltExported = "PNVfx/GuraUlt/";
+    private const string UltAuthored = "Assets/VFX/AllIn1/Materials/GuraUlt/";
 
     private readonly GameObject node;
     private readonly Mesh mesh;
@@ -24,7 +27,7 @@ internal sealed class PNGuraTideLayer : IDisposable
     // Multiplies every vertex alpha added while it is set (the finisher fades all of itself at once when a Dash cuts it).
     internal float Opacity = 1f;
 
-    internal PNGuraTideLayer(Transform owner, string name)
+    internal PNGuraTideLayer(Transform owner, string name, bool ult = false)
     {
         node = new GameObject("Gura tide slam " + name) { layer = owner.gameObject.layer };
         node.transform.SetParent(owner, false);
@@ -34,10 +37,11 @@ internal sealed class PNGuraTideLayer : IDisposable
         var renderer = node.AddComponent<MeshRenderer>();
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
-        var source = Resources.Load<Material>(Exported + name);
+        var source = Resources.Load<Material>((ult ? UltExported : Exported) + name);
 #if UNITY_EDITOR
-        if (source == null) source = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(Authored + name + ".mat");
+        if (source == null) source = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>((ult ? UltAuthored : Authored) + name + ".mat");
 #endif
+        if (source == null && ult) source = Resources.Load<Material>(Exported + "Floor");
         if (source != null)
         {
             material = new Material(source) { hideFlags = HideFlags.HideAndDontSave };
@@ -50,8 +54,9 @@ internal sealed class PNGuraTideLayer : IDisposable
     // Prewarm entry (PNGuraContent): the exported materials' shader variants go into the warm-up queue. Nothing is exported yet: then there is nothing to warm.
     internal static void Warm()
     {
-        foreach (var source in Resources.LoadAll<Material>(Exported.TrimEnd('/')))
-            if (source != null && source.shader != null) PNShaderWarmup.Enqueue(source.shader, source.shaderKeywords);
+        foreach (var folder in new[] { Exported, UltExported })
+            foreach (var source in Resources.LoadAll<Material>(folder.TrimEnd('/')))
+                if (source != null && source.shader != null) PNShaderWarmup.Enqueue(source.shader, source.shaderKeywords);
     }
 
     internal void Begin()
@@ -92,22 +97,26 @@ internal sealed class PNGuraTideLayer : IDisposable
         Quad(a, b, c, d);
     }
 
-    // A band along a path, facing the camera: `half` its half width, `color` its colour at 0..1 along.
-    internal void Ribbon(List<Vector3> path, Func<float, float> half, Func<float, Color> color, Vector3 view)
+    // A band along a path, facing the camera: `half` its half width, `color` its colour at 0..1 along. `tile` > 0: the texture repeats every `tile` metres instead of being
+    // stretched once over the whole path, so long and short bands carry the same grain.
+    internal void Ribbon(List<Vector3> path, Func<float, float> half, Func<float, Color> color, Vector3 view, float tile = 0f)
     {
         int count = path.Count;
         if (count < 2) return;
         int before = -1;
+        float run = 0f;
         for (int i = 0; i < count; i++)
         {
             float u = i / (count - 1f);
+            if (i > 0) run += Vector3.Distance(path[i], path[i - 1]);
+            float along = tile > 0f ? run / tile : u;
             Vector3 tangent = path[Mathf.Min(count - 1, i + 1)] - path[Mathf.Max(0, i - 1)];
             Vector3 across = Vector3.Cross(view, tangent);
             across = across.sqrMagnitude < 1e-10f ? Vector3.right : across.normalized;
             across *= half(u);
             Color c = color(u);
-            int now = Vertex(path[i] - across, new Vector2(u, 0f), c);
-            Vertex(path[i] + across, new Vector2(u, 1f), c);
+            int now = Vertex(path[i] - across, new Vector2(along, 0f), c);
+            Vertex(path[i] + across, new Vector2(along, 1f), c);
             if (before >= 0) Quad(before, before + 1, now + 1, now);
             before = now;
         }

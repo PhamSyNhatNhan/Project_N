@@ -4,9 +4,9 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 // EN: Gura's Burst slot (Docs/GuraCharacter.md 4.4). Needs `cost` BurstStack (125) and no Burst running; spends the cost (the surplus stays), leaps and dives onto the nearest enemy (a registered `combo_strike_action`
-//     with a step height; its skill `effects` create the tide area where she lands), then starts the Burst state (15 s) and gives the starting Wave (10). BurstStack does not grow while Burst lasts (GuraResources).
+//     with a step height; the strike's `area` creates the tide where she lands), then starts the Burst state (15 s) and gives the starting Wave (10). BurstStack does not grow while Burst lasts (GuraResources).
 //     Profile data {actionDataId, reach, cost, startWave, burstStateId, stackId, waveId}. One decision per cast (`burst_target`). It has no network code.
-// VI: O Burst: can du BurstStack, nhay tu tren xuong, tao vung thuy trieu luc dap (effects cua skill), roi bat dau trang thai Burst va cho san Song.
+// VI: O Burst: can du BurstStack, nhay tu tren xuong, tao vung thuy trieu luc dap (muc `area` cua don danh), roi bat dau trang thai Burst va cho san Song.
 public sealed class GuraBurstBehavior : PNSkillBehavior
 {
     public const string DecisionPoint = "burst_target";
@@ -92,7 +92,7 @@ public sealed class GuraBurstBehavior : PNSkillBehavior
         }
         catch { try { action.Cancel(actionContext); } catch { } Finish(true); throw; }
         if (!done) return;
-        // Landed: the action's own effects made the tide area; the Burst starts now with its first Wave.
+        // The tide was made at the landing; the Burst starts now, with its first Wave.
         try { action.Exit(actionContext); } finally { DisposeAction(); }
         context.Abilities.GrantState(stateId); context.Abilities.GetCounter(waveId).Add(startWave);
         Finish(false);

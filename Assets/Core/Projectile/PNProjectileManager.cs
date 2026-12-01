@@ -239,6 +239,7 @@ public sealed class PNProjectileManager : MonoBehaviour, IPNHitReportReceiver
             receipt.Handle = handle; receipt.Status = PNProjectileStatus.Created;
             if (replica) { entry.Replica = true; entry.ObjectId = replicaId; objectEntries[replicaId] = id; entry.HitPrefix = instance.HitPrefix; if (entry.HitPrefix != null) hitPrefixes[entry.HitPrefix] = id; }
             else if (!launch.IsPrediction) RecordSpawn(entry, launch, spawn, objectId);
+            else TakeOverCopy(entry, launch.CastKey, spawn.CastIndex);
         }
         catch (Exception error)
         {
@@ -251,6 +252,22 @@ public sealed class PNProjectileManager : MonoBehaviour, IPNHitReportReceiver
             if (root != null) { try { pool.Pool.Release(root, ++stamp); } catch (Exception cleanup) { Debug.LogException(cleanup, this); } }
             receipt.Error = error; receipt.Status = PNProjectileStatus.Failed;
         }
+    }
+    // EN: The authority's record can come before this machine's own guess of that shot (a round trip shorter than a frame). The copy it made gives way: the guess takes its record id, so the shot is drawn once
+    //     and its hits stay this machine's to report. The copy goes by a cancel reason (no ending is shown).
+    // VI: Ban ghi cua host co the toi truoc vien doan. Khi do ban hinh nhuong cho: vien doan nhan id ban ghi, chi con mot vien.
+    private void TakeOverCopy(Entry guess, long castKey, int index)
+    {
+        if (castKey == 0) return;
+        var copy = entries.Values.FirstOrDefault(x => x != guess && x.Replica && !x.Predicted && x.ObjectId != 0 && x.Instance != null && x.Instance.IsRunning && x.Instance.Launch != null && x.Instance.Launch.CastKey == castKey && x.Instance.CastIndex == index);
+        if (copy == null) return;
+        long record = copy.ObjectId; var real = copy.Instance.Launch;
+        copy.ObjectId = 0; objectEntries.Remove(record);
+        Stop(copy, PNProjectileEndReason.SessionEnded); Return(copy);
+        guess.Adopted = true; guess.Replica = true; guess.ObjectId = record; objectEntries[record] = guess.Id; predictions.Remove((castKey, index)); Adoptions++;
+        var made = guess.Instance.Launch;
+        if (Math.Abs(real.SpeedFactor - made.SpeedFactor) > 1e-3 * made.SpeedFactor || Math.Abs(real.ScaleFactor - made.ScaleFactor) > 1e-3 * made.ScaleFactor || Math.Abs(real.LifetimeFactor - made.LifetimeFactor) > 1e-3 * made.LifetimeFactor)
+        { guess.Instance.ApplyFactors(real.SpeedFactor, real.ScaleFactor, real.LifetimeFactor); AdoptFactorFixes++; }
     }
     // ---- spawned-object sync ----------------------------------------------------------------------------------------------------
     private static PNObjectVector Vec(Vector3 v) => new PNObjectVector(v.x, v.y, v.z);

@@ -14,6 +14,8 @@ using Newtonsoft.Json.Linq;
 //     the shooter's target rule (PNTargetRules: the local player's auto target setting, Nearest for a remote player, Aggro for enemies; the
 //     shooter itself is never chosen), and gives it to every projectile as its initial target; with no target, or when absent, the context
 //     direction is used. The same rule is captured in the launch for projectiles that search on their own (homing),
+//   aimContextTarget (optional bool): the volley aims at the first target of the Operation context when that one is alive (the Action chose it);
+//     otherwise aimRadius / the context direction decide as above,
 //   pitches (optional): one angle in degrees (-80..80) per projectile, in volley order, tilting its direction upward (positive) or downward,
 //   damage (optional): {value: PNSkillValues, canCrit (bool), tags: tag IDs including exactly one damage type, iframeDuration (optional)};
 //   absent = the projectile deals no damage. The skill's own category/contribution tags and projectile_damage are added at launch.
@@ -25,6 +27,7 @@ public sealed class PNCreateProjectileSettings
     public PNTargetLayers TargetLayers = PNTargetLayers.None;
     public double Spread;
     public double? AimRadius;
+    public bool AimContextTarget;
     public double[] Pitches;
     public PNSkillValues Values;
     public bool CanCrit;
@@ -32,12 +35,13 @@ public sealed class PNCreateProjectileSettings
     public EveId[] Tags = Array.Empty<EveId>();
     public static PNCreateProjectileSettings Parse(JToken token)
     {
-        var obj = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(obj, "projectileId", "input", "count", "spread", "targetLayers", "damage", "aimRadius", "pitches");
+        var obj = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(obj, "projectileId", "input", "count", "spread", "targetLayers", "damage", "aimRadius", "pitches", "aimContextTarget");
         var result = new PNCreateProjectileSettings { ProjectileId = EveId.Parse(PNBuffContentBatch.String(obj, "projectileId")), Input = obj["input"] };
         if (!(obj["input"] is JObject)) throw new FormatException("create_projectile input must be an object.");
         result.Count = PNBuffContentBatch.Integer(obj, "count"); if (result.Count < 1 || result.Count > 3) throw new FormatException("create_projectile count must be 1..3.");
         result.Spread = PNBuffContentBatch.Number(obj, "spread"); if (result.Spread < 0 || result.Spread > 90) throw new FormatException("create_projectile spread must be 0..90 degrees.");
         result.TargetLayers = PNTargetLayers.Parse(obj["targetLayers"], "create_projectile.targetLayers");
+        if (obj["aimContextTarget"] != null) result.AimContextTarget = PNBuffContentBatch.Bool(obj, "aimContextTarget");
         if (obj["aimRadius"] != null)
         {
             result.AimRadius = PNBuffContentBatch.Number(obj, "aimRadius");

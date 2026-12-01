@@ -79,6 +79,20 @@ public sealed class PNSkillBindingState:IDisposable
         Submit(()=>{try{foreach(var pair in request.Slots){if(!bases.ContainsKey(pair.Key))throw new ArgumentException("Unknown slot: "+pair.Key);validate(pair.Value);}prepare?.Invoke(request.Slots);if(lease.Removed){receipt.Finish(PNSkillBindingReceiptStatus.Applied);return;}leases.Add(lease);lease.IsActive=true;Publish(request.ApplyTransition);receipt.Finish(PNSkillBindingReceiptStatus.Applied);}catch(Exception e){lease.Removed=true;lease.IsActive=false;leases.Remove(lease);receipt.Finish(PNSkillBindingReceiptStatus.Failed,e);Report(e);}},error=>{lease.Removed=true;lease.IsActive=false;receipt.Finish(PNSkillBindingReceiptStatus.Failed,error);});
         return receipt;
     }
+    // The owner's client shows the authority's selection (from the owner image), so its guesses and its UI use the same profiles. Never on a machine with authority.
+    public void MirrorReplica(IReadOnlyDictionary<EveId,EveId> slots)
+    {
+        if(disposed||IsFaulted||authority()||slots==null)return;
+        Submit(()=>{try{
+            var selected=new Dictionary<EveId,EveId>(bases);
+            // A profile this machine cannot validate keeps the slot's base (the content digest keeps real peers equal).
+            foreach(var pair in slots)if(bases.ContainsKey(pair.Key)){if(!current.TryGetValue(pair.Key,out var now)||now!=pair.Value){try{validate(pair.Value);}catch(Exception){continue;}}selected[pair.Key]=pair.Value;}
+            if(selected.All(x=>current.TryGetValue(x.Key,out var value)&&value==x.Value))return;
+            prepare?.Invoke(selected);
+            var previous=current;current=selected;var change=new PNSkillBindingChange(checked(++Revision),previous,current,PNSkillTransition.FinishCurrent);
+            foreach(Action<PNSkillBindingChange> observer in Changed?.GetInvocationList()??Array.Empty<Delegate>())try{observer(change);}catch(Exception e){Report(e);}
+        }catch(Exception e){Report(e);}});
+    }
     internal void Release(PNSkillBindingLease lease)
     {if(disposed)return;Submit(()=>{if(leases.Remove(lease)){lease.IsActive=false;Publish(lease.Request.ReleaseTransition);}});}
     private void Publish(PNSkillTransition transition)

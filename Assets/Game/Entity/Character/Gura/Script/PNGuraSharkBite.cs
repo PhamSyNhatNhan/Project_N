@@ -244,9 +244,11 @@ internal sealed class PNGuraSharkModel : IDisposable
     // The foot of the dorsal fin on the model: everything lower stays under the water.
     private static readonly Vector3 FinAnchor = new(0f, .858f, .12f);
     private static readonly int FinMode = Shader.PropertyToID("_Fin");
+    private static readonly int BentMode = Shader.PropertyToID("_Bent");
     private static readonly int WaterMode = Shader.PropertyToID("_WaterSkin");
     private static readonly int Waterline = Shader.PropertyToID("_Waterline");
     private static readonly int FlowAge = Shader.PropertyToID("_SharkFlowAge");
+    private static readonly int Form = Shader.PropertyToID("_Form");
     private static readonly int FlowDirection = Shader.PropertyToID("_SharkFlowDirection");
     private static readonly int FlowAcross = Shader.PropertyToID("_SharkFlowAcross");
     private static readonly int FlowOrigin = Shader.PropertyToID("_SharkFlowOrigin");
@@ -256,6 +258,7 @@ internal sealed class PNGuraSharkModel : IDisposable
     private readonly AnimationClip swim, bite;
     private readonly MaterialPropertyBlock water = new();
     private readonly Material skinWater, depthCopy;
+    private PNGuraSharkBend bent;
 
     public PNGuraSharkModel(Transform owner)
     {
@@ -280,6 +283,8 @@ internal sealed class PNGuraSharkModel : IDisposable
         skin.shadowCastingMode = ShadowCastingMode.Off;
         skin.receiveShadows = false;
         skin.updateWhenOffscreen = true;
+        // Edit Mode previews draw it again and again without frames between: without this the bent bones show an older pose.
+        skin.forceMatrixRecalculationPerRender = !Application.isPlaying;
         foreach (var bone in skin.bones)
         {
             if (bone == null || bone.name != JawJoint) continue;
@@ -296,13 +301,35 @@ internal sealed class PNGuraSharkModel : IDisposable
         water.SetFloat("_Opacity", 1f);
         water.SetFloat(WaterMode, 2f);
         water.SetFloat(FinMode, 0f);
+        water.SetFloat(Form, 1f);
         water.SetTexture("_SharkAlbedo", Resources.Load<Texture2D>("PNVfx/GuraSharkAlbedo") ?? Texture2D.whiteTexture);
         Hide();
     }
 
     public void Draw(Vector3 centre, Quaternion facing, float radius, float waterline, float gape, float age)
     {
-        if (node == null || skin == null || radius <= 0f) { Hide(); return; }
+        bent?.Hide();
+        if (!Pose(centre, facing, radius, gape, age)) return;
+        Finish(skin, centre, facing, radius, waterline, age, 1f);
+    }
+
+    // The same body laid along `along` (PNGuraSharkBend): given how many metres behind the head (negative: in front of it), a point of the body's axis and the frame there
+    // (forward = towards the nose, up = its back). `form` 0..1: how much of it has dissolved into being.
+    internal void DrawAlong(Func<float, (Vector3 At, Quaternion Frame)> along, float radius, float waterline, float gape, float age, float form)
+    {
+        if (node == null || skin == null || radius <= 0f || form <= 0f) { Hide(); return; }
+        if (!PNGuraSharkBend.Prepared)
+            PNGuraSharkBend.Prepare(skin, source.transform, open => { Pose(Vector3.zero, Quaternion.identity, HeadReferenceRadius / .90f, open, 0f, false); });
+        bent ??= new PNGuraSharkBend(node.scene, node.layer, new[] { depthCopy, skinWater });
+        node.SetActive(false);
+        var head = along(0f);
+        bent.Draw(along, HeadAnchor, radius / HeadReferenceRadius * .90f, gape, water);
+        Finish(bent.Renderer, head.At, head.Frame, radius, waterline, age, form);
+    }
+
+    private bool Pose(Vector3 centre, Quaternion facing, float radius, float gape, float age, bool swimming = true)
+    {
+        if (node == null || skin == null || radius <= 0f) { Hide(); return false; }
         node.transform.SetPositionAndRotation(centre, facing);
         node.transform.localScale = Vector3.one * (radius / HeadReferenceRadius * .90f);
         node.SetActive(true);
@@ -315,21 +342,32 @@ internal sealed class PNGuraSharkModel : IDisposable
             bite.SampleAnimation(source, OpenPoseTime);
             authoredJaw = Quaternion.SlerpUnclamped(rest, jaw.localRotation, gape);
         }
-        if (swim != null) swim.SampleAnimation(source, Mathf.Repeat(Mathf.Max(0f, age), swim.length));
+        if (swimming && swim != null) swim.SampleAnimation(source, Mathf.Repeat(Mathf.Max(0f, age), swim.length));
+        else if (bite != null) bite.SampleAnimation(source, 0f);
         if (jaw != null && bite != null) jaw.localRotation = authoredJaw;
         source.transform.localPosition = -HeadAnchor;
+        return true;
+    }
+
+    private void Finish(Renderer drawn, Vector3 centre, Quaternion facing, float radius, float waterline, float age, float form)
+    {
         water.SetFloat(Waterline, waterline);
+        water.SetFloat(Form, form);
+        // One block serves the skinned body and the bent one: say which this is.
+        water.SetFloat(BentMode, drawn == skin ? 0f : 1f);
+        water.SetFloat(FinMode, 0f);
         water.SetFloat(FlowAge, age);
         water.SetVector(FlowDirection, facing * Vector3.forward);
         water.SetVector(FlowAcross, facing * Vector3.right);
         water.SetVector(FlowOrigin, new Vector4(centre.x, centre.y, centre.z, 1f / radius));
-        skin.SetPropertyBlock(water);
+        drawn.SetPropertyBlock(water);
     }
 
     // Only the dorsal fin of a shark swimming just under the surface: `at` is where the fin stands on the water.
     public void DrawFin(Vector3 at, Quaternion facing, float scale, float waterline, float age)
     {
         if (node == null || skin == null) return;
+        bent?.Hide();
         node.transform.SetPositionAndRotation(at, facing);
         // Thicker than the model has it, so it still reads seen from the front.
         node.transform.localScale = new Vector3(scale * 2.4f, scale, scale);
@@ -338,6 +376,7 @@ internal sealed class PNGuraSharkModel : IDisposable
         source.transform.localPosition = -FinAnchor;
         water.SetFloat(Waterline, waterline);
         water.SetFloat(FinMode, 1f);
+        water.SetFloat(BentMode, 0f);
         water.SetFloat(FlowAge, age);
         water.SetVector(FlowDirection, facing * Vector3.forward);
         water.SetVector(FlowAcross, facing * Vector3.right);
@@ -345,10 +384,12 @@ internal sealed class PNGuraSharkModel : IDisposable
         skin.SetPropertyBlock(water);
     }
 
-    public void Hide() { if (node != null) node.SetActive(false); }
+    public void Hide() { if (node != null) node.SetActive(false); bent?.Hide(); }
 
     public void Dispose()
     {
+        bent?.Dispose();
+        bent = null;
         foreach (var owned in new[] { depthCopy, skinWater })
         {
             if (owned == null) continue;

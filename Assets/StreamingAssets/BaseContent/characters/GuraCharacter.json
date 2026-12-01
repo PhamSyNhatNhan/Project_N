@@ -176,45 +176,6 @@
           }
         },
         {
-          "id": "project_n:gura_leap",
-          "data": {
-            "skill": {},
-            "action": {
-              "id": "project_n:combo_strike_action",
-              "start": {},
-              "perform": {
-                "tags": [
-                  "base:physical",
-                  "base:ultimate"
-                ],
-                "duration": 0.6,
-                "radius": 1.0,
-                "angle": 360,
-                "thickness": 1.0,
-                "height": 0.3,
-                "canCrit": true,
-                "hits": [],
-                "step": {
-                  "at": 0.0,
-                  "duration": 0.5,
-                  "distance": 3,
-                  "stopDistance": 2.5,
-                  "retreat": false,
-                  "height": 3,
-                  "permissionId": "base:motion_voluntary",
-                  "actorCollision": "IgnoreAllActors"
-                }
-              },
-              "exit": {},
-              "cancel": {}
-            },
-            "categoryIds": [
-              "base:ultimate"
-            ],
-            "affectedByAttackSpeed": false
-          }
-        },
-        {
           "id": "project_n:gura_fangs",
           "data": {
             "skill": {},
@@ -223,17 +184,38 @@
               "start": {},
               "perform": {
                 "fangCounterId": "project_n:gura_fang_stack",
-                "windup": 0.2,
-                "interval": 0.12,
-                "maxFlight": 1.5,
-                "recovery": 0.4,
+                "aimRadius": 12,
+                "jump": 0.6,
+                "hoverUp": 2.0,
+                "hoverBack": 3.4,
+                "ringRadius": 1.05,
+                "ringRaise": 0.45,
+                "firstShot": 1.3,
+                "minGap": 0.14,
+                "autoAfter": 5,
+                "intervalFrom": 0.28,
+                "intervalTo": 0.14,
+                "settle": 0.6,
+                "pause": 1.6,
+                "flight": 1.2,
+                "recovery": 1.8,
                 "perFang": 60,
+                "lockMovement": true,
+                "holdAbilities": {
+                  "target": "Ids",
+                  "ids": [
+                    "project_n:gura_burst_state"
+                  ],
+                  "parts": [
+                    "Duration"
+                  ]
+                },
                 "projectile": {
                   "projectileId": "project_n:gura_trident",
                   "input": {},
                   "count": 1,
                   "spread": 0,
-                  "aimRadius": 8,
+                  "aimRadius": 12,
                   "damage": {
                     "value": {
                       "amount": 80,
@@ -244,7 +226,8 @@
                       "base:physical",
                       "base:ultimate"
                     ]
-                  }
+                  },
+                  "aimContextTarget": true
                 },
                 "blast": {
                   "blastId": "project_n:blast_cylinder",
@@ -272,7 +255,39 @@
             "categoryIds": [
               "base:ultimate"
             ],
-            "affectedByAttackSpeed": false
+            "affectedByAttackSpeed": false,
+            "effects": [
+              {
+                "trigger": "OnActionStart",
+                "kind": "Operation",
+                "id": "base:apply_buff",
+                "target": "Self",
+                "data": {
+                  "buffId": "project_n:gura_untouchable",
+                  "input": {
+                    "duration": 60
+                  }
+                }
+              },
+              {
+                "trigger": "OnComplete",
+                "kind": "Operation",
+                "id": "project_n:bypass_remove_buff",
+                "target": "Self",
+                "data": {
+                  "buffId": "project_n:gura_untouchable"
+                }
+              },
+              {
+                "trigger": "OnCancel",
+                "kind": "Operation",
+                "id": "project_n:bypass_remove_buff",
+                "target": "Self",
+                "data": {
+                  "buffId": "project_n:gura_untouchable"
+                }
+              }
+            ]
           }
         },
         {
@@ -312,6 +327,19 @@
                   "height": 7,
                   "permissionId": "base:motion_voluntary",
                   "actorCollision": "IgnoreAllActors"
+                },
+                "area": {
+                  "at": 0.95,
+                  "data": {
+                    "areaId": "project_n:gura_burst_area",
+                    "followCaster": false,
+                    "input": {
+                      "radius": 6,
+                      "reduction": 0.2,
+                      "minimumReduction": 0.2,
+                      "duration": 600
+                    }
+                  }
                 }
               },
               "exit": {},
@@ -320,26 +348,7 @@
             "categoryIds": [
               "base:burst"
             ],
-            "affectedByAttackSpeed": false,
-            "effects": [
-              {
-                "trigger": "OnComplete",
-                "kind": "Operation",
-                "id": "base:create_area",
-                "target": "None",
-                "data": {
-                  "areaId": "project_n:gura_burst_area",
-                  "followCaster": false,
-                  "input": {
-                    "radius": 6,
-                    "reduction": 0.2,
-                    "minimumReduction": 0.2,
-                    "duration": 600
-                  }
-                },
-                "position": "Self"
-              }
-            ]
+            "affectedByAttackSpeed": false
           }
         },
         {
@@ -364,6 +373,7 @@
                 "visualState": "tide_slam",
                 "lockMovement": true,
                 "duration": 2.4,
+                "recoveryCancelAt": 2.4,
                 "box": {
                   "width": 3.0,
                   "length": 13.0
@@ -899,6 +909,7 @@
               "stateEffects": [
                 {
                   "state": "project_n:gura_burst_state",
+                  "binding": { "slot": "project_n:slot_ultimate", "profileId": "project_n:binding_gura_ultimate_burst" },
                   "look": ["project_n:gura_burst_eyes", "project_n:gura_burst_hair"],
                   "statSource": {
                     "id": "project_n:gura_burst_bonus",

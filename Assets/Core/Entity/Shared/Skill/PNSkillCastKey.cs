@@ -47,7 +47,7 @@ public sealed class PNSkillRandom
 
 public sealed partial class PNSkillInvocation
 {
-    private PNSkillRandom random; private int steps;
+    private PNSkillRandom random; private int steps, projectiles;
     // 0 until the skill gives the cast a key (BeginActivation); a cast that has no key reports nothing to the authority.
     public long CastKey { get; internal set; }
     // The cast's random numbers: the owner's guess and the authority's cast draw the same sequence.
@@ -61,4 +61,7 @@ public sealed partial class PNSkillInvocation
     }
     // The next ordinal of an action context of this cast that reports a hit (the authority tells reports apart by it).
     internal int NextStep() => (int)Math.Min(PNSkillCastKey.MaxStep, steps++);
+    // The place of the next projectile among all this cast launches (the same on the shooter's machine and the authority, which launch them in the same order). A cast's projectiles are told apart by
+    // (cast key, index), so a cast that launches volley after volley must not begin each at 0. It wraps after `span`.
+    public int TakeProjectileIndex(int span) => projectiles++ % span;
 }
