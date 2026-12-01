@@ -185,6 +185,17 @@ public static class EveSkillPredictionChecks
             var oldStream=(JObject)view.Capture();oldStream["a"]=PNAbilityReplicaWire.Capture(beforeRebound);oldStream["k"]=PNSkillCastKey.FromInput(floor);
             view.Apply(oldStream,4);
             Check(skill.DashRecovery.Current==reboundCharges-1,"T4 a pre-input image after rebind cannot refund a new unacknowledged cast");
+
+            // a tap sends no release: the wait takes back only a cast the authority never began, whatever the cast's length
+            skill.TryInterrupt(EveId.Parse("project_n:test")); skill.Release(PNSkillSlots.Dash);
+            var full=(JObject)view.Capture();full["a"]=PNAbilityReplicaWire.Capture(image);full["r"]=new JObject{["ack"]=remote.LastSentKey,["p"]=0,["rej"]=new JArray()};view.Apply(full,5);
+            long tapKey=DashTap();int kept=remote.RolledBackCount;
+            var begun=(JObject)view.Capture();begun["r"]=new JObject{["ack"]=tapKey+1,["p"]=0,["rej"]=new JArray()};view.Apply(begun,6);
+            remote.ExpireGuesses(UnityEngine.Time.unscaledTime+PNSkillRemoteInput.GuessTimeoutHeld+1f);
+            Check(remote.RolledBackCount==kept&&skill.IsDashing&&remote.PendingPredictions==1,"an unreleased press whose cast the authority has begun is not timed out (rolled "+(remote.RolledBackCount-kept)+")");
+            skill.TryInterrupt(EveId.Parse("project_n:test"));
+            remote.ExpireGuesses(UnityEngine.Time.unscaledTime+PNSkillRemoteInput.GuessTimeoutHeld+1f);
+            Check(remote.RolledBackCount==kept&&remote.PendingPredictions==0,"once that cast has ended the press is forgotten, not taken back");
             long serial=(long)remote.CaptureOwnerResult()["n"], high=remote.LastSentKey;
             remote.OnUnbound();remote.OnBound(service,target);
             Check((long)remote.CaptureOwnerResult()["n"]>serial&&remote.LastSentKey>=high,"T4 rebind retains monotonic input and result watermarks");

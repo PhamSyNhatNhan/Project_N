@@ -291,6 +291,8 @@ internal sealed class PNGuraSharkModel : IDisposable
             jaw = bone;
             break;
         }
+        // A Player samples these clips only on an object that has an Animator (the Editor needs none). It stays off: only Pose moves the bones.
+        if (!source.TryGetComponent<Animator>(out _)) source.AddComponent<Animator>();
         foreach (var animator in source.GetComponentsInChildren<Animator>(true)) animator.enabled = false;
         foreach (var clip in Resources.LoadAll<AnimationClip>(ResourcePath))
         {

@@ -92,17 +92,19 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
         var values = abilities.ClockValues; var rates = manager.ClockRates;
         var bindings = new JObject();
         if (skill?.Bindings != null) foreach (var pair in skill.Bindings.Snapshot().OrderBy(p => p.Key.ToString(), StringComparer.Ordinal)) bindings[pair.Key.ToString()] = pair.Value.ToString();
-        return new JObject { ["v"] = 3, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
+        // `x`: the cast the authority is still running (0: none). The owner keeps what its guess of that cast wrote ahead of this image.
+        var running = sync.IsAuthority ? skill?.CurrentInvocation : null;
+        return new JObject { ["v"] = 4, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
             ["n"] = world?.Incarnation ?? 1, ["i"] = target.Entity.Value, ["g"] = target.Generation, ["t"] = sample.Local,
             ["c"] = new JArray(values.Game, values.Entity, values.Raw), ["q"] = new JArray(rates.Game, rates.Entity, rates.Raw),
-            ["k"] = skill?.LastCastKey ?? 0, ["r"] = GetComponent<PNSkillRemoteInput>()?.CaptureOwnerResult() ?? new JObject { ["ack"] = 0, ["p"] = 0, ["rej"] = new JArray() },
+            ["k"] = skill?.LastCastKey ?? 0, ["x"] = running != null && !running.IsEnded ? running.CastKey : 0L, ["r"] = GetComponent<PNSkillRemoteInput>()?.CaptureOwnerResult() ?? new JObject { ["ack"] = 0, ["p"] = 0, ["rej"] = new JArray() },
             ["a"] = PNAbilityReplicaWire.Capture(abilities.CaptureReplica()), ["b"] = bindings };
     }
     public static List<PNAbilityReplicaItem> Parse(JToken value, out IReadOnlyDictionary<EveId, EveId> bindings)
     {
-        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 3 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema3.");
+        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 4 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema4.");
         GuidId(o["e"]); GuidId(o["w"]);
-        if (PNAbilityReplicaWire.Long(o["n"]) < 1 || PNAbilityReplicaWire.Long(o["i"]) < 1 || PNAbilityReplicaWire.Long(o["g"]) < 1 || PNAbilityReplicaWire.Long(o["k"]) < 0) throw new FormatException("Ability owner identity.");
+        if (PNAbilityReplicaWire.Long(o["n"]) < 1 || PNAbilityReplicaWire.Long(o["i"]) < 1 || PNAbilityReplicaWire.Long(o["g"]) < 1 || PNAbilityReplicaWire.Long(o["k"]) < 0 || PNAbilityReplicaWire.Long(o["x"]) < 0) throw new FormatException("Ability owner identity.");
         PNAbilityReplicaWire.Nonnegative(o["t"]); Vector(o["c"]); Vector(o["q"]); PNSkillRemoteInput.ValidateOwnerResult(o["r"]);
         var map = new Dictionary<EveId, EveId>();
         foreach (var p in b.Properties()) { if (p.Value.Type != JTokenType.String) throw new FormatException("Ability binding."); map[EveId.Parse(p.Name)] = EveId.Parse((string)p.Value); }
@@ -185,7 +187,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
         }).ToArray();
         GetComponent<PNSkillRemoteInput>()?.PrepareOwnerImage((JObject)pending["r"], PNAbilityReplicaWire.Long(pending["k"]));
         Applying?.Invoke();
-        AppliedCount = abilities.ApplyAuthorityReplica(projected, PNAbilityReplicaWire.Long(pending["k"]));
+        AppliedCount = abilities.ApplyAuthorityReplica(projected, PNAbilityReplicaWire.Long(pending["k"]), PNAbilityReplicaWire.Long(pending["x"]));
         manager.MarkReplicaReconciled();
         replicaRates = rates;
         AppliedRevision = pendingRevision; AppliedAge = age; Bindings = pendingBindings; Prepared = true; deadline = 0; lastImageLocal = sample.Local;

@@ -116,6 +116,8 @@ namespace EveEngine.Movement
         public uint Epoch { get; private set; }
         public bool NeedsBaseline => needsBaseline;
         public bool CanWrite => !disposed && ready && !needsBaseline && !applying && pending==null && Mirror!=null && !Mirror.Dead;
+        // Nothing writes only because a correction waits for the next boundary: the owner writes again once it is applied.
+        public bool AwaitingBoundary => !disposed && ready && !needsBaseline && !applying && pending!=null && Mirror!=null && !Mirror.Dead;
         public MoveOwnerModel(MoveIdentity id) { id.Validate(); Identity=id; }
         public void ExpectBaseline(uint request)
         { if(request==0 || disposed)throw new InvalidOperationException();expectedBaseline=request;needsBaseline=true;pending=null; }

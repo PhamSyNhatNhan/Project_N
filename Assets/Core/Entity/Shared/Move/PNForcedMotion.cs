@@ -176,10 +176,11 @@ public sealed class PNForcedMotion : MonoBehaviour
         if (move == null) { CancelAll(); return; }
         if (!(delta > 0f)) return;
         Vector3 step = Vector3.zero;
+        bool waits = motion != null && motion.Waiting;     // the clocks go on; the way not yet covered is covered by the next write
         for (int i = active.Count - 1; i >= 0; i--)
         {
             var c = active[i];
-            c.Elapsed += delta; float s = Mathf.Clamp01(c.Elapsed / c.Duration);
+            c.Elapsed += delta; if (waits) continue; float s = Mathf.Clamp01(c.Elapsed / c.Duration);
             step += c.Displacement * (Ease(s) - Ease(c.AppliedS)) + Vector3.up * (c.Height * (Arc(s) - Arc(c.AppliedS)));
             c.AppliedS = s;
             if (s >= 1f) { active.RemoveAt(i); if (c.Watch) { c.Grace = OwnerGraceSeconds; waiting.Add(c); } }

@@ -192,6 +192,7 @@
                 "ringRaise": 0.45,
                 "firstShot": 1.3,
                 "minGap": 0.14,
+                "holdInterval": 0.2,
                 "autoAfter": 5,
                 "intervalFrom": 0.28,
                 "intervalTo": 0.14,

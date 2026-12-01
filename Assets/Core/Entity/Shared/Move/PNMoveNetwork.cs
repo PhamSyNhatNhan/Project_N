@@ -31,6 +31,10 @@ public partial class PNMove
     }
     public bool CanWriteMotion => !MovementHeld && loadContext!=null && loadContext.CanUse && isActiveAndEnabled &&
         (NetworkRole==PNMoveNetworkRole.Local && loadContext.CanMutate || IsPredictedOwner && !networkKinematic && OwnerMovement!=null && OwnerMovement.CanWrite) && MovementTimeScale>0;
+    // A predicted owner's body with a host correction waiting for the next fixed step (a cast's walk lock arrives a round trip after the press): nothing writes until it is applied, but the right
+    // to move is not lost. A motion asked for now starts and waits (PNBodyMotion.Waiting); the correction itself drops it when it takes the right away.
+    public bool MotionWriteDeferred => !MovementHeld && loadContext!=null && loadContext.CanUse && isActiveAndEnabled &&
+        IsPredictedOwner && !networkKinematic && OwnerMovement!=null && OwnerMovement.AwaitingBoundary && MovementTimeScale>0;
     private readonly List<PNMoveExecution> motionExecutions=new List<PNMoveExecution>();
     public bool HasActiveMotion => motionExecutions.Count != 0;
     private ulong nextExecution;
@@ -111,6 +115,9 @@ public partial class PNMove
         {
             NotifyMotionCorrection(correction,mirror);
             if(!ReferenceEquals(OwnerMovement,selected) || !NetworkUsable)return;
+            // The host's walk lock for a cast can arrive after the cast's own motion has set off here. The host corrects only because it sees no motion yet, and its pose is the one from before
+            // the motion: a body under a motion the lock leaves legal stays where it is and keeps its velocity. The correction is acknowledged all the same.
+            if(correction.Reason==MoveCorrectionReason.Constraint && !networkKinematic && mirror.Scale>0 && (mirror.Rights&MoveRights.Walk)==0 && HasLegalNetworkMotion(mirror))return;
             ApplyPose(correction.State);
             if(networkKinematic) { body.isKinematic=previousKinematic;networkKinematic=false; }
             SyncPhysicsScale(mirror.Scale);

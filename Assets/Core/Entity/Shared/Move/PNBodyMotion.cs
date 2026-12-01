@@ -44,13 +44,16 @@ public sealed class PNBodyMotion : IDisposable
     private bool disposed;
     public Vector3 Position => move.Body.position;
     public bool CanWrite => !disposed && execution?.CanWrite == true;
+    // The motion is held but the body takes no write for a moment (less than a physics step, as a rule). The caller keeps its path open and goes on by its own clock; a motion that
+    // neither writes nor waits is not coming back.
+    public bool Waiting => !disposed && execution?.IsValid == true && move.MotionWriteDeferred;
     public PNMotionOutcome Outcome { get; private set; }
 
     // `vertical`: the path moves in y itself, so gravity is off while the lease is held. `cancelled`: what to do when the move drops the motion (a correction, a lost permission).
     public PNBodyMotion(PNMove move, EveEngine.EveId permission, PNMotionActorCollision actors, bool vertical, Action cancelled)
     {
         this.move = move ?? throw new ArgumentNullException(nameof(move)); this.actors = actors; this.vertical = vertical;
-        if (!Enum.IsDefined(typeof(PNMotionActorCollision), actors) || (move.NetworkRole != PNMoveNetworkRole.Local && move.NetworkRole != PNMoveNetworkRole.Owner) || !move.CanWriteMotion)
+        if (!Enum.IsDefined(typeof(PNMotionActorCollision), actors) || (move.NetworkRole != PNMoveNetworkRole.Local && move.NetworkRole != PNMoveNetworkRole.Owner) || !move.CanWriteMotion && !move.MotionWriteDeferred)
             throw new InvalidOperationException("Body motion requires a live body this machine writes (local, or the predicted owner).");
         capsule = move.GetComponent<CapsuleCollider>(); if (capsule == null || capsule.direction != 1) throw new InvalidOperationException("Upright capsule body required.");
         try { execution = move.RegisterMotion(permission, cancelled); physics = move.AcquireMotionPhysics(execution, vertical); }

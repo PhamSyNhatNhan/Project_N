@@ -384,6 +384,7 @@ public sealed class PNComboStrikeAction : PNSkillAction, IPNSkillMotionAction, I
                 float arc = step.Height > 0f ? step.Height * (4f * fraction * (1f - fraction) - 4f * stepDone * (1f - stepDone)) : 0f;
                 motor.Step(stepDirection * (stepAmount * (fraction - stepDone)) + Vector3.up * arc); stepDone = fraction;
             }
+            if (motor != null && motor.Waiting) break;     // the way not yet walked is walked by the next write
             if (fraction >= 1f || motor == null || !motor.CanWrite) CloseStep();
             else break;
         }

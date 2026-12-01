@@ -25,7 +25,7 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     public const float HitTolerance = 1.5f; public const double DecisionSeconds = 3;
     // G4: a skill names its decision points at the `Choose` call, so the host keeps no list; it only bounds how many answers wait (per point and in all) and for how long.
     public const int MaxDecisionsWaiting = 16;
-    // Client: a guess nobody answered is taken back (seconds since its release, or since its press while still held).
+    // Client: a cast the authority never began is taken back after this long (seconds since the press's release, or since its press while no release came). A cast it has begun is not timed.
     public const float GuessTimeoutReleased = 3f, GuessTimeoutHeld = 10f;
 
     public readonly struct Refusal
@@ -53,6 +53,8 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     private readonly List<Pending> queue = new List<Pending>();
     private readonly List<Refusal> refusals = new List<Refusal>();
     private long nextKey;
+    // Client: the newest cast the authority has begun, as the last owner image told.
+    private long hostCastKey;
     private long resultSequence, appliedResultSequence = -1;
     // Client: what this machine guessed for each press that has not been answered yet (S3). Keyed by the key of the press's Started input.
     private sealed class Press { public long Start, Release; public EveId Slot; public float Stamp; public readonly List<PNSkillInvocation> Casts = new List<PNSkillInvocation>(); public readonly List<long> CastKeys = new List<long>(); }
@@ -92,7 +94,7 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     public void OnBound(PNSyncService service, PNSyncTarget value)
     {
         sync = service; target = value; IsBound = true; AckedKey = 0; refusals.Clear(); queue.Clear(); presses.Clear(); openPress.Clear(); lastStart.Clear(); lastGuessSlot = default; dispatchSlot = default; track.Clear(); pausing = false; PredictionPaused = false; takenHits.Clear(); hitsPerCast.Clear(); decisions.Clear(); HitsApplied = HitsRejected = DecisionsTaken = DecisionsExpired = 0;
-        resultSequence = checked(resultSequence + 1); appliedResultSequence = -1;
+        resultSequence = checked(resultSequence + 1); appliedResultSequence = -1; hostCastKey = 0;
         skill = GetComponent<PNSkill>(); view = GetComponent<PNSkillOwnerView>(); channel = new Channel(this);
         // Keep transfers rebind the stream while the skill's cast counter lives on.
         // Never reuse lower input keys under that retained cast watermark.
@@ -392,7 +394,20 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
 
     public void ExpireGuesses(float now)
     {
-        if (presses.Count > 0) foreach (var late in presses.Values.Where(x => now - x.Stamp > (x.Release > 0 ? GuessTimeoutReleased : GuessTimeoutHeld)).ToArray()) RollBack(late);
+        if (presses.Count > 0) foreach (var late in presses.Values.Where(x => now - x.Stamp > (x.Release > 0 ? GuessTimeoutReleased : GuessTimeoutHeld)).ToArray()) Expire(late);
+    }
+    // A cast the authority has begun is its to end or refuse: a tap sends no release, and its cast may run far longer than the wait. Only casts it never began are taken back; the press is forgotten once none still runs.
+    private void Expire(Press press)
+    {
+        if (press.Casts.All(cast => cast.CastKey > hostCastKey)) { RollBack(press); return; }
+        for (int i = press.Casts.Count - 1; i >= 0; i--)
+        {
+            if (press.Casts[i].CastKey <= hostCastKey) continue;
+            try { skill?.RollbackPredictedCast(press.Casts[i]); } catch (Exception error) { Debug.LogException(error, this); }
+            press.Casts.RemoveAt(i); press.CastKeys.RemoveAt(i);
+        }
+        if (press.Casts.Any(cast => !cast.IsEnded)) return;
+        presses.Remove(press.Start); if (openPress.TryGetValue(press.Slot, out var k) && k == press.Start) openPress.Remove(press.Slot);
     }
 
     private void Update()
@@ -475,7 +490,7 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     // This result was captured together with the Ability image.
     public void PrepareOwnerImage(JObject result, long capturedCastKey)
     {
-        ValidateOwnerResult(result); imageAck = PNAbilityReplicaWire.Long(result["ack"]); ApplyResult(result);
+        ValidateOwnerResult(result); imageAck = PNAbilityReplicaWire.Long(result["ack"]); hostCastKey = Math.Max(hostCastKey, capturedCastKey); ApplyResult(result);
         nextKey = Math.Max(nextKey,Math.Max(PNSkillCastKey.InputOf(capturedCastKey),PNAbilityReplicaWire.Long(result["h"] ?? new JValue(0))));
         // The host has processed release but did not run an extra predicted Repeat
         // stroke. Its coherent image closes that speculation too.

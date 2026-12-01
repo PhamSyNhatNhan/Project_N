@@ -179,8 +179,8 @@ Changes are told as `Held` / `Released` (the snapshot's `HeldParts`);
 mutate for a moment; disposing twice or after unload is harmless. Unload ends every
 hold. Checkpoints store no holds; live holds keep covering what they cover.
 
-Network: the authority holds for real. Each owner image row (`skill_owner` schema3,
-14th column) carries the parts the authority holds; the owner's projection and its
+Network: the authority holds for real. Each owner image row (`skill_owner` image `v` 3,
+`v` 4 since NetworkVersion50; 14th column) carries the parts the authority holds; the owner's projection and its
 ticking between images skip them. A hold made on the owner's replica is a guess
 (`IsGuess`), allowed only inside a guessed cast (an open prediction scope) and bound to
 that cast's layer. It adds to the image until the authority answers: an image whose
@@ -269,7 +269,18 @@ collection unload clears every layer. Limits:64 scopes and512 writes per scope.
 CaptureOverlay/Rebase remain compatible hooks; ApplyReplica now performs atomic
 composition, so callers must not reapply another copy of the same elapsed.
 
-The image's cast watermark settles included writes. An independent cast-result ACK
+The image's cast watermark settles included writes. Since NetworkVersion50 the image
+(`v` 4) also carries `x`, the cast the authority is still running (0: none). Such an
+image holds only what that cast had done at capture, so the owner keeps the writes of
+its guess that the image does not hold: per Ability, in the order written, a write
+stays while the image (plus the earlier kept writes) still shows the quantity and
+active flag the write started from; any other write is dropped (timers are not
+compared). The first image in which the authority no longer runs the cast wins as a
+whole. `ApplyAuthorityReplica(items, capturedCastKey, runningCastKey = 0)`; 0 keeps
+the older behaviour. Casts that write the authority only through effects that outlive
+them are not covered. The owner also times out only casts the authority never began
+(3 s after the release, 10 s with no release, which is what a tap sends); a begun cast
+ends by itself, by a refusal or by pause. An independent cast-result ACK
 alone cannot retire the overlay before its image. A coherent image after a release
 also cancels extra predicted Repeat strokes the authority never ran. Refusal/pause
 can stop a guess immediately. Both result paths carry a monotonic logic sequence,

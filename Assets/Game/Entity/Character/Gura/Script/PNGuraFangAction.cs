@@ -9,9 +9,9 @@ using UnityEngine;
 // EN: `project_n:gura_fang_action` (Docs/GuraCharacter.md 4.4, the Ultimate inside Burst): she leaps back and hangs there, her Fangs stand in a ring around her, and one leaves the ring as a projectile per shot, spread over the
 //     enemies around her (one per `Press`), holds her breath, then throws the water shark (a blast) whose damage grows with every Fang.
 //     Payload {fangCounterId, aimRadius, jump, hoverUp, hoverBack (where she hangs: up, and back against the aim, short of a wall), ringRadius, ringRaise (the ring of Fangs: its radius, and how high over
-//     the hanging body its middle is; a shot leaves from its Fang's place in the ring, the one lying most toward its target first), firstShot, minGap, autoAfter, intervalFrom, intervalTo, settle, pause, flight, recovery, perFang, lockMovement (optional), holdAbilities (optional, a `hold_ability` payload),
+//     the hanging body its middle is; a shot leaves from its Fang's place in the ring, the one lying most toward its target first), firstShot, minGap, holdInterval, autoAfter, intervalFrom, intervalTo, settle, pause, flight, recovery, perFang, lockMovement (optional), holdAbilities (optional, a `hold_ability` payload),
 //     projectile (a `create_projectile` payload, count 1, aimContextTarget), blast (a `create_blast` payload; `perFang` is added to its input value amount per Fang)}.
-//     Timeline: no shot before `firstShot`; each press fires one, at least `minGap` apart (a press up to PressLead early, or during the gap, waits; at most PressBuffer wait). With no press for `autoAfter`
+//     Timeline: no shot before `firstShot`; each press fires one, at least `minGap` apart (a press up to PressLead early, or during the gap, waits; at most PressBuffer wait). While the button is held (`Hold`, renewed by its repeats; `LetGo` on release, or HoldGrace without a repeat) one leaves every `holdInterval` (never under `minGap`). With no press or hold for `autoAfter`
 //     seconds the rest leave by themselves, the gaps going from `intervalFrom` to `intervalTo`. After the last shot she takes `settle` to turn from shooting to gathering, then gathers for `pause`: the throw is `settle + pause` after the last shot, the blast `flight` after the throw, the Action ends `recovery`
 //     after the blast. `jump` is for the view. The ring stands upright facing the fixed view yaw, so every machine places it alike. Shots go round the enemies within `aimRadius`, the least shot at first, then the nearest to the primary target; a dead one is simply not chosen.
 //     The Fang count is read from the caster's Ability counter when the Action starts (the behavior spends them right after). At least one projectile is fired. The blast is the authority's
@@ -22,12 +22,14 @@ public sealed class PNGuraFangAction : PNSkillAction
     public const string RingFact = "gura_ring", GatherFact = "gura_gather", SharkFact = "gura_shark";
     public const int MaxFangs = 32, PressBuffer = 2;
     public const float PressLead = .25f;
-    private static readonly string[] Numbers = { "aimRadius", "jump", "hoverUp", "hoverBack", "ringRadius", "ringRaise", "firstShot", "minGap", "autoAfter", "intervalFrom", "intervalTo", "settle", "pause", "flight", "recovery", "perFang" };
+    // A held button not heard from for this long is taken as let go (its repeats come far more often).
+    public const float HoldGrace = .15f;
+    private static readonly string[] Numbers = { "aimRadius", "jump", "hoverUp", "hoverBack", "ringRadius", "ringRaise", "firstShot", "minGap", "holdInterval", "autoAfter", "intervalFrom", "intervalTo", "settle", "pause", "flight", "recovery", "perFang" };
 
     public static void Validate(PNSkillActionData data, EveRegistryHub hub)
     {
         var p = PNBuffContentBatch.Object(data.Perform);
-        PNBuffContentBatch.Fields(p, "fangCounterId", "aimRadius", "jump", "hoverUp", "hoverBack", "ringRadius", "ringRaise", "firstShot", "minGap", "autoAfter", "intervalFrom", "intervalTo", "settle", "pause", "flight", "recovery", "perFang", "lockMovement", "holdAbilities", "projectile", "blast");
+        PNBuffContentBatch.Fields(p, "fangCounterId", "aimRadius", "jump", "hoverUp", "hoverBack", "ringRadius", "ringRaise", "firstShot", "minGap", "holdInterval", "autoAfter", "intervalFrom", "intervalTo", "settle", "pause", "flight", "recovery", "perFang", "lockMovement", "holdAbilities", "projectile", "blast");
         EveId.Parse(PNBuffContentBatch.String(p, "fangCounterId"));
         foreach (var key in Numbers) { double n = PNBuffContentBatch.Number(p, key); if (!(n >= 0d && n <= 100d) || key == "aimRadius" && n <= 0d) throw new FormatException("Invalid fang number: " + key); }
         if (p["lockMovement"] != null) PNBuffContentBatch.Bool(p, "lockMovement");
@@ -42,7 +44,7 @@ public sealed class PNGuraFangAction : PNSkillAction
 
 #if UNITY_5_3_OR_NEWER
     private PNSkillActionContext context; private JObject payload;
-    private float age, aimRadius, firstShot, minGap, autoAfter, intervalFrom, intervalTo, settle, pause, flight, recovery, perFang;
+    private float age, aimRadius, firstShot, minGap, holdInterval, heldUntil, autoAfter, intervalFrom, intervalTo, settle, pause, flight, recovery, perFang;
     private float lastShot, lastPress, nextAuto, gatherAt = -1f, throwAt, blastAt, endAt;
     private int fangs, fired, waiting; private bool auto, thrown, blasted, ended;
     private PNStat caster, primary;
@@ -88,6 +90,13 @@ public sealed class PNGuraFangAction : PNSkillAction
         waiting++;
         return true;
     }
+    // The button is still down (called for each of its repeats): shots keep leaving at `holdInterval` until LetGo, or until the repeats stop.
+    public void Hold()
+    {
+        if (ended || context == null || fired >= fangs) return;
+        lastPress = age; heldUntil = age + HoldGrace;
+    }
+    public void LetGo() => heldUntil = 0f;
     public override bool HasAuxiliaryTimeline => true;
 
     public override void Start(PNSkillActionContext c)
@@ -97,7 +106,7 @@ public sealed class PNGuraFangAction : PNSkillAction
         if (!c.Direction.HasValue) throw new InvalidOperationException("Fang direction required");
         payload = (JObject)c.Data.Action.Perform;
         float Read(string key) => payload[key].Value<float>();
-        aimRadius = Read("aimRadius"); firstShot = Read("firstShot"); minGap = Read("minGap"); autoAfter = Read("autoAfter"); intervalFrom = Read("intervalFrom"); intervalTo = Read("intervalTo");
+        aimRadius = Read("aimRadius"); firstShot = Read("firstShot"); minGap = Read("minGap"); holdInterval = Read("holdInterval"); autoAfter = Read("autoAfter"); intervalFrom = Read("intervalFrom"); intervalTo = Read("intervalTo");
         settle = Read("settle"); pause = Read("pause"); flight = Read("flight"); recovery = Read("recovery"); perFang = Read("perFang");
         var counter = c.Skill.Abilities.GetCounter(EveId.Parse(payload["fangCounterId"].Value<string>())); fangs = Math.Min(MaxFangs, Math.Max(1, counter.Current));
         lastShot = float.NegativeInfinity; lastPress = firstShot;
@@ -144,11 +153,12 @@ public sealed class PNGuraFangAction : PNSkillAction
         return blasted && age >= endAt;
     }
 
-    // At most one shot a step: a pressed one when the gap has passed, else her own once she has waited long enough.
+    // At most one shot a step: a pressed one when the gap has passed, else a held one, else her own once she has waited long enough.
     private void Volley()
     {
         if (!auto && waiting == 0 && age - lastPress >= autoAfter) { auto = true; nextAuto = age; }
         if (waiting > 0 && age - lastShot >= minGap) { waiting--; Shoot(); }
+        else if (age < heldUntil && age - lastShot >= Math.Max(holdInterval, minGap)) Shoot();
         else if (auto && age >= nextAuto && age - lastShot >= minGap) Shoot();
     }
     private void Shoot()

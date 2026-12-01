@@ -38,6 +38,19 @@ public sealed class PNAbilityPredictionScope : IDisposable
     }
     internal void ClearPending() { pending = null; }
     internal void AcceptImage() { Writes.Clear(); pending = null; }
+    // The authority is still running this cast, so its image holds only what it had done by then. Taken in order: a write whose starting value the image still shows has not happened there and stays;
+    // any other is in the image (or no longer fits it) and goes. Values compared are the discrete ones (a quantity, an active flag), never a timer.
+    internal void KeepAhead(IReadOnlyDictionary<PNAbility, PNAbilityReplicaItem> image)
+    {
+        pending = null;
+        var reached = new Dictionary<PNAbility, PNAbilityReplicaItem>();
+        Writes.RemoveAll(write =>
+        {
+            if (!reached.TryGetValue(write.Ability, out var at) && !image.TryGetValue(write.Ability, out at)) return true;
+            if (at.Amount != write.Before.Amount || at.Active != write.Before.Active) return true;
+            reached[write.Ability] = write.After; return false;
+        });
+    }
     public void End() { if (!recording) return; recording = false; pending = null; owner.EndPrediction(this); }
     public void Dispose() => End();
     // Compatibility hooks: ApplyReplica now recomposes all overlays atomically.
@@ -67,6 +80,8 @@ public sealed partial class PNAbilityCollection
     private PNAbilityClockValues truthAt, truthAtLocal;
     private long predictionWrite, predictionGrant;
     private bool composingPrediction;
+    // The layers of the cast the authority is still running, while its image is applied.
+    private PNAbilityPredictionScope[] ahead;
     internal bool ComposingPrediction => composingPrediction;
     public PNAbilityClockValues ClockValues { get; private set; }
     private PNAbilityClockValues ReplicaTruthClocks;
@@ -94,9 +109,11 @@ public sealed partial class PNAbilityCollection
         if (predictionLayers.Count == 0) { predictionTruth = null; endedGuesses.Clear(); }
     }
     // A result ACK alone never removes an overlay before its matching image.
-    public int ApplyAuthorityReplica(IEnumerable<PNAbilityReplicaItem> items, long capturedCastKey)
+    // `capturedCastKey`: the newest cast the authority had begun; `runningCastKey`: the one it was still running (0: none), whose guess keeps what the image does not hold yet.
+    public int ApplyAuthorityReplica(IEnumerable<PNAbilityReplicaItem> items, long capturedCastKey, long runningCastKey = 0)
     {
         if (capturedCastKey < 0) throw new ArgumentOutOfRangeException(nameof(capturedCastKey));
+        if (runningCastKey < 0) throw new ArgumentOutOfRangeException(nameof(runningCastKey));
         if (items == null) throw new ArgumentNullException(nameof(items));
         var copy = items.ToArray();
         foreach (var item in copy)
@@ -106,9 +123,15 @@ public sealed partial class PNAbilityCollection
         Batch(() =>
         {
             SynchronizeReplicaShape(copy);
+            var running = new List<PNAbilityPredictionScope>();
             foreach (var scope in predictionLayers.ToArray())
-                if (scope.CastKey > 0 && scope.CastKey <= capturedCastKey) { scope.AcceptImage(); SettleGuesses(scope); }
-            result = ApplyReplica(copy);
+                if (scope.CastKey > 0 && scope.CastKey <= capturedCastKey)
+                {
+                    if (scope.CastKey == runningCastKey) running.Add(scope); else scope.AcceptImage();
+                    SettleGuesses(scope);
+                }
+            ahead = running.ToArray();
+            try { result = ApplyReplica(copy); } finally { ahead = null; }
         });
         // A layer still guessing a hold stays until the authority answers its cast.
         predictionLayers.RemoveAll(s => !s.IsRecording && s.Writes.Count == 0 && !HasLiveGuesses(s));
@@ -126,6 +149,7 @@ public sealed partial class PNAbilityCollection
             {
                 count = ApplyReplicaCore(items);
                 predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; ForgetEndedGuesses();
+                if (ahead != null) foreach (var layer in ahead) layer.KeepAhead(predictionTruth);
                 RecomposePrediction();
             });
             return count;

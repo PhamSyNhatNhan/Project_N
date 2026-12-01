@@ -286,6 +286,24 @@ public static class PNMoveReplicationEditorChecks
                 var thaw=new MoveMirror(identity,MoveOrder.Next(frozen.Revision),old.LifeRevision,false,old.Rights,old.MoveSpeed,old.JumpSpeed,1,1,old.MotionPermissions);
                 client.Receive((thaw));owner.Tick();
                 Check(body.linearVelocity.y>5.9f && body.constraints==RigidbodyConstraints.FreezeRotation && body.useGravity,"native thaw uses corrected resume velocity and restores owned physics");
+                // A correction waiting for the next fixed step (the host's walk lock for a cast, arriving as its leap starts): a motion asked for now starts and waits.
+                client.Receive((new MoveCorrection(identity,5,5,thaw.Revision,owner.ReadMovementState(),default,MoveCorrectionReason.Constraint)));
+                Check(!owner.CanWriteMotion && owner.MotionWriteDeferred,"a pending correction defers the owner's write, not the right to move");
+                int lost=0;start=body.position;
+                using(var leap=new PNBodyMotion(owner,PNControlIds.VoluntaryMotion,PNMotionActorCollision.IgnoreAllActors,true,()=>lost++))
+                {
+                    Check(leap.Waiting && !leap.CanWrite && !leap.Step(Vector3.right*.5f) && body.position==start,"motion asked for during a pending correction waits without writing");
+                    owner.Tick();start=body.position;
+                    Check(!leap.Waiting && leap.CanWrite && leap.Step(Vector3.right*.5f) && body.position.x>start.x+.45f && lost==0,"waiting motion survives the correction and writes after it");
+                    // The walk lock arriving after the motion has set off: the host's pose is the one from before it.
+                    var locked=new MoveMirror(identity,MoveOrder.Next(thaw.Revision),old.LifeRevision,false,old.Rights&~MoveRights.Walk,old.MoveSpeed,old.JumpSpeed,1,1,old.MotionPermissions);
+                    var behind=new MovementState(new MoveVector(start.x,start.y,start.z),default);
+                    var moved=body.position;
+                    client.Receive((locked));client.Receive((new MoveCorrection(identity,6,6,locked.Revision,behind,default,MoveCorrectionReason.Constraint)));owner.Tick();
+                    Check(owner.OwnerMovement.AppliedCorrection==6 && Math.Abs(body.position.x-moved.x)<.001f && leap.CanWrite && leap.Step(Vector3.right*.5f) && body.position.x>moved.x+.45f && lost==0,"walk lock arriving under a legal motion is acknowledged without pulling the body back");
+                }
+                client.Receive((new MoveCorrection(identity,7,7,MoveOrder.Next(thaw.Revision),new MovementState(new MoveVector(start.x,start.y,start.z),default),default,MoveCorrectionReason.Constraint)));owner.Tick();
+                Check(owner.OwnerMovement.AppliedCorrection==7 && Math.Abs(body.position.x-start.x)<.001f,"walk lock without a motion still puts the body on the host pose");
                 foreach(var bytes in observerWire)client.Receive(bytes);client.AdvanceObservers(1.15);
                 Check(other.Body.isKinematic && other.ObserverMovement.Count>0,"native observer applies compact samples without locomotion");
                 var observerSkill = other.GetComponent<PNSkill>();

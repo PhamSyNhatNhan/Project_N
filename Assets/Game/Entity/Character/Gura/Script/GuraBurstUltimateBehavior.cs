@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 // EN: The Ultimate slot while Gura is in Burst (Docs/GuraCharacter.md 4.4): its own profile, bound to the slot by the Burst state (`stateEffects.binding`). It runs one registered Action (`fangs`).
-//     The profile borrows the Attack slot (`borrowSlots`): while the cast runs, each tap of a borrowed slot fires one shot. A Fang is spent as its shot leaves; the rest are spent and the Burst ends
+//     The profile borrows the Attack slot (`borrowSlots`): while the cast runs, each tap of a borrowed slot fires one shot and holding it keeps them leaving. A Fang is spent as its shot leaves; the rest are spent and the Burst ends
 //     when the cast does, however it ends. Profile data {reach, fangs, fangId, burstStateId}. It has no network code.
 // VI: O Ultimate khi dang Burst: profile rieng, gan vao o theo trang thai Burst. Muon nut Attack de ban tung vien; ban vien nao tru Rang vien do; xong hoac bi cat thi tat Burst.
 public sealed class GuraBurstUltimateBehavior : PNSkillBehavior
@@ -41,7 +41,12 @@ public sealed class GuraBurstUltimateBehavior : PNSkillBehavior
         if (input.Borrowed)
         {
 #if UNITY_5_3_OR_NEWER
-            if (casting && input.Phase == PNSkillInputPhase.Started && input.Interaction == PNSkillInteraction.Tap) (action as PNGuraFangAction)?.Press();
+            if (casting && action is PNGuraFangAction volley)
+            {
+                if (input.Interaction == PNSkillInteraction.Tap && input.Phase == PNSkillInputPhase.Started) volley.Press();
+                else if (input.Interaction == PNSkillInteraction.Repeat && input.Phase == PNSkillInputPhase.Performed) volley.Hold();
+                else if (input.Interaction == PNSkillInteraction.Repeat && input.Phase == PNSkillInputPhase.Canceled) volley.LetGo();
+            }
 #endif
             return;
         }

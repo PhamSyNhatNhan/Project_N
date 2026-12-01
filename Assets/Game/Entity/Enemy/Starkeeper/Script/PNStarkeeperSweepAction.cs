@@ -81,6 +81,7 @@ public sealed class PNStarkeeperSweepAction : PNSkillAction, IPNSkillMotionActio
         }
         float fraction = Mathf.Clamp01((age - from) / stepSeconds);
         if (motor != null && motor.CanWrite && fraction > stepDone) { motor.Step(stepDirection * (stepAmount * (fraction - stepDone))); stepDone = fraction; }
+        if (motor != null && motor.Waiting) return;
         if (fraction >= 1f || motor == null || !motor.CanWrite) CloseStep(index);
     }
     private void CloseStep(int index) { stepped[index] = true; stepOpen = false; motor?.Dispose(); motor = null; }

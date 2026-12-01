@@ -132,6 +132,15 @@ Before invalidation calls the owner, the old token is fenced and removed. Callba
 fallback Dispose releases Action resources. Re-entry during the transition rejects a replacement, then clears the gate in
 finally so a later execution can start. Teleport, death, rejected branch and authority corrections cancel through the
 owner. Freeze pauses; ordinary constraint correction continues from corrected current pose if permission remains legal.
+Exception (2026-12-01): a walk-lock constraint correction applying on the owner while a motion with a permission that lock
+leaves legal is running is acknowledged without writing pose or velocity. The host sends it a round trip before the
+owner receives it and only because it saw no motion yet, so its pose is the one from before the motion; snapping to it
+cut the motion short. Hold (scale 0), death, teleport, rejected-branch and baseline corrections still apply.
+A correction received but not yet applied (until the next fixed boundary) defers writes without removing the right to
+move: `PNMove.MotionWriteDeferred` is true, a `PNBodyMotion` may be created, and reports `Waiting` while it cannot write.
+A caller keeps its path open while waiting and catches up by its own clock; only a motion that neither writes nor waits is
+lost. `PNComboStrikeAction`, the Starkeeper sweep and forced motion do this; `PNMotionAction` and trajectories already
+hold their clock while they cannot write.
 This initial motion cancels on permission revocation. Host PNMotionAction still advances authoritative Skill timing for
 a remote owner, but never writes that body's pose. Skill owns costs, Dash lifecycle and refunds; Move never rolls them back.
 
