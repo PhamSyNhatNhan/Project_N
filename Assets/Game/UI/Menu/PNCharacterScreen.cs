@@ -111,9 +111,25 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private Vector2 downPosition;
     private ScrollView tipScroll;
     // The open tip stack (Docs/SkillGlossaryPlan.md 4.5): the first section opens from a word of the panel, each next one from a link of the one above.
-    private sealed class TipSection { public string Link; public Label Owner; public PNDisplayKind Kind; public EveId Id; public VisualElement Element; public readonly List<Label> Lines = new List<Label>(); public float Start, Flash = -10f; }
+    private sealed class TipSection { public string Link, Title; public Label Owner, Name; public PNDisplayKind Kind; public EveId Id; public VisualElement Element; public readonly List<Label> Lines = new List<Label>(); public float Start, Flash = -10f; public bool Folded;
+        // The body (everything under the title) folds and unfolds by height: Body clips, Inner keeps the natural height that is measured.
+        public VisualElement Body, Inner; public float FoldStart = -10f, FoldFrom, Press = -10f; public bool Animating;
+        // A section added under others opens by height (Element clips, Content keeps the natural height) so the box grows instead of jumping.
+        public VisualElement Content; public bool Opening; }
+    // Sections leaving the stack collapse (height and alpha to 0) before they are removed; their links are already gone.
+    private sealed class ClosingSection { public VisualElement Element; public float Start, From; }
+    private readonly List<ClosingSection> closing = new List<ClosingSection>();
+    // User 2026-12-04: 30% slower than the first 0.22 s.
+    private const float FoldSeconds = .29f;
+    private float scrollFrom, scrollTo, scrollStart = -1f, scrollSet;
+    private float tipY = float.NaN, scrollAt = -1f; private VisualElement scrollTarget;
     private readonly List<TipSection> sections = new List<TipSection>();
-    public const int MaxTipSections = 3;
+    // No depth limit for players (user 2026-12-04: a term in the third section must still open); a full stack of this many replaces the last,
+    // only as a guard against content that links in long chains. Sections above the last OpenTipSections fold to their title.
+    public const int MaxTipSections = 12, OpenTipSections = 2;
+    // Underlines drawn by the screen (thin, lighter than the word; rich-text <u> takes the text colour and weight): per line, link id, x from-to, y.
+    private readonly Dictionary<Label, List<(string id, float x0, float x1, float y)>> underlines = new Dictionary<Label, List<(string, float, float, float)>>();
+    private readonly Dictionary<Label, string> lineActive = new Dictionary<Label, string>();
     private float tipBarUntil = -10f;
     // Reviews only: a lower height limit for the tip box (0 = the stage), so a short stack can be made to scroll.
     public float TipLimit { get; set; }
@@ -211,7 +227,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         tipBox.style.backgroundColor = TipSurface; Border(tipBox, 1.5f); BorderColor(tipBox, TipRim);
         // The sections scroll inside the box when the stack is taller than the stage (slim thumb, no track).
         tipScroll = new ScrollView(ScrollViewMode.Vertical) { name = "pn-char-tip-scroll" };
-        tipScroll.style.flexGrow = 0; tipScroll.style.flexShrink = 1; tipScroll.contentContainer.style.flexShrink = 0; // the sections keep their height and scroll, never squeeze tipScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden; tipScroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+        tipScroll.style.flexGrow = 0; tipScroll.style.flexShrink = 1; tipScroll.contentContainer.style.flexShrink = 0; // the sections keep their height and scroll, never squeeze
+        tipScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden; tipScroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
         var tipScroller = tipScroll.verticalScroller; tipScroller.style.width = 4; tipScroller.style.marginLeft = 3; tipScroller.style.opacity = 0;
         // Like the panel list: the thumb shows while the stack moves and for 1.2 s when it grows taller than the box.
         tipScroller.valueChanged += _ => tipBarUntil = time + 1.2f;
@@ -432,7 +449,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     {
         if (disposed) return;
         rendering = true;
-        CloseTip(); ResetStagger(); body.Clear(); lineText.Clear(); linkRects.Clear(); linkAreas.Clear(); linkKeywords.Clear();
+        CloseTip(); ResetStagger(); body.Clear(); lineText.Clear(); linkRects.Clear(); linkAreas.Clear(); linkKeywords.Clear(); underlines.Clear(); lineActive.Clear();
         nameLabel.style.display = tab == StatsTab ? DisplayStyle.Flex : DisplayStyle.None;
         if (tab == StatsTab)
         {
@@ -488,7 +505,25 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         if (links)
             for (int i = 0; i < runs.Count; i++)
                 if (runs[i].Kind == PNSkillPageRunKind.Keyword) { ids[i] = "k" + (linkCounter++); linkKeywords[ids[i]] = runs[i]; }
-        Func<string, string> text = active => Rich(label, runs, ids, active);
+        VisualElement under = null;
+        if (links)
+        {
+            // One thin line under each link, the link's ink at .4 (the open word's orange at .55), drawn by the label itself: a child element
+            // would make the label a layout parent and stop it measuring its text.
+            under = line;
+            line.generateVisualContent += ctx =>
+            {
+                if (!underlines.TryGetValue(line, out var segments) || segments.Count == 0) return;
+                lineActive.TryGetValue(line, out var active);
+                var p = ctx.painter2D; p.lineWidth = 1f; p.lineCap = LineCap.Butt;
+                foreach (var s in segments)
+                {
+                    p.strokeColor = s.id == active ? new Color(.706f, .38f, .169f, .55f) : new Color(45 / 255f, 81 / 255f, 99 / 255f, .4f);
+                    p.BeginPath(); p.MoveTo(new Vector2(s.x0, s.y)); p.LineTo(new Vector2(s.x1, s.y)); p.Stroke();
+                }
+            };
+        }
+        Func<string, string> text = active => { if (under != null) { lineActive[line] = active; under.MarkDirtyRepaint(); } return Rich(label, runs, ids, active); };
         line.text = text(null);
         if (links)
         {
@@ -510,7 +545,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             {
                 if (!linkRects.TryGetValue(line, out var rects)) linkRects[line] = rects = new Dictionary<string, Rect>(); else rects.Clear();
                 if (!linkAreas.TryGetValue(line, out var areas)) linkAreas[line] = areas = new List<KeyValuePair<string, Rect>>(); else areas.Clear();
-                var perLine = new Dictionary<string, Rect>();
+                var perLine = new Dictionary<string, Rect>(); var baseline = new Dictionary<string, float>();
                 foreach (var g in glyphs)
                 {
                     if (string.IsNullOrEmpty(g.linkID)) continue;
@@ -518,12 +553,26 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
                     for (int v = 0; v < g.vertices.Length; v++) { var p = g.vertices[v].position; x0 = Mathf.Min(x0, p.x); y0 = Mathf.Min(y0, p.y); x1 = Mathf.Max(x1, p.x); y1 = Mathf.Max(y1, p.y); }
                     var r = Rect.MinMaxRect(x0, y0, x1, y1);
                     string key = g.linkID + "/" + g.line;
+                    // The baseline of a link on a text line: the highest glyph bottom (letters without descenders end on it, padding included).
+                    if (x1 > x0 + .5f) baseline[key] = baseline.TryGetValue(key, out var b) ? Mathf.Min(b, y1) : y1;
                     perLine[key] = perLine.TryGetValue(key, out var lineRect) ? Rect.MinMaxRect(Mathf.Min(lineRect.xMin, r.xMin), Mathf.Min(lineRect.yMin, r.yMin), Mathf.Max(lineRect.xMax, r.xMax), Mathf.Max(lineRect.yMax, r.yMax)) : r;
                     // The first line the word sits on is where the tip points (a wrapped keyword keeps its first part).
                     if (!rects.TryGetValue(g.linkID, out var have)) rects[g.linkID] = r;
                     else if (Mathf.Abs(r.center.y - have.center.y) < have.height * .5f) rects[g.linkID] = Rect.MinMaxRect(Mathf.Min(have.xMin, r.xMin), Mathf.Min(have.yMin, r.yMin), Mathf.Max(have.xMax, r.xMax), Mathf.Max(have.yMax, r.yMax));
                 }
                 foreach (var pair in perLine) areas.Add(new KeyValuePair<string, Rect>(pair.Key.Substring(0, pair.Key.IndexOf('/')), pair.Value));
+                var fresh = new List<(string id, float x0, float x1, float y)>();
+                foreach (var pair in perLine)
+                {
+                    float y = (baseline.TryGetValue(pair.Key, out var b) ? b : pair.Value.yMax) + UnderlineDrop;
+                    fresh.Add((pair.Key.Substring(0, pair.Key.IndexOf('/')), pair.Value.xMin + 1f, pair.Value.xMax - 1f, Mathf.Round(y) + .5f));
+                }
+                // Text vertices are made while the panel renders, when a repaint may not be requested: when the lines moved, ask on the next
+                // scheduler tick (the repaint makes the same vertices again, so it asks once).
+                bool moved = !underlines.TryGetValue(line, out var old) || old.Count != fresh.Count;
+                for (int i = 0; !moved && i < fresh.Count; i++) moved = old[i] != fresh[i];
+                underlines[line] = fresh;
+                if (moved) line.schedule.Execute(line.MarkDirtyRepaint);
             };
         }
         return line;
@@ -547,7 +596,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
                     // A keyword on a line without links is plain bold ink: only what can be tapped looks like a link.
                     if (ids[i] == null) { s.Append("<b><color=").Append(InkHex).Append('>').Append(text).Append("</color></b>"); break; }
                     string colour = ids[i] == active ? NumberHex : LinkHex;
-                    s.Append("<link=\"").Append(ids[i]).Append("\"><u><b><color=").Append(colour).Append('>').Append(text).Append("</color></b></u></link>");
+                    s.Append("<link=\"").Append(ids[i]).Append("\"><b><color=").Append(colour).Append('>').Append(text).Append("</color></b></link>");
                     break;
                 default: s.Append(text); break;
             }
@@ -610,7 +659,13 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         string link = pendingLink; var label = pendingLabel;
         bool inTip = sections.Count > 0 && tipBox.worldBound.Contains(downPosition);
         pendingLink = null; pendingLabel = null; downFrame = -1;
-        if (link == null || !linkKeywords.TryGetValue(link, out var run) || label == null || !lineText.ContainsKey(label)) { if (!inTip) CloseTip(); return; }
+        if (link == null || !linkKeywords.TryGetValue(link, out var run) || label == null || !lineText.ContainsKey(label))
+        {
+            // A folded title inside the tip goes back to that section: the ones below it close and it opens again.
+            int folded = inTip ? sections.FindIndex(t => t.Folded && t.Name.worldBound.Contains(downPosition)) : -1;
+            if (folded >= 0) { sections[folded].Press = time; Truncate(folded + 1, true); ScrollLater(sections[folded].Element); return; }
+            if (!inTip) CloseTip(); return;
+        }
         int from = sections.FindIndex(t => t.Lines.Contains(label));
         if (from < 0)
         {
@@ -620,10 +675,10 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             return;
         }
         int have = sections.FindIndex(t => t.Kind == run.Link && t.Id == run.Keyword);
-        if (have >= 0) { sections[have].Flash = time; Flashes++; tipScroll.ScrollTo(sections[have].Element); return; }
-        Truncate(from + 1);
+        if (have >= 0) { sections[have].Flash = time; Flashes++; GlideTo(sections[have].Element); return; }
+        Truncate(from + 1, true);
         // A full stack: the new section takes the last one's place.
-        if (sections.Count >= MaxTipSections) Truncate(MaxTipSections - 1);
+        if (sections.Count >= MaxTipSections) Truncate(MaxTipSections - 1, true);
         AddSection(label, link, run);
     }
 
@@ -633,15 +688,20 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         try { view = skillText.Tip(run.Link, run.Keyword); } catch (Exception e) { Debug.LogException(e); return; }
         var t = new TipSection { Link = link, Owner = owner, Kind = run.Link, Id = run.Keyword, Start = time };
         var element = new VisualElement { name = "pn-char-tip-section", pickingMode = PickingMode.Ignore }; Round(element, 8); element.style.flexShrink = 0;
-        if (sections.Count > 0) { var line = Divider("pn-char-tip-divider", 8, 8); line.style.unityBackgroundImageTintColor = TipLine; element.Add(line); }
-        var name = new Label(Capital(view.Name)) { name = "pn-char-tip-name", pickingMode = PickingMode.Ignore };
-        name.style.fontSize = 13; name.style.color = Ink; name.style.unityFontStyleAndWeight = FontStyle.Bold; name.style.marginBottom = 3; name.style.whiteSpace = WhiteSpace.Normal;
-        element.Add(name);
+        var content = new VisualElement { name = "pn-char-tip-content", pickingMode = PickingMode.Ignore }; content.style.flexShrink = 0; t.Content = content;
+        if (sections.Count > 0) { var line = Divider("pn-char-tip-divider", 8, 8); line.style.unityBackgroundImageTintColor = TipLine; content.Add(line); }
+        t.Title = Capital(view.Name);
+        var name = new Label(t.Title) { name = "pn-char-tip-name", pickingMode = PickingMode.Ignore, enableRichText = true }; t.Name = name;
+        name.style.fontSize = 13; name.style.color = Ink; name.style.unityFontStyleAndWeight = FontStyle.Bold; name.style.whiteSpace = WhiteSpace.Normal; Round(name, 6);
+        content.Add(name);
+        t.Body = new VisualElement { name = "pn-char-tip-body", pickingMode = PickingMode.Ignore }; t.Body.style.overflow = Overflow.Hidden; t.Body.style.flexShrink = 0;
+        t.Inner = new VisualElement { name = "pn-char-tip-inner", pickingMode = PickingMode.Ignore }; t.Inner.style.flexShrink = 0; t.Inner.style.paddingTop = 3;
+        t.Body.Add(t.Inner); content.Add(t.Body); element.Add(content);
         void Add(string lineName, IReadOnlyList<PNSkillPageRun> runs, float size, Color color, float top)
         {
             if (runs.Count == 0) return;
             var line = Line(lineName, "", runs, true); line.style.fontSize = size; line.style.color = color; line.style.marginTop = top;
-            element.Add(line); t.Lines.Add(line);
+            t.Inner.Add(line); t.Lines.Add(line);
         }
         Add("pn-char-tip-meta", view.Meta, 11.5f, Ink2, 0f);
         Add("pn-char-tip-text", view.Runs, 12.5f, Body, view.Meta.Count > 0 ? 3f : 0f);
@@ -654,37 +714,79 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         }
         else
         {
-            element.style.opacity = 0;
-            // Bring the new section into view once it has a layout.
-            element.RegisterCallback<GeometryChangedEvent>(Reveal);
-            void Reveal(GeometryChangedEvent _) { element.UnregisterCallback<GeometryChangedEvent>(Reveal); if (sections.Contains(t)) tipScroll.ScrollTo(element); }
+            element.style.opacity = 0; element.style.height = 0; element.style.overflow = Overflow.Hidden; t.Opening = true;
+            // Inside a 0-high parent the content is laid out at 0 too; absolute (full width) keeps its natural height to grow towards.
+            content.style.position = Position.Absolute; content.style.left = 0; content.style.right = 0; content.style.top = 0;
+            // Brought into view once the folds and closings around it have settled.
+            ScrollLater(element);
         }
         Highlight();
     }
 
     // Removes the sections from `keep` on (their lines leave the link maps).
-    private void Truncate(int keep)
+    // `animate`: inside an open stack the removed sections collapse first (the whole stack closing removes them at once).
+    private void Truncate(int keep, bool animate = false)
     {
         for (int i = sections.Count - 1; i >= keep; i--)
         {
             var t = sections[i];
-            foreach (var line in t.Lines) { lineText.Remove(line); linkRects.Remove(line); linkAreas.Remove(line); }
-            t.Element.RemoveFromHierarchy(); sections.RemoveAt(i);
+            foreach (var line in t.Lines) { lineText.Remove(line); linkRects.Remove(line); linkAreas.Remove(line); underlines.Remove(line); lineActive.Remove(line); }
+            sections.RemoveAt(i);
+            float from = t.Element.layout.height;
+            if (animate && float.IsFinite(from) && from > 1f)
+            {
+                t.Element.style.overflow = Overflow.Hidden; t.Element.style.height = from;
+                closing.Add(new ClosingSection { Element = t.Element, Start = time, From = from });
+            }
+            else t.Element.RemoveFromHierarchy();
         }
+        if (!animate) { foreach (var c in closing) c.Element.RemoveFromHierarchy(); closing.Clear(); }
         Highlight();
+    }
+    private void ScrollLater(VisualElement target) { scrollTarget = target; scrollAt = time + FoldSeconds + .02f; }
+    // ScrollTo finds the offset that shows the target; the stack glides there instead of jumping.
+    private void GlideTo(VisualElement target)
+    {
+        float from = tipScroll.scrollOffset.y; tipScroll.ScrollTo(target); float to = tipScroll.scrollOffset.y;
+        if (Mathf.Abs(to - from) < .5f) return;
+        tipScroll.scrollOffset = new Vector2(0f, from); scrollFrom = from; scrollTo = to; scrollSet = from; scrollStart = time;
     }
 
     // The word that opened each section shows in the active colour; the others go back to link ink.
     private void Highlight()
     {
+        Fold();
         if (tipOwner != null && lineText.TryGetValue(tipOwner, out var rootText)) tipOwner.text = rootText(sections.Count > 0 ? sections[0].Link : null);
         foreach (var t in sections) foreach (var line in t.Lines) if (lineText.TryGetValue(line, out var text)) line.text = text(null);
         for (int i = 1; i < sections.Count; i++) if (sections[i].Owner != null && lineText.TryGetValue(sections[i].Owner, out var text)) sections[i].Owner.text = text(sections[i].Link);
     }
 
+    // Sections above the last OpenTipSections show only their title (with a small mark that they open again when tapped).
+    private void Fold()
+    {
+        for (int i = 0; i < sections.Count; i++)
+        {
+            var t = sections[i]; bool folded = i < sections.Count - OpenTipSections;
+            if (t.Folded == folded) continue;
+            t.Folded = folded;
+            // From the height shown now to 0 (fold) or to the measured body (unfold), on the pause menu's curve.
+            float now = t.Body.layout.height; t.FoldFrom = float.IsFinite(now) ? now : 0f;
+            t.Body.style.height = t.FoldFrom; t.FoldStart = time; t.Animating = true;
+            t.Name.text = folded ? t.Title + " <color=#2d516399>›</color>" : t.Title; t.Name.style.color = folded ? Ink2 : Ink;
+        }
+    }
+    // Reviews: how many sections are folded, and where a section's title is on screen.
+    public int FoldedTips { get { int n = 0; foreach (var t in sections) if (t.Folded) n++; return n; } }
+    public bool TipTitle(int section, out Vector2 point)
+    {
+        point = default;
+        if (section < 0 || section >= sections.Count || sections[section].Name == null) return false;
+        point = sections[section].Name.worldBound.center; return true;
+    }
+
     private void CloseTip()
     {
-        Truncate(0);
+        Truncate(0); tipY = float.NaN; scrollTarget = null; scrollAt = -1f; scrollStart = -1f;
         if (tipOwner != null && lineText.TryGetValue(tipOwner, out var text)) tipOwner.text = text(null);
         tipLink = null; tipOwner = null; tipWrap.style.display = DisplayStyle.None;
     }
@@ -695,6 +797,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private void PlaceTip(float h)
     {
         if (tipLink == null || tipOwner == null) return;
+        tipWrap.style.width = Phone ? 250f : 270f;
         tipBox.style.maxHeight = Mathf.Max(60f, TipLimit > 0f ? Mathf.Min(TipLimit, h - 16f) : h - 16f);
         float tw = tipBox.layout.width, th = tipBox.layout.height;
         if (!float.IsFinite(tw) || !float.IsFinite(th) || th < 2) { tipWrap.style.opacity = 0; return; }
@@ -703,6 +806,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         // The first section sits level with the word; the stack grows downward and moves up only when it reaches the bottom.
         float first = sections.Count > 0 && float.IsFinite(sections[0].Element.layout.height) ? sections[0].Element.layout.height + 22f : th;
         float y = Mathf.Clamp(mid - Mathf.Min(first, th) * .5f, 8f, Mathf.Max(8f, h - th - 8f));
+        // The box glides to a new place when its height changes (folds, closings) instead of jumping; the first frame places it directly.
+        tipY = float.IsNaN(tipY) || time - tipStart < .05f ? y : Mathf.Lerp(tipY, y, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 16f)); y = tipY;
         float u = PNMenuMotion.Curve(Mathf.Clamp01((time - tipStart) / .2f), .22f, .72f, .18f, 1f);
         tipWrap.style.left = info.layout.xMin - 16f - tw + 8f * (1f - u); tipWrap.style.top = y;
         tipNotch.style.top = Mathf.Clamp(mid - y, 14f, th - 14f) - 5f;
@@ -714,13 +819,49 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         var tipBar = tipScroll.verticalScroller;
         // Never shown when the stack fits (the clamp above also moves the scroller).
         tipBar.style.opacity = Mathf.MoveTowards(tipBar.resolvedStyle.opacity, time < tipBarUntil && range > 2f ? 1f : 0f, Time.unscaledDeltaTime / .25f);
+        // Folds and unfolds: body height and alpha on the pause menu's curve; an open body goes back to its natural height when done.
+        foreach (var t in sections)
+        {
+            if (t.Animating)
+            {
+                float k = PNMenuMotion.Curve(Mathf.Clamp01((time - t.FoldStart) / FoldSeconds), .22f, .72f, .18f, 1f);
+                float target = t.Folded ? 0f : t.Inner.layout.height;
+                if (!float.IsFinite(target)) target = 0f;
+                t.Body.style.height = Mathf.Lerp(t.FoldFrom, target, k); t.Body.style.opacity = t.Folded ? 1f - k : k;
+                if (k >= 1f) { t.Animating = false; t.Body.style.height = t.Folded ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto); }
+            }
+            // A pressed folded title lights up briefly (like the pause buttons' press).
+            float glow = 1f - Mathf.Clamp01((time - t.Press) / .35f);
+            t.Name.style.backgroundColor = glow > 0f ? new Color(1, 1, 1, .45f * glow) : Color.clear;
+        }
+        for (int i = closing.Count - 1; i >= 0; i--)
+        {
+            var c = closing[i]; float k = PNMenuMotion.Curve(Mathf.Clamp01((time - c.Start) / FoldSeconds), .22f, .72f, .18f, 1f);
+            c.Element.style.height = c.From * (1f - k); c.Element.style.opacity = 1f - k;
+            if (k >= 1f) { c.Element.RemoveFromHierarchy(); closing.RemoveAt(i); }
+        }
+        if (scrollTarget != null && time >= scrollAt) { if (scrollTarget.parent != null) GlideTo(scrollTarget); scrollTarget = null; }
+        if (scrollStart >= 0f)
+        {
+            // The wheel or a finger takes over: the glide stops.
+            if (Mathf.Abs(tipScroll.scrollOffset.y - scrollSet) > .5f) scrollStart = -1f;
+            else
+            {
+                float k = PNMenuMotion.Curve(Mathf.Clamp01((time - scrollStart) / .25f), .22f, .72f, .18f, 1f);
+                scrollSet = Mathf.Lerp(scrollFrom, scrollTo, k); tipScroll.scrollOffset = new Vector2(0f, scrollSet);
+                if (k >= 1f) scrollStart = -1f;
+            }
+        }
         for (int i = 0; i < sections.Count; i++)
         {
             var t = sections[i];
-            if (i > 0)
+            if (t.Opening)
             {
-                PNMenuMotion.Enter(time - t.Start, 0f, out float alpha, out float dy);
-                t.Element.style.opacity = alpha; t.Element.style.translate = new Translate(0, dy);
+                // Height from 0 to the natural content, alpha with it; then back to auto height.
+                float k = PNMenuMotion.Curve(Mathf.Clamp01((time - t.Start) / FoldSeconds), .22f, .72f, .18f, 1f);
+                float full = t.Content.layout.height; if (!float.IsFinite(full)) full = 0f;
+                t.Element.style.height = full * k; t.Element.style.opacity = k;
+                if (k >= 1f) { t.Opening = false; t.Element.style.height = StyleKeyword.Auto; t.Element.style.overflow = Overflow.Visible; t.Content.style.position = Position.Relative; }
             }
             // A link already in the chain flashes its section instead of adding it again.
             float f = 1f - Mathf.Clamp01((time - t.Flash) / .6f);
@@ -774,6 +915,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private Texture2D tipGlow;
     // The tip glow: a white rounded rectangle (the box's 14 px corners) that fades out over TipGlowReach px, drawn nine-sliced so it follows the box at any height.
     private const int TipGlowSize = 64, TipGlowReach = 18;
+    // How far under the glyph bottoms the underline sits (the glyph quads carry their own padding).
+    private const float UnderlineDrop = 1f;
     private static Texture2D TipGlowTexture()
     {
         const int n = TipGlowSize; const float inner = TipGlowReach, radius = 14f, peak = .42f, sigma = 7f;

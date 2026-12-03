@@ -1,6 +1,6 @@
 {
   "project_n:area.gura_burst_area.name": "Atlantis",
-  "project_n:area.gura_burst_area.text": "Bán kính {num:r} quanh chỗ Gura đập xuống, tồn tại tới khi {kw:project_n:kind_burst} kết thúc. Kẻ địch, {kw:project_n:hit_projectile}, {kw:project_n:hit_blast} và {kw:project_n:hit_area} khác bên trong bị {buff:base:timescale_reduction_area} {num:slow}. Người chơi đứng bên trong nhận {buff:project_n:gura_blessing}.",
+  "project_n:area.gura_burst_area.text": "Bán kính {num:r} quanh chỗ Gura đập xuống, tồn tại tới khi {kw:project_n:gura_burst} kết thúc. Kẻ địch, {kw:project_n:hit_projectile}, {kw:project_n:hit_blast} và {kw:project_n:hit_area} khác bên trong bị {buff:base:timescale_reduction_area} {num:slow}. Người chơi đứng bên trong nhận {buff:project_n:gura_blessing}.",
   "project_n:area_trait.solizeitastronhringur.name": "Solizeitastronhringur",
   "project_n:area_trait.solizeitastronhringur.text": "Chỉ một {kw:project_n:hit_area} mang đặc tính này tồn tại cùng lúc. Tạo vùng mới thì vùng cũ kết thúc."
 }

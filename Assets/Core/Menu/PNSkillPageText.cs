@@ -179,7 +179,9 @@ public sealed class PNSkillPageText
         {
             var state = Keyword(form.State, false);
             string pattern = L("project_n:skill_page.in_state");
-            Pattern(pattern, "{state}", condition, () => new PNSkillPageRun(PNSkillPageRunKind.Keyword, state.Name, keyword: state.Id));
+            // A state name that opens the line starts with a capital ("trạng thái Burst" -> "Trạng thái Burst · Đánh thường").
+            string stateName = pattern.StartsWith("{state}", StringComparison.Ordinal) && state.Name.Length > 0 ? char.ToUpperInvariant(state.Name[0]) + state.Name.Substring(1) : state.Name;
+            Pattern(pattern, "{state}", condition, () => new PNSkillPageRun(PNSkillPageRunKind.Keyword, stateName, keyword: state.Id));
         }
         foreach (var kind in kindKeywords) { Sep(); condition.Add(new PNSkillPageRun(PNSkillPageRunKind.Term, Keyword(kind, false).Name, keyword: kind)); }
         if (form.Input.Count > 0) { Sep(); condition.Add(new PNSkillPageRun(PNSkillPageRunKind.Text, string.Join(Separator, form.Input.Select(i => L("project_n:skill_page.input." + i))))); }

@@ -226,19 +226,44 @@ public sealed class PNMenuVisualReview : MonoBehaviour
         else
         {
             yield return Click(at); yield return frames(20); trace.Add("area link opens: " + string.Join(" | ", pages.OpenTips));
-            if (pages.TipLink(0, "project_n:gura_blessing", out var blessing)) { yield return Click(blessing); yield return frames(30); }
+            // A quick press with three shots while the second section opens by height (0.29 s): the box grows, nothing jumps.
+            if (pages.TipLink(0, "project_n:gura_blessing", out var blessing))
+            {
+                var openAt = Screen(blessing);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = openAt }); yield return new WaitForSecondsRealtime(.06f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = openAt }.WithButton(MouseButton.Left)); yield return new WaitForSecondsRealtime(.06f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = openAt }); yield return null;
+                yield return shot("gura_tip_open_a"); trace.Add("second section opening (offset, content, view): " + pages.TipScroll);
+                yield return null; yield return shot("gura_tip_open_b"); yield return null; yield return shot("gura_tip_open_c");
+                yield return frames(30);
+            }
             trace.Add("Buff link adds a section: " + string.Join(" | ", pages.OpenTips)); yield return shot("gura_tip_stack_2");
             if (pages.TipLink(0, "project_n:solizeitastronhringur", out var trait)) { yield return Tap(trait); yield return frames(30); }
             trace.Add("trait link in section 1 replaces below it: " + string.Join(" | ", pages.OpenTips));
             if (pages.TipLink(1, "project_n:hit_area", out var area)) { yield return Tap(area); yield return frames(30); }
-            trace.Add("hit kind link adds a third: " + string.Join(" | ", pages.OpenTips)); yield return shot("gura_tip_stack_3");
+            trace.Add("hit kind link adds a third, the first folds: " + string.Join(" | ", pages.OpenTips) + " folded=" + pages.FoldedTips); yield return shot("gura_tip_stack_3");
+            // Above the last two, sections fold to their title; tapping a folded title goes back to it (the ones below close).
+            // A quick press with a shot in the middle of the fold-back (0.29 s): the first section opens while the ones below collapse.
+            if (pages.TipTitle(0, out var title))
+            {
+                var titleAt = Screen(title);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = titleAt }); yield return new WaitForSecondsRealtime(.06f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = titleAt }.WithButton(MouseButton.Left)); yield return new WaitForSecondsRealtime(.06f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = titleAt }); yield return frames(4);
+                trace.Add("fold-back in motion: " + string.Join(" | ", pages.OpenTips) + " folded=" + pages.FoldedTips); yield return shot("gura_tip_fold_mid");
+                yield return frames(40);
+            }
+            trace.Add("a folded title goes back to its section: " + string.Join(" | ", pages.OpenTips) + " folded=" + pages.FoldedTips); yield return shot("gura_tip_fold_back");
+            if (pages.TipLink(0, "project_n:hit_area", out var areaLink)) { yield return Tap(areaLink); yield return frames(30); }
+            trace.Add("hit kind link in section 0 adds a second: " + string.Join(" | ", pages.OpenTips));
             // Mouse wheel over the tip: the stack scrolls (offset, content, view before and after).
-            if (pages.TipLink(1, "project_n:hit_area", out var over))
+            if (pages.TipTitle(1, out var over))
             {
                 trace.Add("tip fits (offset, content, view): " + pages.TipScroll); yield return shot("gura_tip_fits");
                 // A lower limit makes the same stack taller than the box, so the wheel has room to move it.
-                pages.TipLimit = 260f; yield return frames(10);
-                pages.TipLink(0, "project_n:hit_area", out var top); var wheelAt = Screen(top); var start = pages.TipScroll;
+                pages.TipLimit = 150f; yield return frames(10);
+                // The ScrollView keeps an offset that sat at its end at the new end (here the bottom), so the wheel goes over the second title, which stays in view.
+                pages.TipTitle(1, out var top); var wheelAt = Screen(top); var start = pages.TipScroll;
                 for (int k = 0; k < 3; k++) { InputSystem.QueueStateEvent(mouse, new MouseState { position = wheelAt, scroll = new Vector2(0, 120) }); yield return frames(2); InputSystem.QueueStateEvent(mouse, new MouseState { position = wheelAt }); yield return frames(2); }
                 var up = pages.TipScroll;
                 for (int k = 0; k < 3; k++) { InputSystem.QueueStateEvent(mouse, new MouseState { position = wheelAt, scroll = new Vector2(0, -120) }); yield return frames(2); InputSystem.QueueStateEvent(mouse, new MouseState { position = wheelAt }); yield return frames(2); }
@@ -256,11 +281,10 @@ public sealed class PNMenuVisualReview : MonoBehaviour
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = flashAt }); yield return frames(4);
             }
             trace.Add("a link already in the chain flashes, count stays: " + (pages.OpenTips.Count == before) + " flashes=" + pages.Flashes + " at " + again + " " + string.Join(" | ", pages.OpenTips)); yield return shot("gura_tip_flash");
-            // (Gura's content has no third-level tip with links of its own, so "a full stack replaces the last" is not reachable here.)
             if (pages.TipLink(0, "project_n:gura_blessing", out var back)) { yield return Click(back); yield return frames(30); }
-            trace.Add("Buff link in section 1 replaces the two below: " + string.Join(" | ", pages.OpenTips));
+            trace.Add("Buff link in section 0 replaces the one below: " + string.Join(" | ", pages.OpenTips));
             if (pages.TipLink(1, "project_n:stat_tier", out var kind)) { yield return Click(kind); yield return frames(30); }
-            trace.Add("tier link in the Buff adds a third: " + string.Join(" | ", pages.OpenTips)); yield return shot("gura_tip_stack_buff");
+            trace.Add("tier link in the Buff adds a third: " + string.Join(" | ", pages.OpenTips) + " folded=" + pages.FoldedTips); yield return shot("gura_tip_stack_buff");
             var corner = pages.Root.layout.size; yield return Tap(new Vector2(corner.x * .3f, corner.y * .9f)); trace.Add("tap outside closes the stack: " + (pages.OpenTips.Count == 0));
         }
         pages.Select(1, true); yield return frames(80); yield return shot("eve2_skills_" + Short(pages.SelectedSlot ?? "none")); Gaps("eve2");
