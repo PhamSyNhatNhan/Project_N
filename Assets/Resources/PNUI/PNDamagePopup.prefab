@@ -205,13 +205,10 @@ MonoBehaviour:
   Elements:
   - ElementId: project_n:fire
     SpriteName: fire
-    Color: {r: 1, g: 0.3, b: 0.08, a: 1}
   - ElementId: project_n:ice
     SpriteName: ice
-    Color: {r: 0.3, g: 0.8, b: 1, a: 1}
   - ElementId: project_n:lightning
     SpriteName: lightning
-    Color: {r: 1, g: 0.85, b: 0.15, a: 1}
   Scale:
     serializedVersion: 2
     m_Curve:

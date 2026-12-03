@@ -10,13 +10,15 @@ using UnityEngine;
 [RequireComponent(typeof(TextMeshPro))]
 public sealed class PNDamagePopup : MonoBehaviour
 {
+    // Sprite per element only; the icon colour comes from the registered PNElementDefinition.PopupColor.
     [Serializable]
     public sealed class ElementStyle
     {
         public string ElementId;
         public string SpriteName;
-        public Color Color = Color.white;
     }
+    public static readonly Color UnknownElementColor = new Color(.75f, .6f, 1f);
+    public static Color ToColor(PNDisplayColor color) => new Color(color.R, color.G, color.B, 1f);
     [Min(.01f)] public float Lifetime = .55f;
     [Min(0f)] public float Rise = .45f;
     [Min(0f)] public float GlowIntensity = 7f;
@@ -26,9 +28,9 @@ public sealed class PNDamagePopup : MonoBehaviour
     public TMP_SpriteAsset Icons;
     [Range(.1f, 1f)] public float ElementIconScale = .8f;
     public ElementStyle[] Elements = {
-        new ElementStyle { ElementId = "project_n:fire", SpriteName = "fire", Color = new Color(1f,.3f,.08f) },
-        new ElementStyle { ElementId = "project_n:ice", SpriteName = "ice", Color = new Color(.3f,.8f,1f) },
-        new ElementStyle { ElementId = "project_n:lightning", SpriteName = "lightning", Color = new Color(1f,.85f,.15f) }
+        new ElementStyle { ElementId = "project_n:fire", SpriteName = "fire" },
+        new ElementStyle { ElementId = "project_n:ice", SpriteName = "ice" },
+        new ElementStyle { ElementId = "project_n:lightning", SpriteName = "lightning" }
     };
     public AnimationCurve Scale = new AnimationCurve(new Keyframe(0f, 1.2f), new Keyframe(.2f, 1f), new Keyframe(1f, .85f));
     private TextMeshPro text;
@@ -114,7 +116,11 @@ public sealed class PNDamagePopup : MonoBehaviour
     }
     public void Begin(double damage, Vector3 position, Color color, EveTimeScale timeScale)
         => Begin(damage, position, color, timeScale, false, Array.Empty<EveId>());
-    public void Begin(double damage, Vector3 position, Color color, EveTimeScale timeScale, bool isCritical, EveId[] elements)
+    // Icon colour of an element: its registered (effective) definition's PopupColor; unknown or no registry -> UnknownElementColor.
+    public static Color ElementColor(EveId element, EveRegistry<PNElementDefinition> definitions)
+        => definitions != null && definitions.TryGet(element, out var definition) && definition != null ? ToColor(definition.PopupColor) : UnknownElementColor;
+    public void Begin(double damage, Vector3 position, Color color, EveTimeScale timeScale, bool isCritical, EveId[] elements,
+        EveRegistry<PNElementDefinition> elementDefinitions = null)
     {
         using var diagnostic = EveHotPathMetrics.Measure("popup.begin");
         if (!double.IsFinite(damage) || damage < 0f || !float.IsFinite(Lifetime) || Lifetime <= 0f || !float.IsFinite(Rise) || Rise < 0f ||
@@ -141,7 +147,7 @@ public sealed class PNDamagePopup : MonoBehaviour
             string elementText = element.ToString();
             var style = StyleFor(elementText);
             string spriteName = style?.SpriteName ?? "element";
-            string sprite = Icon(spriteName, style?.Color ?? new Color(.75f,.6f,1f));
+            string sprite = Icon(spriteName, ElementColor(element, elementDefinitions));
             // Keep the smaller glyph's centre at its original height; size tags also reduce its advance.
             var glyph = Icons.spriteCharacterTable[Icons.GetSpriteIndexFromName(spriteName)].glyph;
             float centre = (glyph.metrics.horizontalBearingY - glyph.metrics.height * .5f) / Icons.faceInfo.pointSize;

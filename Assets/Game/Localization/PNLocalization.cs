@@ -113,7 +113,7 @@ public static class PNLocalization
         yield return ReadPackaged("languages.json",v=>files["languages.json"]=v,e=>failure=e);
         if(failure!=null){completed(failure);yield break;}
         string[] names=null;
-        try {var manifest=PNLocalizationCatalog.Object(files["languages.json"],PNLocalizationCatalog.MaxManifestBytes,"languages.json");names=((Newtonsoft.Json.Linq.JArray)manifest["languages"]).Select(l=>PNLocalizationCatalog.RelativeFile((string)l["file"]??PNLocalizationCatalog.Code((string)l["code"])+".json")).ToArray();}
+        try {names=PNLocalizationCatalog.DeclaredFiles(files["languages.json"]).ToArray();}
         catch(Exception e){failure=e;}
         if(failure!=null){completed(failure);yield break;}
         foreach(string file in names){yield return ReadPackaged(file,v=>files[file]=v,e=>failure=e);if(failure!=null){completed(failure);yield break;}}

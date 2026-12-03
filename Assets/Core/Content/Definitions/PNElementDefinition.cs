@@ -6,10 +6,15 @@ using EveEngine;
 public class PNElementDefinition : EveIIdentified
 {
     public virtual EveId Id { get; }
+    // Popup: icon tint beside damage numbers. Panel: deeper tone for text on light UI.
+    public virtual PNDisplayColor PopupColor { get; }
+    public virtual PNDisplayColor PanelColor { get; }
 
-    public PNElementDefinition(EveId id)
+    public PNElementDefinition(EveId id, PNDisplayColor popupColor, PNDisplayColor panelColor)
     {
         if (!id.IsValid) throw new ArgumentException("Element ID is required.", nameof(id));
         Id = id;
+        PopupColor = popupColor;
+        PanelColor = panelColor;
     }
 }

@@ -47,7 +47,7 @@ public partial class EveCharacterSkill
     public PNAbilityState BurstState => burst;
     public PNBuffSnapshot BlazingAssault => blazingAssault?.Snapshot;
     public PNBuffSnapshot RisingMomentum => risingMomentum?.Snapshot;
-    private EveOwnedBuff blazingAssault, risingMomentum;
+    private PNOwnedBuff blazingAssault, risingMomentum;
     private PNAbilityState repeatChain;
     public bool IsRepeatChainActive => repeatChain != null && repeatChain.IsAttached && repeatChain.IsActive;
     private PNStat loadedStats;
@@ -385,7 +385,7 @@ public partial class EveCharacterSkill
     // The Burst's stat source and Blazing Assault Buff are declared in the skill data (`stateEffects`); the engine grants them while the Burst state is on.
     protected override IDisposable StartStateBuff(EveId buffId)
     {
-        var owned = new EveOwnedBuff(BuffContext(), buffId);
+        var owned = new PNOwnedBuff(BuffContext(), buffId);
         if (buffId == BlazingAssaultBuffId) blazingAssault = owned;
         else if (buffId == RisingMomentumBuffId) risingMomentum = owned;
         return owned;

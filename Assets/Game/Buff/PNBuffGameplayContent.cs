@@ -20,6 +20,8 @@ public static class PNBuffGameplayContent
                 validateReferences: (data, context) => PNBuffPayloadReferences.Template(name, data, context)).WithCountdown(PNBuffCountdown.BottomRight));
         }
         Add("buff_stat_template", data => new PNBuffStatBehavior(data), "{'duration':5,'clock':'Game','statId':'base:attack_power','value':10,'group':0,'maximumStacks':3}", new[] { "buff" });
+        // A list of stat modifiers held as one Buff; without `duration` it lasts until removed (a state's Buff: `stateEffects.buffs`).
+        Add("buff_modifiers_template", data => new PNBuffModifiersBehavior(data), "{'clock':'Game','modifiers':[{'statId':'base:attack_power','value':0.1,'group':1}]}", new[] { "buff" });
         void Dot(string name, string json, string[] tags, string iconPath = "", string glow = "")
         {
             registry.Register(new PNBuffDefinition(EveId.Parse("project_n:" + name), EveId.Parse("project_n:buff_dot"), data => new PNBuffDotBehavior(data), JObject.Parse(json),
@@ -73,6 +75,7 @@ public static class PNBuffBuiltinSettings
         switch (template)
         {
             case "buff_stat_template": extra = new[] { "statId", "value", "group", "maximumStacks", "calculationId", "contributionId" }; break;
+            case "buff_modifiers_template": extra = new[] { "modifiers" }; break;
             case "buff_dot_template": extra = new[] { "amount", "attackRatio", "maximumStacks", "period", "damageTags", "iframeDuration", "canCrit" }; break;
             case "buff_bomb_template": extra = new[] { "amount", "damageTags", "sourceMode", "iframeDuration", "canCrit" }; break;
             case "buff_control_template": extra = new[] { "permissionIds", "interrupt" }; break;
@@ -84,8 +87,19 @@ public static class PNBuffBuiltinSettings
         }
         PNBuffContentBatch.Fields(obj, new[] { "duration", "clock" }.Concat(extra).Concat(template == "buff_dot_template" ? new[] { "additionalStackAttackRatio", "additionalStackGrowth", "visual" } : Array.Empty<string>()).ToArray());
         if (template == "buff_dot_template") PNBuffElementVisualSettings.Validate(obj["visual"]);
-        PNBuffCollection.Seconds(PNBuffContentBatch.Number(obj, "duration"), false);
+        // Every template has a duration, except a modifier list, which may last until it is removed.
+        if (template != "buff_modifiers_template" || obj["duration"] != null) PNBuffCollection.Seconds(PNBuffContentBatch.Number(obj, "duration"), false);
         Clock(obj);
+        if (template == "buff_modifiers_template")
+        {
+            if (!(obj["modifiers"] is JArray list) || list.Count == 0 || list.Count > PNBuffModifiersBehavior.MaxModifiers) throw new FormatException("A modifier Buff needs 1 to " + PNBuffModifiersBehavior.MaxModifiers + " modifiers.");
+            foreach (var token in list)
+            {
+                var entry = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(entry, "statId", "value", "group", "calculationId", "contributionId");
+                PNStatModifierData.Validate(entry, hub);
+                if (PNBuffContentBatch.Integer(entry, "group") < 0) throw new FormatException("Modifier group must be nonnegative.");
+            }
+        }
         if (template == "buff_skill_effect_template" && hub.IsSealed) new PNSkillContribution(obj["contribution"], hub);
         if (template == "buff_stat_template")
         {
@@ -170,6 +184,29 @@ public abstract class PNBuffTimedBehavior : PNBuffBehavior
     { context.SetClock(PNBuffBuiltinSettings.Clock(Data)); context.SetDuration(PNBuffContentBatch.Number(Data, "duration")); ObserveDuration(); }
     public override void OnApply(PNBuffContext context, JToken input) => BeginTimer(context);
     public override void OnBehaviorStarted(PNBuffContext context, bool migrated) { if (!migrated) BeginTimer(context); ObserveDuration(); OnResume(context); }
+}
+
+// EN: `buff_modifiers_template`: holds a list of stat modifiers while it is on. Payload {clock, modifiers[{statId, value, group, calculationId?, contributionId?}], duration?}; without
+//     `duration` it lasts until removed (a Buff granted by a state through `stateEffects.buffs`, Docs/SkillGlossaryPlan.md section 10). Applying again only refreshes the time.
+// VI: Buff giữ một danh sách modifier chỉ số; không có duration thì còn tới khi bị gỡ (Buff gắn với trạng thái).
+public sealed class PNBuffModifiersBehavior : PNBuffBehavior
+{
+    public const int MaxModifiers = 8;
+    public override bool EventDrivenReplication => true;
+    private readonly JObject data;
+    private IDisposable modifier;
+    public PNBuffModifiersBehavior(JToken payload) { data = (JObject)payload.DeepClone(); }
+    private double? Duration => data["duration"] == null ? (double?)null : PNBuffContentBatch.Number(data, "duration");
+    private void Begin(PNBuffContext context) { context.SetClock(PNBuffBuiltinSettings.Clock(data)); context.SetDuration(Duration); }
+    public override void OnApply(PNBuffContext context, JToken input) { Begin(context); OnResume(context); }
+    public override bool OnReapply(PNBuffContext context, PNBuffApplyRequest request) { if (Duration.HasValue) context.SetDuration(Duration); return true; }
+    public override void OnBehaviorStarted(PNBuffContext context, bool migrated) { if (!migrated) Begin(context); OnResume(context); }
+    public override void OnResume(PNBuffContext context)
+    {
+        var values = PNBuffContentBatch.Array(data["modifiers"]).Select(token => PNStatModifierData.Parse(PNBuffContentBatch.Object(token), 1)).ToArray();
+        modifier?.Dispose(); modifier = context.ModifyStats(values);
+    }
+    public override void OnCleanup(PNBuffContext context) { modifier?.Dispose(); modifier = null; }
 }
 
 public sealed class PNBuffStatBehavior : PNBuffTimedBehavior

@@ -9,9 +9,6 @@ public partial class PNStat
     [SerializeField] private bool showDamagePopups = true;
     [SerializeField] private PNDamagePopup damagePopupPrefab;
     [SerializeField] private Vector3 damagePopupOffset = new Vector3(0f, .55f, 0f);
-    [SerializeField] private Color physicalPopupColor = new Color(.15f, .9f, 1f);
-    [SerializeField] private Color magicPopupColor = new Color(1f, .3f, .9f);
-    [SerializeField] private Color truePopupColor = Color.white;
     private PNDamagePopupPool damagePopupPool;
     public virtual bool CanShowDamagePopup => showDamagePopups;
     public PNDamagePopup DamagePopupPrefab { get => damagePopupPrefab; set { RetireDamagePopupPool(); damagePopupPrefab = value; } }
@@ -20,12 +17,9 @@ public partial class PNStat
 #if UNITY_EDITOR
     [NonSerialized] public bool PreviewDamagePopupsInEditor;
 #endif
+    // The number takes the registered popup colour of the hit's single damage type (C1, Docs/CharacterScreenPlan.md).
     protected virtual Color DamagePopupColor(PNDamageResult result)
-    {
-        var type = ((PNStatSet)Set).ResolveDamageType(result.Damage.Tags);
-        Color color = type.Id.Path == "physical" ? physicalPopupColor : type.Id.Path == "magic" ? magicPopupColor : truePopupColor;
-        return color;
-    }
+        => PNDamagePopup.ToColor(((PNStatSet)Set).ResolveDamageType(result.Damage.Tags).PopupColor);
     protected virtual void ShowDamagePopup(PNDamageResult result)
     {
         if (!CanShowDamagePopup || !isActiveAndEnabled) return;
@@ -45,9 +39,9 @@ public partial class PNStat
                 using (EveHotPathMetrics.Measure("popup.pool-create")) damagePopupPool = PNDamagePopupPool.Create(this, prefab, result.Damage.SessionId);
         }
         EveId[] selected;
+        var elements = ((PNStatSet)Set).Registry.Elements();
         using (EveHotPathMetrics.Measure("popup.select-elements"))
         {
-            var elements = ((PNStatSet)Set).Registry.Elements();
             var tags = result.Damage.Tags;
             var scratch = PNDamagePopup.ElementScratch();
             for (int i = 0; i < tags.Count; i++)
@@ -58,7 +52,7 @@ public partial class PNStat
             selected = PNDamagePopup.DistinctSorted(scratch);
         }
         damagePopupPool.Show(result.CalculatedDamage, transform.position + damagePopupOffset, DamagePopupColor(result),
-            GetComponent<EveEngine.EveTimeScale>(), result.IsCritical, selected);
+            GetComponent<EveEngine.EveTimeScale>(), result.IsCritical, selected, elements);
     }
     private void RetireDamagePopupPool()
     {

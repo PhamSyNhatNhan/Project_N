@@ -30,7 +30,8 @@ public sealed class PNDamagePopupPool : MonoBehaviour
     }
     public PNDamagePopup Show(double damage, Vector3 position, Color color, EveTimeScale clock)
         => Show(damage, position, color, clock, false, Array.Empty<EveId>());
-    public PNDamagePopup Show(double damage, Vector3 position, Color color, EveTimeScale clock, bool critical, EveId[] elements)
+    public PNDamagePopup Show(double damage, Vector3 position, Color color, EveTimeScale clock, bool critical, EveId[] elements,
+        EveRegistry<PNElementDefinition> elementDefinitions = null)
     {
         using var diagnostic = EveHotPathMetrics.Measure("popup.pool-show");
         PNDamagePopupDiagnostics.Record("before-show", this);
@@ -45,7 +46,7 @@ public sealed class PNDamagePopupPool : MonoBehaviour
         else EveHotPathMetrics.Increment("popup.pool-hit");
         // Alternating lanes avoid consuming gameplay random state or overlapping consecutive hits.
         position += Vector3.right * (((sequence++ % 3) - 1) * .12f);
-        try { popup.Begin(damage, position, color, clock, critical, elements); active.Add(popup); }
+        try { popup.Begin(damage, position, color, clock, critical, elements, elementDefinitions); active.Add(popup); }
         catch { using (EveHotPathMetrics.Measure("popup.destroy")) DestroyObject(popup.gameObject); throw; }
         if (Application.isPlaying && PNViewCamera.Current != null) PNDamagePopupBloom.Ensure(PNViewCamera.Current);
         PNDamagePopupDiagnostics.Record("after-show", this, popup);

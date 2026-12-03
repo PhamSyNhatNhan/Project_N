@@ -21,27 +21,74 @@ public class PNGuraSkill : PNPlayerSkill
     private bool heldDashed;
     private EveId[] movesetAbilities = Array.Empty<EveId>();
     private EveId burstLook;
+    private EveRegistryHub loadedRegistry;
+    private PNAbilityCollection cooldownAbilities;
 
     public override void Load(EveEntityLoadContext context)
     {
         base.Load(context);
+        loadedRegistry = context.Registry;
         // The Ability states are declared by the moveset skill data (loaded with the character before this skill); the effects bound to them are declared there too.
         var moveset = GetData(PNGuraContent.Moveset).Skill as JObject;
         var declared = moveset?["abilities"];
         movesetAbilities = declared == null ? Array.Empty<EveId>() : PNAbilityDefinition.Parse(declared.ToString()).Select(d => d.Id).ToArray();
         var effects = PNStateEffectData.ParseAll(moveset?["stateEffects"]);
         burstLook = effects.FirstOrDefault(e => e.State == PNGuraContent.BurstState)?.LookId ?? default;
+        reducedCooldowns = ParseReducedCooldowns(moveset, declared);
         BindStateEffects(Abilities, effects);
         owner = GetComponent<PNStat>(); if (owner != null) owner.Died += OnOwnerDied;
         controlled = Controls; controlled.Changed += OnControlsChanged;
+        cooldownAbilities = Abilities; cooldownAbilities.Changed += OnCooldownReset; lastCdr = double.NaN;
+        SyncCooldowns();
     }
     public override void Unload()
     {
         if (owner != null) owner.Died -= OnOwnerDied;
         if (controlled != null && !controlled.IsDisposed) controlled.Changed -= OnControlsChanged;
-        owner = null; controlled = null; heldDashed = false; burstLook = default;
+        // The collection subscribed at Load: Abilities may already be unpublished when the entity is destroyed.
+        if (cooldownAbilities != null) cooldownAbilities.Changed -= OnCooldownReset; cooldownAbilities = null;
+        owner = null; controlled = null; heldDashed = false; burstLook = default; loadedRegistry = null;
+        reducedCooldowns = Array.Empty<EveId>(); lastCdr = double.NaN;
         UnbindStateEffects(); base.Unload();
     }
+
+    // The Buffs of her states (`stateEffects.buffs`: Burst, the chain steps, the water coat), granted to herself while the state is on (authority only; the engine calls this).
+    protected override IDisposable StartStateBuff(EveId buffId)
+    {
+        var context = new PNSkillActionContext(this, loadedRegistry.Skills.ResolveIdentity(PNGuraContent.Moveset), GetData(PNGuraContent.Moveset), loadedRegistry,
+            new[] { GetComponent<PNStat>() }, null, CurrentInvocation);
+        return new PNOwnedBuff(context, buffId);
+    }
+
+    // ---- cooldown reduction (like Eve's Skill and Ultimate): the moveset's `cooldownReduction` names the Cooldown Abilities the stat shortens ----
+    // The Dash charge has its own switch in the Dash data (`applyCooldownReduction`). Only the authority sets the reduction; the other machines get it with the Ability.
+    private EveId[] reducedCooldowns = Array.Empty<EveId>();
+    private double lastCdr = double.NaN;
+    private static EveId[] ParseReducedCooldowns(JObject moveset, JToken declared)
+    {
+        var field = moveset?["cooldownReduction"];
+        if (field == null) return Array.Empty<EveId>();
+        if (!(field is JArray list)) throw new FormatException("Gura moveset cooldownReduction must be an array of Ability IDs.");
+        var cooldowns = declared == null ? Array.Empty<EveId>() :
+            PNAbilityDefinition.Parse(declared.ToString()).Where(d => d.Kind == PNAbilityKind.Cooldown).Select(d => d.Id).ToArray();
+        var ids = list.Select(token => token.Type == JTokenType.String ? EveId.Parse(token.Value<string>()) :
+            throw new FormatException("Gura moveset cooldownReduction must be an array of Ability IDs.")).ToArray();
+        foreach (var id in ids)
+            if (!cooldowns.Contains(id)) throw new FormatException("Gura moveset cooldownReduction names " + id + ", which is not a Cooldown Ability of the moveset.");
+        if (ids.Distinct().Count() != ids.Length) throw new FormatException("Gura moveset cooldownReduction repeats an Ability.");
+        return ids;
+    }
+    // A reset (death, a new life) rebuilds the Ability from its definition, without the reduction: set it again.
+    private void OnCooldownReset(PNAbilityChange change) { if (change.Reason == PNAbilityChangeReason.Reset) lastCdr = double.NaN; }
+    private void SyncCooldowns()
+    {
+        if (reducedCooldowns.Length == 0 || !HasGameplayAuthority || owner == null || !owner.IsInitialized) return;
+        double cdr = owner.Evaluate(PNContentIds.CooldownReduction);
+        if (cdr == lastCdr) return;
+        foreach (var id in reducedCooldowns) ApplyCooldownReduction(Abilities.GetCooldown(id));
+        lastCdr = cdr;
+    }
+    protected override void Update() { if (IsReady) SyncCooldowns(); base.Update(); }
 
     // Whether she shows her Burst: the first look her Burst state carries (her moveset's `stateEffects`) is on. Looks reach every machine with her picture, so an observer
     // that has none of her Abilities answers the same. For views only (the stars of her Burst); gameplay reads the Ability state.

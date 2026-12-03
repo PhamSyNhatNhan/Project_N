@@ -99,14 +99,22 @@ public static class PNStep4bBatchChecks
                 new[]
                 {
                     null,
-                    new PNDamagePopup.ElementStyle { ElementId = "project_n:fire", SpriteName = "fire", Color = Color.red },
-                    new PNDamagePopup.ElementStyle { ElementId = "project_n:fire", SpriteName = "ice", Color = Color.blue },
-                    new PNDamagePopup.ElementStyle { ElementId = "mod:wind", SpriteName = "lightning", Color = Color.green }
+                    new PNDamagePopup.ElementStyle { ElementId = "project_n:fire", SpriteName = "fire" },
+                    new PNDamagePopup.ElementStyle { ElementId = "project_n:fire", SpriteName = "ice" },
+                    new PNDamagePopup.ElementStyle { ElementId = "mod:wind", SpriteName = "lightning" }
                 },
                 null,
                 Array.Empty<PNDamagePopup.ElementStyle>()
             };
             double[] damages = { 0d, 1.25d, 37.5d, 199999984d, 2147483648.75d };
+            // Element icon colours come from the element registry (C1); half the calls pass none (unknown colour for all).
+            var colours = new Dictionary<EveId, PNDisplayColor>
+            {
+                [EveId.Parse("project_n:fire")] = PNDisplayColor.FromHex("#ff2000"),
+                [EveId.Parse("project_n:ice")] = PNDisplayColor.FromHex("#0040ff")
+            };
+            var registry = new EveRegistry<PNElementDefinition>();
+            foreach (var pair in colours) registry.Register(new PNElementDefinition(pair.Key, pair.Value, pair.Value));
             foreach (var styles in variants)
             {
                 popup.Elements = styles;
@@ -117,8 +125,9 @@ public static class PNStep4bBatchChecks
                     for (int i = 0; i < length; i++) elements[i] = ids[rng.Next(ids.Length)];
                     double damage = damages[rng.Next(damages.Length)]; bool critical = rng.Next(2) == 1;
                     var tint = new Color(rng.Next(256) / 255f, rng.Next(256) / 255f, rng.Next(256) / 255f, 1f);
-                    popup.Begin(damage, Vector3.zero, tint, null, critical, elements);
-                    string expectedText = Reference(popup, damage, tint, critical, elements, out var expectedElements);
+                    var definitions = n % 2 == 0 ? registry : null;
+                    popup.Begin(damage, Vector3.zero, tint, null, critical, elements, definitions);
+                    string expectedText = Reference(popup, damage, tint, critical, elements, definitions == null ? null : colours, out var expectedElements);
                     Check(popup.DisplayText == expectedText, "Begin label differs from the original builder.");
                     Check(popup.DisplayedElements.SequenceEqual(expectedElements), "Begin displayed elements differ from the original selection.");
                 }
@@ -132,7 +141,8 @@ public static class PNStep4bBatchChecks
     }
 
     // Independent copy of the pre-4.2 Begin label/selection code.
-    private static string Reference(PNDamagePopup popup, double damage, Color tint, bool critical, EveId[] elements, out EveId[] displayed)
+    private static string Reference(PNDamagePopup popup, double damage, Color tint, bool critical, EveId[] elements,
+        Dictionary<EveId, PNDisplayColor> colours, out EveId[] displayed)
     {
         displayed = (elements ?? Array.Empty<EveId>()).Distinct().OrderBy(id => id).ToArray();
         string Icon(string name, Color color) => "<sprite name=\"" + name + "\" color=#" + ColorUtility.ToHtmlStringRGBA(color) + ">";
@@ -144,7 +154,8 @@ public static class PNStep4bBatchChecks
         {
             var style = popup.Elements?.FirstOrDefault(s => s != null && s.ElementId == element.ToString());
             string spriteName = style?.SpriteName ?? "element";
-            string sprite = Icon(spriteName, style?.Color ?? new Color(.75f, .6f, 1f));
+            var colour = colours != null && colours.TryGetValue(element, out var c) ? new Color(c.R, c.G, c.B, 1f) : new Color(.75f, .6f, 1f);
+            string sprite = Icon(spriteName, colour);
             var glyph = icons.spriteCharacterTable[icons.GetSpriteIndexFromName(spriteName)].glyph;
             float centre = (glyph.metrics.horizontalBearingY - glyph.metrics.height * .5f) / icons.faceInfo.pointSize;
             float offset = (1f - popup.ElementIconScale) * centre / popup.ElementIconScale;

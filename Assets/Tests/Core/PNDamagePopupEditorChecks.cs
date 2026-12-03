@@ -53,6 +53,10 @@ public static class PNDamagePopupEditorChecks
             Check(popup.transform.position.y > position.y && popup.Progress > 0f, "Popup does not rise/advance.");
             var block = new MaterialPropertyBlock(); popup.GetComponent<MeshRenderer>().GetPropertyBlock(block);
             Check(block.GetFloat("_EmissionIntensity") > 1f && block.GetFloat("_PopupFade") == 1f, "Popup did not hold its early-life HDR glow.");
+            // C1: the number colour is the registered physical popup colour, equal to the old hardcoded default.
+            Check(block.GetColor("_FaceColor") == new Color(.15f, .9f, 1f) &&
+                block.GetColor("_FaceColor") == PNDamagePopup.ToColor(hub.DamageTypes().Get(PNContentIds.Physical).PopupColor),
+                "Physical popup colour does not come from the registered damage type.");
             pool.Advance(.35f); popup.GetComponent<MeshRenderer>().GetPropertyBlock(block);
             Check(block.GetFloat("_PopupFade") > 0f && block.GetFloat("_PopupFade") < 1f, "Popup does not fade at the end of its lifetime.");
             pool.Advance(1f);
@@ -79,6 +83,10 @@ public static class PNDamagePopupEditorChecks
             var info = critPopup.GetComponent<TMPro.TextMeshPro>().textInfo;
             critPopup.GetComponent<MeshRenderer>().GetPropertyBlock(block);
             Check(critPopup.DisplayText.StartsWith("<sprite name=\"crit\" color=#" + ColorUtility.ToHtmlStringRGBA(block.GetColor("_FaceColor"))), "Crit sprite does not match the damage number color.");
+            // C1: element icons take the registered element popup colours (unchanged from the old prefab table).
+            foreach (var (sprite, colour) in new[] { ("fire", new Color(1f, .3f, .08f)), ("ice", new Color(.3f, .8f, 1f)), ("lightning", new Color(1f, .85f, .15f)) })
+                Check(critPopup.DisplayText.Contains("<sprite name=\"" + sprite + "\" color=#" + ColorUtility.ToHtmlStringRGBA(colour) + ">"),
+                    "Element " + sprite + " icon lost its registered colour.");
             Check(info.characterInfo.Take(info.characterCount).Count(c => c.elementType == TMPro.TMP_TextElementType.Sprite) == 4 && info.characterCount == 10,
                 "TMP did not render the crit icon, integer and three elemental sprites.");
             var sprites = info.characterInfo.Take(info.characterCount).Where(c => c.elementType == TMP_TextElementType.Sprite).ToArray();
@@ -94,6 +102,13 @@ public static class PNDamagePopupEditorChecks
             Check(pool.Active[0] == critPopup && !critPopup.IsCritical && critPopup.DisplayText == "1" && critPopup.DisplayedElements.Length == 0,
                 "Reused critical/element popup retained old icons, scale or number formatting.");
             pool.Advance(1f);
+            foreach (var (type, colour) in new[] { (PNContentIds.Magic, new Color(1f, .3f, .9f)), (PNContentIds.True, Color.white) })
+            {
+                Hit(player, enemy, 3d, type);
+                pool.Active[0].GetComponent<MeshRenderer>().GetPropertyBlock(block);
+                Check(block.GetColor("_FaceColor") == colour, type + " popup colour changed from the old value.");
+                pool.Advance(1f);
+            }
             // A pool keeps its own prefab reference: a live pool skips prefab resolution, and a pool whose prefab was destroyed takes the full path
             // (fallback resolve) without losing its idle popups.
             Check(pool.PrefabAlive, "Pool reports a destroyed prefab while it is alive.");

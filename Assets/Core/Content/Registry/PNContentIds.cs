@@ -11,6 +11,14 @@ public static class PNContentIds
     public static readonly EveId UltimateTag = EveId.Parse("project_n:ultimate");
     public static readonly EveId DashTag = EveId.Parse("project_n:dash");
     public static readonly EveId BurstTag = EveId.Parse("project_n:burst");
+    // The five hit kinds, shared keywords of skill texts (Docs/SkillGlossaryPlan.md G2).
+    public static readonly EveId HitMelee = EveId.Parse("project_n:hit_melee");
+    public static readonly EveId HitProjectile = EveId.Parse("project_n:hit_projectile");
+    public static readonly EveId HitBlast = EveId.Parse("project_n:hit_blast");
+    public static readonly EveId HitArea = EveId.Parse("project_n:hit_area");
+    public static readonly EveId HitSummon = EveId.Parse("project_n:hit_summon");
+    // The tier of a stat change (its modifier group): same tier adds, different tiers multiply (Docs/SkillGlossaryPlan.md section 10).
+    public static readonly EveId StatTier = EveId.Parse("project_n:stat_tier");
     // Projectile modifiers: ordinary tags in the shared tag registry, read from the launch-time source snapshot.
     public static readonly EveId ProjectileSpeed = EveId.Parse("project_n:projectile_speed");
     public static readonly EveId ProjectileScale = EveId.Parse("project_n:projectile_scale");

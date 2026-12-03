@@ -11,6 +11,63 @@
           "accent": [231, 185, 143],
           "availability": "default",
           "prefab": "eve_2"
+        },
+        "skillPage": {
+          "values": {
+            "slash": {
+              "skill": "project_n:eve2_slash_skill",
+              "path": "action.perform.value",
+              "damage": true
+            },
+            "reach": {
+              "profile": "project_n:binding_eve2_slash",
+              "path": "reach",
+              "unit": "m"
+            },
+            "life": {
+              "skill": "project_n:eve2_pet_skill",
+              "path": "action.perform.data.lifetime",
+              "unit": "s"
+            },
+            "limit": {
+              "skill": "project_n:eve2_pet_skill",
+              "path": "action.perform.data.limit"
+            }
+          },
+          "slots": [
+            {
+              "slot": "project_n:slot_attack",
+              "forms": [
+                {
+                  "name": "project_n:character.eve_2.page.attack",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.eve_2.page.attack.text"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "project_n:slot_skill",
+              "forms": [
+                {
+                  "name": "project_n:character.eve_2.page.skill",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.eve_2.page.skill.text"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       },
       "stats": [

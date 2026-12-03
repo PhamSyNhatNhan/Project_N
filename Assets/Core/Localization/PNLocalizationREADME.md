@@ -7,7 +7,13 @@ Game assembly sở hữu Unity adapter; Core chỉ có catalogue/parser/store v�
 ## Dữ liệu
 
 Base: `Assets/StreamingAssets/BaseContent/Localization/`.
-Một `languages.json`, mỗi ngôn ngữ một file (`vi.json`, `en.json`).
+Một `languages.json`. Mỗi ngôn ngữ chia chữ thành nhiều file theo mảng trong thư mục của nó (2026-12-04,
+`Docs/SkillGlossaryPlan.md` G0): `vi/ui.json`, `vi/settings.json`, `vi/glossary.json`, `vi/buffs.json`,
+`vi/areas.json`, `vi/roguelite.json`, `vi/characters/<nhân vật>.json`, cùng cấu trúc cho `en/`.
+- `files` liệt kê mọi file của ngôn ngữ: tối đa 64 file, tối đa 3 cấp thư mục, chỉ dùng `/`, không có `..`.
+- Bộ nạp không quét thư mục (Android không liệt kê được StreamingAssets), nên thêm file thì phải khai báo.
+- Các file của một ngôn ngữ trong một gói được gộp lại. Cùng một khóa ở hai file của một gói là lỗi; lỗi nêu tên cả hai file.
+- Một ngôn ngữ có `file` (một file) hoặc `files`, không cả hai. Gói mod một file vẫn nạp như cũ.
 Đường tương ứng của mod là `<selected pack>/Localization/`.
 
 ```json
@@ -16,8 +22,12 @@ Một `languages.json`, mỗi ngôn ngữ một file (`vi.json`, `en.json`).
   "default": "vi",
   "fallback": "en",
   "languages": [
-    { "code": "vi", "nativeName": "Tiếng Việt", "file": "vi.json", "fontProfile": "default" },
-    { "code": "en", "nativeName": "English", "file": "en.json", "fontProfile": "default" }
+    { "code": "vi", "nativeName": "Tiếng Việt", "fontProfile": "default",
+      "files": [ "vi/ui.json", "vi/settings.json", "vi/glossary.json", "vi/buffs.json", "vi/areas.json",
+                 "vi/roguelite.json", "vi/characters/gura.json" ] },
+    { "code": "en", "nativeName": "English", "fontProfile": "default",
+      "files": [ "en/ui.json", "en/settings.json", "en/glossary.json", "en/buffs.json", "en/areas.json",
+                 "en/roguelite.json", "en/characters/gura.json" ] }
   ],
   "overrides": []
 }
@@ -35,7 +45,7 @@ Entry string là literal; entry object bật formatter rõ ràng:
 }
 ```
 
-Thêm ngôn ngữ: khai báo code/nativeName/file trong languages.json rồi thêm file đó.
+Thêm ngôn ngữ: khai báo code/nativeName/files (hoặc file) trong languages.json rồi thêm các file đó.
 Gỡ ngôn ngữ: bỏ declaration; nếu là default/fallback phải chọn mã khác hợp lệ.
 Không tự biến file JSON lạ thành ngôn ngữ trong menu. Thay dữ liệu có hiệu lực sau
 lần load content/app tiếp theo, không có watcher hot reload trong lúc chơi.

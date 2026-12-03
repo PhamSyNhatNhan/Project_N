@@ -1,5 +1,129 @@
 {
   "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "buffs": [
+        {
+          "id": "project_n:gura_apex_predator",
+          "factoryId": "project_n:buff_modifiers_template",
+          "data": {
+            "clock": "Game",
+            "modifiers": [
+              { "statId": "base:crowd_control", "value": -5, "group": 0, "calculationId": "base:mitigation" },
+              { "statId": "base:attack_power", "value": 0.3, "group": 1 },
+              { "statId": "base:move_speed", "value": 0.2, "group": 1 },
+              { "statId": "base:attack_speed", "value": 0.2, "group": 1 },
+              { "statId": "base:defense", "value": 0.2, "group": 1 }
+            ]
+          },
+          "tags": ["project_n:buff"],
+          "multipleInstances": false,
+          "maximumInstances": 1,
+          "scope": "Target",
+          "canDispel": false,
+          "showInUI": true
+        },
+        {
+          "id": "project_n:gura_dun_dun",
+          "factoryId": "project_n:buff_modifiers_template",
+          "data": {
+            "clock": "Game",
+            "modifiers": [
+              { "statId": "base:move_speed", "value": 0.35, "group": 0 }
+            ]
+          },
+          "tags": ["project_n:buff"],
+          "multipleInstances": false,
+          "maximumInstances": 1,
+          "scope": "Target",
+          "canDispel": false,
+          "showInUI": true
+        },
+        {
+          "id": "project_n:gura_a",
+          "factoryId": "project_n:buff_modifiers_template",
+          "data": {
+            "clock": "Game",
+            "modifiers": [
+              { "statId": "base:attack_speed", "value": 20, "group": 0 },
+              { "statId": "base:attack_power", "value": 0.3, "group": 1 },
+              { "statId": "project_n:melee_scale", "value": 0.2, "group": 0 }
+            ]
+          },
+          "tags": ["project_n:buff"],
+          "multipleInstances": false,
+          "maximumInstances": 1,
+          "scope": "Target",
+          "canDispel": false,
+          "showInUI": true
+        },
+        {
+          "id": "project_n:gura_aaaaa",
+          "factoryId": "project_n:buff_modifiers_template",
+          "data": {
+            "clock": "Game",
+            "modifiers": [
+              { "statId": "base:attack_speed", "value": 30, "group": 0 },
+              { "statId": "base:attack_power", "value": 0.3, "group": 1 },
+              { "statId": "project_n:melee_scale", "value": 0.3, "group": 0 }
+            ]
+          },
+          "tags": ["project_n:buff"],
+          "multipleInstances": false,
+          "maximumInstances": 1,
+          "scope": "Target",
+          "canDispel": false,
+          "showInUI": true
+        }
+      ],
+      "displays": [
+        {
+          "id": "project_n:gura_apex_predator",
+          "kind": "buff",
+          "values": {
+            "cc": { "buff": "project_n:gura_apex_predator", "path": "modifiers[0].value" },
+            "atk": { "buff": "project_n:gura_apex_predator", "path": "modifiers[1].value", "scale": 100, "unit": "%" },
+            "ms": { "buff": "project_n:gura_apex_predator", "path": "modifiers[2].value", "scale": 100, "unit": "%" },
+            "as": { "buff": "project_n:gura_apex_predator", "path": "modifiers[3].value", "scale": 100, "unit": "%" },
+            "def": { "buff": "project_n:gura_apex_predator", "path": "modifiers[4].value", "scale": 100, "unit": "%" }
+          }
+        },
+        {
+          "id": "project_n:gura_dun_dun",
+          "kind": "buff",
+          "values": {
+            "ms": { "buff": "project_n:gura_dun_dun", "path": "modifiers[0].value", "scale": 100, "unit": "%" }
+          }
+        },
+        {
+          "id": "project_n:gura_a",
+          "kind": "buff",
+          "values": {
+            "as": { "buff": "project_n:gura_a", "path": "modifiers[0].value", "unit": "%" },
+            "atk": { "buff": "project_n:gura_a", "path": "modifiers[1].value", "scale": 100, "unit": "%" },
+            "size": { "buff": "project_n:gura_a", "path": "modifiers[2].value", "scale": 100, "unit": "%" }
+          }
+        },
+        {
+          "id": "project_n:gura_aaaaa",
+          "kind": "buff",
+          "values": {
+            "as": { "buff": "project_n:gura_aaaaa", "path": "modifiers[0].value", "unit": "%" },
+            "atk": { "buff": "project_n:gura_aaaaa", "path": "modifiers[1].value", "scale": 100, "unit": "%" },
+            "size": { "buff": "project_n:gura_aaaaa", "path": "modifiers[2].value", "scale": 100, "unit": "%" }
+          }
+        },
+        {
+          "id": "project_n:gura_burst_area",
+          "kind": "area",
+          "values": {
+            "r": { "skill": "project_n:gura_burst_slam", "path": "action.perform.area.data.input.radius", "unit": "m" },
+            "slow": { "skill": "project_n:gura_burst_slam", "path": "action.perform.area.data.input.reduction", "scale": 100, "unit": "%" }
+          }
+        }
+      ]
+    }
+  },
   "characters": [
     {
       "id": "project_n:gura",
@@ -7,7 +131,7 @@
       "data": {
         "playable": {
           "name": "Gura",
-          "description": "Cá mập nhỏ của biển cả: đánh bốn nhịp, lặn và tung sóng.",
+          "description": "A",
           "accent": [
             110,
             160,
@@ -15,6 +139,547 @@
           ],
           "availability": "default",
           "prefab": "gura"
+        },
+        "skillPage": {
+          "keywords": [
+            {
+              "id": "project_n:gura_burst_stack",
+              "name": "project_n:character.gura.page.kw.gura_burst_stack",
+              "text": "project_n:character.gura.page.kw.gura_burst_stack.text"
+            },
+            {
+              "id": "project_n:gura_wave",
+              "name": "project_n:character.gura.page.kw.gura_wave",
+              "text": "project_n:character.gura.page.kw.gura_wave.text"
+            },
+            {
+              "id": "project_n:gura_fang",
+              "name": "project_n:character.gura.page.kw.gura_fang",
+              "text": "project_n:character.gura.page.kw.gura_fang.text"
+            },
+            {
+              "id": "project_n:gura_burst",
+              "name": "project_n:character.gura.page.kw.gura_burst",
+              "text": "project_n:character.gura.page.kw.gura_burst.text",
+              "state": "project_n:gura_burst_state"
+            }
+          ],
+          "values": {
+            "a1r": {
+              "skill": "project_n:gura_attack_1",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "a1": {
+              "skill": "project_n:gura_attack_1",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "a1b": {
+              "skill": "project_n:gura_attack_1",
+              "path": "skill.reward.burst"
+            },
+            "a1c": {
+              "skill": "project_n:gura_attack_1",
+              "path": "skill.reward.cut",
+              "unit": "s"
+            },
+            "a1w": {
+              "skill": "project_n:gura_attack_1",
+              "path": "skill.reward.wave"
+            },
+            "a3n": {
+              "skill": "project_n:gura_attack_3",
+              "path": "action.perform.hits",
+              "count": true
+            },
+            "a3r": {
+              "skill": "project_n:gura_attack_3",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "a3": {
+              "skill": "project_n:gura_attack_3",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "a3b": {
+              "skill": "project_n:gura_attack_3",
+              "path": "skill.reward.burst"
+            },
+            "a3c": {
+              "skill": "project_n:gura_attack_3",
+              "path": "skill.reward.cut",
+              "unit": "s"
+            },
+            "a3w": {
+              "skill": "project_n:gura_attack_3",
+              "path": "skill.reward.wave"
+            },
+            "a4in": {
+              "skill": "project_n:gura_attack_4",
+              "path": "action.perform.innerRadius"
+            },
+            "a4r": {
+              "skill": "project_n:gura_attack_4",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "a4": {
+              "skill": "project_n:gura_attack_4",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "a4b": {
+              "skill": "project_n:gura_attack_4",
+              "path": "skill.reward.burst"
+            },
+            "a4c": {
+              "skill": "project_n:gura_attack_4",
+              "path": "skill.reward.cut",
+              "unit": "s"
+            },
+            "a4w": {
+              "skill": "project_n:gura_attack_4",
+              "path": "skill.reward.wave"
+            },
+            "a5w": {
+              "skill": "project_n:gura_attack_5",
+              "path": "action.perform.box.width",
+              "unit": "m"
+            },
+            "a5l": {
+              "skill": "project_n:gura_attack_5",
+              "path": "action.perform.box.length",
+              "unit": "m"
+            },
+            "a5": {
+              "skill": "project_n:gura_attack_5",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "a5wave": {
+              "skill": "project_n:gura_attack_5",
+              "path": "skill.reward.wave"
+            },
+            "chr": {
+              "skill": "project_n:gura_chain_right_0",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "cha": {
+              "skill": "project_n:gura_chain_right_0",
+              "path": "action.perform.angle",
+              "unit": "°"
+            },
+            "ch": {
+              "skill": "project_n:gura_chain_right_0",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "chm1": {
+              "profile": "project_n:binding_gura_attack",
+              "path": "chain.milestones[0]"
+            },
+            "chm2": {
+              "profile": "project_n:binding_gura_attack",
+              "path": "chain.milestones[1]"
+            },
+            "chm3": {
+              "profile": "project_n:binding_gura_attack",
+              "path": "chain.milestones[2]"
+            },
+            "chf": {
+              "profile": "project_n:binding_gura_attack",
+              "path": "chain.fang"
+            },
+            "form": {
+              "profile": "project_n:binding_gura_skill",
+              "path": "formRange",
+              "unit": "m"
+            },
+            "trr": {
+              "skill": "project_n:gura_trident",
+              "path": "action.perform.projectile.aimRadius",
+              "unit": "m"
+            },
+            "tr": {
+              "skill": "project_n:gura_trident",
+              "path": "action.perform.projectile.damage.value",
+              "damage": true
+            },
+            "rush": {
+              "skill": "project_n:gura_rush",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "vx": {
+              "skill": "project_n:gura_vortex",
+              "path": "action.perform.hits",
+              "sum": "value",
+              "damage": true
+            },
+            "vxn": {
+              "skill": "project_n:gura_vortex",
+              "path": "action.perform.shots",
+              "count": true
+            },
+            "vxs": {
+              "skill": "project_n:gura_vortex",
+              "path": "action.perform.shots[0].projectile.damage.value",
+              "damage": true
+            },
+            "trb": {
+              "skill": "project_n:gura_trident",
+              "path": "skill.reward.burst"
+            },
+            "trc": {
+              "skill": "project_n:gura_trident",
+              "path": "skill.reward.cut",
+              "unit": "s"
+            },
+            "trw": {
+              "skill": "project_n:gura_trident",
+              "path": "skill.reward.wave"
+            },
+            "vxw": {
+              "skill": "project_n:gura_vortex",
+              "path": "skill.reward.wave"
+            },
+            "skcd": {
+              "ability": "project_n:gura_skill_ready",
+              "field": "cooldown",
+              "unit": "s"
+            },
+            "mecd": {
+              "ability": "project_n:gura_melee_ready",
+              "field": "cooldown",
+              "unit": "s"
+            },
+            "shr": {
+              "skill": "project_n:gura_shark",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "sh": {
+              "skill": "project_n:gura_shark",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "shb": {
+              "skill": "project_n:gura_shark",
+              "path": "skill.reward.burst"
+            },
+            "dive": {
+              "skill": "project_n:gura_dive",
+              "path": "action.perform.duration",
+              "unit": "s"
+            },
+            "ultcd": {
+              "ability": "project_n:gura_ultimate_ready",
+              "field": "cooldown",
+              "unit": "s"
+            },
+            "fg": {
+              "skill": "project_n:gura_fangs",
+              "path": "action.perform.projectile.damage.value",
+              "damage": true
+            },
+            "fbr": {
+              "skill": "project_n:gura_fangs",
+              "path": "action.perform.blast.input.radius",
+              "unit": "m"
+            },
+            "fb": {
+              "skill": "project_n:gura_fangs",
+              "path": "action.perform.blast.input.value",
+              "damage": true
+            },
+            "fper": {
+              "skill": "project_n:gura_fangs",
+              "path": "action.perform.perFang",
+              "statFrom": "fb"
+            },
+            "db": {
+              "skill": "project_n:gura_dash",
+              "path": "skill.reward.burst"
+            },
+            "dw": {
+              "skill": "project_n:gura_dash",
+              "path": "skill.reward.wave"
+            },
+            "coatt": {
+              "ability": "project_n:gura_water_coat",
+              "field": "duration",
+              "unit": "s"
+            },
+            "dn": {
+              "ability": "project_n:gura_dash_charge",
+              "field": "maximum"
+            },
+            "dcd": {
+              "ability": "project_n:gura_dash_charge",
+              "field": "cooldown",
+              "unit": "s"
+            },
+            "cost": {
+              "profile": "project_n:binding_gura_burst",
+              "path": "cost"
+            },
+            "slam": {
+              "skill": "project_n:gura_burst_slam",
+              "path": "action.perform.hits[0].value",
+              "damage": true
+            },
+            "slamr": {
+              "skill": "project_n:gura_burst_slam",
+              "path": "action.perform.radius",
+              "unit": "m"
+            },
+            "bt": {
+              "ability": "project_n:gura_burst_state",
+              "field": "duration",
+              "unit": "s"
+            },
+            "tide": {
+              "skill": "project_n:gura_burst_slam",
+              "path": "action.perform.area.data.input.radius",
+              "unit": "m"
+            },
+            "slow": {
+              "skill": "project_n:gura_burst_slam",
+              "path": "action.perform.area.data.input.reduction",
+              "scale": 100,
+              "unit": "%"
+            },
+            "bwave": {
+              "profile": "project_n:binding_gura_burst",
+              "path": "startWave"
+            },
+            "bsmax": {
+              "ability": "project_n:gura_burst_stack",
+              "field": "maximum"
+            },
+            "wmax": {
+              "ability": "project_n:gura_wave_stack",
+              "field": "maximum"
+            },
+            "fmax": {
+              "ability": "project_n:gura_fang_stack",
+              "field": "maximum"
+            }
+          },
+          "slots": [
+            {
+              "slot": "project_n:slot_attack",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.attack",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.attack.intro"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hit_1_2",
+                      "text": "project_n:character.gura.page.attack.hit_1_2"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hit_3",
+                      "text": "project_n:character.gura.page.attack.hit_3"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hit_4",
+                      "text": "project_n:character.gura.page.attack.hit_4"
+                    }
+                  ]
+                },
+                {
+                  "name": "project_n:character.gura.page.attack",
+                  "state": "project_n:gura_burst",
+                  "input": [
+                    "tap",
+                    "hold"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.attack_burst.waves"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hit_5",
+                      "text": "project_n:character.gura.page.attack_burst.hit_5"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hold",
+                      "text": "project_n:character.gura.page.attack_burst.hold"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "project_n:slot_skill",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.skill",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.skill.intro"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.far",
+                      "text": "project_n:character.gura.page.skill.far"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.near",
+                      "text": "project_n:character.gura.page.skill.near"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.skill.reward"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.skill.cooldown"
+                    }
+                  ]
+                },
+                {
+                  "name": "project_n:character.gura.page.skill",
+                  "state": "project_n:gura_burst",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.skill_burst.waves"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "project_n:slot_ultimate",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.ultimate",
+                  "input": [
+                    "tap",
+                    "hold"
+                  ],
+                  "parts": [
+                    {
+                      "label": "project_n:character.gura.page.part.tap",
+                      "text": "project_n:character.gura.page.ultimate.tap"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hold",
+                      "text": "project_n:character.gura.page.ultimate.hold"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.ultimate.cooldown"
+                    }
+                  ]
+                },
+                {
+                  "name": "project_n:character.gura.page.ultimate",
+                  "state": "project_n:gura_burst",
+                  "input": [
+                    "tap",
+                    "hold_attack"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.ultimate_burst.intro"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.tap_attack",
+                      "text": "project_n:character.gura.page.ultimate_burst.tap"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hold_attack",
+                      "text": "project_n:character.gura.page.ultimate_burst.hold"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.ultimate_burst.blast"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "project_n:slot_dash",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.dash",
+                  "input": [
+                    "tap",
+                    "hold"
+                  ],
+                  "parts": [
+                    {
+                      "label": "project_n:character.gura.page.part.tap",
+                      "text": "project_n:character.gura.page.dash.tap"
+                    },
+                    {
+                      "label": "project_n:character.gura.page.part.hold",
+                      "text": "project_n:character.gura.page.dash.hold"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.dash.charges"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "project_n:slot_burst",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.burst",
+                  "input": [
+                    "tap"
+                  ],
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.burst.slam"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.burst.tide"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.burst.state"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "slot": "playstyle",
+              "forms": [
+                {
+                  "name": "project_n:character.gura.page.playstyle",
+                  "parts": [
+                    {
+                      "text": "project_n:character.gura.page.playstyle.stack"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.playstyle.waves"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.playstyle.fangs"
+                    },
+                    {
+                      "text": "project_n:character.gura.page.playstyle.free"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         },
         "body": {
           "visual": "project_n:gura"
@@ -328,7 +993,7 @@
                   "height": 7,
                   "permissionId": "base:motion_voluntary",
                   "actorCollision": "IgnoreAllActors"
-                },
+                },
                 "area": {
                   "at": 0.95,
                   "data": {
@@ -907,81 +1572,30 @@
                   "clock": "Game"
                 }
               ],
+              "cooldownReduction": [
+                "project_n:gura_skill_ready",
+                "project_n:gura_melee_ready",
+                "project_n:gura_ultimate_ready"
+              ],
               "stateEffects": [
                 {
                   "state": "project_n:gura_burst_state",
                   "binding": { "slot": "project_n:slot_ultimate", "profileId": "project_n:binding_gura_ultimate_burst" },
                   "look": ["project_n:gura_burst_eyes", "project_n:gura_burst_hair"],
-                  "statSource": {
-                    "id": "project_n:gura_burst_bonus",
-                    "modifiers": [
-                      { "statId": "base:crowd_control", "value": -5, "group": 0, "calculationId": "base:mitigation" },
-                      { "statId": "base:attack_power", "value": 0.3, "group": 1 },
-                      { "statId": "base:move_speed", "value": 0.2, "group": 1 },
-                      { "statId": "base:attack_speed", "value": 0.2, "group": 1 },
-                      { "statId": "base:defense", "value": 0.2, "group": 1 }
-                    ]
-                  }
+                  "buffs": ["project_n:gura_apex_predator"]
                 },
                 {
                   "state": "project_n:gura_water_coat",
                   "look": "project_n:gura_coat",
-                  "statSource": {
-                    "id": "project_n:gura_water_coat_bonus",
-                    "modifiers": [
-                      {
-                        "statId": "base:move_speed",
-                        "value": 0.35,
-                        "group": 0
-                      }
-                    ]
-                  }
+                  "buffs": ["project_n:gura_dun_dun"]
                 },
                 {
                   "state": "project_n:gura_chain_6",
-                  "statSource": {
-                    "id": "project_n:gura_chain_6_bonus",
-                    "modifiers": [
-                      {
-                        "statId": "base:attack_speed",
-                        "value": 20,
-                        "group": 0
-                      },
-                      {
-                        "statId": "base:attack_power",
-                        "value": 0.3,
-                        "group": 1
-                      },
-                      {
-                        "statId": "project_n:melee_scale",
-                        "value": 0.2,
-                        "group": 0
-                      }
-                    ]
-                  }
+                  "buffs": ["project_n:gura_a"]
                 },
                 {
                   "state": "project_n:gura_chain_12",
-                  "statSource": {
-                    "id": "project_n:gura_chain_12_bonus",
-                    "modifiers": [
-                      {
-                        "statId": "base:attack_speed",
-                        "value": 30,
-                        "group": 0
-                      },
-                      {
-                        "statId": "base:attack_power",
-                        "value": 0.3,
-                        "group": 1
-                      },
-                      {
-                        "statId": "project_n:melee_scale",
-                        "value": 0.3,
-                        "group": 0
-                      }
-                    ]
-                  }
+                  "buffs": ["project_n:gura_aaaaa"]
                 }
               ],
               "tuning": {

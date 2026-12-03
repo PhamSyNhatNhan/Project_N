@@ -1,0 +1,6 @@
+{
+  "project_n:area.gura_burst_area.name": "Atlantis",
+  "project_n:area.gura_burst_area.text": "A {num:r} radius around where Gura slams down, lasting until {kw:project_n:kind_burst} ends. Enemies, {kw:project_n:hit_projectile}s, {kw:project_n:hit_blast}s and other {kw:project_n:hit_area}s inside are {buff:base:timescale_reduction_area} by {num:slow}. Players standing inside gain {buff:project_n:gura_blessing}.",
+  "project_n:area_trait.solizeitastronhringur.name": "Solizeitastronhringur",
+  "project_n:area_trait.solizeitastronhringur.text": "Only one {kw:project_n:hit_area} with this trait can exist at a time. Creating a new one ends the old one."
+}

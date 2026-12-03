@@ -136,7 +136,23 @@ public static class PNMenuFlowEditorChecks
             var character = (PNCharacterScreen)flow.Current;
             Check(character.SelectedIndex == 0 && character.Selected.Id == "project_n:eve" && character.Items.Count == 5, "the character screen lists Eve first and selects her");
             Check(character.Root.Q<Label>("pn-char-name").text == "Eve" && character.Root.Q("pn-char-stats").childCount == 6 && character.Root.Q<Button>("pn-char-continue").enabledSelf, "name, six stat rows and an enabled Continue button");
-            Check(character.Root.Q("pn-char-track").childCount == 2, "two round buttons: Eve and Eve 2");
+            Check(character.Root.Q("pn-char-track").childCount == 3 && character.Root.Q<Button>("pn-char-Gura") != null, "three round buttons: Eve, Eve 2 and Gura");
+            // Docs/CharacterScreenPlan.md C3-C4: Stats / Skills tabs instead of the team column; the Skills tab reads the character's skill page.
+            Check(character.Root.Q("pn-char-team") == null && character.Root.Q<Button>("pn-char-tab-stats") != null && character.Root.Q<Button>("pn-char-tab-skills") != null && character.Tab == PNCharacterScreen.StatsTab,
+                "two tabs (Stats, Skills) on the left, no team column, Stats first");
+            character.SelectTab(PNCharacterScreen.SkillsTab); Run(.8f);
+            Check(character.Slots.Count == 6 && character.Root.Q("pn-char-ring").style.display.value == DisplayStyle.Flex && character.Root.Q("pn-char-block") == null, "Eve has no skill page: the six fixed icons still show and the panel stays empty");
+            for (int i = 0; i < 3; i++) { character.Select(i, false); if (character.Selected.Id == "project_n:eve_2") break; }
+            Run(.8f);
+            Check(character.Slots.Count == 6 && character.SelectedSlot == "project_n:slot_attack" && character.Root.Q("pn-char-ring").style.display.value == DisplayStyle.Flex
+                && character.Root.Q("pn-char-block") != null && character.Root.Q<Label>("pn-char-name").style.display.value == DisplayStyle.None, "Eve 2's Skills tab: six icons, Attack chosen, its blocks shown, no name on top");
+            character.SelectSlot("project_n:slot_skill"); Run(.5f);
+            Check(character.SelectedSlot == "project_n:slot_skill" && character.Root.Q("pn-char-block") != null && character.OpenKeyword == null, "choosing the Skill slot shows its blocks; no tip is open");
+            character.SelectSlot("project_n:slot_dash"); Run(.5f);
+            Check(character.SelectedSlot == "project_n:slot_dash" && character.Root.Q("pn-char-block") == null, "a slot Eve 2's page does not describe leaves the panel empty");
+            character.SelectTab(PNCharacterScreen.StatsTab); Run(.8f);
+            Check(character.Root.Q("pn-char-ring").style.display.value == DisplayStyle.None && character.Root.Q("pn-char-stats").childCount == 6 && character.Root.Q<Label>("pn-char-name").style.display.value == DisplayStyle.Flex, "back on Stats the icons leave and the name and stats return");
+            character.Select(0, true); Run(.5f);
             flow.RequestBack(); Run(1.2f); Check(flow.Depth == 3 && flow.Current is PNRunMapScreen, "back from the character screen returns to the map screen");
             flow.RequestBack(); Run(1.2f); Check(flow.Depth == 2 && flow.Current is PNSetupScreen, "back from the map screen returns to setup");
             flow.RequestBack(); Run(1.2f); Check(flow.Depth == 1 && flow.Current is PNModeScreen, "back from setup returns to the ring");
@@ -167,14 +183,16 @@ public static class PNMenuFlowEditorChecks
             // ---- the lobby's character change ----
             Check(controller.OpenCharacterChange() && flow.Current is PNCharacterScreen && flow.Depth == 1, "the lobby opens straight on the character screen");
             Run(1.2f); flow.RequestBack(); Run(.8f); Check(!flow.IsOpen && Time.timeScale == time, "back closes the lobby's character screen and restores time");
+            Check(controller.OpenHallCharacter() && flow.Current is PNCharacterScreen && flow.Depth == 1, "the Hall's Character button opens the character screen alone");
+            Run(1.2f); flow.RequestBack(); Run(.8f); Check(!flow.IsOpen && Time.timeScale == time, "back closes the Hall's character screen without reloading");
 
             // ---- profile filtering ----
-            PNPlayerProfileService.SetState("project_n:eve", PNCharacterState.NotOwned); PNPlayerProfileService.SetState("project_n:eve_2", PNCharacterState.NotOwned);
+            PNPlayerProfileService.SetState("project_n:eve", PNCharacterState.NotOwned); PNPlayerProfileService.SetState("project_n:eve_2", PNCharacterState.NotOwned); PNPlayerProfileService.SetState("project_n:gura", PNCharacterState.NotOwned);
             var empty = PNPlayableCatalog.Playable(hub.Characters.Snapshot().Values, PNPlayerProfileService.Current, false);
             var none = new PNCharacterScreen(empty, "", null, null);
             Check(empty.Count == 0 && none.SelectedIndex == -1 && !none.Root.Q<Button>("pn-char-continue").enabledSelf, "with no usable character the screen has no selection and Continue is disabled");
             none.Dispose();
-            PNPlayerProfileService.SetState("project_n:eve", PNCharacterState.Owned); PNPlayerProfileService.SetState("project_n:eve_2", PNCharacterState.Owned);
+            PNPlayerProfileService.SetState("project_n:eve", PNCharacterState.Owned); PNPlayerProfileService.SetState("project_n:eve_2", PNCharacterState.Owned); PNPlayerProfileService.SetState("project_n:gura", PNCharacterState.Owned);
 
             // ---- the host's check of a picked character ----
             Check(ProjectN.Coop.PNNetworkManager.AcceptCharacter("project_n:eve"), "the host accepts Eve");

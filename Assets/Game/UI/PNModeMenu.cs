@@ -6,16 +6,16 @@ using EveEngine;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-// Flow UI that stays on screen: the "Chế độ" button beside the pause toggle (Hall) that opens the menu flow (PNMenuController: mode ring ->
-// setup -> [rooms] -> character); in the lobby the character button beside the pause star, the party down the left and one action at the
-// bottom centre; and failure notices. No cards around any of it. All actions go through PNGameFlow, so a later in-world interactable can start
+// Flow UI that stays on screen: the top-right row beside the pause star (Hall: pause, Character, Mode - the shooting star that opens the menu
+// flow, PNMenuController: mode ring -> setup -> [rooms] -> character; lobby: pause, Character with the moon); in the lobby the party down the
+// left and one action at the bottom centre; and failure notices. No cards around any of it. All actions go through PNGameFlow, so a later in-world interactable can start
 // the same flow.
 internal sealed class PNModeMenu : IDisposable
 {
     private readonly PNUiRuntime owner;
     private readonly PNMenuController controller;
     private readonly VisualElement team, toast;
-    private readonly Button toggle, action;
+    private readonly Button action;
     private readonly Label toastLabel;
     private string peerSignature = "", shownMessage;
     // A continued run with seats nobody holds: the first press of Start only warns, a second one (same missing seats, within ConfirmSeconds) starts.
@@ -26,24 +26,38 @@ internal sealed class PNModeMenu : IDisposable
     private long noticeSequence=-1;
     internal const double ToastSeconds = 6;
 
-    // Character button beside the pause star, lobby only: the icon is baked on the first lobby frame and freed with the menu.
+    // Top-right row, right to left: the pause star, Character, Mode (Hall only). Icons are baked the first time they show and freed with the
+    // menu. Character opens the character screen: in the Hall without the moon (Continue reloads the Hall with the pick, a temporary test
+    // path), in the lobby with it (Continue changes the seat's character). A mouse over a button grows it (x1.13 in .18 s, back in .22 s on the
+    // menus' curve) and pushes the buttons to its left away; a finger gets only a press (x.94), no push.
     private readonly PNPauseMenu pause;
-    private readonly Button characterToggle;
-    private readonly VisualElement characterIcon;
-    private Texture2D characterTexture;
-    private bool characterTextureTried;
+    private readonly Button characterToggle, modeToggle;
+    private readonly VisualElement characterIcon, modeIcon;
+    private Texture2D lobbyCharacterTexture, hallCharacterTexture, modeTexture;
+    private bool lobbyCharacterTried, hallCharacterTried, modeTried;
+    private readonly RowItem pauseItem, characterItem, modeItem;
+    private double rowClock = -1;
+    internal const float HoverScale = 1.13f, PressScale = .94f, HoverIn = .18f, HoverOut = .22f, PressTime = .08f, RowMargin = 12, RowGap = 4;
+    private sealed class RowItem
+    {
+        public Button Button; public bool Hovered, Pressed; public float Hover, Press;
+        public float HoverEased => PNMenuMotion.Curve(Hover, .22f, .72f, .18f, 1f);
+        public float PressEased => PNMenuMotion.Curve(Press, .22f, .72f, .18f, 1f);
+    }
 
     public PNModeMenu(PNUiRuntime owner, VisualElement root, PNPauseMenu pause)
     {
         this.owner = owner; this.pause = pause; controller = new PNMenuController(owner);
-        characterToggle = new Button(() => controller.OpenCharacterChange()) { name = "toggle-character", tooltip = "Nhân vật" };
+        // Like the pause star, neither takes the pad's focus (a pad's South would press it in the middle of play); Escape / Start open menus.
+        characterToggle = new Button(OpenCharacter) { name = "toggle-character", focusable = false };
         characterToggle.AddToClassList("pn-character-toggle");
-        PNLocalizationUI.Watch(characterToggle,()=>characterToggle.tooltip=PNLocalization.Text("project_n:ui.character"));
         characterIcon = new VisualElement { name = "toggle-character-icon", pickingMode = PickingMode.Ignore }; characterIcon.AddToClassList("pn-character-icon");
         characterToggle.Add(characterIcon); pause.SafeArea.Add(characterToggle);
-        toggle = Choice("pn-mode-toggle", "Chế độ", () => controller.OpenHall()); toggle.AddToClassList("pn-mode-toggle"); root.Add(toggle);
-        PNLocalizationUI.Bind(toggle,"project_n:ui.mode");
-        AddHalo(toggle, 26);
+        modeToggle = new Button(() => controller.OpenHall()) { name = "pn-mode-toggle", focusable = false };
+        modeToggle.AddToClassList("pn-character-toggle"); modeToggle.AddToClassList("pn-mode-toggle");
+        modeIcon = new VisualElement { name = "pn-mode-icon", pickingMode = PickingMode.Ignore }; modeIcon.AddToClassList("pn-character-icon");
+        modeToggle.Add(modeIcon); pause.SafeArea.Add(modeToggle);
+        pauseItem = Row(pause.ToggleButton); characterItem = Row(characterToggle); modeItem = Row(modeToggle);
         // Lobby: the party down the left side, one action at the bottom centre in the pause buttons' look (host: Bắt đầu, others: Sẵn sàng /
         // Huỷ sẵn sàng). Leaving the room is the pause menu's "Rời phòng".
         team = new VisualElement { name = "pn-lobby-team", pickingMode = PickingMode.Ignore }; team.AddToClassList("pn-lobby-team"); root.Add(team);
@@ -59,8 +73,21 @@ internal sealed class PNModeMenu : IDisposable
         // The lobby action: a clear white ring kept a few px away from the button.
         if (ring) { halo.RingAlpha = .9f; halo.RingWidth = .6f; halo.HaloRadius = radius + 2; halo.style.left = halo.style.right = halo.style.top = halo.style.bottom = -6; }
     }
-    private static Button Choice(string name, string text, Action click)
-    { var b = new Button(click) { name = name, text = text }; b.AddToClassList("pn-flow-button"); return b; }
+    private static RowItem Row(Button button)
+    {
+        var item = new RowItem { Button = button };
+        // Hover is a mouse's (or pen's); a finger's touch only presses. Trickle-down: the button's clickable captures the pointer.
+        button.RegisterCallback<PointerEnterEvent>(e => { if (e.pointerType != UnityEngine.UIElements.PointerType.touch) item.Hovered = true; });
+        button.RegisterCallback<PointerLeaveEvent>(e => { item.Hovered = false; item.Pressed = false; });
+        button.RegisterCallback<PointerDownEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.touch) item.Pressed = true; }, TrickleDown.TrickleDown);
+        button.RegisterCallback<PointerUpEvent>(e => item.Pressed = false, TrickleDown.TrickleDown);
+        button.RegisterCallback<PointerCancelEvent>(e => item.Pressed = false, TrickleDown.TrickleDown);
+        return item;
+    }
+    private void OpenCharacter()
+    {
+        if (PNGameFlow.Phase == PNFlowPhase.Hall) controller.OpenHallCharacter(); else controller.OpenCharacterChange();
+    }
     private IPNLobbyDriver Driver => PNGameBootstrap.LobbyDriver;
     // The host starts the run; anyone else toggles ready.
     private void OnAction()
@@ -80,9 +107,7 @@ internal sealed class PNModeMenu : IDisposable
     {
         if (disposed) return;
         var phase = PNGameFlow.Phase;
-        bool hall = phase == PNFlowPhase.Hall && EveRegistrySession.IsReady;
-        toggle.style.display = hall && !owner.MenuOpen ? DisplayStyle.Flex : DisplayStyle.None;
-        TickCharacterButton(phase); TickLobby(phase); TickToast();
+        TickRow(phase); TickLobby(phase); TickToast();
     }
     // The lobby's own controls hide under any open menu (pause or flow), and once the run started.
     private bool LobbyVisible(PNFlowPhase phase, out PNLobbyInfo info)
@@ -90,20 +115,45 @@ internal sealed class PNModeMenu : IDisposable
         info = Driver?.Lobby;
         return phase == PNFlowPhase.Lobby && EveRegistrySession.IsReady && !owner.MenuOpen && info != null && !info.Started;
     }
-    private void TickCharacterButton(PNFlowPhase phase)
+    private void TickRow(PNFlowPhase phase)
     {
-        bool show = LobbyVisible(phase, out _);
-        characterToggle.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
-        if (!show) return;
-        if (!characterTextureTried)
+        bool hall = phase == PNFlowPhase.Hall && EveRegistrySession.IsReady && !owner.MenuOpen, lobby = LobbyVisible(phase, out _);
+        Show(modeToggle, hall); Show(characterToggle, hall || lobby);
+        if (hall && !modeTried) { modeTried = true; modeTexture = PNCharacterIconArt.BuildMode(); if (modeTexture != null) modeIcon.style.backgroundImage = modeTexture; }
+        if (hall && !hallCharacterTried) { hallCharacterTried = true; hallCharacterTexture = PNCharacterIconArt.Build(false); }
+        if (lobby && !lobbyCharacterTried) { lobbyCharacterTried = true; lobbyCharacterTexture = PNCharacterIconArt.Build(true); }
+        var icon = hall ? hallCharacterTexture : lobby ? lobbyCharacterTexture : null;
+        if (icon != null && characterIcon.style.backgroundImage.value.texture != icon) characterIcon.style.backgroundImage = icon;
+        double now = Time.realtimeSinceStartupAsDouble;
+        float dt = rowClock < 0 ? 0 : (float)Math.Min(.1, now - rowClock); rowClock = now;
+        if (!hall && !lobby) { ResetRow(); return; }
+        // Right to left from the 12 px margin: each slot is the button's side grown by its hover, so a grown button pushes the ones to its left.
+        float side = pause.ToggleSize, cursor = RowMargin;
+        var items = hall ? new[] { pauseItem, characterItem, modeItem } : new[] { pauseItem, characterItem };
+        foreach (var item in items)
         {
-            characterTextureTried = true; characterTexture = PNCharacterIconArt.Build(true);
-            if (characterTexture != null) characterIcon.style.backgroundImage = characterTexture;
+            if (item.Button.style.display == DisplayStyle.None) { item.Hovered = item.Pressed = false; item.Hover = item.Press = 0; continue; }
+            item.Hover = PNMenuMotion.Clamp01(item.Hover + (item.Hovered ? dt / HoverIn : -dt / HoverOut));
+            item.Press = PNMenuMotion.Clamp01(item.Press + (item.Pressed ? dt : -dt) / PressTime);
+            float grow = 1 + (HoverScale - 1) * item.HoverEased, scale = grow * (1 + (PressScale - 1) * item.PressEased), slot = side * grow;
+            float right = cursor + (slot - side) * .5f;
+            item.Button.style.right = right; item.Button.style.width = side; item.Button.style.height = side;
+            item.Button.style.scale = new Scale(new Vector2(scale, scale));
+            // The pause star keeps its stylesheet margin, so the gap is counted from its real edge.
+            cursor += slot + RowGap + Margin(item.Button.resolvedStyle.marginLeft) + Margin(item.Button.resolvedStyle.marginRight);
         }
-        // Beside the star: its side plus a 4 px gap, then the same 12 px margin; the icon keeps its size on the 64 px mobile button.
-        float side = pause.ToggleSize;
-        characterToggle.style.right = 12 + side + 4; characterToggle.style.width = side; characterToggle.style.height = side;
     }
+    private static float Margin(float value) => float.IsFinite(value) ? value : 0;
+    private static void Show(VisualElement element, bool show) => element.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+    // Outside the Hall and the lobby the pause star goes back to its own stylesheet place and size.
+    private void ResetRow()
+    {
+        foreach (var item in new[] { pauseItem, characterItem, modeItem }) { item.Hovered = item.Pressed = false; item.Hover = item.Press = 0; }
+        var star = pause.ToggleButton; star.style.right = StyleKeyword.Null; star.style.scale = StyleKeyword.Null;
+    }
+    // Test hooks: the row's live layout.
+    internal VisualElement ModeButton => modeToggle;
+    internal VisualElement CharacterButton => characterToggle;
     private void TickLobby(PNFlowPhase phase)
     {
         bool show = LobbyVisible(phase, out var info);
@@ -200,8 +250,10 @@ internal sealed class PNModeMenu : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        foreach (var element in new VisualElement[] { toggle, characterToggle, team, action, toast }) element?.RemoveFromHierarchy();
-        if (characterTexture != null) { UnityEngine.Object.Destroy(characterTexture); characterTexture = null; }
+        ResetRow();
+        foreach (var element in new VisualElement[] { modeToggle, characterToggle, team, action, toast }) element?.RemoveFromHierarchy();
+        foreach (var texture in new[] { lobbyCharacterTexture, hallCharacterTexture, modeTexture }) if (texture != null) UnityEngine.Object.Destroy(texture);
+        lobbyCharacterTexture = hallCharacterTexture = modeTexture = null;
     }
 }
 #endif

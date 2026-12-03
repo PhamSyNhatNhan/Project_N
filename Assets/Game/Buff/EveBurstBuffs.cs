@@ -80,8 +80,8 @@ public sealed class EveRisingMomentumBehavior : PNBuffBehavior
     public override void OnBehaviorStarted(PNBuffContext context, bool migrated) => OnApply(context, null);
 }
 
-// Exact owned receipt, including cleanup requested while Apply is still Pending.
-internal sealed class EveOwnedBuff : IDisposable
+// Exact owned receipt, including cleanup requested while Apply is still Pending. A skill's state Buffs (`stateEffects.buffs`, `StartStateBuff`) use it: Eve and Gura.
+internal sealed class PNOwnedBuff : IDisposable
 {
     private readonly PNBuffCollection collection;
     private readonly EveId id;
@@ -89,7 +89,7 @@ internal sealed class EveOwnedBuff : IDisposable
     private bool disposed;
     // The grant was skipped (a guess or a replay holds no Buffs): there is no receipt, no Snapshot, nothing to remove.
     private bool skipped;
-    public EveOwnedBuff(PNSkillActionContext context, EveId id)
+    public PNOwnedBuff(PNSkillActionContext context, EveId id)
     {
         this.id = id; collection = context.Skill.GetComponent<PNBuffManager>().Buffs; receipt = Apply(context);
     }
@@ -99,10 +99,10 @@ internal sealed class EveOwnedBuff : IDisposable
         var execution = new PNSkillActionContext(context.Skill, context.SkillId, context.Data, context.Registry, new[] { target }, context.Direction, context.Invocation, false, context.Position);
         using (var operation = context.Registry.Operations().Get(EveId.Parse("base:apply_buff")).Create())
         {
-            if (!(operation is PNApplyBuffOperation apply)) throw new InvalidOperationException("Eve Buff grant requires apply receipt contract.");
+            if (!(operation is PNApplyBuffOperation apply)) throw new InvalidOperationException("A state Buff grant requires the apply receipt contract.");
             apply.Execute(execution, new JObject { ["buffId"] = id.ToString() });
             if (apply.Skipped) { skipped = true; return default; }
-            if (apply.Results.Count != 1) throw new InvalidOperationException("Eve Buff grant must report one target receipt.");
+            if (apply.Results.Count != 1) throw new InvalidOperationException("A state Buff grant must report one target receipt.");
             return apply.Results[0];
         }
     }

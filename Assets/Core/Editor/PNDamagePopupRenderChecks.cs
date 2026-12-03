@@ -34,8 +34,14 @@ public static class PNDamagePopupRenderChecks
                 throw new Exception("Test camera stage excludes popup Volume.");
             if (System.Array.IndexOf(VolumeManager.instance.GetVolumes(data.volumeLayerMask), volume) < 0)
                 throw new Exception("Popup Volume not registered.");
-            popup.Begin(128f, new Vector3(0f, .55f, 0f), new Color(.15f, .9f, 1f), null, true,
-                new[] { EveEngine.EveId.Parse("project_n:fire"), EveEngine.EveId.Parse("project_n:ice"), EveEngine.EveId.Parse("project_n:lightning") });
+            // Registered colours (C1): the base content module supplies the physical number and element icon colours.
+            // Core.Editor cannot reference the Game assembly, so the base module is created by name.
+            var registry = new EveEngine.EveRegistryHub();
+            ((EveEngine.EveIContentModule)Activator.CreateInstance(Type.GetType("PNContentModule, ProjectN.Game", true))).Register(registry);
+            var physical = PNDamagePopup.ToColor(registry.Get<PNDamageTypeDefinition>().Get(EveEngine.EveId.Parse("project_n:physical")).PopupColor);
+            popup.Begin(128f, new Vector3(0f, .55f, 0f), physical, null, true,
+                new[] { EveEngine.EveId.Parse("project_n:fire"), EveEngine.EveId.Parse("project_n:ice"), EveEngine.EveId.Parse("project_n:lightning") },
+                registry.Get<PNElementDefinition>());
             popup.Advance(0f, camera);
             target = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGBHalf); target.Create();
             readback = new Texture2D(512, 512, TextureFormat.RGBAFloat, false, true);

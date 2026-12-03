@@ -67,14 +67,21 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         stats.Register(new EveStatDefinition(PNContentIds.Aggro, EveStatKind.Number));
 
         var damageTypes = hub.GetOrCreate<PNDamageTypeDefinition>();
-        damageTypes.Register(new PNDamageTypeDefinition(Physical, 1f));
-        damageTypes.Register(new PNDamageTypeDefinition(Magic, 0.5f));
-        damageTypes.Register(new PNDamageTypeDefinition(True, 0f));
+        // Popup colour = damage number over the world; panel colour = deeper tone of the same hue for light UI text.
+        damageTypes.Register(new PNDamageTypeDefinition(Physical, 1f,
+            new PNDisplayColor(.15f, .9f, 1f), PNDisplayColor.FromHex("#0a7592")));
+        damageTypes.Register(new PNDamageTypeDefinition(Magic, 0.5f,
+            new PNDisplayColor(1f, .3f, .9f), PNDisplayColor.FromHex("#b0249a")));
+        damageTypes.Register(new PNDamageTypeDefinition(True, 0f,
+            new PNDisplayColor(1f, 1f, 1f), PNDisplayColor.FromHex("#4d5a62")));
 
         var elements = hub.GetOrCreate<PNElementDefinition>();
-        elements.Register(new PNElementDefinition(Fire));
-        elements.Register(new PNElementDefinition(Ice));
-        elements.Register(new PNElementDefinition(Lightning));
+        elements.Register(new PNElementDefinition(Fire,
+            new PNDisplayColor(1f, .3f, .08f), PNDisplayColor.FromHex("#c2380a")));
+        elements.Register(new PNElementDefinition(Ice,
+            new PNDisplayColor(.3f, .8f, 1f), PNDisplayColor.FromHex("#1f7fa8")));
+        elements.Register(new PNElementDefinition(Lightning,
+            new PNDisplayColor(1f, .85f, .15f), PNDisplayColor.FromHex("#9a7a00")));
 
         var tags = hub.GetOrCreate<PNTagDefinition>();
         foreach (var id in new[] { Physical, Magic, True, Fire, Ice, Lightning, PNContentIds.Heal, PNContentIds.CrowdControl })
@@ -120,6 +127,23 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.NameRegistry<PNStatCalculationDefinition>("calculations");
         hub.NameRegistry<PNDamageTypeDefinition>("damage_types");
         hub.NameRegistry<PNElementDefinition>("elements");
+        // Shared keywords of skill descriptions (Docs/CharacterScreenPlan.md C2): the five skill kinds (each tied to its kind tag) and shared effects.
+        // A character's own keywords sit in its `data.skillPage.keywords`; a mod adds or overrides shared ones here.
+        var keywords = hub.GetOrCreate<PNKeywordDefinition>(); hub.NameRegistry<PNKeywordDefinition>("keywords");
+        foreach (var (name, tag) in new[] { ("attack", PNContentIds.AttackTag), ("skill", PNContentIds.SkillTag), ("ultimate", PNContentIds.UltimateTag),
+            ("dash", PNContentIds.DashTag), ("burst", PNContentIds.BurstTag) })
+            keywords.Register(new PNKeywordDefinition(EveId.Parse("project_n:kind_" + name), "project_n:keyword.kind_" + name + ".name",
+                "project_n:keyword.kind_" + name + ".text", tag));
+        keywords.Register(new PNKeywordDefinition(EveId.Parse("project_n:untouchable"), "project_n:keyword.untouchable.name", "project_n:keyword.untouchable.text"));
+        // The five hit kinds (Docs/SkillGlossaryPlan.md G2): real engine kinds with their own stats, so a skill text names them only through these.
+        foreach (var name in HitKinds)
+            keywords.Register(new PNKeywordDefinition(HitKind(name), "project_n:keyword.hit_" + name + ".name", "project_n:keyword.hit_" + name + ".text"));
+        keywords.Register(new PNKeywordDefinition(PNContentIds.StatTier, "project_n:keyword.stat_tier.name", "project_n:keyword.stat_tier.text"));
+        // A keyword with a stat's (or stat-like tag's) ID: `{mod}` links the stat's name to it (crowd control strength needs explaining).
+        keywords.Register(new PNKeywordDefinition(PNContentIds.CrowdControl, "project_n:keyword.crowd_control.name", "project_n:keyword.crowd_control.text"));
+        // What the screen shows for a Buff, an area trait or an area when its text needs numbers (Docs/SkillGlossaryPlan.md G1); the gameplay
+        // modules register them beside their definitions. Names and texts are localization keys by convention (PNDisplayDefinition).
+        hub.GetOrCreate<PNDisplayDefinition>(); hub.NameRegistry<PNDisplayDefinition>("displays");
         hub.NameRegistry<PNTagDefinition>("tags");
         hub.GetOrCreate<PNVisualRigDefinition>(); hub.NameRegistry<PNVisualRigDefinition>("visual_rigs");
         hub.GetOrCreate<PNVisualPartDefinition>(); hub.NameRegistry<PNVisualPartDefinition>("visual_parts");
@@ -178,8 +202,13 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
 
     public virtual void FinalizeContent(EveRegistryHub hub) { }
 
+    // The hit kinds: melee, projectile, blast, area, summon (IDs in PNContentIds).
+    public static readonly string[] HitKinds = { "melee", "projectile", "blast", "area", "summon" };
+    public static EveId HitKind(string name) => EveId.Parse("project_n:hit_" + name);
+
     public virtual void ValidateContent(EveRegistryHub hub)
     {
+        foreach (var display in hub.Displays().Snapshot().Values) display.Validate(hub);
         PNTerrainLayers.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
@@ -187,6 +216,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             PNEnemyContent.ResolveType(character.Data, hub);
             PNLoricaSettings.Parse(character.Data);
             PNPlayableSettings.Parse(character.Data);
+            // The character screen's Skills tab (Docs/CharacterScreenPlan.md C2): every reference of the page resolves now, not when the screen opens.
+            PNSkillPage.Parse(character.Data)?.Validate(hub, character);
             PNCombatSettings.Parse(character.Data);
             var body = PNBodySettings.Read(character);
             if (!hub.Get<PNLocomotionDefinition>().TryGet(body.Locomotion, out _)) throw new System.FormatException("Character " + character.Id + ": body locomotion " + body.Locomotion + " is not registered.");

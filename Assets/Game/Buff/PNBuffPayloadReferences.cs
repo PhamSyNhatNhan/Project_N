@@ -18,6 +18,7 @@ public static class PNBuffPayloadReferences
         switch (template)
         {
             case "buff_stat_template": Modifier(d, c); break;
+            case "buff_modifiers_template": foreach (var entry in PNBuffContentBatch.Array(d["modifiers"])) Modifier(entry, c); break;
             case "buff_dot_template": case "buff_bomb_template": c.Array<PNTagDefinition>(d["damageTags"], "damageTags"); break;
             case "buff_control_template": c.Array<PNControlPermissionDefinition>(d["permissionIds"], "permissionIds"); break;
             case "buff_stack_limit_template": c.Require<PNBuffDefinition>(d["targetBuffId"], "targetBuffId"); break;

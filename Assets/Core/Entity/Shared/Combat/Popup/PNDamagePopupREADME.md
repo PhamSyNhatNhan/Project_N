@@ -14,8 +14,9 @@ Presentation failures are logged without undoing or retrying committed damage.
 - Default prefab: Assets/Resources/PNUI/PNDamagePopup.prefab, with 3D TextMeshPro
   and PNDamagePopup. PNStat's Damage Popup Prefab field can select another prefab;
   leaving it empty loads this default. DamagePopupPrefab is also code-settable.
-- PNStat Inspector: Show Damage Popups, Damage Popup Offset, physical/magic/true
-  colors. CanShowDamagePopup and DamagePopupColor are virtual extension points.
+- PNStat Inspector: Show Damage Popups, Damage Popup Offset. Number colours come from
+  the resolved damage type's registered `PopupColor` (2026-12-03; no prefab colour fields).
+  CanShowDamagePopup and DamagePopupColor are virtual extension points.
   PNPlayerStat always suppresses received-damage popups in the current design.
 - PNDamagePopup Inspector: Lifetime (.55 seconds), Rise (.45 units), Glow Intensity
   (7), Critical Glow Intensity (7), Fade Start (.65), Scale curve. Base prefab scale
@@ -39,14 +40,14 @@ damage on a living receiver displays 0; hits on already-dead receivers do not
 spawn popups. Critical-hit metadata is read from PNDamageResult.IsCritical.
 
 Layout: [critical sprite, if applicable] [integer damage] [all elemental sprites].
-Number colors remain Physical cyan / Magic pink / True white. Normal and critical numbers use the same configured full color and HDR intensity (7), giving equal Bloom brightness for a given damage type. Every registered element tag is selected,
+Number colors are the registered damage type popup colours (base: Physical cyan / Magic pink / True white). Normal and critical numbers use the same configured full color and HDR intensity (7), giving equal Bloom brightness for a given damage type. Every registered element tag is selected,
 deduplicated and sorted by canonical EveId. Default fire/ice/lightning icons have
 their own orange/blue/yellow colors. Crit icon is a hollow four-point sparkle at the front, tinted to match the damage number. Fire and lightning use hollow outlines; ice uses snowflake line art.
 
 PNDamagePopupIcons.asset references a five-glyph TMP sprite atlas and a separate
 HDR sprite shader/material, avoiding dependency on emoji font glyphs. All submesh
 renderers receive the same emission/fade properties. Elements[] on the popup
-maps canonical element IDs to sprite names/colors; code/mods can extend it and the
+maps canonical element IDs to sprite names (colours come from the registered element's `PopupColor`); code/mods can extend it and the
 Sprite Asset. Unmapped mod elements display a generic colored icon plus full ID,
 so multiple unknown elements remain distinguishable. Text wrapping is disabled. Element Icon Scale defaults to .8: size/vertical-offset tags shrink element glyphs and their spacing while preserving their centre height; the crit prefix retains its original size.
 

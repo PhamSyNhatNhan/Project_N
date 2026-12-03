@@ -1,0 +1,9 @@
+{
+  "project_n:character.eve2.name": "Eve II",
+  "project_n:character.eve_2.name": "Eve 2",
+  "project_n:character.eve_2.description": "An agile swordfighter who dashes through enemies and fires homing volleys.",
+  "project_n:character.eve_2.page.attack": "Slash",
+  "project_n:character.eve_2.page.attack.text": "Darts at an enemy within {num:reach} and slashes for {dmg:slash}.",
+  "project_n:character.eve_2.page.skill": "Little Friend",
+  "project_n:character.eve_2.page.skill.text": "Calls a little friend to fight beside her for {num:life}. Up to {num:limit} at a time."
+}

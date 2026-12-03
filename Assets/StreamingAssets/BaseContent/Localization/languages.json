@@ -6,13 +6,33 @@
     {
       "code": "vi",
       "nativeName": "Tiếng Việt",
-      "file": "vi.json",
+      "files": [
+        "vi/ui.json",
+        "vi/settings.json",
+        "vi/glossary.json",
+        "vi/buffs.json",
+        "vi/areas.json",
+        "vi/roguelite.json",
+        "vi/characters/eve.json",
+        "vi/characters/eve_2.json",
+        "vi/characters/gura.json"
+      ],
       "fontProfile": "default"
     },
     {
       "code": "en",
       "nativeName": "English",
-      "file": "en.json",
+      "files": [
+        "en/ui.json",
+        "en/settings.json",
+        "en/glossary.json",
+        "en/buffs.json",
+        "en/areas.json",
+        "en/roguelite.json",
+        "en/characters/eve.json",
+        "en/characters/eve_2.json",
+        "en/characters/gura.json"
+      ],
       "fontProfile": "default"
     }
   ],

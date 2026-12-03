@@ -28,6 +28,13 @@ public sealed class PNGuraBlessingBehavior : PNBuffTimedBehavior
         var payload = JObject.Parse("{'duration':0.4,'clock':'Game','modifiers':[{'statId':'base:attack_speed','value':20,'group':0},{'statId':'base:move_speed','value':0.2,'group':0},{'statId':'base:attack_power','value':0.5,'group':2}],'contribution':{'readMode':'Live','categoryIds':['base:attack'],'effects':[{'trigger':'OnHit','kind':'Operation','id':'project_n:heal','target':'Self','hitScope':'PerTarget','data':{'value':[{'amount':5,'statId':'base:health'}]}}]}}");
         hub.Buffs().Register(new PNBuffDefinition(Id, Id, data => new PNGuraBlessingBehavior(data), payload, new[] { EveId.Parse("project_n:buff") },
             validate: Validate, validateReferences: (data, context) => { foreach (var entry in (JArray)data["modifiers"]) PNBuffPayloadReferences.Modifier(entry, context); PNBuffPayloadReferences.Contribution(data["contribution"], context); }));
+        // The numbers of its description (Docs/SkillGlossaryPlan.md G1), read from its own payload: an edited payload changes the text.
+        hub.GetOrCreate<PNDisplayDefinition>().Register(new PNDisplayDefinition(Id, PNDisplayKind.Buff, JObject.Parse(@"{
+            'dur':  { 'buff': 'project_n:gura_blessing', 'path': 'duration', 'unit': 's' },
+            'as':   { 'buff': 'project_n:gura_blessing', 'path': 'modifiers[0].value', 'unit': '%' },
+            'ms':   { 'buff': 'project_n:gura_blessing', 'path': 'modifiers[1].value', 'scale': 100, 'unit': '%' },
+            'atk':  { 'buff': 'project_n:gura_blessing', 'path': 'modifiers[2].value', 'scale': 100, 'unit': '%' },
+            'heal': { 'buff': 'project_n:gura_blessing', 'path': 'contribution.effects[0].data.value[0].amount', 'unit': '%' } }")));
     }
     public static void Validate(JToken data, EveRegistryHub hub)
     {

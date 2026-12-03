@@ -35,6 +35,8 @@ internal sealed class PNPauseMenu : IDisposable
     public bool IsOpen { get; private set; }
     // The safe-area layer and the star's side, so a button can sit beside the star (the lobby character button).
     internal VisualElement SafeArea => safe;
+    // The star itself: the flow UI lays it out with the buttons beside it (Hall and lobby top-right row).
+    internal Button ToggleButton => toggle;
     internal float ToggleSize { get { float w = toggle.resolvedStyle.width; return float.IsFinite(w) && w > 0 ? w : 56; } }
 
     public PNPauseMenu(PNUiRuntime owner, VisualElement root)

@@ -41,6 +41,29 @@ internal sealed class PNMenuController
         }));
     }
 
+    // Opens the character screen from the Hall. Temporary, for quick tests: Continue keeps the pick as the profile's last character and reloads
+    // the Hall, which spawns it. Later the Hall has its own character and this Continue goes away.
+    public bool OpenHallCharacter()
+    {
+        if (Flow == null || Flow.IsOpen || !EveRegistrySession.IsReady) return false;
+        return Flow.Open(CharacterScreen(entry =>
+        {
+            PNPlayerProfileService.SetLastCharacter(entry.Id);
+            var flow = Flow;
+            Action begin = null;
+            // The reload ends the current session, so like Launch it starts on the next frame after the flow closed.
+            begin = () => { flow.Closed -= begin; owner.StartCoroutine(ReturnNextFrame()); };
+            flow.Closed += begin;
+            flow.Close();
+        }));
+    }
+
+    private static System.Collections.IEnumerator ReturnNextFrame()
+    {
+        yield return null;
+        PNGameFlow.ReturnToHall();
+    }
+
     private void PickMode(PNListedMode mode) => Flow.Push(new PNSetupScreen(mode, StartChosen));
 
     private void StartChosen(PNListedMode mode, PNModeStartOption start)
@@ -103,15 +126,7 @@ internal sealed class PNMenuController
     {
         var profile = PNPlayerProfileService.Current;
         var entries = PNPlayableCatalog.Playable(EveRegistrySession.Current.Characters.Snapshot().Values, profile, PNPlayerProfileService.AllowForbidden);
-        return new PNCharacterScreen(entries, profile.LastCharacter, Team, onContinue);
-    }
-
-    // Name / status rows for the team column: the room's peers when there is a room; alone (no room yet) there is no team to show.
-    private static IReadOnlyList<KeyValuePair<string, string>> Team()
-    {
-        var lobby = Driver?.Lobby;
-        if (lobby == null || lobby.Peers.Count == 0) return null;
-        return lobby.Peers.Select(p => new KeyValuePair<string, string>(p.Label + (p.Local ? PNLocalization.Text("project_n:ui.you") : ""), PNLocalization.Text(string.IsNullOrEmpty(p.Character)?"project_n:ui.choosing":"project_n:ui.chosen"))).ToList();
+        return new PNCharacterScreen(entries, profile.LastCharacter, EveRegistrySession.Current, onContinue);
     }
 
     private void Launch(PNListedMode mode, PNModeStart start, string address, PNPlayableEntry entry, PNRunRequest run)

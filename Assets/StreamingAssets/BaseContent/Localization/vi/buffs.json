@@ -1,0 +1,16 @@
+{
+  "project_n:buff.gura_blessing.name": "Tinh thần Chumbud",
+  "project_n:buff.gura_blessing.text": "{mod:as}, {mod:ms} và {mod:atk}. Mỗi đòn {kw:project_n:kind_attack} trúng hồi {num:heal} máu tối đa. Còn hiệu lực {num:dur} sau khi rời {kw:project_n:hit_area}.",
+  "project_n:buff.timescale_reduction_area.name": "Chậm",
+  "project_n:buff.timescale_reduction_area.text": "Thời gian của mục tiêu trôi chậm lại khi ở trong {kw:project_n:hit_area}: di chuyển, đòn đánh và hồi chiêu đều chậm theo.",
+  "project_n:buff.timescale_reduction.name": "Chậm",
+  "project_n:buff.timescale_reduction.text": "Thời gian của mục tiêu trôi chậm lại trong một khoảng thời gian: di chuyển, đòn đánh và hồi chiêu đều chậm theo.",
+  "project_n:buff.gura_apex_predator.name": "Kẻ săn mồi đỉnh cao",
+  "project_n:buff.gura_apex_predator.text": "{mod:cc}, {mod:atk}, {mod:ms}, {mod:as} và {mod:def}. Duy trì trong thời gian {kw:project_n:gura_burst}.",
+  "project_n:buff.gura_a.name": "a",
+  "project_n:buff.gura_a.text": "{mod:as}, {mod:atk} và {mod:size}. Có khi chuỗi chém liên tục đủ dài, mất khi chuỗi dừng.",
+  "project_n:buff.gura_aaaaa.name": "aaaaa",
+  "project_n:buff.gura_aaaaa.text": "Cộng thêm vào {buff:project_n:gura_a}: {mod:as}, {mod:atk} và {mod:size}. Có khi chuỗi chém liên tục dài hơn nữa, mất khi chuỗi dừng.",
+  "project_n:buff.gura_dun_dun.name": "Dun dun…",
+  "project_n:buff.gura_dun_dun.text": "{mod:ms}. Khi hết, đòn {kw:project_n:kind_attack} kế tiếp ra ngay nhịp 3."
+}

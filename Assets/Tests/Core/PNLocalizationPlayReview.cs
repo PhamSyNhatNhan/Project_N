@@ -60,7 +60,7 @@ public sealed class PNLocalizationPlayReview : MonoBehaviour
         Check(PNLocalization.Text("project_n:example.damage",new Dictionary<string,object>{{"damage",12},{"duration",3}})=="Deal 12 damage over 3 seconds.","Smart Strings named parameters");
         Check(PNLocalization.Text("project_n:missing")=="[project_n:missing]","missing key marker");
         string urlText=null;Exception urlFailure=null;
-        yield return PNLocalizationJsonReader.Read(new Uri(PNLocalization.BaseDirectory.TrimEnd('/','\\')+"/").AbsoluteUri,"vi.json",value=>urlText=value,error=>urlFailure=error);
+        yield return PNLocalizationJsonReader.Read(new Uri(PNLocalization.BaseDirectory.TrimEnd('/','\\')+"/").AbsoluteUri,"vi/ui.json",value=>urlText=value,error=>urlFailure=error);
         Check(urlFailure==null&&urlText!=null&&urlText.Contains("Bắt đầu"),"URL reader UTF-8 file path");
         Press(root,"pn-title-start");
         yield return Until(()=>EveRegistrySession.IsReady&&PNLocalWorldContext.Current?.Actor?.IsReady==true,"actual Hall boot and actor ready");

@@ -69,9 +69,6 @@ MonoBehaviour:
   showDamagePopups: 1
   damagePopupPrefab: {fileID: 0}
   damagePopupOffset: {x: 0, y: 0.55, z: 0}
-  physicalPopupColor: {r: 0.15, g: 0.9, b: 1, a: 1}
-  magicPopupColor: {r: 1, g: 0.3, b: 0.9, a: 1}
-  truePopupColor: {r: 1, g: 1, b: 1, a: 1}
 --- !u!114 &6609195591603046148
 MonoBehaviour:
   m_ObjectHideFlags: 0

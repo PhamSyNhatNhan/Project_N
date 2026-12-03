@@ -25,6 +25,27 @@ public static class PNLocalizationChecks
         Bad(()=>PNLocalizationCatalog.RelativeFile("../en.json"),"parent traversal");
         Bad(()=>PNLocalizationCatalog.RelativeFile("/en.json"),"absolute path");
         Bad(()=>PNLocalizationCatalog.RelativeFile("https://x/en.json"),"URI path");
+        // Several files per language (Docs/SkillGlossaryPlan.md G0): sub-folders, merged, a key in two files of one pack is an error.
+        Check(PNLocalizationCatalog.RelativeFile("vi/characters/gura.json")=="vi/characters/gura.json","sub-folder path");
+        Bad(()=>PNLocalizationCatalog.RelativeFile("a/b/c/d/x.json"),"too deep");
+        Bad(()=>PNLocalizationCatalog.RelativeFile("vi//x.json"),"empty folder");
+        Bad(()=>PNLocalizationCatalog.RelativeFile("vi\\x.json"),"backslash");
+        Bad(()=>PNLocalizationCatalog.RelativeFile("v.i/x.json"),"dot in a folder");
+        Bad(()=>PNLocalizationCatalog.RelativeFile("vi/x y.json"),"space");
+        const string split="{\"schemaVersion\":1,\"default\":\"vi\",\"fallback\":\"en\",\"languages\":[{\"code\":\"vi\",\"nativeName\":\"Tiếng Việt\",\"files\":[\"vi/ui.json\",\"vi/characters/a.json\"]},{\"code\":\"en\",\"nativeName\":\"English\",\"files\":[\"en/ui.json\"]}],\"overrides\":[]}";
+        var parts=new Dictionary<string,string>{{"vi/ui.json","{\"project_n:a\":\"Vi\"}"},{"vi/characters/a.json","{\"project_n:c\":\"Nhân vật\"}"},{"en/ui.json","{\"project_n:a\":\"En\",\"project_n:c\":\"Character\"}"}};
+        catalog=PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split,parts)});
+        Check(catalog.TryGet("vi","project_n:a",out a)&&a.Text=="Vi"&&catalog.TryGet("vi","project_n:c",out a)&&a.Text=="Nhân vật"&&a.Source.EndsWith("vi/characters/a.json"),"files of a language merge, each key keeps its file");
+        Check(catalog.Languages["vi"].Files.Count==2&&catalog.Languages["vi"].File=="vi/ui.json","language lists its files");
+        Check(PNLocalizationCatalog.DeclaredFiles(split).Count==3,"declared files for the packaged reader");
+        var twice=new Dictionary<string,string>(parts){["vi/characters/a.json"]="{\"project_n:a\":\"Again\"}"};
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split,twice)}),"same key in two files of one pack");
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split,new Dictionary<string,string>(parts){["vi/characters/a.json"]=null})}),"declared file of a list missing");
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split.Replace("\"files\":[\"en/ui.json\"]","\"file\":\"en.json\",\"files\":[\"en/ui.json\"]"),parts)}),"file and files together");
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split.Replace("\"files\":[\"en/ui.json\"]","\"files\":[]"),parts)}),"empty files list");
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split.Replace("\"files\":[\"en/ui.json\"]","\"files\":[\"en/ui.json\",\"en/ui.json\"]"),parts)}),"a file listed twice");
+        var many=string.Join(",",Enumerable.Range(0,PNLocalizationCatalog.MaxFilesPerLanguage+1).Select(i=>"\"en/f"+i+".json\""));
+        Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,split.Replace("\"files\":[\"en/ui.json\"]","\"files\":["+many+"]"),parts)}),"too many files");
         Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,manifest.Replace("\"default\":\"vi\"","\"default\":\"fr\""),files)}),"unknown default");
         Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,manifest.Replace("\"code\":\"vi\"","\"code\":\"vi\",\"fallback\":\"vi\""),files)}),"self fallback");
         Bad(()=>PNLocalizationCatalog.Build(new[]{Pack("project_n",true,manifest.Replace("\"overrides\":[]","\"oops\":1"),files)}),"unknown manifest field");

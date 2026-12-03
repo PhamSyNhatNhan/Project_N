@@ -1,0 +1,9 @@
+{
+  "project_n:character.eve2.name": "Eve II",
+  "project_n:character.eve_2.name": "Eve 2",
+  "project_n:character.eve_2.description": "Kiếm sĩ nhanh nhẹn, lướt qua kẻ địch và tung loạt đạn tự dẫn.",
+  "project_n:character.eve_2.page.attack": "Chém",
+  "project_n:character.eve_2.page.attack.text": "Lao tới kẻ địch trong tầm {num:reach} và chém, gây {dmg:slash}.",
+  "project_n:character.eve_2.page.skill": "Bạn nhỏ",
+  "project_n:character.eve_2.page.skill.text": "Gọi một bạn nhỏ chiến đấu cùng trong {num:life}. Tối đa {num:limit} bạn nhỏ cùng lúc."
+}
