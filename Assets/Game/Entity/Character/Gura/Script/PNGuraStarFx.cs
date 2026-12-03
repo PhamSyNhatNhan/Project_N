@@ -5,8 +5,8 @@ using UnityEngine;
 
 // EN: The magic stars of Gura's Burst: the four-point stars of her finisher as small accents on her other strikes, her Skill and her Dash, so that Burst reads differently at a glance. They
 //     follow the strike's own path and have no shape of their own; the finisher stays the place with the most. A view asks `InBurst` once, when it is made, and keeps the answer; the answer
-//     comes from the Burst look on her (her lit eyes, present on every machine that shows her), not from her Ability. Everything is placed from the age the caller passes. Display only.
-// VI: Sao ma thuat trong Burst (sao cua don ket) lam diem nhan tren don danh, Skill va Dash. Hoi InBurst mot lan luc tao view (nhin doi mat sang cua Burst); chi la hinh.
+//     comes from her Burst look being on (`PNGuraSkill.ShowsBurst`, on every machine that shows her), not from her Ability. Everything is placed from the age the caller passes. Display only.
+// VI: Sao ma thuat trong Burst (sao cua don ket) lam diem nhan tren don danh, Skill va Dash. Hoi InBurst mot lan luc tao view (look cua trang thai Burst dang bat); chi la hinh.
 internal sealed class PNGuraStarFx : IDisposable
 {
     private static readonly Color White = new(.95f, 1f, 1f), Foam = new(.54f, .94f, 1f), Teal = new(.10f, .90f, .82f);
@@ -22,10 +22,8 @@ internal sealed class PNGuraStarFx : IDisposable
 
     internal static bool InBurst(Transform owner)
     {
-        if (owner == null) return false;
-        foreach (var eyes in owner.GetComponentsInChildren<PNGuraBurstEyesVisual>())
-            if (!eyes.Releasing) return true;
-        return false;
+        var skill = owner != null ? owner.GetComponentInParent<PNGuraSkill>() : null;
+        return skill != null && skill.ShowsBurst;
     }
 
     // For what is not on her: a projectile knows only who shot it.

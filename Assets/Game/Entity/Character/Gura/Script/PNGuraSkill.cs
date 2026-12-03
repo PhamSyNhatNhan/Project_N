@@ -20,6 +20,7 @@ public class PNGuraSkill : PNPlayerSkill
     private PNControlState controlled;
     private bool heldDashed;
     private EveId[] movesetAbilities = Array.Empty<EveId>();
+    private EveId burstLook;
 
     public override void Load(EveEntityLoadContext context)
     {
@@ -28,7 +29,9 @@ public class PNGuraSkill : PNPlayerSkill
         var moveset = GetData(PNGuraContent.Moveset).Skill as JObject;
         var declared = moveset?["abilities"];
         movesetAbilities = declared == null ? Array.Empty<EveId>() : PNAbilityDefinition.Parse(declared.ToString()).Select(d => d.Id).ToArray();
-        BindStateEffects(Abilities, PNStateEffectData.ParseAll(moveset?["stateEffects"]));
+        var effects = PNStateEffectData.ParseAll(moveset?["stateEffects"]);
+        burstLook = effects.FirstOrDefault(e => e.State == PNGuraContent.BurstState)?.LookId ?? default;
+        BindStateEffects(Abilities, effects);
         owner = GetComponent<PNStat>(); if (owner != null) owner.Died += OnOwnerDied;
         controlled = Controls; controlled.Changed += OnControlsChanged;
     }
@@ -36,9 +39,13 @@ public class PNGuraSkill : PNPlayerSkill
     {
         if (owner != null) owner.Died -= OnOwnerDied;
         if (controlled != null && !controlled.IsDisposed) controlled.Changed -= OnControlsChanged;
-        owner = null; controlled = null; heldDashed = false;
+        owner = null; controlled = null; heldDashed = false; burstLook = default;
         UnbindStateEffects(); base.Unload();
     }
+
+    // Whether she shows her Burst: the first look her Burst state carries (her moveset's `stateEffects`) is on. Looks reach every machine with her picture, so an observer
+    // that has none of her Abilities answers the same. For views only (the stars of her Burst); gameplay reads the Ability state.
+    internal bool ShowsBurst => burstLook.IsValid && HasLook(burstLook);
 
     // Held Dash: once per press, the Dash itself and then the water coat. Nothing happens when the Dash did not start (no charge, busy); that press asks only once.
     protected override void StartRepeatDash() => heldDashed = false;

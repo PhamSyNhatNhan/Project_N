@@ -13,7 +13,7 @@ using UnityEngine.SceneManagement;
 
 // Gura's skill code ends her states from places that do not ask who owns the Abilities (L-rules: the engine service decides). Edit Mode, no Mirror:
 // (1) the AUTHORITY retires the entity during the Burst Ultimate (despawn, session stop): the cast's cancel runs to its end and logs nothing;
-// (2) the AUTHORITY kills her during a strike in the Burst: every Ability her moveset declares is back at its start and the Ultimate slot is the outside one;
+// (2) the AUTHORITY kills her during a strike in the Burst: every Ability her moveset declares is back at its start and the Ultimate slot is the outside one; her views draw Burst stars from her Burst look, on and off with it;
 // (3) the owner's CLIENT lets go of the held Dash after the guessed Dash has ended: nothing is written, nothing is logged, the coat waits for the authority's image.
 public static class PNGuraAbilityAuthorityChecks
 {
@@ -114,7 +114,11 @@ public static class PNGuraAbilityAuthorityChecks
             Application.logMessageReceived += Log;
             try
             {
+                Check(!skill.ShowsBurst && !PNGuraStarFx.InBurst(skill.transform), "outside the Burst her views draw no stars");
                 abilities.GrantState(PNGuraContent.BurstState);
+                // Her views ask the Burst look, not an object on her (the stars of her strikes, Skill and Dash; a projectile asks through its shooter).
+                Check(skill.ShowsBurst && PNGuraStarFx.InBurst(skill.transform) && PNGuraStarFx.InBurst(skill.GetComponentInChildren<Renderer>(true)?.transform ?? skill.transform)
+                    && PNGuraStarFx.InBurst(new EveEntityId(995071)), "in the Burst every view of hers asks and gets yes");
                 skill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap));
                 skill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Performed, PNSkillInteraction.Tap));
                 Check(skill.CurrentInvocation != null && Ultimate() == PNGuraContent.BurstUltimateProfile && errors.Count == 0, "a strike runs in the Burst, which holds the Ultimate slot" + Errors());
@@ -127,6 +131,7 @@ public static class PNGuraAbilityAuthorityChecks
                 stat.ReceiveDamage(stat.CreateDamage(1000000d, false, PNContentIds.True));
                 Check(stat.IsDead && skill.CurrentInvocation == null && errors.Count == 0, "the killing hit ends the cast and logs nothing" + Errors());
                 Check(Kept().Length == 0, "death takes every Ability of the moveset back to its start; kept: " + string.Join(", ", Kept()));
+                Check(!skill.ShowsBurst && !PNGuraStarFx.InBurst(skill.transform), "the Burst look is off with the Burst, so no more stars");
                 Check(Ultimate() == outside && skill.DashRecovery.Current == skill.DashRecovery.Maximum && !skill.HasLook(PNGuraCoatLooks.Id),
                     "the Ultimate slot is the outside one again (" + Ultimate() + "), the Dash charges are full and no coat is drawn");
                 loader.Unload();
