@@ -22,7 +22,7 @@
 .player-hud { position: absolute; left: 24px; top: 24px; flex-direction: row; align-items: center; width: 280px; }
 .player-hud .portrait-host { width: 56px; height: 56px; flex-shrink: 0; margin-right: 14px; }
 .player-hud .portrait-outer-ring { position: absolute; left: -3px; right: -3px; top: -3px; bottom: -3px; border-width: 1px; border-color: rgba(255,255,255,0.45); border-radius: 31px; }
-.player-hud .portrait { width: 56px; height: 56px; border-width: 2px; border-color: rgba(255,255,255,0.92); border-radius: 28px; overflow: hidden; justify-content: center; align-items: center; }
+.player-hud .portrait { width: 56px; height: 56px; border-width: 2px; border-color: rgba(255,255,255,0.92); border-radius: 28px; background-color: rgb(184,192,196); overflow: hidden; justify-content: center; align-items: center; }
 .player-hud .portrait-image { position: absolute; left: 0; right: 0; top: 0; bottom: 0; -unity-background-scale-mode: scale-and-crop; }
 .player-hud .portrait-placeholder { width: 40px; height: 40px; align-items: center; justify-content: flex-end; }
 .player-hud .portrait-head { width: 13px; height: 13px; border-radius: 7px; background-color: rgba(255,255,255,0.8); margin-bottom: 3px; }
@@ -138,7 +138,7 @@
 .pn-lobby-row { flex-direction: row; align-items: center; margin: 0 0 22px 0; }
 .pn-lobby-avatar-host { width: 48px; height: 48px; flex-shrink: 0; margin-right: 16px; }
 .pn-lobby-avatar-ring { position: absolute; left: -4px; right: -4px; top: -4px; bottom: -4px; border-width: 1px; border-color: rgba(255,255,255,0.5); border-radius: 28px; }
-.pn-lobby-avatar { width: 48px; height: 48px; border-width: 2px; border-color: rgba(255,255,255,0.92); border-radius: 24px; background-color: rgba(120,128,134,0.55); overflow: hidden; -unity-background-scale-mode: scale-and-crop; align-items: center; justify-content: center; }
+.pn-lobby-avatar { width: 48px; height: 48px; border-width: 2px; border-color: rgba(255,255,255,0.92); border-radius: 24px; background-color: rgb(184,192,196); overflow: hidden; -unity-background-scale-mode: scale-and-crop; align-items: center; justify-content: center; }
 .pn-lobby-avatar-star { position: absolute; left: 0; right: 0; top: 0; bottom: 0; scale: 1.7 1.7; }
 .pn-lobby-text { width: 104px; flex-shrink: 0; }
 .pn-lobby-mark { width: 22px; height: 24px; margin-left: 12px; flex-shrink: 0; }
@@ -232,7 +232,7 @@
 .pn-end-title { color: white; font-size: 34px; letter-spacing: 4px; margin-bottom: 8px; text-shadow: 0 0 6px rgba(24,32,44,1); }
 .pn-end-defeat .pn-end-title { color: rgb(220,226,234); }
 .pn-end-team { flex-direction: row; justify-content: center; margin-bottom: 14px; }
-.pn-end-avatar { width: 52px; height: 52px; border-radius: 26px; margin: 0 10px; background-color: rgba(120,128,138,0.9); border-width: 2px; align-items: center; justify-content: center; }
+.pn-end-avatar { width: 52px; height: 52px; border-radius: 26px; margin: 0 10px; background-color: rgb(184,192,196); border-width: 2px; align-items: center; justify-content: center; }
 .pn-end-avatar-star { width: 24px; height: 24px; }
 .pn-end-rows { flex-direction: row; flex-wrap: wrap; width: 340px; margin-bottom: 16px; }
 .pn-end-label { width: 200px; -unity-text-align: middle-right; color: white; font-size: 18px; padding-right: 14px; margin: 2px 0; text-shadow: 0 0 4px rgba(24,32,44,1); }

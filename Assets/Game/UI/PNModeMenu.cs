@@ -211,8 +211,10 @@ internal sealed class PNModeMenu : IDisposable
                 var definition = EveRegistrySession.Current.Characters.Get(EveId.Parse(peer.Character));
                 var playable = PNPlayableSettings.Parse(definition.Data);
                 name = playable != null ? playable.Name : peer.Character;
-                if (playable != null && !string.IsNullOrEmpty(playable.Art)) texture = Resources.Load<Texture2D>(playable.Art);
-                if (texture == null && !string.IsNullOrEmpty(definition.PortraitPath)) sprite = Resources.Load<Sprite>(definition.PortraitPath);
+                // The round head icon (portraitPath) first; the full-body art is for the character screen and only a fallback here.
+                if (!string.IsNullOrEmpty(definition.PortraitPath)) sprite = Resources.Load<Sprite>(definition.PortraitPath);
+                if (sprite == null && playable != null && !string.IsNullOrEmpty(playable.Art)) texture = Resources.Load<Texture2D>(playable.Art);
+                avatar.style.backgroundColor = PNAvatarArt.Background(playable);
             }
             catch (Exception e) when (e is KeyNotFoundException || e is FormatException || e is ArgumentException) { name = peer.Character; }
         }

@@ -286,6 +286,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         var sprite=Image(definition.PortraitPath);
         if(sprite!=null && !portraits.ContainsKey(sprite))portraits.Add(sprite,PNHudPortrait.TrimTransparentMargin(sprite));
         portraitImage.style.backgroundImage=sprite==null?StyleKeyword.None:new StyleBackground(portraits[sprite]);
+        portrait.style.backgroundColor=PNAvatarArt.Background(definition);   // the accent disc behind a transparent portrait (PNAvatarArt)
         portrait.Q("portrait-placeholder").style.display=sprite==null?DisplayStyle.Flex:DisplayStyle.None;
     }
     private void UpdateSelection()

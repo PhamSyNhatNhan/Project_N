@@ -9,6 +9,8 @@ using Newtonsoft.Json.Linq;
 public sealed class PNUntouchableBuffBehavior : PNBuffTimedBehavior
 {
     public static readonly EveId Id = EveId.Parse("project_n:gura_untouchable");
+    // Shared icon for every character (the theme star as a ghost a slash passes through); a pale silver-blue glow.
+    public const string Icon = "PNBuffIcons/PNUntouchable", Glow = "#cfe3f5";
     public override bool EventDrivenReplication => true;
     private PNStat target; private PNBuffContext owner;
     public PNUntouchableBuffBehavior(JToken data) : base(data) { }
@@ -33,7 +35,7 @@ public sealed class PNUntouchableBuffBehavior : PNBuffTimedBehavior
     public static void Register(EveRegistryHub hub)
     {
         hub.Buffs().Register(new PNBuffDefinition(Id, Id, data => new PNUntouchableBuffBehavior(data), JObject.Parse("{'duration':1,'clock':'Game'}"), new[] { EveId.Parse("project_n:buff") },
-            validate: ValidatePayload, validateInput: ValidateInput).WithCountdown(PNBuffCountdown.BottomRight));
+            iconPath: Icon, glow: Glow, validate: ValidatePayload, validateInput: ValidateInput).WithCountdown(PNBuffCountdown.BottomRight));
     }
     public static void ValidatePayload(JToken data, EveRegistryHub content)
     {

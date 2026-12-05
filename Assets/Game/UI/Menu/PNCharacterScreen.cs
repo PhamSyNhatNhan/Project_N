@@ -88,6 +88,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private readonly Font regular, bold;
     private readonly List<VisualElement> items = new List<VisualElement>();
     private readonly List<Button> circles = new List<Button>(), tabButtons = new List<Button>();
+    private readonly List<Label> circleNames = new List<Label>();
     private readonly List<float> tabWeight = new List<float>();
     private readonly List<Mote> moteList = new List<Mote>();
     private readonly List<SlotView> slots = new List<SlotView>();
@@ -161,17 +162,36 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         }
 
         // top row
-        strip = Absolute("pn-char-strip"); strip.style.top = Length.Percent(5); strip.style.left = Length.Percent(50); strip.style.height = 92; strip.style.overflow = Overflow.Hidden; strip.pickingMode = PickingMode.Position;
-        track = new VisualElement { name = "pn-char-track", pickingMode = PickingMode.Ignore }; track.style.flexDirection = FlexDirection.Row; track.style.position = Position.Absolute; track.style.top = 14; track.style.left = StripPad; strip.Add(track);
+        // Each character is its round head icon (portraitPath) on its accent disc (PNAvatarArt), the white star when it has none, its name underneath
+        // (user 2026-12-06; the row sits a little higher than the old 5%).
+        strip = Absolute("pn-char-strip"); strip.style.top = Length.Percent(2); strip.style.left = Length.Percent(50); strip.style.height = 112; strip.style.overflow = Overflow.Hidden; strip.pickingMode = PickingMode.Position;
+        track = new VisualElement { name = "pn-char-track", pickingMode = PickingMode.Ignore }; track.style.flexDirection = FlexDirection.Row; track.style.position = Position.Absolute; track.style.top = 10; track.style.left = StripPad; strip.Add(track);
         for (int i = 0; i < entries.Count; i++)
         {
             int captured = i; var entry = entries[i];
-            var button = new Button(() => { if (stripMoved <= 6f) Select(captured, true); }) { name = "pn-char-" + entry.Settings.Name, text = entry.Settings.Name, focusable = false };
-            PNLocalizationUI.Content(button, entry.Id, "character", "name", entry.Settings.Name);
-            button.style.width = 64; button.style.height = 64; button.style.marginRight = 18; button.style.fontSize = 13; button.style.paddingLeft = button.style.paddingRight = 2;
-            Round(button, 32); Border(button, 1.5f);
-            button.style.unityTextAlign = TextAnchor.MiddleCenter; button.style.whiteSpace = WhiteSpace.NoWrap; button.style.overflow = Overflow.Hidden;
-            track.Add(button); circles.Add(button);
+            var item = new VisualElement { pickingMode = PickingMode.Ignore }; item.style.width = 64; item.style.marginRight = 18; item.style.alignItems = Align.Center; item.style.overflow = Overflow.Visible;
+            var button = new Button(() => { if (stripMoved <= 6f) Select(captured, true); }) { name = "pn-char-" + entry.Settings.Name, text = "", focusable = false };
+            button.style.width = 64; button.style.height = 64; button.style.marginLeft = button.style.marginRight = button.style.marginTop = button.style.marginBottom = 0;
+            button.style.paddingLeft = button.style.paddingRight = button.style.paddingTop = button.style.paddingBottom = 0;
+            Round(button, 32); Border(button, 1.5f); button.style.overflow = Overflow.Hidden; button.style.alignItems = Align.Center; button.style.justifyContent = Justify.Center;
+            button.style.backgroundColor = PNAvatarArt.Background(entry.Settings);
+            var icon = string.IsNullOrEmpty(entry.Definition.PortraitPath) ? null : Resources.Load<Sprite>(entry.Definition.PortraitPath);
+            if (icon != null)
+            {
+                var image = new VisualElement { name = "pn-char-icon", pickingMode = PickingMode.Ignore }; Stretch(image);
+                image.style.backgroundImage = new StyleBackground(icon); image.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Cover);
+                button.Add(image);
+            }
+            else
+            {
+                var star = new PNPauseDrawing(PNPauseDrawing.Shape.Star) { name = "pn-char-icon", pickingMode = PickingMode.Ignore }; star.style.width = 34; star.style.height = 36;
+                button.Add(star);
+            }
+            var label = new Label(entry.Settings.Name) { name = "pn-char-strip-name", pickingMode = PickingMode.Ignore };
+            PNLocalizationUI.Content(label, entry.Id, "character", "name", entry.Settings.Name);
+            label.style.marginTop = 6; label.style.width = 82; label.style.fontSize = 13; label.style.unityTextAlign = TextAnchor.MiddleCenter;
+            label.style.whiteSpace = WhiteSpace.NoWrap; label.style.overflow = Overflow.Hidden; label.style.textOverflow = TextOverflow.Ellipsis; label.style.paddingLeft = label.style.paddingRight = 0;
+            item.Add(button); item.Add(label); track.Add(item); circles.Add(button); circleNames.Add(label);
         }
         strip.RegisterCallback<PointerDownEvent>(e => { stripDown = true; stripMoved = 0; stripFrom = e.localPosition.x; strip.CapturePointer(e.pointerId); stripAnchor = stripX; });
         strip.RegisterCallback<PointerMoveEvent>(e => { if (!stripDown) return; float dx = e.localPosition.x - stripFrom; stripMoved = Mathf.Max(stripMoved, Mathf.Abs(dx)); if (stripMoved > 6f) { stripX = ClampStrip(stripAnchor + dx); ApplyStrip(); } });
@@ -365,9 +385,11 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         for (int c = 0; c < circles.Count; c++)
         {
             bool on = c == i;
-            circles[c].style.backgroundColor = on ? new Color(.97f, .98f, .98f, 1f) : new Color(1, 1, 1, .32f);
-            circles[c].style.color = on ? new Color(.16f, .22f, .26f) : new Color(.26f, .33f, .37f);
-            BorderColor(circles[c], new Color(1, 1, 1, on ? .95f : .6f));
+            // The chosen one: full opacity, a thicker bright rim, a touch larger; the others step back.
+            Border(circles[c], on ? 2.5f : 1.5f); BorderColor(circles[c], new Color(1, 1, 1, on ? .95f : .6f));
+            circles[c].style.opacity = on ? 1f : .72f; circles[c].style.scale = new Scale(Vector2.one * (on ? 1.06f : 1f));
+            circleNames[c].style.color = on ? new Color(.16f, .22f, .26f) : new Color(.26f, .33f, .37f, .8f);
+            circleNames[c].style.unityFontStyleAndWeight = on ? FontStyle.Bold : FontStyle.Normal;
         }
         var moteColor = Color.Lerp(tint, Color.white, .45f);
         foreach (var m in moteList) { m.Element.style.backgroundColor = moteColor; }
@@ -879,9 +901,11 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             portraitInner.Clear(); portraitInner.style.backgroundImage = StyleKeyword.None;
             Texture2D texture = string.IsNullOrEmpty(entry.Settings.Art) ? null : Resources.Load<Texture2D>(entry.Settings.Art);
             Sprite sprite = texture == null && !string.IsNullOrEmpty(entry.Definition.PortraitPath) ? Resources.Load<Sprite>(entry.Definition.PortraitPath) : null;
-            if (texture != null) { portraitInner.style.backgroundImage = texture; portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); }
-            else if (sprite != null) { portraitInner.style.backgroundImage = new StyleBackground(sprite); portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); }
-            else portraitInner.Add(new Silhouette(Color.Lerp(tint, Color.black, .55f)));
+            // The frame takes the picture's own proportions (layout below), so a wide drawing is not shrunk into the old 0.55 slot.
+            portraitAspect = DefaultPortraitAspect;
+            if (texture != null) { portraitInner.style.backgroundImage = texture; portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = texture.width / (float)texture.height; }
+            else if (sprite != null) { portraitInner.style.backgroundImage = new StyleBackground(sprite); portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = sprite.rect.width / sprite.rect.height; }
+            else portraitInner.Add(new Silhouette(new Color(1f, 1f, 1f, .85f)));   // white default like the HUD's (user 2026-12-06), never a dark figure
         }
         if (!animate) { Apply(); portraitInner.style.opacity = 1; return; }
         // Cross-fade: out in 0.14 s, in over 0.26 s.
@@ -909,6 +933,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     }
 
     private float stripLayoutWidth;
+    private const float DefaultPortraitAspect = .55f;   // the silhouette's frame, and the old frame for every picture
+    private float portraitAspect = DefaultPortraitAspect;
     // Tip colours: lighter than the shared panel grey (never white), a softer rim, dividers and thumb in the link's blue-grey.
     private static readonly Color TipSurface = new Color(224 / 255f, 230 / 255f, 233 / 255f, .90f), TipRim = new Color(1, 1, 1, .8f),
         TipLine = new Color(45 / 255f, 81 / 255f, 99 / 255f, .2f);
@@ -970,7 +996,9 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         float stripWidth = Mathf.Min(w * .64f, 540f);
         if (Mathf.Abs(strip.resolvedStyle.width - stripWidth) > .5f || strip.style.width.value.value != stripWidth)
         { stripLayoutWidth = stripWidth; strip.style.width = stripWidth; strip.style.marginLeft = -stripWidth * .5f; if (index >= 0) CenterStrip(index); }
-        float centerY = Phone ? .51f : .53f, ph = h * (Phone ? .47f : .6f), pw = ph * .55f;
+        // Height .52 (phone .40) keeps the picture inside the skill ring's icons (ring radius .316h, phone .267h); the width follows the picture,
+        // capped so a wide drawing stays clear of the side icons.
+        float centerY = Phone ? .51f : .53f, ph = h * (Phone ? .40f : .52f), pw = Mathf.Min(ph * portraitAspect, h * (Phone ? .34f : .46f));
         portrait.style.top = Length.Percent(centerY * 100f);
         portrait.style.width = pw; portrait.style.height = ph; portrait.style.marginLeft = -pw * .5f; portrait.style.marginTop = -ph * .5f;
         float D = Mathf.Max(700f, h * 1.9f); dial.style.width = D; dial.style.height = D; dial.style.marginLeft = -D * .5f; dial.style.marginTop = -D * .5f;

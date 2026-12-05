@@ -21,7 +21,9 @@
           "maximumInstances": 1,
           "scope": "Target",
           "canDispel": false,
-          "showInUI": true
+          "showInUI": true,
+          "iconPath": "PNBuffIcons/PNGuraApexPredator",
+          "glow": "#7cc4ff"
         },
         {
           "id": "project_n:gura_dun_dun",
@@ -37,7 +39,9 @@
           "maximumInstances": 1,
           "scope": "Target",
           "canDispel": false,
-          "showInUI": true
+          "showInUI": true,
+          "iconPath": "PNBuffIcons/PNGuraDunDun",
+          "glow": "#7cc4ff"
         },
         {
           "id": "project_n:gura_a",
@@ -55,7 +59,9 @@
           "maximumInstances": 1,
           "scope": "Target",
           "canDispel": false,
-          "showInUI": true
+          "showInUI": true,
+          "iconPath": "PNBuffIcons/PNGuraA",
+          "glow": "#7cc4ff"
         },
         {
           "id": "project_n:gura_aaaaa",
@@ -73,7 +79,9 @@
           "maximumInstances": 1,
           "scope": "Target",
           "canDispel": false,
-          "showInUI": true
+          "showInUI": true,
+          "iconPath": "PNBuffIcons/PNGuraAaaaa",
+          "glow": "#7cc4ff"
         }
       ],
       "displays": [
@@ -127,7 +135,7 @@
   "characters": [
     {
       "id": "project_n:gura",
-      "portraitPath": "UI/Portraits/Eve_Icon",
+      "portraitPath": "UI/Portraits/PNGuraPortrait",
       "data": {
         "playable": {
           "name": "Gura",
@@ -137,6 +145,7 @@
             160,
             220
           ],
+          "art": "UI/Portraits/PNGuraArt",
           "availability": "default",
           "prefab": "gura"
         },
@@ -1427,7 +1436,7 @@
                   "id": "project_n:gura_next_four",
                   "kind": "State",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraBeat3",
                   "displayOrder": 0,
                   "duration": 3,
                   "reapply": "Refresh",
@@ -1437,7 +1446,7 @@
                   "id": "project_n:gura_water_coat",
                   "kind": "State",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraWaterCoat",
                   "displayOrder": 0,
                   "duration": 4,
                   "reapply": "Refresh",
@@ -1447,7 +1456,7 @@
                   "id": "project_n:gura_skill_ready",
                   "kind": "Cooldown",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraTrident",
                   "displayOrder": 0,
                   "maximum": 1,
                   "initialAmount": 1,
@@ -1460,7 +1469,7 @@
                   "id": "project_n:gura_melee_ready",
                   "kind": "Cooldown",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraTrident",
                   "displayOrder": 0,
                   "maximum": 1,
                   "initialAmount": 1,
@@ -1473,7 +1482,7 @@
                   "id": "project_n:gura_burst_stack",
                   "kind": "Counter",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNBurstStack",
                   "displayOrder": 0,
                   "maximum": 150,
                   "initialAmount": 0,
@@ -1483,7 +1492,7 @@
                   "id": "project_n:gura_wave_stack",
                   "kind": "Counter",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraWave",
                   "displayOrder": 0,
                   "maximum": 18,
                   "initialAmount": 0,
@@ -1493,7 +1502,7 @@
                   "id": "project_n:gura_fang_stack",
                   "kind": "Counter",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraFang",
                   "displayOrder": 0,
                   "maximum": 10,
                   "initialAmount": 0,
@@ -1503,7 +1512,7 @@
                   "id": "project_n:gura_burst_state",
                   "kind": "State",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNBurst",
                   "displayOrder": 0,
                   "duration": 15,
                   "reapply": "Refresh",
@@ -1562,7 +1571,7 @@
                   "id": "project_n:gura_ultimate_ready",
                   "kind": "Cooldown",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNGuraShark",
                   "displayOrder": 0,
                   "maximum": 1,
                   "initialAmount": 1,
@@ -1655,7 +1664,7 @@
                   "id": "project_n:gura_dash_charge",
                   "kind": "Cooldown",
                   "showInUI": true,
-                  "iconPath": "",
+                  "iconPath": "PNAbilityIcons/PNDashCharge",
                   "displayOrder": 0,
                   "maximum": 2,
                   "initialAmount": 2,
