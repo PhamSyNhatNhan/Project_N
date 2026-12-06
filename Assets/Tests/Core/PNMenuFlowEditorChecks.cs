@@ -129,7 +129,9 @@ public static class PNMenuFlowEditorChecks
             Run(1.2f); ((PNModeScreen)flow.Current).Pick(); Run(1.2f);
             Check(flow.Depth == 2 && flow.Current is PNSetupScreen setup && setup.Items.Count == 3, "picking a mode opens the setup screen with the mode's three starts");
             ((PNSetupScreen)flow.Current).Choose(0); Run(1.2f);
-            Check(flow.Depth == 3 && flow.Current is PNRunMapScreen map && map.Items.Count == 1 && map.UsesBackdrop && map.Root.Q<Button>("pn-map-project_n-standard_run") != null, "starting alone opens the map screen, even with a single map");
+            Check(flow.Depth == 3 && flow.Current is PNRunMapScreen map && map.Count == 2 && map.UsesBackdrop && ReferenceEquals(map.Geometry, PNGateGeometry.Diamond) && map.Root.Q("pn-map-project_n-standard_run") != null && map.Root.Q("pn-map-project_n-star_trial_run") != null, "starting alone opens the map ring listing both maps as rhombus gates (the sample run and the Star Trial)");
+            Check(((PNRunMapScreen)flow.Current).Root.Q("pn-map-project_n-star_trial_run").Q<Label>() is Label mapName && mapName.text.Length > 0 && mapName.style.unityFontDefinition.value.font != null && ((PNRunMapScreen)flow.Current).Root.Q("pn-map-project_n-star_trial_run-caption") == null, "a map gate names itself in the menu font and draws no caption under the ring");
+            { var two = (PNRunMapScreen)flow.Current; int start = two.FrontIndex; two.Turn(1); two.Turn(1); two.Tick(1f); int end = two.FrontIndex; two.Turn(-5); two.Tick(1f); Check(two.Count == 2 && end == 1 && two.FrontIndex == 0 && start == 0, "two maps stand in a line: turning past an end stays on that end instead of going round"); }
             ((PNRunMapScreen)flow.Current).Choose(0); Run(1.2f);
             Check(PNPlayerProfileService.LastRun == "project_n:standard_run", "choosing a map is remembered in the profile");
             Check(flow.Depth == 4 && flow.Current is PNCharacterScreen && !flow.Current.UsesBackdrop, "then the character screen, which draws its own background");
@@ -177,7 +179,7 @@ public static class PNMenuFlowEditorChecks
             Reject(() => new PNRunMapScreen(new List<PNRunDefinition>(), "", Color.white, r => { }), "a map screen needs at least one map");
             var many = new List<PNRunDefinition>(); for (int i = 0; i < 8; i++) many.Add(new PNRunDefinition(EveId.Parse("test:map" + i), "test:map" + i + ".name", new[] { EveId.Parse("test:floor") }, 0, .3, PNRunVictory.LastRoomCleared));
             PNRunDefinition chosenMap = null; var long_ = new PNRunMapScreen(many, "test:map5", Color.white, r => chosenMap = r);
-            long_.Choose(5); Check(long_.Items.Count == 8 && chosenMap != null && chosenMap.Id.ToString() == "test:map5" && long_.Root.Q<ScrollView>("pn-map-scroll") != null, "a long map list scrolls and a choice reports its map");
+            long_.Choose(5); Check(long_.Count == 8 && chosenMap != null && chosenMap.Id.ToString() == "test:map5" && long_.FrontIndex == 5, "a long map list turns as a ring, the last played map in front, and a choice reports its map");
             long_.Dispose();
 
             // ---- the lobby's character change ----

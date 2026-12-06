@@ -1,6 +1,8 @@
 {
   "project_n:run.standard.name": "Hành trình thường",
   "project_n:run.standard.description": "Vượt qua các phòng của khu vực Sao để tới ông chủ cuối.",
+  "project_n:run.star_trial.name": "Thử thách Sao",
+  "project_n:run.star_trial.description": "Năm tầng: ba tầng chiến đấu, một tầng chọn giữa cửa hàng và chiến đấu, rồi ông chủ.",
   "project_n:interact.room_start": "Bắt đầu phòng",
   "project_n:interact.room_exit": "Đi qua cổng",
   "project_n:interact.rest_heal": "Đài hồi máu",

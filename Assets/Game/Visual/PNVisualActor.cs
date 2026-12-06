@@ -322,9 +322,9 @@ public sealed class PNVisualActor : MonoBehaviour
     // Transparent geometry gutter gives the paper edge/shadow room outside the source image.
     // UV2 bounds stop offset samples from reading a neighbour in the shared atlas.
     private const float PaperPadding = 16f;
-    private Drawable[] drawables; private Mesh mesh; private Vector3[] vertices; private Vector2[] uv0, uv1; private Vector4[] uvBounds; private Color32[] colors;
+    private Drawable[] drawables; private Mesh mesh; private Vector3[] vertices; private Vector2[] uv0; private Vector4[] uv1; private Vector4[] uvBounds; private Color32[] colors;
     private Color32[] tintColors; private MeshRenderer meshRenderer; private EveTimeScale clock; private PNCameraFacingTarget facing;
-    private float flash, fade = 1f; private bool dirty = true; private float feetY; private float bodyTop;
+    private float flash, fade = 1f, grey, dissolve; private bool dirty = true; private float feetY; private float bodyTop;
     // Height of the drawn body's top above the feet in this object's local space (rest pose, fixed after Bind). The feet are the local origin, so TransformPoint(0, BodyTopLocal, 0) is the head on the puppet's
     // own axis, tilted with its camera facing: the anchor of the bar over the head (PNUiRuntime), right at any view angle and whichever way the puppet faces.
     public float BodyTopLocal => bodyTop;
@@ -571,7 +571,7 @@ public sealed class PNVisualActor : MonoBehaviour
     {
         int n = drawables.Length; int vertexCount = n == 0 ? 0 : drawables[n - 1].VertexStart + drawables[n - 1].VertexCount;
         mesh = new Mesh { name = "PN Visual Actor", hideFlags = HideFlags.HideAndDontSave }; mesh.MarkDynamic();
-        vertices = new Vector3[vertexCount]; uv0 = new Vector2[vertexCount]; uv1 = new Vector2[vertexCount]; uvBounds = new Vector4[vertexCount]; colors = new Color32[vertexCount];
+        vertices = new Vector3[vertexCount]; uv0 = new Vector2[vertexCount]; uv1 = new Vector4[vertexCount]; uvBounds = new Vector4[vertexCount]; colors = new Color32[vertexCount];
         int triangleCount = 0; for (int i = 0; i < n; i++) triangleCount += drawables[i].Kind >= 2 ? drawables[i].GridCols * drawables[i].GridRows * 6 : drawables[i].Segments * 6;
         var tris = new int[triangleCount]; int t = 0;
         for (int i = 0; i < n; i++)
@@ -620,6 +620,26 @@ public sealed class PNVisualActor : MonoBehaviour
     // Effects for the WHOLE actor: flash towards white (0..1) and fade (alpha multiplier 0..1).
     public void SetFlash(float value) { flash = Mathf.Clamp01(value); dirty = true; }
     public void SetFade(float value) { fade = Mathf.Clamp01(value); dirty = true; }
+    // Grey (0..1): the colour drains toward its own brightness, a puppet without its soul (Docs/EnemyEntranceExitPlan.md 3.7).
+    public void SetGrey(float value) { value = Mathf.Clamp01(value); if (value == grey) return; grey = value; dirty = true; }
+    public float Grey => grey;
+    public float Fade => fade;
+    // Dissolve (0 = whole .. 1 = gone): the puppet breaks into noise pieces with a bright edge, top first (star dust); played backwards it is put together from the feet up.
+    public void SetDissolve(float value) { value = Mathf.Clamp01(value); if (value == dissolve) return; dissolve = value; dirty = true; }
+    public float Dissolve => dissolve;
+    public float Flash => flash;
+    // How much of the puppet is on screen (fade and dissolve together); props drawn with it follow this.
+    public float Shown => fade * (1f - dissolve);
+    // Per-vertex dissolve threshold (see PNVisualActor.shader dissolveKeep): falls with height so the top goes first. 2 = whole.
+    public const float DissolveHeightWeight = .45f;
+    private void WriteDissolve(int count)
+    {
+        if (dissolve <= 0f) { for (int i = 0; i < count; i++) uv1[i].w = 2f; return; }
+        float low = float.MaxValue, high = float.MinValue;
+        for (int i = 0; i < count; i++) { float y = vertices[i].y; if (y < low) low = y; if (y > high) high = y; }
+        float span = Mathf.Max(.05f, high - low);
+        for (int i = 0; i < count; i++) uv1[i].w = (1f - dissolve) - DissolveHeightWeight * Mathf.Clamp01((vertices[i].y - low) / span);
+    }
 
     // Lights on the puppet's own paint (see PNVisualGlow). Any number at once; on one part the higher priority wins, then the newer. View only.
     private sealed class GlowEntry
@@ -965,11 +985,12 @@ public sealed class PNVisualActor : MonoBehaviour
             }
             var tint = tintColors[(int)d.Tint]; float alpha = d.Slot >= 0 ? a.SlotAlpha[d.Slot] : 1f; if (d.Blush) alpha *= appearance.BlushAlpha;
             var color = new Color32(tint.r, tint.g, tint.b, (byte)Mathf.Clamp(Mathf.RoundToInt(tint.a * alpha), 0, 255));
-            var effect = new Vector2(flash, fade);
+            var effect = new Vector4(flash, fade, grey, 2f);
             if (glowData != null) WriteGlow(d, v, count);
             var bounds = new Vector4(uv.xMin, uv.yMin, uv.xMax, uv.yMax);   // both flavours carry the transparent border (baked: with the marks), so samples may read all of it
             for (int k = 0; k < count; k++) { colors[v + k] = color; uv1[v + k] = effect; uvBounds[v + k] = bounds; paperLayer[v+k]=new Vector2(d.Layer,shaded?1f:0f); }
         }
+        WriteDissolve(vertices.Length);
         mesh.SetVertices(vertices); mesh.SetUVs(0, uv0); mesh.SetUVs(1, uv1); mesh.SetUVs(2, uvBounds); mesh.SetColors(colors);
         if (glowData != null) for (int c = 0; c < glowData.Length; c++) mesh.SetUVs(4 + c, glowData[c]);
         mesh.SetUVs(3,paperLayer); if (shadowOn) WritePaperCasters();

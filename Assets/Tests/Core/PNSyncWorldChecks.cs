@@ -80,7 +80,30 @@ public static class PNSyncWorldChecks
         Check(PNRogueOffer.Eligible(rogue, new PNRogueSet(rogue, new List<string>()), a => a == PNRogueAvailability.Default).Count == 10 && rogue.Items.Count(x => x.Availability == PNRogueAvailability.Forbidden) == 2, "ten of them may be offered at the start: the two forbidden ones and the Spark that needs a Lodestar stay out");
         Check(hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_combat_a")).Reward.Rogue && hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_combat_b")).Reward.Rogue && !hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_boss")).Reward.Rogue && !hub.RogueliteRooms().Get(EveId.Parse("project_n:room_rest")).Reward.Rogue, "the combat rooms offer items, the others do not");
         var rooms = hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").ToArray();
-        Check(rooms.Length == 5 && rooms.All(x => hub.Get<PNWorldDefinition>().TryGet(x.World, out _)) && rooms.All(x => x.World == EveId.Parse("project_n:map_star_test_01")), "its five rooms are played on the registered map world");
+        Check(rooms.Length == 14 && rooms.All(x => hub.Get<PNWorldDefinition>().TryGet(x.World, out _)), "its fourteen rooms (five of the sample run, nine of the Star Trial) are played on registered map worlds");
+        var worldOf = rooms.ToDictionary(x => x.Id.ToString(), x => x.World.ToString());
+        Check(rooms.Where(x => !x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_star_test_01")) && worldOf["project_n:room_trial_shop"] == "project_n:map_trial_shop" && worldOf["project_n:room_trial_boss"] == "project_n:map_trial_boss" && rooms.Where(x => x.Kind == PNRoomKind.Combat && x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_trial_arena")), "the sample run stays on the star room map; the Star Trial has its own arena, shop room and boss arena");
+        var trial = hub.RogueliteRuns().Get(EveId.Parse("project_n:star_trial_run"));
+        Check(trial.Floors.Count == 5 && trial.Floors.Take(3).All(f => hub.RogueliteFloors().Get(f).Choices == 1 && hub.RogueliteFloors().Get(f).Rooms.Count == 2) && hub.RogueliteFloors().Get(trial.Floors[3]).Choices == 2 && hub.RogueliteFloors().Get(trial.Floors[3]).Rooms.Any(r => hub.RogueliteRooms().Get(r.Room).Kind == PNRoomKind.Shop) && hub.RogueliteRooms().Get(hub.RogueliteFloors().Get(trial.Floors[4]).Rooms[0].Room).Kind == PNRoomKind.Boss, "the Star Trial run has five floors: three combat floors of two rooms, a shop-or-fight floor, then the boss");
+        {
+            // The planner walks the Star Trial from 200 seeds: one gate on floors 1-3, two on floor 4 (a shop and a fight are both reachable), the boss at the end; every wave names a spawn group the map has.
+            var planner = new PNRunPlanner(trial, id => hub.RogueliteFloors().Get(id)); int shops = 0, fights = 0, bosses = 0; bool gates = true;
+            for (ulong seed = 1; seed <= 200; seed++)
+            {
+                var walk = planner.Begin(Guid.NewGuid(), seed, new[] { new KeyValuePair<long, EveId>(0, EveId.Parse("project_n:eve")) }); int length = 1;
+                while (!planner.IsLastRoom(walk))
+                {
+                    var options = planner.PrepareExits(walk); gates &= options.Count == (walk.Floor == 2 ? 2 : 1);
+                    int index = (int)(seed % (ulong)options.Count);
+                    if (walk.Floor == 2) { if (hub.RogueliteRooms().Get(options[index]).Kind == PNRoomKind.Shop) shops++; else fights++; }
+                    planner.Choose(walk, index); length++;
+                }
+                if (length == 5 && hub.RogueliteRooms().Get(walk.Room).Kind == PNRoomKind.Boss) bosses++;
+            }
+            Check(gates && bosses == 200 && shops > 0 && fights > 0, "200 seeds walk the Star Trial: right gate counts, a shop and a fight both reachable on floor 4 (" + shops + "/" + fights + "), the boss at the end");
+            var groups = new HashSet<string> { "north", "south", "center" };
+            Check(hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").SelectMany(x => x.Waves).SelectMany(w => w.Spawns).All(s => groups.Contains(s.Group)), "every wave of the base rooms names a spawn group the room map has");
+        }
         var mapDefinition = hub.Get<PNWorldDefinition>().Get(EveId.Parse("project_n:map_star_test_01"));
         Check(mapDefinition.Policy.Empty == PNEmptyWorldPolicy.Continue && hub.Get<PNWorldDefinition>().Get(EveId.Parse("base:map_star_test_01")) == mapDefinition, "the map world is not discarded when empty (a new room is empty until the team arrives) and has its base: alias");
         var unknownWorld = new JObject { ["schemaVersion"] = 1, ["extensions"] = new JObject { ["project_n"] = new JObject { ["rogueliteRooms"] = new JArray(new JObject {

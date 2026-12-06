@@ -79,6 +79,17 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
     }
     public bool PullingUp => pullPending;
 
+    // ---- presence (Docs/EnemyEntranceExitPlan.md 3.7): the entrance and the exit as the puppet shows them ----
+    // How grey a puppet whose strings a Lorica break cut becomes, and how fast the colour drains and comes back.
+    public const float LoricaGrey = .65f, GreySpeed = 1f / .4f;
+    private PNEntityPresence presence; private bool presenceLooked, presenceHidden; private int shownPhase = -1;
+    private string stringEntrance = PNVisualStringStyleDefinition.EntranceNone;
+    private float presenceGrey, loricaGrey, ownGrey;
+    // The star becoming a body at the start of Dormant: put together from the feet up, white cooling to grey, dropped the last few centimetres.
+    public const float AppearSeconds = .22f, CoolSeconds = .3f, LandSeconds = .16f, LandHeight = .12f, ReboundSeconds = .12f, ReboundHeight = .018f;
+    private float ownFlash, ownDissolve; private Vector3 presenceLift;
+    private PNGroundShadow groundShadow;
+
     public PNVisualActor Actor => actor;
     // Draws the puppet away from its body (a hover, a leap that is only a picture), in the body's local space. Zero puts it back; the gameplay position never moves.
     private Vector3 lift, placed;
@@ -114,7 +125,7 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
         var drawnFacing = child.GetComponent<PNCameraFacingTarget>();
         // `lift` is a picture's own offset (SetLift): the puppet is drawn away from its body, which stays where it is.
         placed = Vector3.zero; lift = Vector3.zero;
-        footPlace = offset => { if (child == null) return; drawnFacing.FootAnchor = feet + offset + lift; child.transform.localPosition = feet + offset + lift; };
+        footPlace = offset => { if (child == null) return; drawnFacing.FootAnchor = feet + offset + lift + presenceLift; child.transform.localPosition = feet + offset + lift + presenceLift; };
         pose.Bind(offset => { placed = offset; footPlace(offset); });
         stillTimer = moveSpeed = 0f;
         if (capsule != null)
@@ -130,20 +141,98 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
         buffs = GetComponent<PNBuffManager>(); broken = false; pullPending = false;
         skillFacing = GetComponent<PNPlayerMove>(); if (skillFacing != null) skillFacing.SkillFaced += OnSkillFaced;     // a skill that turns the body turns the puppet
         if(stat is PNEnemyStat)PNLoricaPresentation.Ensure(gameObject);
-        StartEntrance(appearance, hub);
+        // The string style's entrance says how the puppet waits for its strings (slumped, or standing while only the strings come down); the entity's presence says when (it no longer starts by itself).
+        stringEntrance = actor.HasStrings ? actor.Strings.Entrance(hub, appearance) : PNVisualStringStyleDefinition.EntranceNone;
+        presence = null; presenceLooked = false; presenceHidden = false; shownPhase = -1; presenceGrey = loricaGrey = ownGrey = 0f; ownFlash = ownDissolve = 0f; presenceLift = Vector3.zero; groundShadow = null;
         return true;
     }
 
-    // The entrance a string style asks for: a puppet that comes into the world hangs slumped and the strings are lowered onto it ("slumped"), or only the strings are lowered ("lowered").
-    // No entrance while the local loading cover is up (the world is not seen yet, and a late joiner meets the puppets already attached).
-    private void StartEntrance(PNVisualAppearanceDefinition appearance, EveRegistryHub hub)
+    // The entrance a string style asks for, played over `seconds` of lowering: a puppet that comes into the world hangs slumped and the strings are lowered onto it ("slumped"),
+    // or only the strings are lowered ("lowered"). The presence calls it at the start of Dormant; checks may call it directly.
+    public void StartEntrance(float seconds = EntranceLowerSeconds)
     {
+        if (actor == null) return;
+        bool slump = stringEntrance == PNVisualStringStyleDefinition.EntranceSlumped || !actor.HasStrings;
+        if (slump) { actor.Play("stun", true); actor.Tick(6.5f); }   // the stun motion holds its last pose: start there
         if (!actor.HasStrings) return;
-        string entrance = actor.Strings.Entrance(hub, appearance);
-        if (entrance == PNVisualStringStyleDefinition.EntranceNone) return;
-        var cover = PNTransitionController.Current; if (cover != null && cover.IsShowing) return;
-        if (entrance == PNVisualStringStyleDefinition.EntranceSlumped) { actor.Play("stun", true); actor.Tick(6.5f); }   // the stun motion holds its last pose: start there
-        actor.LowerStrings(EntranceLowerSeconds); pullPending = true;
+        if (stringEntrance == PNVisualStringStyleDefinition.EntranceNone) { actor.ShowStrings(); return; }
+        actor.HideStrings(); actor.LowerStrings(Mathf.Max(.05f, seconds)); pullPending = true;
+    }
+
+    // Draws the phase of the entity's presence. True while the presence holds the puppet (arriving, lying, being pulled up): no locomotion then.
+    private bool DrivePresence()
+    {
+        if (!presenceLooked) { presenceLooked = true; presence = GetComponent<PNEntityPresence>(); groundShadow = GetComponentInChildren<PNGroundShadow>(true); }
+        if (presence == null || !presence.enabled) { presenceGrey = 0f; Appear(0f, 0f, 0f); return false; }
+        var phase = presence.Phase; double t = presence.Elapsed;
+        bool hidden = presence.AwaitingImage || phase == PNPresencePhase.Arriving;
+        if (hidden != presenceHidden)
+        {
+            presenceHidden = hidden; actor.SetFade(hidden ? 0f : 1f);
+            if (groundShadow != null) groundShadow.Suppressed = hidden;
+            if (hidden) { actor.HideStrings(); pullPending = false; }
+        }
+        var entrance = presence.Entrance;
+        // The appearing look first: starting the entrance below writes the mesh at once, and must not show one whole frame of the body.
+        if (phase == PNPresencePhase.Dormant && !hidden) DormantLook((float)t);
+        if ((int)phase != shownPhase && !hidden)
+        {
+            int was = shownPhase; shownPhase = (int)phase;
+            if (phase == PNPresencePhase.Dormant) StartEntrance((float)Math.Max(.05, (entrance?.Dormant ?? 0) - t));
+            else if (phase == PNPresencePhase.Waking)
+            {
+                if (was != (int)PNPresencePhase.Dormant) StartEntrance(0f);   // a late look: no lying first
+                actor.ShowStrings(); pullPending = false; locomotion = "";
+                Recover(); if (holdTimer > 0f) holdTimer = Mathf.Max(.05f, (float)((entrance?.Waking ?? RecoverSeconds) - t));
+            }
+            else if (phase == PNPresencePhase.Active && (was == (int)PNPresencePhase.Dormant)) { actor.ShowStrings(); pullPending = false; locomotion = ""; }
+        }
+        switch (phase)
+        {
+            case PNPresencePhase.Arriving: presenceGrey = entrance != null ? (float)entrance.GreyLevel : 0f; return true;
+            case PNPresencePhase.Dormant:
+            {
+                presenceGrey = entrance != null ? (float)entrance.GreyLevel : 0f;
+                return true;
+            }
+            case PNPresencePhase.Waking:
+            {
+                Appear(0f, 0f, 0f);
+                double length = entrance?.Waking ?? 0;
+                presenceGrey = entrance == null ? 0f : (float)(entrance.GreyLevel * (length > 0 ? Math.Max(0d, 1d - t / length) : 0d));
+                return true;
+            }
+            case PNPresencePhase.Departing:
+            {
+                var exit = presence.Exit;
+                if (exit == null) { presenceGrey = 0f; return false; }
+                // Grey over `grey` seconds, lie still for `hold`, then break into star dust over `vanish` (the motes are drawn by the exit's effect).
+                presenceGrey = (float)(exit.GreyLevel * (exit.Grey > 0 ? Math.Min(1d, t / exit.Grey) : 1d));
+                double fadeAt = exit.Grey + exit.Hold;
+                float gone = exit.Vanish > 0 ? (float)Math.Min(1d, Math.Max(0d, t - fadeAt) / exit.Vanish) : (t >= fadeAt ? 1f : 0f);
+                Appear(gone, 0f, 0f);
+                if (groundShadow != null) groundShadow.Suppressed = gone >= .999f;
+                return false;
+            }
+            default: presenceGrey = 0f; Appear(0f, 0f, 0f); return false;
+        }
+    }
+
+    // Put together from the feet up, white cooling, dropped the last centimetres and a small rebound.
+    private void DormantLook(float at)
+    {
+        float drop = Mathf.Clamp01(at / LandSeconds), back = at - LandSeconds;
+        float height = LandHeight * (1f - drop) * (1f - drop) + (back > 0f && back < ReboundSeconds ? ReboundHeight * Mathf.Sin(Mathf.PI * back / ReboundSeconds) : 0f);
+        Appear(1f - Mathf.Clamp01(at / AppearSeconds), 1f - Mathf.Clamp01(at / CoolSeconds), height);
+    }
+
+    // The presence's own dissolve, flash and drop, written only when they change (a hit flash or a lift of something else is left alone).
+    private void Appear(float dissolveValue, float flashValue, float height)
+    {
+        if (dissolveValue != ownDissolve) { ownDissolve = dissolveValue; actor.SetDissolve(dissolveValue); }
+        if (flashValue != ownFlash) { ownFlash = flashValue; actor.SetFlash(flashValue); }
+        var raised = Vector3.up * height;
+        if (raised != presenceLift) { presenceLift = raised; footPlace?.Invoke(placed); }
     }
 
     // Up from the slump: the `recover` motion when the rig has one (it starts from the pose being shown), the idle otherwise.
@@ -167,6 +256,8 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
         if (skillFacing != null) skillFacing.SkillFaced -= OnSkillFaced;
         skillFacing = null;
         reconnecting=false;lowerSpan=StringLowerSeconds;stat = null;
+        if (groundShadow != null) groundShadow.Suppressed = false;
+        presence = null; presenceLooked = presenceHidden = false; shownPhase = -1; presenceGrey = loricaGrey = ownGrey = 0f; ownFlash = ownDissolve = 0f; presenceLift = Vector3.zero; groundShadow = null; stringEntrance = PNVisualStringStyleDefinition.EntranceNone;
         if (pose != null) pose.Unbind();
         stillTimer = moveSpeed = 0f;
         if (actor != null) { DestroyObject(actor.gameObject); actor = null; }
@@ -182,6 +273,17 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
     public void Feed(float dt)
     {
         if (actor == null) return;
+        bool held = DrivePresence();
+        // A Lorica break drains the colour like a death (the strings are the soul); it comes back when they attach again.
+        loricaGrey = Mathf.MoveTowards(loricaGrey, broken && !dead ? LoricaGrey : 0f, GreySpeed * Mathf.Max(0f, dt));
+        float grey = Mathf.Max(presenceGrey, loricaGrey);
+        if (grey != ownGrey) { ownGrey = grey; actor.SetGrey(grey); }   // written only when it changes: something else may grey the puppet too
+        if (held && !(stat != null && stat.IsDead))
+        {
+            if (holdTimer > 0f) holdTimer -= dt;
+            lastPosition = transform.position + (pose != null ? pose.Offset : Vector3.zero); hasLast = true; stillTimer = moveSpeed = 0f;
+            return;
+        }
         // Health is replicated, so the hurt and death of a replica (no damage events run there) are read from it, the same way on every machine.
         if (stat != null && stat.HasHealth)
         {

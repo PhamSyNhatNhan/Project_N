@@ -8,7 +8,7 @@ using EveEngine;
 using UnityEngine;
 
 // Opt-in Play review of the test arena (Docs/SandboxPlan.md, step G14): with the scene ErMode (now a shell) open in the Editor, a trigger file `.utmp/ArenaTrigger.txt` (line 1 = output folder) makes the next Play Mode
-// start check that the default world is `project_n:test_arena`, the player stands at the entry, the dummy and the four star creatures are made, the camera shows the shell view, then it writes a frame and the
+// start check that the default world is `project_n:test_arena`, the player stands at the entry, the dummy and the four star creatures are made, the camera shows the world's view, then it writes a frame and the
 // result to <output>/arena.txt. Not production code.
 public sealed class PNArenaPlayReview : MonoBehaviour
 {
@@ -90,14 +90,71 @@ public sealed class PNArenaPlayReview : MonoBehaviour
         }
         yield return new WaitForEndOfFrame();
         var crownFrame = ScreenCapture.CaptureScreenshotAsTexture(); File.WriteAllBytes(Path.Combine(output, "crown.png"), crownFrame.EncodeToPNG()); Destroy(crownFrame); lines.Add("frame " + Path.Combine(output, "crown.png"));
+        yield return EndingsInPlay();
         yield return new WaitForSeconds(3f);
-        var view = PNCameraDirector.Current?.ViewCamera;
-        Check(view != null && Mathf.Abs(view.transform.rotation.eulerAngles.x - 45f) < 1f && view.clearFlags == CameraClearFlags.SolidColor, "the camera shows the shell view (pitch 45, solid colour background)");
-        if (view != null) lines.Add("NOTE camera at " + view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor);
+        // The camera follows the view the world asks for (pitch and background from the camera view definition, not fixed numbers: the shell view went from 45 to 38).
+        var director = PNCameraDirector.Current; var view = director?.ViewCamera; var shellView = director?.View;
+        var background = shellView != null ? new Color(shellView.BackgroundR, shellView.BackgroundG, shellView.BackgroundB, 1f) : Color.clear;
+        Check(view != null && shellView != null && Mathf.Abs(Mathf.DeltaAngle(view.transform.rotation.eulerAngles.x, shellView.Pitch)) < 1f && view.clearFlags == CameraClearFlags.SolidColor
+            && Mathf.Abs(view.backgroundColor.r - background.r) + Mathf.Abs(view.backgroundColor.g - background.g) + Mathf.Abs(view.backgroundColor.b - background.b) < .01f,
+            "the camera shows the world's view (pitch " + (shellView != null ? shellView.Pitch.ToString("0") : "?") + ", its solid background)");
+        if (view != null) lines.Add("NOTE camera at " + view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor + " view bg " + background);
         yield return new WaitForEndOfFrame();
         var texture = ScreenCapture.CaptureScreenshotAsTexture(); File.WriteAllBytes(Path.Combine(output, "arena.png"), texture.EncodeToPNG()); Destroy(texture); lines.Add("frame " + Path.Combine(output, "arena.png"));
         Finish();
     }
+    // The crown's warning and both gameplay endings in Play (user 2026-12-06): the Starherald refreshes Sidus every 12 s before its 15 s run out, so the review fast-forwards
+    // the Starchanter's Buffs (authority collection) into the last 3 s, records the warning, lets it expire (shatter), then dispels the Starkeeper's (shatter). Frames go to
+    // <output>/end/NNN.png; the health bar's height is sampled every frame after each ending (it must ease down, not jump).
+    private IEnumerator EndingsInPlay()
+    {
+        var cam = PNCameraDirector.Current?.ViewCamera; var sidusId = EveId.Parse("project_n:sidus_star");
+        var chanter = UnityEngine.Object.FindObjectsByType<PNEnemyStat>().FirstOrDefault(x => x.IsSidus && x.CharacterDefinitionId == "project_n:starchanter");
+        var keeper = UnityEngine.Object.FindObjectsByType<PNEnemyStat>().FirstOrDefault(x => x.IsSidus && x.CharacterDefinitionId == "project_n:starkeeper");
+        if (cam == null || chanter == null || keeper == null) { Check(false, "endings in Play: a camera and both Sidus monsters"); yield break; }
+        var folder = Path.Combine(output, "end"); Directory.CreateDirectory(folder); foreach (var old in Directory.GetFiles(folder, "*.png")) File.Delete(old);
+        int frame = 0;
+        IEnumerator Shot() { yield return new WaitForEndOfFrame(); var t = ScreenCapture.CaptureScreenshotAsTexture(); File.WriteAllBytes(Path.Combine(folder, (frame++).ToString("D3") + ".png"), t.EncodeToPNG()); Destroy(t); }
+        float Bar(PNStat stat) { var bar = GameObject.Find("Combat UI " + stat.EntityId); return bar != null ? cam.WorldToScreenPoint(bar.transform.position).y - cam.WorldToScreenPoint(stat.transform.position).y : float.NaN; }
+        int Endings() => UnityEngine.Object.FindObjectsByType<MeshRenderer>().Count(r => r.name == "Sidus crown ending" && r.enabled);
+
+        var buffs = chanter.GetComponent<PNBuffManager>().Buffs; var sidus = buffs.Snapshot().FirstOrDefault(x => x.Id == sidusId);
+        Check(sidus?.Remaining != null, "the Starchanter's Sidus has a countdown (" + sidus?.Remaining + ")");
+        if (sidus?.Remaining == null) yield break;
+        buffs.Advance(sidus.Remaining.Value - 2.6);
+        yield return new WaitForSeconds(.4f);
+        var left = buffs.Snapshot().FirstOrDefault(x => x.Id == sidusId)?.Remaining; lines.Add("NOTE Starchanter Sidus left after fast-forward " + left);
+        Check(left != null && left < PNSidusCrownTimeline.WarnSeconds, "the Starchanter's Sidus is in its last " + PNSidusCrownTimeline.WarnSeconds + " s");
+        float warnFrom = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - warnFrom < .5f) yield return Shot();   // a few warning frames (4 Hz blink)
+        float before = Bar(chanter); var heights = new List<float>(); bool shattered = false; float end = Time.realtimeSinceStartup + 4f;
+        while (Time.realtimeSinceStartup < end && chanter.IsSidus) yield return null;
+        Check(!chanter.IsSidus, "the Starchanter's Sidus expired");
+        for (float t0 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t0 < .6f;) { shattered |= Endings() > 0; heights.Add(Bar(chanter)); yield return Shot(); }
+        Check(shattered, "expiry draws the shatter in Play");
+        lines.Add("NOTE bar of Starchanter (expired, frames slowed by screenshots): " + string.Join(" ", heights.Select(h => h.ToString("0"))));
+
+        var keeperBuffs = keeper.GetComponent<PNBuffManager>().Buffs; before = Bar(keeper); heights.Clear(); shattered = false;
+        keeperBuffs.RemoveMatching(x => x.Id == sidusId, PNBuffEndReason.Dispelled);
+        yield return null;
+        Check(!keeper.IsSidus, "the Starkeeper's Sidus was dispelled");
+        for (float t0 = Time.realtimeSinceStartup; Time.realtimeSinceStartup - t0 < .6f;) { shattered |= Endings() > 0; heights.Add(Bar(keeper)); yield return null; }   // no screenshots here: capturing makes each frame long, which hides the easing
+        Check(shattered, "a dispel draws the shatter in Play");
+        Ease("Starkeeper (dispelled)", before, heights);
+        Check(PNOverheadSpace.HeightOf(chanter.gameObject) == 0 || chanter.IsSidus, "the Starchanter's room is returned");
+        lines.Add("frames " + frame + " in " + folder);
+        yield return new WaitForSeconds(.3f);
+        Check(Endings() == 0, "the shatters finish and leave nothing drawn");
+    }
+    // The bar comes down by the reserved height over several frames (PNOverheadSpace eases at 1.5 m/s), not in one step.
+    private void Ease(string who, float before, List<float> heights)
+    {
+        var valid = heights.Where(h => !float.IsNaN(h)).ToList(); if (valid.Count == 0 || float.IsNaN(before)) { Check(false, "the bar of " + who + " can be measured"); return; }
+        float drop = before - valid[valid.Count - 1], biggest = 0, prev = before; int moving = 0;
+        foreach (var h in valid) { float step = prev - h; biggest = Mathf.Max(biggest, step); if (step > .5f) moving++; prev = h; }
+        lines.Add("NOTE bar of " + who + ": down " + drop.ToString("0.0") + " px over " + moving + " frames, biggest step " + biggest.ToString("0.0") + " px; " + string.Join(" ", valid.Take(20).Select(h => h.ToString("0"))));
+        Check(drop > 10f && moving >= 3 && biggest < drop * .6f, "the bar of " + who + " eases down after the crown ends (" + drop.ToString("0") + " px, " + moving + " frames)");
+    }
+
     private void Finish()
     {
         File.WriteAllText(Path.Combine(output, "arena.txt"), (failed ? "FAIL\n" : "PASS\n") + string.Join("\n", lines));

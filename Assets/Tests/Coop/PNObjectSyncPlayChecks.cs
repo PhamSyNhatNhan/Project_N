@@ -13,7 +13,7 @@ namespace ProjectN.Coop.Tests
     // Client2 (and client1) must see the host's projectiles as copies through the object channel, and see the pet at the same size and near its owner (PNMove + summon_scale).
     public static class PNObjectSyncPlayChecks
     {
-        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Slow || TraitScenario || MultiStrike || Push;
+        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
         private static bool Dodge => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodge");
         // V2 variant of the dodge fixture: the host drops a cylinder blast where it sees the player (plan 4.4c); the machine of the player decides whether it hurt him.
         // O7 (--pn-object-sync-strike): the host spawns a Starkeeper next to the players and its AI sweeps them; every other machine must replay the sweep from the enemy's `skill_cast` block.
@@ -21,6 +21,12 @@ namespace ProjectN.Coop.Tests
         // Time check (--pn-object-sync-slow): the host slows a Starkeeper's own clock (as a slow area would) 15 s in; every machine records how long its copy of each sweep ran against how long the stream listed the run.
         private static bool Slow => Environment.GetCommandLineArgs().Contains("--pn-object-sync-slow");
         private static bool StrikeAll => Environment.GetCommandLineArgs().Contains("--pn-object-sync-strikeall");
+        // Sidus crown (--pn-object-sync-crown, Docs/BuffLookPlan.md): the host spawns a Starherald with two neighbours; every machine must draw the crown from its Buff replica, reserve the room
+        // over the head, and after the host dispels Sidus draw the shatter and return the room.
+        private static bool Crown => Environment.GetCommandLineArgs().Contains("--pn-object-sync-crown");
+        // Entrance / exit over the wire (Docs/EnemyEntranceExitPlan.md P6): the host spawns two Starweavers with their falling-star entrance, every machine must see them arrive, drawn, then
+        // act, and after the host kills them see the star dust and the removal.
+        private static bool PresenceScenario => Environment.GetCommandLineArgs().Contains("--pn-object-sync-presence");
         private static bool Strike => Environment.GetCommandLineArgs().Contains("--pn-object-sync-strike");
         private static bool DodgeBlast => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeblast");
         private static bool DodgeMelee => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgemelee");
@@ -112,6 +118,8 @@ namespace ProjectN.Coop.Tests
             if (Strike) { yield return StrikeBody(folder, name, e1, log); yield break; }
             if (Slow) { yield return SlowBody(folder, name, e1, log); yield break; }
             if (StrikeAll) { yield return StrikeAllBody(folder, name, e1, log); yield break; }
+            if (Crown) { yield return CrownBody(folder, name, e1, log); yield break; }
+            if (PresenceScenario) { yield return PresenceBody(folder, name, e1, log); yield break; }
             if (Quiet) { yield return QuietBody(folder, name, e1, log); yield break; }
             if (O6) { yield return O6Body(folder, name, e1, log); yield break; }
             var petSkill = e1.GetComponent<PNEve2Skill>();
@@ -1439,6 +1447,110 @@ namespace ProjectN.Coop.Tests
             if (hostTable.Count == 0 && host) throw new Exception("no enemy published an Action " + log);
             if (!host && lost.Count > 0) throw new Exception("this machine dropped replays " + log);
             if (!host && seen.Count == 0) throw new Exception("this machine replayed nothing " + log);
+        }
+
+        private static IEnumerator CrownBody(string folder, string name, PNPlayerMove e1, System.Text.StringBuilder log)
+        {
+            bool Has(string value) => File.Exists(Path.Combine(folder, value));
+            bool host = name == "host"; var sidusId = EveId.Parse("project_n:sidus_star");
+            var characters = new[] { "project_n:starherald", "project_n:starchanter", "project_n:starkeeper" };
+            if (host)
+            {
+                var world = PNLocalWorldContext.Current.World;
+                for (int i = 0; i < characters.Length; i++)
+                {
+                    var request = new PNEntityRequest { Entity = "project_n:enemy", Template = "project_n:enemy", Character = characters[i], World = world, WorldIncarnation = world.Incarnation, ContentSlot = PNGridWorldController.SlotId, SceneKey = "objectsync:crown" + i, EntityKey = "", Position = e1.transform.position + new Vector3(5f + i * 1.5f, 0, (i - 1) * 1.5f) };
+                    if (PNEntityHosts.For(EveRegistrySession.Context).TrySpawn(request, null, null, error => Debug.LogException(error)) == null) throw new Exception("the host refused " + characters[i]);
+                }
+            }
+            MeshRenderer[] Crowns() => UnityEngine.Object.FindObjectsByType<MeshRenderer>().Where(r => r != null && r.name == "Sidus crown" && r.enabled).ToArray();
+            PNEnemyStat[] Roomed() => UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Where(x => PNOverheadSpace.HeightOf(x.gameObject) > 0).ToArray();
+            int Endings() => UnityEngine.Object.FindObjectsByType<MeshRenderer>().Count(r => r != null && r.name == "Sidus crown ending" && r.enabled);
+            yield return Wait(() => Crowns().Length >= 2, "two crowns", 40, () => "crowns=" + Crowns().Length + " roomed=" + Roomed().Length);
+            yield return new WaitForSeconds(.6f);
+            var roomed = Roomed(); int crowns = Crowns().Length;
+            log.Append(name + " crowns=" + crowns + " roomed=" + string.Join("/", roomed.Select(x => x.CharacterDefinitionId.ToString().Replace("project_n:", "") + "@" + PNOverheadSpace.HeightOf(x.gameObject).ToString("0.00"))) + " gpu=" + SystemInfo.graphicsDeviceType + "; ");
+            if (crowns != roomed.Length || roomed.Any(x => Math.Abs(PNOverheadSpace.HeightOf(x.gameObject) - PNSidusCrownTimeline.Reserve) > 1e-4f)) throw new Exception("each crown reserves its room " + log);
+            if (roomed.Any(x => x.CharacterDefinitionId.ToString() == "project_n:starherald")) throw new Exception("the Starherald wears a crown " + log);
+            var shots = Path.Combine(folder, "shots"); Directory.CreateDirectory(shots);
+            Texture2D texture = null;
+            try { texture = ShotFrame(roomed[0].transform, e1.transform); File.WriteAllBytes(Path.Combine(shots, name + "_crown.png"), texture.EncodeToPNG()); }
+            catch (Exception e) { log.Append("shot failed " + e.Message + "; "); }
+            finally { if (texture != null) UnityEngine.Object.Destroy(texture); }
+            Mark(folder, name + "-crown");
+            if (host)
+            {
+                yield return Wait(() => Has("client1-crown") && Has("client2-crown"), "every machine drew the crowns");
+                foreach (var stat in UnityEngine.Object.FindObjectsByType<PNEnemyStat>()) stat.GetComponent<PNBuffManager>()?.Buffs.RemoveMatching(x => x.Id == sidusId, PNBuffEndReason.Dispelled);
+                Mark(folder, "host-dispel");
+            }
+            else yield return Wait(() => Has("host-dispel"), "host dispel");
+            var watched = roomed.Where(x => x != null).ToArray(); int mostEndings = 0; double until = Time.realtimeSinceStartupAsDouble + 3; bool shot = false; double firstEnding = -1;
+            while (Time.realtimeSinceStartupAsDouble < until && (watched.Any(x => x != null && PNOverheadSpace.HeightOf(x.gameObject) > 0) || mostEndings == 0 || !shot && firstEnding >= 0))
+            {
+                int n = Endings(); mostEndings = Math.Max(mostEndings, n);
+                if (n > 0 && firstEnding < 0) firstEnding = Time.realtimeSinceStartupAsDouble;
+                if (firstEnding >= 0 && Time.realtimeSinceStartupAsDouble - firstEnding >= .1 && !shot) { shot = true; /* 0.1 s in: the first frame of the shatter draws almost nothing */ try { texture = ShotFrame(watched[0].transform, e1.transform); File.WriteAllBytes(Path.Combine(shots, name + "_shatter.png"), texture.EncodeToPNG()); } catch (Exception e) { log.Append("shot failed " + e.Message + "; "); } finally { if (texture != null) UnityEngine.Object.Destroy(texture); texture = null; } }
+                yield return null;
+            }
+            bool gpu = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+            log.Append(name + " after dispel: endings=" + mostEndings + " roomLeft=" + watched.Count(x => x != null && PNOverheadSpace.HeightOf(x.gameObject) > 0) + "; ");
+            if (watched.Any(x => x != null && PNOverheadSpace.HeightOf(x.gameObject) > 0)) throw new Exception("the room is returned after the dispel " + log);
+            if (gpu && mostEndings == 0) throw new Exception("the dispel draws the shatter " + log);
+            Mark(folder, name + "-done");
+            yield return Wait(() => Has("host-done") && Has("client1-done") && Has("client2-done"), "all done");
+        }
+
+        private static IEnumerator PresenceBody(string folder, string name, PNPlayerMove e1, System.Text.StringBuilder log)
+        {
+            bool Has(string value) => File.Exists(Path.Combine(folder, value));
+            bool host = name == "host"; bool gpu = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+            if (host)
+            {
+                var world = PNLocalWorldContext.Current.World;
+                for (int i = 0; i < 2; i++)
+                {
+                    var request = new PNEntityRequest { Entity = "project_n:enemy", Template = "project_n:enemy", Character = "project_n:starweaver", World = world, WorldIncarnation = world.Incarnation, ContentSlot = PNGridWorldController.SlotId, SceneKey = "objectsync:presence" + i, EntityKey = "", Position = e1.transform.position + new Vector3(5f + i * 2f, 0, (i - .5f) * 2f), UseEntrance = true };
+                    if (PNEntityHosts.For(EveRegistrySession.Context).TrySpawn(request, null, null, error => Debug.LogException(error)) == null) throw new Exception("the host refused the Starweaver");
+                }
+            }
+            PNEntityPresence[] Mine() => PNEntityPresence.Live.Where(p => p != null && p.Configured && p.GetComponent<PNStat>() != null && p.GetComponent<PNStat>().CharacterDefinitionId == "project_n:starweaver").ToArray();
+            var phases = new HashSet<PNPresencePhase>(); int mostEntrances = 0, mostExits = 0; bool sawAwait = false, targetableEarly = false;
+            // A presence is listed from its Begin, before Load gives it its first phase (the default reads Active): count a phase only once the body is loaded and (on a client) the image has come.
+            var left = new HashSet<PNEntityPresence>();
+            bool Settled(PNEntityPresence p) => p.GetComponent<PNStat>() != null && p.GetComponent<EveEntityLoader>() != null && p.GetComponent<EveEntityLoader>().IsReady && !p.AwaitingImage;
+            void Watch()
+            {
+                foreach (var p in Mine()) { sawAwait |= p.AwaitingImage; if (!Settled(p)) continue; phases.Add(p.Phase); if (p.Phase != PNPresencePhase.Active) left.Add(p); var stat = p.GetComponent<PNStat>(); if (p.Phase == PNPresencePhase.Arriving && !p.AwaitingImage && !stat.Absent && p.Entrance != null) targetableEarly = true; }
+                mostEntrances = Math.Max(mostEntrances, PNPresenceLookSystem.EntrancesDrawn); mostExits = Math.Max(mostExits, PNPresenceLookSystem.ExitsDrawn);
+            }
+            double until = Time.realtimeSinceStartupAsDouble + 40;
+            while (Mine().Length < 2 && Time.realtimeSinceStartupAsDouble < until) { Watch(); yield return null; }
+            if (Mine().Length < 2) throw new Exception("two Starweavers with a presence exist " + log);
+            // Arrival: until every one acts. A late machine may see it start in Waking, never as an untargetable Active.
+            until = Time.realtimeSinceStartupAsDouble + 20;
+            while (Mine().Any(p => !left.Contains(p) || p.Phase != PNPresencePhase.Active || p.AwaitingImage) && Time.realtimeSinceStartupAsDouble < until) { Watch(); yield return null; }
+            if (Mine().Any(p => p.Phase != PNPresencePhase.Active || !left.Contains(p))) throw new Exception("every Starweaver ends up Active here " + log);
+            log.Append(name + " arrival phases=" + string.Join("/", phases.OrderBy(x => x)) + " awaitedImage=" + sawAwait + " stars drawn=" + mostEntrances + "; ");
+            if (targetableEarly) throw new Exception("an arriving body was targetable here " + log);
+            if (phases.Count == 0 || phases.All(x => x == PNPresencePhase.Active)) throw new Exception("this machine never saw an entrance phase " + log);
+            if (gpu && mostEntrances == 0 && phases.Contains(PNPresencePhase.Arriving)) throw new Exception("the falling star is drawn here " + log);
+            Mark(folder, name + "-arrived");
+            if (host)
+            {
+                yield return Wait(() => Has("client1-arrived") && Has("client2-arrived"), "every machine saw the arrival");
+                foreach (var p in Mine()) { var hurt = p.GetComponent<PNStat>(); hurt.ReceiveDamage(PNCombatSource.Capture(hurt).Snapshot.CreateDamage(1e12, false, 0, PNContentIds.True)); }
+                Mark(folder, "host-killed");
+            }
+            else yield return Wait(() => Has("host-killed"), "host killed the Starweavers");
+            var watched = Mine(); phases.Clear(); until = Time.realtimeSinceStartupAsDouble + 12;
+            while (Time.realtimeSinceStartupAsDouble < until && (watched.Any(p => p != null && p.isActiveAndEnabled && p.Configured) || mostExits == 0)) { Watch(); yield return null; }
+            log.Append(name + " exit phases=" + string.Join("/", phases.OrderBy(x => x)) + " dust drawn=" + mostExits + " left=" + watched.Count(p => p != null && p.isActiveAndEnabled && p.Configured) + "; ");
+            if (watched.Any(p => p != null && p.isActiveAndEnabled && p.Configured)) throw new Exception("the dead Starweavers are removed here after their exit " + log);
+            if (!phases.Contains(PNPresencePhase.Departing)) throw new Exception("this machine saw the exit play " + log);
+            if (gpu && mostExits == 0) throw new Exception("the star dust is drawn here " + log);
+            Mark(folder, name + "-done");
+            yield return Wait(() => Has("host-done") && Has("client1-done") && Has("client2-done"), "all done");
         }
 
         // The game camera's picture of one enemy rendered into a texture (the window may be hidden).

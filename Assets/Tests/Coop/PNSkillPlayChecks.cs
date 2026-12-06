@@ -768,6 +768,9 @@ namespace ProjectN.Coop.Tests
             {
                 Check(failuresMax == 0, "no view failed (" + failuresMax + ")");
                 Check(totalViewed >= 1, name + " drew the enemies' runs (" + totalViewed + ")");
+                // The enemies arrived (and the Starweaver's entrance ended) before client2 was in: it must see them Active and targetable, no star left drawn, no body stuck in an entrance phase.
+                var stuck = PNEntityPresence.Live.Count(x => x != null && x.Configured && x.isActiveAndEnabled && (x.Phase != PNPresencePhase.Active || x.AwaitingImage || (x.GetComponent<PNStat>() != null && x.GetComponent<PNStat>().Absent)));
+                Check(stuck == 0, name + " has no enemy stuck in an entrance (" + stuck + " of " + PNEntityPresence.Live.Count + " presences); stars drawn now " + PNPresenceLookSystem.EntrancesDrawn);
                 if (name == "client2") Check(firstDraw >= 0 && firstDraw < 6, "client2 drew a run " + firstDraw.ToString("0.00") + " s after it was in play");
             }
             catch (Exception e) { Fail(e); yield break; }

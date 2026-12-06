@@ -7,6 +7,8 @@
           "id": "project_n:standard_run",
           "name": "project_n:run.standard.name",
           "description": "project_n:run.standard.description",
+          "art": "UI/Gates/map_standard",
+          "accent": [ 128, 166, 214 ],
           "floors": [ "project_n:floor_star_1", "project_n:floor_star_2", "project_n:floor_star_3" ],
           "startShards": 0,
           "reviveHealth": 0.3,

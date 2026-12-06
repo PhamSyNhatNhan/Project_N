@@ -20,6 +20,29 @@ public static class PNGateShape
         3f, 53f, 3f, 41f, 11.4f, 32.4f,
     };
 
+    // The upright rhombus of the map ring in an 84 x 200 box: four corners, the tips (top and bottom) softened more than the sides, so the glow and the outline do not turn sharp.
+    public const float DiamondWidth = 84f, DiamondHeight = 200f, DiamondRatio = DiamondHeight / DiamondWidth;
+    private static readonly float[] DiamondVertices = { 42f, 3f, 81f, 100f, 42f, 197f, 3f, 100f };
+    private static readonly float[] DiamondRound = { .13f, .09f, .13f, .09f };   // how far from each vertex the rounding starts, as a fraction of the edge
+    public static float[] DiamondOutline(int perCurve = 8)
+    {
+        if (perCurve < 2 || perCurve > 64) throw new ArgumentOutOfRangeException(nameof(perCurve));
+        var points = new List<float>();
+        for (int c = 0; c < 4; c++)
+        {
+            float vx = DiamondVertices[c * 2], vy = DiamondVertices[c * 2 + 1];
+            int p = (c + 3) % 4, n = (c + 1) % 4; float r = DiamondRound[c];
+            float x0 = vx + (DiamondVertices[p * 2] - vx) * r, y0 = vy + (DiamondVertices[p * 2 + 1] - vy) * r, x1 = vx + (DiamondVertices[n * 2] - vx) * r, y1 = vy + (DiamondVertices[n * 2 + 1] - vy) * r;
+            for (int i = 0; i <= perCurve; i++)
+            {
+                float t = i / (float)perCurve, u = 1 - t;
+                points.Add(u * u * x0 + 2 * u * t * vx + t * t * x1);
+                points.Add(u * u * y0 + 2 * u * t * vy + t * t * y1);
+            }
+        }
+        return points.ToArray();
+    }
+
     // Closed outline as x0,y0,x1,y1,... (the first point is not repeated). `perCurve` points are taken on each rounded corner.
     public static float[] Outline(int perCurve = 8)
     {
@@ -65,4 +88,40 @@ public static class PNGateShape
             y[k] = yy; left[k] = lo; right[k] = hi;
         }
     }
+}
+
+// EN: A gate shape with everything a card needs to draw it: the box, the closed outline, its horizontal bands, where the name sits and how big it is. `Gate` is the elongated hexagon of the mode ring;
+//     `Diamond` is the upright rhombus with softened tips of the map ring (so the two screens read differently at a glance). Pure maths, no Unity types.
+// VI: Một hình cổng kèm mọi thứ thẻ cần để vẽ: hộp, viền kín, dải ngang, chỗ đặt tên. `Gate` là lục giác dài của vòng chế độ; `Diamond` là thoi dọc đầu bo của vòng map.
+public sealed class PNGateGeometry
+{
+    public float Width { get; }
+    public float Height { get; }
+    public float Ratio => Height / Width;
+    public float CentreX => Width * .5f;
+    public float CentreY => Height * .5f;
+    public float[] Outline { get; }
+    public float[] StripY { get; }
+    public float[] StripLeft { get; }
+    public float[] StripRight { get; }
+    // The name: top and height as fractions of the box height, inset from each side as a fraction of the width, font size as a fraction of the width, and whether it may wrap onto two lines.
+    public float LabelTop { get; }
+    public float LabelHeight { get; }
+    public float LabelInset { get; }
+    public float FontFactor { get; }
+    public bool WrapLabel { get; }
+    // The thin outer outline is the card outline scaled about the centre.
+    public float OuterScaleX { get; }
+    public float OuterScaleY { get; }
+    // How much wider than the mode ring's card the ring draws this gate (the rhombus is narrow at its tips, so its card is a little wider).
+    public float CardScale { get; }
+
+    private PNGateGeometry(float width, float height, float[] outline, float labelTop, float labelHeight, float labelInset, float font, bool wrap, float outerX, float outerY, float cardScale)
+    {
+        Width = width; Height = height; Outline = outline; LabelTop = labelTop; LabelHeight = labelHeight; LabelInset = labelInset; FontFactor = font; WrapLabel = wrap; OuterScaleX = outerX; OuterScaleY = outerY; CardScale = cardScale;
+        PNGateShape.Strips(outline, 24, out var y, out var left, out var right); StripY = y; StripLeft = left; StripRight = right;
+    }
+
+    public static readonly PNGateGeometry Gate = new PNGateGeometry(PNGateShape.Width, PNGateShape.Height, PNGateShape.Outline(8), .66f, .1f, 0f, .16f, false, 1.068f, 1.035f, 1f);
+    public static readonly PNGateGeometry Diamond = new PNGateGeometry(PNGateShape.DiamondWidth, PNGateShape.DiamondHeight, PNGateShape.DiamondOutline(8), .4f, .2f, .16f, .115f, true, 1.07f, 1.035f, 1.18f);
 }

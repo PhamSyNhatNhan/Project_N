@@ -7,6 +7,8 @@
       "data": {
         "enemyTypeId": "base:normal",
         "body": {
+          "entrance": { "id": "project_n:entrance.falling_star", "arriving": 0.7, "dormant": 0.6, "waking": 0.6 },
+          "exit": "project_n:exit.star_dust",
           "prefab": "starreaper",
           "visual": "project_n:starreaper",
           "build": "short",

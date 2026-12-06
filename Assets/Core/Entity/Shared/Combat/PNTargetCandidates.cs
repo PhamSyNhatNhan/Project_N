@@ -27,8 +27,8 @@ public sealed class PNTargetCandidates
     // Direct array access for the per-tick contact loops (valid up to Count; do not keep it across ticks).
     public Candidate[] RawItems => items;
     public int Count => count;
-    // Dead check: an entity without a Health resource is never dead.
-    public static bool IsDead(PNStat stat) => stat.IsDead;
+    // Dead check for targeting: dead, or not in the world yet (an entrance still playing, PNStat.Absent). An entity without a Health resource is never dead.
+    public static bool IsDead(PNStat stat) => stat.IsDead || stat.Absent;
     // Ready, active, executable, alive.
     public static bool IsLive(PNStat stat) => stat != null && stat.IsReady && stat.gameObject.activeInHierarchy && PNWorldGameplay.CanExecute(stat) && !IsDead(stat);
     // Membership refresh: rebuilds the list from the world's entities.

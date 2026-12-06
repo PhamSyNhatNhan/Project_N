@@ -102,6 +102,11 @@ public sealed class PNMenuVisualReview : MonoBehaviour
         yield return Cost("ring (6 gates)", 120);
         ring.Turn(2); yield return Frames(6); yield return Shot("ring_turning"); yield return Frames(60); yield return Shot("ring_after_turn");
 
+        var mapRuns = EveRegistrySession.Current.RogueliteRuns().Snapshot().Values.Where(x => !x.Hidden).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList();
+        var mapRing = new PNRunMapScreen(mapRuns, "", new Color(.7f, .75f, .85f), r => { });
+        flow.Push(mapRing); yield return Frames(120); yield return Shot("map_ring_a"); mapRing.Turn(1); yield return Frames(80); yield return Shot("map_ring_b"); flow.RequestBack();
+        yield return Frames(30);
+
         flow.Push(new PNSetupScreen(modes[0], (m, s) => { }));
         yield return Frames(40); yield return Shot("setup_entering"); yield return Frames(80); yield return Shot("setup");
 
@@ -120,7 +125,7 @@ public sealed class PNMenuVisualReview : MonoBehaviour
         flow.Push(character);
         yield return Frames(40); yield return Shot("character_entering"); yield return Frames(120); yield return Shot("character_eve");
         yield return Cost("character screen", 120);
-        character.Select(2, true); yield return Frames(8); yield return Shot("character_switching"); yield return Frames(60); yield return Shot("character_mira");
+        character.Select(2, true); yield return Frames(8); yield return Shot("character_switching"); yield return Frames(12); yield return Shot("character_switching_star"); yield return Frames(60); yield return Shot("character_mira");
         }
         if (pagesOnly) yield return TopRow(ui, Frames, Shot);
         yield return Pages(flow, pagesOnly, Frames, Shot, fail);

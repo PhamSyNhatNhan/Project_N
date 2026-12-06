@@ -509,7 +509,7 @@ public sealed class PNUiRuntime : MonoBehaviour
             float referenceHeight=owner.HudRoot.resolvedStyle.height;
             if(float.IsNaN(referenceHeight) || float.IsInfinity(referenceHeight) || referenceHeight<=0)
             { root.style.display=DisplayStyle.None; if(buffRoot!=null)buffRoot.style.display=DisplayStyle.None; return false; }
-            bool visible=!owner.MenuOpen && camera!=null && stat.IsReady && stat.isActiveAndEnabled && stat.gameObject.activeInHierarchy && stat.HealthBar!=PNHealthBarMode.Hidden && PNVitals.TryRead(stat,PNContentIds.Health,out _,out _,out var dead) && !dead;
+            bool visible=!owner.MenuOpen && camera!=null && stat.IsReady && !stat.Absent && stat.isActiveAndEnabled && stat.gameObject.activeInHierarchy && stat.HealthBar!=PNHealthBarMode.Hidden && PNVitals.TryRead(stat,PNContentIds.Health,out _,out _,out var dead) && !dead;
             // The root only moves on physics steps while the camera and the puppet are drawn between them (PNPhysicsPose), so the bars anchor to the drawn place too. Zero for a body without it.
             var smoothing=PNPhysicsPose.OffsetOf(stat.transform);
             var drawn=stat.transform.position+smoothing;

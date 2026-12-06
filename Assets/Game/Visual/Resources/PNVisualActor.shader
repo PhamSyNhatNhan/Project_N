@@ -1,7 +1,8 @@
 // NOTE: two passes, because the project has two renderers and a camera picks one: the default is the URP 2D Renderer (index 0, draws `Universal2D`) and the Hall's camera uses the
 //       3D renderer (index 1, draws `UniversalForward`). A pass tagged for only one of them is silently not drawn by the other (an invisible puppet, no error).
 // Visual actor: every part of one puppet is a quad of one mesh. Part colours (skin, eye, ...) and the part alpha live in the vertex colour; the effects that apply to the
-// WHOLE actor travel in the second UV set so the shared material keeps batching: x = flash towards white (0..1), y = fade (alpha multiplier).
+// WHOLE actor travel in the second UV set so the shared material keeps batching: x = flash towards white (0..1), y = fade (alpha multiplier), z = grey,
+// w = dissolve threshold per vertex (PNVisualActor.SetDissolve; > 1.5 = whole, no dissolve): the puppet breaks into noise pieces with a bright edge, top first.
 // A glow (PNVisualGlow) travels per part in uv4..uv7, present only on actors that were asked to glow: uv4 = amount, spill, key tolerance, keyed; uv5 = key paint, bleed width;
 // uv6 = light; uv7 = hot middle. Amount 0 (the normal case) costs one branch.
 Shader "PN/VisualActor"
@@ -47,8 +48,8 @@ Shader "PN/VisualActor"
         CBUFFER_END
         float _PaperCasterCount;
         float4 _PaperCasterA[128],_PaperCasterB[128],_PaperCasterC[128],_PaperCasterBounds[128],_PaperCasterMeta[128];
-        struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; float2 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3; half4 color : COLOR; float4 glow : TEXCOORD4; float4 glowKey : TEXCOORD5; float4 glowColor : TEXCOORD6; float4 glowCore : TEXCOORD7; };
-        struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float2 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3;float2 localXY:TEXCOORD4; half4 color : COLOR; float4 glow : TEXCOORD5; half4 glowKey : TEXCOORD6; half4 glowColor : TEXCOORD7; half4 glowCore : TEXCOORD8; };
+        struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3; half4 color : COLOR; float4 glow : TEXCOORD4; float4 glowKey : TEXCOORD5; float4 glowColor : TEXCOORD6; float4 glowCore : TEXCOORD7; };
+        struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3;float2 localXY:TEXCOORD4; half4 color : COLOR; float4 glow : TEXCOORD5; half4 glowKey : TEXCOORD6; half4 glowColor : TEXCOORD7; half4 glowCore : TEXCOORD8; };
         Varyings vert(Attributes input)
         {
             Varyings output;
@@ -71,6 +72,18 @@ Shader "PN/VisualActor"
             float2 cell = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
             return lerp(lerp(hashPaper(cell), hashPaper(cell + float2(1,0)), f.x),
                         lerp(hashPaper(cell + float2(0,1)), hashPaper(cell + 1), f.x), f.y);
+        }
+        // Dissolve (Docs/EnemyEntranceExitPlan.md 3.7, star dust / a star becoming a body): a fragment stays while its noise is under the vertex threshold (w);
+        // the threshold falls with height on the CPU side, so the top goes first and the feet last (and come back first). Pieces near the border glow.
+        static const half3 DissolveEdge = half3(.74, .82, 1);
+        half dissolveKeep(float threshold, float2 xy, out half edge)
+        {
+            edge = 0;
+            if (threshold > 1.5) return 1;
+            float n = .55 * (paperNoise(xy * 26) * .7 + paperNoise(xy * 71 + 7) * .3);
+            half keep = step(n, threshold);
+            edge = keep * (1 - smoothstep(0, .07, threshold - n));
+            return keep;
         }
         // Sample only this sprite. Expanded gutters must never borrow another atlas tile.
         // gShaded: this fragment's part is drawn from its pre-baked shaded copy (layer.y), so the LIVE ink path reads the shade tiles instead of the atlas (set once per fragment in fragDynamic).
@@ -278,8 +291,11 @@ Shader "PN/VisualActor"
             half alpha = faceAlpha + backAlpha * (1 - faceAlpha);
             half3 premul = facePremul + backPremul * (1 - faceAlpha);
             rgb = alpha > .0001 ? premul / alpha : half3(0,0,0);
+            rgb = lerp(rgb, dot(rgb, half3(.299, .587, .114)).xxx, saturate(input.effect.z));   // grey: a lifeless puppet (entrance, Lorica break, death)
             rgb = lerp(rgb, half3(1, 1, 1), saturate(input.effect.x));
-            return half4(rgb, alpha * input.color.a * saturate(input.effect.y));
+            half border; half keep = dissolveKeep(input.effect.w, input.localXY, border);
+            rgb = lerp(rgb, DissolveEdge, border);
+            return half4(rgb, alpha * input.color.a * saturate(input.effect.y) * keep);
         }
         // PN_BAKED: the atlas was baked with the ink marks (PNInkBake), so only what must stay dynamic is done here: part tint, overlap shadow, flash and fade.
         half4 frag(Varyings input) : SV_Target
@@ -295,8 +311,11 @@ Shader "PN/VisualActor"
                 rgb = lerp(rgb, rgb * half3(.48,.43,.58), overlap * _OverlapShadow);
             }
             rgb = paintGlow(rgb, texel.rgb * input.color.rgb, input);
+            rgb = lerp(rgb, dot(rgb, half3(.299, .587, .114)).xxx, saturate(input.effect.z));
             rgb = lerp(rgb, half3(1, 1, 1), saturate(input.effect.x));
-            return half4(rgb, texel.a * input.color.a * saturate(input.effect.y));
+            half border; half keep = dissolveKeep(input.effect.w, input.localXY, border);
+            rgb = lerp(rgb, DissolveEdge, border);
+            return half4(rgb, texel.a * input.color.a * saturate(input.effect.y) * keep);
 #else
             return fragDynamic(input);
 #endif

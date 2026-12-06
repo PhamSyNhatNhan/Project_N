@@ -123,7 +123,8 @@ public sealed class PNSpawnerService : MonoBehaviour
             var request = new PNEntityRequest
             {
                 Entity = entry.Entity, Template = entry.Entity, Character = entry.Character, World = World, WorldIncarnation = World.Incarnation,
-                ContentSlot = "main", SceneKey = config.SceneKey, EntityKey = "", Position = position
+                ContentSlot = "main", SceneKey = config.SceneKey, EntityKey = "", Position = position,
+                UseEntrance = true   // the monster plays its body.entrance (Docs/EnemyEntranceExitPlan.md): it is the warning that it is coming
             };
             if (Intercept != null) { if (Intercept(request)) { asked++; worldCount++; Spawned++; } continue; }
             var spot = (x, z); building.Add(spot);

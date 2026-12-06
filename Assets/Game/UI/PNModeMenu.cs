@@ -126,8 +126,13 @@ internal sealed class PNModeMenu : IDisposable
         if (icon != null && characterIcon.style.backgroundImage.value.texture != icon) characterIcon.style.backgroundImage = icon;
         double now = Time.realtimeSinceStartupAsDouble;
         float dt = rowClock < 0 ? 0 : (float)Math.Min(.1, now - rowClock); rowClock = now;
-        if (!hall && !lobby) { ResetRow(); return; }
-        // Right to left from the 12 px margin: each slot is the button's side grown by its hover, so a grown button pushes the ones to its left.
+        // In a run the pause star keeps its own place and size and only grows in place, by the same rule as the Hall's row (user 2026-12-06).
+        if (!hall && !lobby)
+        {
+            if (phase == PNFlowPhase.Run && !owner.MenuOpen && pause.ToggleButton.style.display != DisplayStyle.None) { TickRunStar(dt); return; }
+            ResetRow(); return;
+        }
+        // Right to left from the 12 px margin: each button keeps its own fixed slot and only grows in place on hover (user 2026-12-06: no pushing).
         float side = pause.ToggleSize, cursor = RowMargin;
         var items = hall ? new[] { pauseItem, characterItem, modeItem } : new[] { pauseItem, characterItem };
         foreach (var item in items)
@@ -135,13 +140,21 @@ internal sealed class PNModeMenu : IDisposable
             if (item.Button.style.display == DisplayStyle.None) { item.Hovered = item.Pressed = false; item.Hover = item.Press = 0; continue; }
             item.Hover = PNMenuMotion.Clamp01(item.Hover + (item.Hovered ? dt / HoverIn : -dt / HoverOut));
             item.Press = PNMenuMotion.Clamp01(item.Press + (item.Pressed ? dt : -dt) / PressTime);
-            float grow = 1 + (HoverScale - 1) * item.HoverEased, scale = grow * (1 + (PressScale - 1) * item.PressEased), slot = side * grow;
-            float right = cursor + (slot - side) * .5f;
+            float grow = 1 + (HoverScale - 1) * item.HoverEased, scale = grow * (1 + (PressScale - 1) * item.PressEased), slot = side;
+            float right = cursor;
             item.Button.style.right = right; item.Button.style.width = side; item.Button.style.height = side;
             item.Button.style.scale = new Scale(new Vector2(scale, scale));
             // The pause star keeps its stylesheet margin, so the gap is counted from its real edge.
             cursor += slot + RowGap + Margin(item.Button.resolvedStyle.marginLeft) + Margin(item.Button.resolvedStyle.marginRight);
         }
+    }
+    private void TickRunStar(float dt)
+    {
+        var item = pauseItem;
+        item.Hover = PNMenuMotion.Clamp01(item.Hover + (item.Hovered ? dt / HoverIn : -dt / HoverOut));
+        item.Press = PNMenuMotion.Clamp01(item.Press + (item.Pressed ? dt : -dt) / PressTime);
+        float scale = (1 + (HoverScale - 1) * item.HoverEased) * (1 + (PressScale - 1) * item.PressEased);
+        item.Button.style.scale = new Scale(new Vector2(scale, scale));
     }
     private static float Margin(float value) => float.IsFinite(value) ? value : 0;
     private static void Show(VisualElement element, bool show) => element.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;

@@ -103,30 +103,40 @@ public sealed class PNRoomSpawn
     public EveId Entity { get; }
     public int Count { get; }
     public string Group { get; }
-    public PNRoomSpawn(EveId character, EveId entity, int count, string group)
+    // The room's own numbers over the character's body.entrance (Docs/EnemyEntranceExitPlan.md 3.3): arriving, dormant, waking, greyLevel; null = the character's. It cannot change which entrance plays.
+    public JObject Entrance { get; }
+    public PNRoomSpawn(EveId character, EveId entity, int count, string group, JObject entrance = null)
     {
         if (!character.IsValid || !entity.IsValid) throw new FormatException("a spawn needs a character and an entity role.");
         if (count < 1 || count > PNRogueliteLimits.SpawnCount) throw new FormatException("a spawn count is 1-" + PNRogueliteLimits.SpawnCount + ".");
-        Character = character; Entity = entity; Count = count; Group = PNSyncKey.Require(group, "spawn group");
+        if (entrance != null && entrance.Count > 0) new PNEntranceTiming(0, 0, 0, 0).With(entrance);   // only known fields, each within its limits
+        Character = character; Entity = entity; Count = count; Group = PNSyncKey.Require(group, "spawn group"); Entrance = entrance != null && entrance.Count > 0 ? entrance : null;
     }
     public static PNRoomSpawn Parse(JToken token)
     {
         var obj = PNBuffContentBatch.Object(token);
-        PNBuffContentBatch.Fields(obj, "character", "entity", "count", "group");
+        PNBuffContentBatch.Fields(obj, "character", "entity", "count", "group", "entrance");
         foreach (var required in new[] { "character", "count", "group" }) if (obj[required] == null) throw new FormatException("spawn " + required + " is required.");
+        JObject entrance = null;
+        if (obj["entrance"] != null) entrance = (JObject)PNBuffContentBatch.Object(obj["entrance"]).DeepClone();
         return new PNRoomSpawn(PNRogueliteParse.Id(obj["character"], "spawn character"), obj["entity"] != null ? PNRogueliteParse.Id(obj["entity"], "spawn entity") : PNRogueliteLimits.DefaultEntity,
-            PNRogueliteParse.IntegerIn(obj, "count", 1, PNRogueliteLimits.SpawnCount), PNBuffContentBatch.String(obj, "group"));
+            PNRogueliteParse.IntegerIn(obj, "count", 1, PNRogueliteLimits.SpawnCount), PNBuffContentBatch.String(obj, "group"), entrance);
     }
 }
 
 public sealed class PNRoomWave
 {
     public double Delay { get; }
+    // Seconds between two enemies of the wave coming in (so their entrances do not all start at once).
+    public double Stagger { get; }
+    public const double DefaultStagger = .15, MaxStagger = 2;
     public IReadOnlyList<PNRoomSpawn> Spawns { get; }
     public int Total { get; }
-    public PNRoomWave(double delay, IEnumerable<PNRoomSpawn> spawns)
+    public PNRoomWave(double delay, IEnumerable<PNRoomSpawn> spawns, double stagger = DefaultStagger)
     {
         if (double.IsNaN(delay) || double.IsInfinity(delay) || delay < 0 || delay > PNRogueliteLimits.MaxWaveDelay) throw new FormatException("wave delay must be in [0, " + PNRogueliteLimits.MaxWaveDelay + "].");
+        if (double.IsNaN(stagger) || stagger < 0 || stagger > MaxStagger) throw new FormatException("wave stagger must be in [0, " + MaxStagger + "].");
+        Stagger = stagger;
         var list = (spawns ?? throw new ArgumentNullException(nameof(spawns))).ToList();
         if (list.Count < 1 || list.Count > PNRogueliteLimits.WaveSpawns) throw new FormatException("a wave holds 1-" + PNRogueliteLimits.WaveSpawns + " spawns.");
         int total = 0; foreach (var spawn in list) total += spawn.Count;
@@ -136,9 +146,10 @@ public sealed class PNRoomWave
     public static PNRoomWave Parse(JToken token)
     {
         var obj = PNBuffContentBatch.Object(token);
-        PNBuffContentBatch.Fields(obj, "delay", "spawns");
+        PNBuffContentBatch.Fields(obj, "delay", "spawns", "stagger");
         return new PNRoomWave(obj["delay"] != null ? PNRogueliteParse.NumberIn(obj, "delay", 0, PNRogueliteLimits.MaxWaveDelay) : 0,
-            PNRogueliteParse.ArrayIn(obj, "spawns", 1, PNRogueliteLimits.WaveSpawns).Select(PNRoomSpawn.Parse));
+            PNRogueliteParse.ArrayIn(obj, "spawns", 1, PNRogueliteLimits.WaveSpawns).Select(PNRoomSpawn.Parse),
+            obj["stagger"] != null ? PNRogueliteParse.NumberIn(obj, "stagger", 0, MaxStagger) : DefaultStagger);
     }
 }
 
@@ -159,6 +170,30 @@ public sealed class PNRoomReward
     }
 }
 
+// Where a room's enemies may come in (Docs/EnemyEntranceExitPlan.md 3.6): at least minPlayerDistance metres from the nearest living player and spacing metres from each other.
+// Both relax when a group is too small to hold them; they never make a spawn fail.
+public sealed class PNRoomPlacement
+{
+    public const double DefaultMinPlayerDistance = 4, DefaultSpacing = 1.5, MaxDistance = 50;
+    public static readonly PNRoomPlacement Default = new PNRoomPlacement(DefaultMinPlayerDistance, DefaultSpacing);
+    public double MinPlayerDistance { get; }
+    public double Spacing { get; }
+    public PNRoomPlacement(double minPlayerDistance, double spacing)
+    {
+        if (double.IsNaN(minPlayerDistance) || minPlayerDistance < 0 || minPlayerDistance > MaxDistance || double.IsNaN(spacing) || spacing < 0 || spacing > MaxDistance)
+            throw new FormatException("placement distances must be in [0, " + MaxDistance + "].");
+        MinPlayerDistance = minPlayerDistance; Spacing = spacing;
+    }
+    public static PNRoomPlacement Parse(JToken token)
+    {
+        if (token == null) return Default;
+        var obj = PNBuffContentBatch.Object(token);
+        PNBuffContentBatch.Fields(obj, "minPlayerDistance", "spacing");
+        return new PNRoomPlacement(obj["minPlayerDistance"] != null ? PNRogueliteParse.NumberIn(obj, "minPlayerDistance", 0, MaxDistance) : DefaultMinPlayerDistance,
+            obj["spacing"] != null ? PNRogueliteParse.NumberIn(obj, "spacing", 0, MaxDistance) : DefaultSpacing);
+    }
+}
+
 public sealed class PNRoomDefinition : EveIIdentified
 {
     public EveId Id { get; }
@@ -170,10 +205,12 @@ public sealed class PNRoomDefinition : EveIIdentified
     public PNRoomReward Reward { get; }
     public IReadOnlyList<string> Exits { get; }
     public IReadOnlyList<string> Interactables { get; }
+    public PNRoomPlacement Placement { get; }
     public bool HasCombat => Kind == PNRoomKind.Combat || Kind == PNRoomKind.Boss;
 
-    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, IEnumerable<string> exits, IEnumerable<string> interactables)
+    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, IEnumerable<string> exits, IEnumerable<string> interactables, PNRoomPlacement placement = null)
     {
+        Placement = placement ?? PNRoomPlacement.Default;
         if (!id.IsValid || id.ToString().Length > PNRogueliteLimits.MaxText) throw new FormatException("a room needs a valid id.");
         if (!System.Enum.IsDefined(typeof(PNRoomKind), kind) || !System.Enum.IsDefined(typeof(PNRoomClear), clear)) throw new FormatException("room kind or clear is unknown.");
         if (!world.IsValid) throw new FormatException("a room needs a world.");
@@ -202,14 +239,14 @@ public sealed class PNRoomDefinition : EveIIdentified
 
     public static PNRoomDefinition Parse(JObject obj, EveId id)
     {
-        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "exits", "interactables");
+        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "exits", "interactables", "placement");
         foreach (var required in new[] { "kind", "world", "start", "clear", "exits" }) if (obj[required] == null) throw new FormatException("room " + required + " is required.");
         var kind = PNRogueliteParse.Enum(obj, "kind", ("combat", PNRoomKind.Combat), ("boss", PNRoomKind.Boss), ("rest", PNRoomKind.Rest), ("shop", PNRoomKind.Shop), ("event", PNRoomKind.Event));
         var clear = PNRogueliteParse.Enum(obj, "clear", ("all_waves", PNRoomClear.AllWaves), ("none", PNRoomClear.None));
         var waves = obj["waves"] == null ? Enumerable.Empty<PNRoomWave>() : PNRogueliteParse.ArrayIn(obj, "waves", 0, PNRogueliteLimits.RoomWaves).Select(PNRoomWave.Parse);
         var interactables = obj["interactables"] == null ? (IReadOnlyList<string>)new string[0] : PNRogueliteParse.Keys(obj, "interactables", 0, PNRogueliteLimits.RoomInteractables, "room interactable");
         return new PNRoomDefinition(id, kind, PNRogueliteParse.Id(obj["world"], "room world"), PNRoomStart.Parse(obj["start"]), waves.ToList(), clear, PNRoomReward.Parse(obj["reward"]),
-            PNRogueliteParse.Keys(obj, "exits", 1, PNRogueliteLimits.RoomExits, "room exit"), interactables);
+            PNRogueliteParse.Keys(obj, "exits", 1, PNRogueliteLimits.RoomExits, "room exit"), interactables, PNRoomPlacement.Parse(obj["placement"]));
     }
 }
 
@@ -281,7 +318,9 @@ public sealed class PNRunDefinition : EveIIdentified
     public PNRogueRunRules Rogue { get; }
     // World features this run declares for its rooms (not the ones its data blocks imply: see PNRunFeatures.Of).
     public IReadOnlyList<EveId> Features { get; }
-    public PNRunDefinition(EveId id, string name, IEnumerable<EveId> floors, int startShards, double reviveHealth, PNRunVictory victory, string art = "", string description = "", bool hidden = false, PNStellaRule stella = null, PNRogueRunRules rogue = null, IEnumerable<EveId> features = null)
+    // The colour of the map's gate where it is chosen (red, green, blue, 0-255); null = the screen uses the mode's colour.
+    public IReadOnlyList<int> Accent { get; }
+    public PNRunDefinition(EveId id, string name, IEnumerable<EveId> floors, int startShards, double reviveHealth, PNRunVictory victory, string art = "", string description = "", bool hidden = false, PNStellaRule stella = null, PNRogueRunRules rogue = null, IEnumerable<EveId> features = null, IReadOnlyList<int> accent = null)
     {
         var declared = (features ?? Array.Empty<EveId>()).ToArray();
         if (declared.Length > PNRunFeatures.MaxDeclared || declared.Any(x => !x.IsValid || x.ToString().Length > PNRogueliteLimits.MaxText) || declared.Distinct().Count() != declared.Length) throw new FormatException("run features are at most " + PNRunFeatures.MaxDeclared + " valid, different ids.");
@@ -299,11 +338,13 @@ public sealed class PNRunDefinition : EveIIdentified
         if (description.Length > PNRogueliteLimits.MaxText || description.Length > 0 && !EveId.TryParse(description, out _)) throw new FormatException("a run description is a namespaced localization key of at most " + PNRogueliteLimits.MaxText + " characters.");
         if (!hidden && name.Length == 0) throw new FormatException("a run that is not hidden needs a name (it is offered on the map screen).");
         Id = id; Name = name; Floors = list.AsReadOnly(); StartShards = startShards; ReviveHealth = reviveHealth; Victory = victory;
+        if (accent != null && (accent.Count != 3 || accent.Any(x => x < 0 || x > 255))) throw new FormatException("a run accent is three integers from 0 to 255.");
+        Accent = accent == null ? null : Array.AsReadOnly(accent.ToArray());
         Art = string.IsNullOrEmpty(art) ? "" : EveResourcePath.Validate(art); Description = description; Hidden = hidden; Stella = stella; Rogue = rogue; Features = Array.AsReadOnly(declared);
     }
     public static PNRunDefinition Parse(JObject obj, EveId id)
     {
-        PNBuffContentBatch.Fields(obj, "id", "name", "floors", "startShards", "reviveHealth", "victory", "art", "description", "hidden", "stella", "rogue", "features");
+        PNBuffContentBatch.Fields(obj, "id", "name", "floors", "startShards", "reviveHealth", "victory", "art", "description", "hidden", "stella", "rogue", "features", "accent");
         if (obj["hidden"] != null && obj["hidden"].Type != JTokenType.Boolean) throw new FormatException("run hidden must be true or false.");
         if (obj["stella"] != null && !(obj["stella"] is JObject)) throw new FormatException("run stella must be an object.");
         foreach (var required in new[] { "floors", "startShards", "reviveHealth", "victory" }) if (obj[required] == null) throw new FormatException("run " + required + " is required.");
@@ -312,6 +353,7 @@ public sealed class PNRunDefinition : EveIIdentified
             PNRogueliteParse.Enum(obj, "victory", ("last_room_cleared", PNRunVictory.LastRoomCleared)),
             PNBuffContentBatch.OptionalString(obj, "art"), PNBuffContentBatch.OptionalString(obj, "description"), obj["hidden"] != null && obj.Value<bool>("hidden"),
             obj["stella"] is JObject stella ? PNStellaRule.Parse(stella) : null, obj["rogue"] != null ? PNRogueRunRules.Parse(obj["rogue"]) : null,
-            obj["features"] != null ? PNRogueliteParse.ArrayIn(obj, "features", 0, PNRunFeatures.MaxDeclared).Select(x => PNRogueliteParse.Id(x, "run feature")) : null);
+            obj["features"] != null ? PNRogueliteParse.ArrayIn(obj, "features", 0, PNRunFeatures.MaxDeclared).Select(x => PNRogueliteParse.Id(x, "run feature")) : null,
+            obj["accent"] != null ? PNRogueliteParse.ArrayIn(obj, "accent", 3, 3).Select(x => x.Type == JTokenType.Integer ? (int)x : throw new FormatException("run accent holds integers.")).ToList() : null);
     }
 }

@@ -13,7 +13,10 @@ using UnityEngine;
 public sealed class PNRoomDirector : IDisposable
 {
     public const string EnemySceneKey = "roguelite:enemy";
-    private struct PendingSpawn { public PNRoomSpawn Spawn; public Vector3 Position; public string Slot; }
+    // A spawn waiting for its turn: `At` is the room time (seconds of Tick) from which it may be built (the wave's stagger spreads the entrances).
+    private struct PendingSpawn { public PNRoomSpawn Spawn; public Vector3 Position; public string Slot; public double At; }
+    // Tries for a place that keeps the distances before the best one found is taken.
+    private const int PlaceTries = 12;
     private readonly PNRunDirector runs;
     private readonly PNGameSession game;
     // A place enemies may appear: the content slot it is in and how to pick a spot (from the run's Spawn stream).
@@ -23,6 +26,7 @@ public sealed class PNRoomDirector : IDisposable
     private readonly Queue<PendingSpawn> pending = new Queue<PendingSpawn>();
     private readonly List<EveEntityLoader> enemies = new List<EveEntityLoader>();
     private int deaths, inFlight;
+    private double clock;
     private float nextPlayerCheck;
     private bool disposed, cleared;
 
@@ -106,6 +110,7 @@ public sealed class PNRoomDirector : IDisposable
     public void Tick(float deltaTime)
     {
         if (disposed || !runs.IsActive) return;
+        clock += Math.Max(0f, deltaTime);
         DrainSpawns();
         if (deaths > 0 && Flow.Phase == PNRoomPhase.Combat && Flow.Alive > 0)
         {
@@ -144,23 +149,51 @@ public sealed class PNRoomDirector : IDisposable
     private void BeginWave(int index)
     {
         var lease = PNWorldNavigation.Find(World);
-        foreach (var spawn in Definition.Waves[index].Spawns)
+        var wave = Definition.Waves[index];
+        // What the places keep away from: the living players and every enemy still standing, then each place picked for this wave.
+        var players = new List<Vector3>();
+        foreach (var player in runs.Players(World)) { var stat = player.GetComponent<PNStat>(); if (stat != null && !stat.IsDead) players.Add(player.transform.position); }
+        var taken = new List<Vector3>();
+        foreach (var enemy in enemies) { var stat = enemy != null ? enemy.GetComponent<PNStat>() : null; if (stat != null && !stat.IsDead) taken.Add(enemy.transform.position); }
+        double at = Math.Max(clock, pending.Count > 0 ? LastPendingAt() : clock); int order = 0;
+        foreach (var spawn in wave.Spawns)
             for (int n = 0; n < spawn.Count; n++)
-                pending.Enqueue(new PendingSpawn { Spawn = spawn, Position = Place(spawn.Group, lease), Slot = groups[spawn.Group].Slot });
+            {
+                var position = Place(spawn.Group, lease, players, taken);
+                taken.Add(position);
+                pending.Enqueue(new PendingSpawn { Spawn = spawn, Position = position, Slot = groups[spawn.Group].Slot, At = at + wave.Stagger * order++ });
+            }
         DrainSpawns();
     }
 
-    // A place of the group on the navigation mesh (the group's own point when the map has no navigation). Eight tries, then the map is at fault.
-    private Vector3 Place(string group, PNWorldNavigationLease lease)
+    private double LastPendingAt() { double last = 0; foreach (var item in pending) last = Math.Max(last, item.At); return last; }
+
+    // A place of the group on the navigation mesh (the group's own point when the map has no navigation), from the run's Spawn stream: far enough from the players and from the other enemies
+    // (Definition.Placement). Twelve tries; when none keeps both distances the best one is taken (the distances relax, the spawn never fails for them). No place on the navigation mesh at all: the map is at fault.
+    private Vector3 Place(string group, PNWorldNavigationLease lease, List<Vector3> players, List<Vector3> taken)
     {
         var place = groups[group];
-        for (int attempt = 0; attempt < 8; attempt++)
+        double minPlayer = Definition.Placement.MinPlayerDistance, spacing = Definition.Placement.Spacing;
+        bool found = false; Vector3 best = default; double bestScore = double.NegativeInfinity;
+        for (int attempt = 0; attempt < PlaceTries; attempt++)
         {
             var point = place.Pick(runs.State.Random);
-            if (lease == null) return point;
-            if (lease.TryProject(point, 1.5f, out var projected)) return projected;
+            if (lease != null && !lease.TryProject(point, 1.5f, out point)) continue;
+            double score = Math.Min(Ratio(point, players, minPlayer), Ratio(point, taken, spacing));
+            if (score > bestScore) { bestScore = score; best = point; found = true; }
+            if (score >= 1d) break;
         }
-        throw new InvalidOperationException("Spawn group '" + group + "' of room " + Definition.Id + " has no place on the navigation mesh.");
+        if (!found) throw new InvalidOperationException("Spawn group '" + group + "' of room " + Definition.Id + " has no place on the navigation mesh.");
+        return best;
+    }
+
+    // How well a point keeps `distance` from every point of `others` on the ground plane: 1 or more = kept, less = the share of the distance kept by the nearest one.
+    private static double Ratio(Vector3 point, List<Vector3> others, double distance)
+    {
+        if (distance <= 0d || others.Count == 0) return double.PositiveInfinity;
+        double nearest = double.PositiveInfinity;
+        foreach (var other in others) { double dx = point.x - other.x, dz = point.z - other.z; nearest = Math.Min(nearest, Math.Sqrt(dx * dx + dz * dz)); }
+        return nearest / distance;
     }
 
     // Uniform over a disc (the square root keeps the density even), drawn from the Spawn stream like PNRoomSpawnGroup's circle.
@@ -176,10 +209,12 @@ public sealed class PNRoomDirector : IDisposable
         while (pending.Count > 0)
         {
             var next = pending.Peek();
+            if (next.At > clock) break;
+            // The enemy plays its body.entrance (with this room's numbers over it): the entrance is the warning that it is coming.
             var request = new PNEntityRequest
             {
                 Entity = next.Spawn.Entity.ToString(), Template = next.Spawn.Entity.ToString(), Character = next.Spawn.Character.ToString(), World = World, WorldIncarnation = World.Incarnation,
-                ContentSlot = next.Slot, SceneKey = EnemySceneKey, EntityKey = "", Position = next.Position
+                ContentSlot = next.Slot, SceneKey = EnemySceneKey, EntityKey = "", Position = next.Position, UseEntrance = true, EntranceOverrides = next.Spawn.Entrance
             };
             inFlight++;
             var candidate = host.TrySpawn(request, null, OnEnemyPublished, error => { inFlight--; Debug.LogException(error); runs.Fail("An enemy of room " + Definition.Id + " could not be built: " + error.Message); });
@@ -196,11 +231,25 @@ public sealed class PNRoomDirector : IDisposable
         enemies.Add(loader);
         // Only a marked enemy counts for the clear (the module gives the marker in a world with the feature `project_n:room_clear`, i.e. every room); an unmarked one would leave the room unclearable.
         if (loader.GetComponent<PNRoomClearMarker>() == null) { runs.Fail("An enemy of room " + Definition.Id + " has no room-clear marker: the world lacks the feature " + PNRunFeatures.RoomClear + "."); return; }
-        // The floor's Buffs (the run's difficulty) go on every enemy of the floor, with the enemy itself as their source.
-        var buffs = loader.GetComponent<PNBuffManager>();
-        if (buffs != null) foreach (var id in runs.EnemyBuffs()) buffs.Buffs.Apply(new PNBuffApplyRequest(id, PNCombatSource.Capture(stat)));
+        // The floor's Buffs (the run's difficulty) go on every enemy of the floor, with the enemy itself as their source: when it can be hit (Waking), so its entrance does not eat their time.
+        var presence = loader.GetComponent<PNEntityPresence>();
+        if (presence != null && (presence.Phase == PNPresencePhase.Arriving || presence.Phase == PNPresencePhase.Dormant))
+        {
+            bool applied = false;
+            presence.PhaseChanged += (_, phase) => { if (applied || disposed || (phase != PNPresencePhase.Waking && phase != PNPresencePhase.Active)) return; applied = true; ApplyFloorBuffs(loader, stat); };
+        }
+        else ApplyFloorBuffs(loader, stat);
+        // A body whose exit has ended leaves the world: the room lets go of it (a pooled object may come back as another entity).
+        if (presence != null) presence.Departed += (_, position) => enemies.Remove(loader);
         bool counted = false;
         stat.Died += result => { if (counted) return; counted = true; deaths++; };
+    }
+
+    private void ApplyFloorBuffs(EveEntityLoader loader, PNStat stat)
+    {
+        var buffs = loader.GetComponent<PNBuffManager>();
+        if (buffs == null || stat == null || stat.IsDead) return;
+        foreach (var id in runs.EnemyBuffs()) buffs.Buffs.Apply(new PNBuffApplyRequest(id, PNCombatSource.Capture(stat)));
     }
 
     public void Dispose()

@@ -70,6 +70,15 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_test_01"),PNWorldDefinition.HashContent("project_n:map_star_test_01/v2/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
         worlds.RegisterBase(EveId.Parse("base:map_star_test_01"),EveId.Parse("project_n:map_star_test_01"),"project_n",compatible:(a,b)=>true);
+        // The Star Trial run's temporary room maps (combat arena, shop room, boss arena): grid data like the star room, the real maps replace them later by id.
+        PNTrialMaps.EnsureRegistered();
+        foreach(var (worldName,trialMap) in new[]{("map_trial_arena",PNTrialMaps.ArenaMapId),("map_trial_shop",PNTrialMaps.ShopMapId),("map_trial_boss",PNTrialMaps.BossMapId)})
+        {
+            var trialDescriptor=PNTrialMaps.Descriptor(trialMap);var worldId=EveId.Parse("project_n:"+worldName);
+            worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent("project_n:"+worldName+"/v1/"+trialDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(trialDescriptor),
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
+            worlds.RegisterBase(EveId.Parse("base:"+worldName),worldId,"project_n",compatible:(a,b)=>true);
+        }
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:generated_world"),PNWorldDefinition.HashContent("project_n:generated_world/v1/empty-main"),typeof(PNGeneratedWorldProvider),()=>new PNGeneratedWorldProvider()));
         worlds.RegisterBase(EveId.Parse("base:generated_world"),EveId.Parse("project_n:generated_world"),"project_n",compatible:(a,b)=>true);
         // Grid worlds built from cell data (Docs/SandboxPlan.md G1/G2): test worlds with a built-in map. Policy Continue, and the grid_world feature.
@@ -90,7 +99,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
                 new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
         }
         var modes=hub.GetOrCreate<PNModeDefinition>();
-        var rogueliteListing=new PNModeListing("Roguelite","Vượt qua các căn phòng, một mình hoặc cùng bạn bè trong mạng LAN.",new[]{231,185,143},"",0,
+        var rogueliteListing=new PNModeListing("Roguelite","Vượt qua các căn phòng, một mình hoặc cùng bạn bè trong mạng LAN.",new[]{231,185,143},"UI/Gates/mode_roguelite",0,
             new[]{new PNModeStartOption("solo","Chơi đơn",PNModeStart.Offline),new PNModeStartOption("host","Tạo phòng LAN",PNModeStart.Host),new PNModeStartOption("join","Vào phòng LAN",PNModeStart.Join)});
         modes.Register(new PNModeDefinition(EveId.Parse("project_n:roguelite"),typeof(PNRoguelitePolicy),profile=>new PNRoguelitePolicy(profile),rogueliteListing));
         modes.RegisterBase(EveId.Parse("base:roguelite"),EveId.Parse("project_n:roguelite"),"project_n",compatible:(original,replacement)=>true);
@@ -114,6 +123,13 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNBlastGameplayContent.Register(hub);
         PNProjectileGameplayContent.Register(hub);
         PNEntityGameplayContent.Register(hub);
+        // Entrances and exits (Docs/EnemyEntranceExitPlan.md): theme Star. The numbers are the defaults; each character sets its own in body.entrance / body.exit.
+        var entrances = hub.GetOrCreate<PNEntranceDefinition>(); hub.NameRegistry<PNEntranceDefinition>("entrances");
+        entrances.Register(new PNEntranceDefinition(PNPresenceIds.FallingStar, new PNEntranceTiming(.6, .5, .5, .65), "A star falls; the body lies grey until the strings come down and attach, then it is pulled up."));
+        entrances.RegisterBase(EveId.Parse("base:entrance.falling_star"), PNPresenceIds.FallingStar, "project_n", compatible: (a, b) => true);
+        var exits = hub.GetOrCreate<PNExitDefinition>(); hub.NameRegistry<PNExitDefinition>("exits");
+        exits.Register(new PNExitDefinition(PNPresenceIds.StarDust, new PNExitTiming(.4, .6, 1.0, .65), "The body greys, lies still, then dissolves into star dust."));
+        exits.RegisterBase(EveId.Parse("base:exit.star_dust"), PNPresenceIds.StarDust, "project_n", compatible: (a, b) => true);
         PNSummonGameplayContent.Register(hub);
         PNGuraContent.Register(hub);
         PNEnemyGameplayContent.Register(hub);
@@ -136,6 +152,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncStates().Register(new PNSyncStateDefinition(PNSkillOwnerView.State,2,PNSkillOwnerView.StateBytes,PNSyncTargets.Entity,true));
         hub.SyncStates().Register(new PNSyncStateDefinition(PNForcedMotionView.State,1,PNForcedMotionView.StateBytes,PNSyncTargets.Entity,true));
         hub.SyncStates().Register(new PNSyncStateDefinition(PNSkillScaleState.State,1,PNSkillScaleState.StateBytes,PNSyncTargets.Entity));
+        // Where an entity is in its entrance or exit (Docs/EnemyEntranceExitPlan.md 3.5): phase, numbers, time into the phase; written when the phase changes.
+        hub.SyncStates().Register(new PNSyncStateDefinition(PNEntityPresence.State,1,PNEntityPresence.StateBytes,PNSyncTargets.Entity));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNSkillOwnerView.BaselineCommand,typeof(PNSkillOwnerBaselineHandler),()=>new PNSkillOwnerBaselineHandler(),32,PNSyncTargets.Entity));
         hub.SyncStates().Register(new PNSyncStateDefinition(PNPresentationSync.State,1,PNPresentationSync.StateBytes,PNSyncTargets.Entity));
         // The owner's skill input and its answer (S2): a command from the owner's client, the cast result back to the owner only.

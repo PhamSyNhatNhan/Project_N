@@ -3,7 +3,7 @@
   "characters": [{
     "id": "project_n:sentinel",
     "portraitPath": "",
-    "data": { "enemyTypeId": "base:normal" },
+    "data": { "enemyTypeId": "base:normal", "body": { "entrance": { "id": "project_n:entrance.falling_star", "arriving": 0.6, "dormant": 0.4, "waking": 0.3 }, "exit": "project_n:exit.star_dust" } },
     "stats": [
       { "statId": "base:health", "base": 100000, "initialCurrent": 100000 },
       { "statId": "base:attack_power", "base": 1000 },

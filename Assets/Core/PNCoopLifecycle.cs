@@ -22,6 +22,10 @@ public sealed class PNEntityRequest
     public double Scale = 1d;
     // The entity that summoned this one (Docs/SummonPlan.md); invalid for anything that is not a summon. Host side only: it does not go on the wire.
     public EveEntityId Summoner;
+    // Play the character's body.entrance (Docs/EnemyEntranceExitPlan.md): a room wave or a spawner asks for it; pre-placed entities and summons do not. EntranceOverrides are the
+    // spawner's own numbers over the character's (a room's spawn line). Host side only, like Summoner: the entrance reaches the other machines through the presence sync state.
+    public bool UseEntrance;
+    public Newtonsoft.Json.Linq.JObject EntranceOverrides;
 }
 public interface IPNEntityFactory : IDisposable
 {

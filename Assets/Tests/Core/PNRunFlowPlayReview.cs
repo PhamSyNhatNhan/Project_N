@@ -75,6 +75,22 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         lines.Add("frame " + Path.Combine(dir, (shot - 1).ToString("00") + "_" + label + ".png"));
     }
 
+    // A frame of what lies around `target`, seen from the game camera's angle and distance (the camera follows the player; the enemies arrive at least 4 m away).
+    private IEnumerator ShotAt(string label, Vector3 target)
+    {
+        yield return new WaitForEndOfFrame();
+        var main = PNCameraFacing.ResolveCamera(null, true); var player = Player;
+        if (main == null || player == null) yield break;
+        var node = new GameObject("RunFlow look camera"); var look = node.AddComponent<Camera>(); look.CopyFrom(main); look.enabled = false;
+        node.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>().SetRenderer(1);
+        node.transform.SetPositionAndRotation(target + (main.transform.position - player.transform.position), main.transform.rotation);
+        var rt = new RenderTexture(1280, 720, 24); look.targetTexture = rt; look.Render();
+        RenderTexture.active = rt; var texture = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false); texture.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); texture.Apply(); RenderTexture.active = null;
+        var dir = output ?? Path.Combine(Application.temporaryCachePath, "RunFlow"); Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, (shot++).ToString("00") + "_" + label + ".png"); File.WriteAllBytes(path, texture.EncodeToPNG()); lines.Add("frame " + path);
+        look.targetTexture = null; Destroy(texture); rt.Release(); Destroy(rt); Destroy(node);
+    }
+
     private static PNGameSession Game => FindAnyObjectByType<PNGameSession>();
     private static EveEntityLoader Player => Game.Session.Entities.Snapshot().First(x => x.IsReady && PNEntityRoles.IsPlayer(x));
     private static int Worlds(string definition) => Game.Session.Worlds.Snapshot().Count(x => x.DefinitionId.ToString() == definition && x.State != EveWorldState.Unloading && x.State != EveWorldState.Disposed);
@@ -99,6 +115,9 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             if (stat != null && !stat.IsDead) stat.ReceiveDamage(source.Snapshot.CreateDamage(1e12, false, 0, PNContentIds.True));
         }
     }
+
+    // Docs/EnemyEntranceExitPlan.md: an enemy can be hit once its entrance reaches Waking.
+    private static bool AllPresent(PNRoomDirector room) => room.Enemies.All(e => { var s = e.GetComponent<PNStat>(); return s != null && (s.IsDead || !s.Absent); });
 
     private bool watchCover; private int uncoveredLobbyFrames;
     private void Update()
@@ -125,6 +144,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             if (failed) { Finish(); yield break; }
             yield return Seconds(3.5f); yield return Shot("hall");
             { var view = PNCameraDirector.Current?.ViewCamera; var actor = PNLocalWorldContext.Current?.Actor; lines.Add("NOTE hall camera at " + (view == null ? "none" : view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor + " mask " + view.cullingMask) + "; actor at " + (actor == null ? "none" : actor.transform.position.ToString()) + "; viewed world " + (PNCameraDirector.Current?.ViewedWorld?.DefinitionId.ToString() ?? "none")); }   // the camera of the shell scene is the entry world's: the Hall is seen from the scene's own rig
+            if (Scenario != null && Scenario.StartsWith("trial", StringComparison.Ordinal)) PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:star_trial_run"));
             PNGameFlow.StartRoguelite(PNFlowMode.Offline); watchCover = true;
             yield return Until("the run is playing", () => EveRegistrySession.IsReady && Game != null && Game.Runs.Phase == PNRunPhase.Playing && Game.Runs.Room != null && !PNGameFlow.Busy, 90);
         }
@@ -133,7 +153,9 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         if (!failed && Scenario == "defeat") yield return Defeat();
         else if (!failed && Scenario == "victory") yield return Victory();
         else if (!failed && Scenario == "shadow") yield return Shadows();
+        else if (!failed && (Scenario == "trial" || Scenario == "trial_fight")) yield return Trial(Scenario == "trial_fight");
         else if (!failed && Scenario == "terrain") yield return Terrain();
+        else if (!failed && Scenario == "bodies") yield return OtherBodies();
         else if (!failed && (Scenario == "gamepad" || Scenario == "touch")) yield return Devices(Scenario == "gamepad");
         else if (!failed && Scenario == "save") yield return Saving();
         else if (!failed && Scenario == "retire") yield return Retiring();
@@ -180,10 +202,37 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         var lease = PNWorldNavigation.Find(room.World);
         Check(lease != null && room.Enemies.All(e => lease.TryProject(e.transform.position, .5f, out _)), "both enemies stand on the navigation mesh");
         Check(room.Enemies.All(e => e.LoadContext.Identity.World == room.World && e.GetComponent<PNStat>().CharacterDefinitionId == "project_n:starweaver"), "they are Starweavers in the room's world");
+        // The entrance (falling_star): nothing targets them while the star falls and while they lie grey; Waking makes them targetable; the floor's Buffs wait for it.
+        var first = room.Enemies.ToArray();
+        Check(first.All(e => e.GetComponent<PNStat>().Absent && e.GetComponent<PNEntityPresence>() != null && e.GetComponent<PNEntityPresence>().Phase == PNPresencePhase.Arriving),
+            "right after they are built the enemies are still arriving and cannot be targeted");
+        Check(first.All(e => !e.GetComponent<PNControlManager>().State.IsAllowed(PNControlIds.Move) && !e.GetComponent<PNControlManager>().State.IsAllowed(PNControlIds.SkillAll)), "an arriving enemy cannot move or use a skill");
+        var cands = new PNTargetCandidates(); cands.Refresh(Game.Session, room.World);
+        bool listed = false; for (int i = 0; i < cands.Count; i++) if (first.Any(e => ReferenceEquals(e.GetComponent<PNStat>(), cands.RawItems[i].Stat)) && PNTargetCandidates.IsLive(cands.RawItems[i].Stat)) listed = true;
+        Check(!listed, "the shared target list does not offer an arriving enemy as a live target");
+        yield return null;
+        Check(PNPresenceLookSystem.EntrancesDrawn >= first.Length, "the falling stars are drawn (" + PNPresenceLookSystem.EntrancesDrawn + ")");
+        yield return Shot("combat_arriving");
+        var spot = first[0].transform.position;
+        yield return Seconds(.3f); yield return ShotAt("star_falling", spot);
+        yield return Until("wave 1 lands", () => first[0].GetComponent<PNEntityPresence>().Phase == PNPresencePhase.Dormant, 10);
+        yield return Seconds(.08f); yield return ShotAt("star_landing", spot);
+        yield return Seconds(.25f); yield return ShotAt("star_lying", spot);
+        yield return Until("wave 1 can be hit", () => AllPresent(room), 10);
+        Check(!failed && first.All(e => { var p = e.GetComponent<PNEntityPresence>(); return p.Phase == PNPresencePhase.Waking || p.Phase == PNPresencePhase.Active; }), "they become targetable at Waking");
+        yield return Until("wave 1 acts", () => first.All(e => e.GetComponent<PNEntityPresence>().Phase == PNPresencePhase.Active), 10);
+        Check(!failed && first.All(e => e.GetComponent<PNControlManager>().State.IsAllowed(PNControlIds.Move)), "once active the presence locks are gone");
         yield return Shot("combat");
         Kill(room);
-        yield return Until("wave 2 spawned", () => room.Flow.WaveIndex == 1 && room.Enemies.Count == 3, 20);
-        Check(!failed && room.Enemies[2].GetComponent<PNStat>().CharacterDefinitionId == "project_n:starkeeper" && runs.State.Stats.Kills == 2, "wave 2 (a Starkeeper) follows once wave 1 is dead, 2 kills counted");
+        yield return Until("wave 1 breaks into star dust", () => first.Any(e => { var p = e.GetComponent<PNEntityPresence>(); return p != null && p.Phase == PNPresencePhase.Departing && p.Exit != null && p.Elapsed > p.Exit.Grey + p.Exit.Hold + p.Exit.Vanish * .35; }), 10);
+        Check(!failed && PNPresenceLookSystem.ExitsDrawn > 0, "the star dust is drawn (" + PNPresenceLookSystem.ExitsDrawn + ")");
+        yield return ShotAt("star_dust", first[0].transform.position);
+        yield return Until("wave 2 spawned", () => room.Flow.WaveIndex == 1 && room.Enemies.Any(e => e.GetComponent<PNStat>().CharacterDefinitionId == "project_n:starkeeper"), 20);
+        Check(!failed && runs.State.Stats.Kills == 2, "wave 2 (a Starkeeper) follows once wave 1 is dead, 2 kills counted");
+        Check(first.All(e => e.GetComponent<PNEntityPresence>() == null || e.GetComponent<PNEntityPresence>().Phase == PNPresencePhase.Departing || !room.Enemies.Contains(e)), "the dead of wave 1 play their exit");
+        yield return Until("the dead of wave 1 are removed after their exit", () => first.All(e => !room.Enemies.Contains(e)), 8);
+        Check(!failed && room.Enemies.Count == 1, "only the Starkeeper is left in the room's list");
+        yield return Until("wave 2 can be hit", () => AllPresent(room), 10);
         Kill(room);
         yield return Until("room cleared", () => room.Flow.Phase == PNRoomPhase.Cleared, 20);
         yield return new WaitForSeconds(.3f);
@@ -456,6 +505,78 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     }
 
     // The ground shadow and the room border (G10a follow-up, G12): the room is edged by barriers of the void, not by drawn walls; the player's shadow stays under it away from the spawn cell and every enemy of the first wave has one.
+    // Entrance and exit of a body that is not a rig puppet (Docs/EnemyEntranceExitPlan.md P5/P7): the Dummy (a sprite) comes in and dies like the puppets,
+    // then twenty Starweavers arrive and die at once: at most MaxFallingStars stars fall together, the dust is drawn for every one, and the frame time is recorded.
+    private IEnumerator OtherBodies()
+    {
+        var world = PNLocalWorldContext.Current.World; var player = Player; var origin = player.transform.position; int serial = 0;
+        var made = new List<EveEntityLoader>();
+        void Make(string character, Vector3 at)
+        {
+            var request = new PNEntityRequest { Entity = "project_n:enemy", Template = "project_n:enemy", Character = character, World = world, WorldIncarnation = world.Incarnation, ContentSlot = PNGridWorldController.SlotId, SceneKey = "review:bodies" + serial++, EntityKey = "", Position = at, UseEntrance = true };
+            if (PNEntityHosts.For(Game.Session).TrySpawn(request, null, loader => made.Add(loader), error => { Debug.LogException(error); Fail("could not build " + character + ": " + error.Message); }) == null) Fail("the host refused " + character);
+        }
+        PNEntityPresence Presence(EveEntityLoader e) => e != null ? e.GetComponent<PNEntityPresence>() : null;
+        void Slay(IEnumerable<EveEntityLoader> list)
+        {
+            var source = PNCombatSource.Capture(player.GetComponent<PNStat>());
+            foreach (var e in list) { var stat = e != null ? e.GetComponent<PNStat>() : null; if (stat != null && !stat.IsDead) stat.ReceiveDamage(source.Snapshot.CreateDamage(1e12, false, 0, PNContentIds.True)); }
+        }
+        // ---- the Dummy and the Sentinel (and a Starkeeper for the neighbours) ----
+        Make("project_n:dummy", origin + new Vector3(-3f, 0, 3f)); Make("project_n:starkeeper", origin + new Vector3(3f, 0, 3f));   // the Sentinel has no body.prefab (a legacy test prefab): the factory cannot build it, so its entrance never plays
+        yield return Until("two bodies are published", () => made.Count == 2 && made.All(e => Presence(e) != null), 20);
+        if (failed) yield break;
+        var dummy = made[0];
+        var dummySprites = dummy.GetComponentsInChildren<SpriteRenderer>(true).Where(r => r.GetComponent<PNGroundShadow>() == null).ToArray();
+        Check(made.All(e => Presence(e).Phase == PNPresencePhase.Arriving && e.GetComponent<PNStat>().Absent), "the Dummy and a Starkeeper start Arriving and untargetable");
+        yield return null; yield return null;
+        bool Hidden(EveEntityLoader e) => e.GetComponentsInChildren<Renderer>(true).Where(r => r.GetComponent<PNGroundShadow>() == null).All(r => !r.enabled || r is SpriteRenderer sr && sr.color.a <= .01f);
+        Check(Presence(dummy).Phase != PNPresencePhase.Arriving || Hidden(dummy), "while the Dummy arrives nothing of its body is drawn");
+        yield return Shot("bodies_arriving");
+        yield return Until("the Dummy lies", () => Presence(dummy).Phase == PNPresencePhase.Dormant && Presence(dummy).Elapsed > .1, 10);
+        float alpha = dummySprites.Length > 0 ? dummySprites.Max(r => r.color.a) : -1f;
+        Check(dummySprites.Length > 0 && alpha > 0f && alpha < 1f, "the Dummy's sprite is fading in while it lies (alpha " + alpha.ToString("0.00") + ")");
+        yield return Shot("bodies_lying");
+        yield return Until("both act", () => made.All(e => Presence(e).Phase == PNPresencePhase.Active), 12);
+        Check(!failed && dummySprites.All(r => r == null || r.color.a > .99f), "the Dummy is fully drawn once it acts (alpha " + (dummySprites.Length > 0 ? dummySprites.Min(r => r.color.a).ToString("0.00") : "?") + ")");
+        yield return Shot("bodies_active");
+        Slay(made);
+        yield return Until("the Dummy's exit dissolves it", () => Presence(dummy) != null && Presence(dummy).Phase == PNPresencePhase.Departing && Presence(dummy).Elapsed > Presence(dummy).Exit.Grey + Presence(dummy).Exit.Hold + Presence(dummy).Exit.Vanish * .5, 10);
+        float fading = dummySprites.Length > 0 ? dummySprites.Where(r => r != null).Select(r => r.color.a).DefaultIfEmpty(0f).Max() : -1f;
+        Check(!failed && fading < .9f, "the Dummy fades out while it vanishes (alpha " + fading.ToString("0.00") + ")");
+        yield return Shot("bodies_vanishing");
+        yield return Until("the dead are removed", () => made.All(e => e == null || Presence(e) == null || !Presence(e).isActiveAndEnabled), 10);
+        yield return Seconds(.3f);
+        // ---- twenty at once ----
+        { float baseline = 0f; int n = 0; float stop = Time.realtimeSinceStartup + 2f; yield return null; while (Time.realtimeSinceStartup < stop) { baseline += Time.unscaledDeltaTime; n++; yield return null; } lines.Add("NOTE no enemy: frame time mean " + (baseline / Mathf.Max(1, n) * 1000f).ToString("0.0") + " ms over " + n + " frames"); }
+        made.Clear();
+        for (int i = 0; i < 20; i++) { float a = i * (Mathf.PI * 2f / 20f); float r = i % 2 == 0 ? 3.2f : 4.8f; Make("project_n:starweaver", origin + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r)); }
+        yield return Until("twenty bodies are published", () => made.Count == 20 && made.All(e => Presence(e) != null), 30);
+        if (failed) yield break;
+        int mostArriving = 0, mostStars = 0, mostDust = 0, mostFalling = 0; float worst = 0f, total = 0f; int frames = 0; bool shotFalling = false, shotDust = false;
+        float until = Time.realtimeSinceStartup + 8f;
+        while (Time.realtimeSinceStartup < until && made.Any(e => Presence(e) != null && Presence(e).Phase != PNPresencePhase.Active))
+        {
+            int arriving = made.Count(e => Presence(e) != null && Presence(e).Phase == PNPresencePhase.Arriving); mostArriving = Math.Max(mostArriving, arriving); mostStars = Math.Max(mostStars, PNPresenceLookSystem.EntrancesDrawn); mostFalling = Math.Max(mostFalling, PNPresenceLookSystem.FallingDrawn);
+            worst = Mathf.Max(worst, Time.unscaledDeltaTime); total += Time.unscaledDeltaTime; frames++;
+            if (!shotFalling && arriving > 6) { shotFalling = true; yield return Shot("twenty_falling"); }
+            yield return null;
+        }
+        Check(mostArriving > PNPresenceLookSystem.MaxFallingStars, "more than the cap arrive together (" + mostArriving + ")");
+        Check(mostFalling > 0 && mostFalling <= PNPresenceLookSystem.MaxFallingStars, "at most " + PNPresenceLookSystem.MaxFallingStars + " stars fall at once (most " + mostFalling + ", " + mostStars + " entrances drawn in a frame)");
+        lines.Add("NOTE twenty arriving: frame time mean " + (frames > 0 ? (total / frames * 1000f).ToString("0.0") : "?") + " ms, worst " + (worst * 1000f).ToString("0.0") + " ms over " + frames + " frames");
+        Slay(made); frames = 0; total = 0f; worst = 0f; until = Time.realtimeSinceStartup + 6f;
+        while (Time.realtimeSinceStartup < until && made.Any(e => Presence(e) != null && Presence(e).isActiveAndEnabled))
+        {
+            mostDust = Math.Max(mostDust, PNPresenceLookSystem.ExitsDrawn); worst = Mathf.Max(worst, Time.unscaledDeltaTime); total += Time.unscaledDeltaTime; frames++;
+            if (!shotDust && made.Count(e => Presence(e) != null && Presence(e).Phase == PNPresencePhase.Departing && Presence(e).Elapsed > Presence(e).Exit.Grey + Presence(e).Exit.Hold + Presence(e).Exit.Vanish * .4) >= 10) { shotDust = true; yield return Shot("twenty_dust"); }
+            yield return null;
+        }
+        Check(mostDust >= 15, "the star dust is drawn for (nearly) every one of the twenty (most " + mostDust + " in a frame)");
+        Check(made.All(e => e == null || Presence(e) == null || !Presence(e).isActiveAndEnabled), "all twenty are removed after their exit");
+        lines.Add("NOTE twenty dying: frame time mean " + (frames > 0 ? (total / frames * 1000f).ToString("0.0") : "?") + " ms, worst " + (worst * 1000f).ToString("0.0") + " ms over " + frames + " frames");
+    }
+
     private IEnumerator Shadows()
     {
         var runs = Game.Runs; var room = runs.Room; var host = FindAnyObjectByType<PNGridWorldHost>();
@@ -469,8 +590,8 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(shadow != null && shadow.Visible, "and still 4 m away from it (the old shadow needed the spawn cell's collider)");
         var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command);
         yield return Until("combat", () => room.Flow.Phase == PNRoomPhase.Combat, 20);
-        yield return Until("the first wave stands in the room", () => room.Enemies.Any(), 20);
-        yield return Seconds(.6f);
+        yield return Until("the first wave stands in the room", () => room.Enemies.Any() && AllPresent(room), 20);
+        yield return Seconds(.3f);
         var enemies = room.Enemies.ToArray();
         Check(enemies.Length > 0 && enemies.All(e => { var s = e.GetComponentInChildren<PNGroundShadow>(true); return s != null && s.Visible; }), "every enemy of the wave has a ground shadow (" + enemies.Length + " enemies)");
         yield return Shot("shadows");
@@ -561,6 +682,74 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(endRows.Contains(PNLocalization.Text("project_n:run.end.stella")), "the end screen has a stella row");
         yield return Seconds(.6f);
         Check(PNPlayerProfileService.Stella == balance && PNStellaService.Settle(PNRunStateSyncs.Current()) == balance, "the screen redrawing does not pay the same run twice");
+        yield return LeaveByButton();
+    }
+
+    // ---- the Star Trial run (2026-12-06): five floors, floor 4 offers the shop or a fight (`trial` takes the shop, `trial_fight` the fight) ----
+    private IEnumerator Trial(bool fight)
+    {
+        var runs = Game.Runs; var rooms = Game.Session.Registry.RogueliteRooms(); var played = new List<string>();
+        Check(runs.State.Definition.ToString() == "project_n:star_trial_run", "the run played is the Star Trial (" + runs.State.Definition + ")");
+        var expectedKinds = new[] { PNRoomKind.Combat, PNRoomKind.Combat, PNRoomKind.Combat, fight ? PNRoomKind.Combat : PNRoomKind.Shop, PNRoomKind.Boss };
+        for (int floor = 0; floor < 5 && !failed; floor++)
+        {
+            var room = runs.Room; var id = room.Definition.Id.ToString().Replace("project_n:room_", ""); played.Add(id);
+            Check(runs.State.Floor == floor && room.Definition.Kind == expectedKinds[floor], "floor " + (floor + 1) + " plays " + id + " (" + room.Definition.Kind + ")");
+            var expectedWorld = expectedKinds[floor] == PNRoomKind.Shop ? "project_n:map_trial_shop" : expectedKinds[floor] == PNRoomKind.Boss ? "project_n:map_trial_boss" : "project_n:map_trial_arena";
+            Check(room.World.DefinitionId.ToString() == expectedWorld && Player.LoadContext.Identity.World == room.World, "floor " + (floor + 1) + " is played on " + expectedWorld + " and the player stands in it");
+            yield return Seconds(.3f);
+            if (floor == 0 || floor == 2 || floor == 3 || floor == 4) yield return Shot("trial_floor" + (floor + 1));
+            var seen = new HashSet<string>();
+            if (room.Definition.HasCombat)
+            {
+                if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
+                float end = Time.realtimeSinceStartup + 90f; bool shot = false;
+                while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end)
+                {
+                    foreach (var enemy in room.Enemies.ToArray()) { var stat = enemy.GetComponent<PNStat>(); if (stat != null) seen.Add(stat.CharacterDefinitionId.Replace("project_n:", "")); }
+                    // Floor 3 (the one with a Herald): let the first wave live for a moment so a frame shows the room with its Sidus crowns.
+                    if (floor == 2 && !shot && seen.Contains("starherald")) { shot = true; yield return Seconds(2.5f); yield return Shot("trial_floor3_herald"); }
+                    Kill(room); yield return null;
+                }
+                if (room.Flow.Phase != PNRoomPhase.Cleared) Fail("timeout: room cleared");
+                yield return Seconds(.3f);
+                var pending = runs.Rogue;
+                if (pending != null && pending.HasPendingOffer) { RogueCommand(new { op = "pick", index = 0 }); yield return Until("the offer is picked", () => !pending.HasPendingOffer, 5); yield return Seconds(.3f); }
+                lines.Add("NOTE floor " + (floor + 1) + " " + id + " spawned: " + string.Join(", ", seen.OrderBy(x => x)));
+                Check(seen.Count > 0, "floor " + (floor + 1) + " spawned enemies");
+                if (floor == 0) Check(seen.IsSubsetOf(new[] { "starweaver", "starkeeper" }), "floor 1 holds only the first monsters");
+                if (floor == 2) Check(seen.Contains("starherald"), "floor 3, the hardest, has a Starherald");
+                if (floor == 3) Check(!seen.Contains("starherald"), "the floor 4 fight is lighter: no Starherald");
+                if (floor == 4) Check(seen.Contains("starforger"), "the last floor is the boss");
+            }
+            else
+            {
+                Check(room.Flow.Phase == PNRoomPhase.Cleared && Item(room, "shop_heal").Available, "the shop is cleared at once and its heal is open");
+                var shop = Item(room, "shop_heal"); yield return WalkTo(shop); long before = runs.State.Shards; Game.Sync.Send(shop.Target, PNInteractable.Command);
+                Check(runs.State.Shards < before, "paying for the heal takes shards (" + before + " -> " + runs.State.Shards + ")");
+                yield return Shot("trial_shop");
+            }
+            if (failed) yield break;
+            var exits = runs.Exits(); bool last = runs.IsLastRoom; int pick = 0;
+            if (floor == 2)
+            {
+                Check(exits.Count == 2 && exits.Any(x => rooms.Get(x).Kind == PNRoomKind.Shop) && exits.Any(x => rooms.Get(x).Kind == PNRoomKind.Combat), "behind floor 3 there are two gates: the shop and a fight");
+                pick = Enumerable.Range(0, exits.Count).First(i => rooms.Get(exits[i]).Kind == (fight ? PNRoomKind.Combat : PNRoomKind.Shop));
+            }
+            else if (!last) Check(exits.Count == 1, "behind floor " + (floor + 1) + " one gate leads on");
+            var gate = Item(room, new[] { "gate_a", "gate_b", "gate_c" }[pick]);
+            Check(gate.Available, "the gate is open");
+            var old = room.World; yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
+            if (last) break;
+            yield return Until("the next room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
+        }
+        if (failed) yield break;
+        lines.Add("NOTE rooms played: " + string.Join(" > ", played));
+        Check(runs.Phase == PNRunPhase.Ended && runs.State.Result == PNRunResult.Victory, "the boss room's gate wins the run");
+        yield return Seconds(.4f);
+        var s = runs.State.Stats;
+        Check(EndShown() && s.RoomsClearedTotal >= 4 && s.Kills > 0 && s.ShardsEarned >= 90 && s.ShardsEarned == 30 * (fight ? 4 : 3), "the end screen shows a summary: 30 shards for each combat room (" + s.RoomsClearedTotal + " rooms, " + s.Kills + " kills, " + s.ShardsEarned + " shards)");
+        yield return Shot("trial_end");
         yield return LeaveByButton();
     }
 

@@ -221,6 +221,17 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             PNCombatSettings.Parse(character.Data);
             var body = PNBodySettings.Read(character);
             if (!hub.Get<PNLocomotionDefinition>().TryGet(body.Locomotion, out _)) throw new System.FormatException("Character " + character.Id + ": body locomotion " + body.Locomotion + " is not registered.");
+            // Entrance / exit (Docs/EnemyEntranceExitPlan.md): the id is registered and the overrides fit its numbers.
+            if (body.Entrance != null)
+            {
+                if (!hub.Get<PNEntranceDefinition>().TryGet(body.Entrance.Id, out var entrance)) throw new System.FormatException("Character " + character.Id + ": body entrance " + body.Entrance.Id + " is not registered.");
+                try { entrance.Timing.With(body.Entrance.Overrides); } catch (System.Exception error) when (error is System.FormatException || error is System.ArgumentException) { throw new System.FormatException("Character " + character.Id + ": body entrance: " + error.Message, error); }
+            }
+            if (body.Exit != null)
+            {
+                if (!hub.Get<PNExitDefinition>().TryGet(body.Exit.Id, out var exit)) throw new System.FormatException("Character " + character.Id + ": body exit " + body.Exit.Id + " is not registered.");
+                try { exit.Timing.With(body.Exit.Overrides); } catch (System.Exception error) when (error is System.FormatException || error is System.ArgumentException) { throw new System.FormatException("Character " + character.Id + ": body exit: " + error.Message, error); }
+            }
             if (body.Visual.HasValue)
             {
                 var appearance = hub.Get<PNVisualAppearanceDefinition>();

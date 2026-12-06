@@ -1,6 +1,8 @@
 {
   "project_n:run.standard.name": "Standard run",
   "project_n:run.standard.description": "Cross the rooms of the Star area to the final boss.",
+  "project_n:run.star_trial.name": "Star Trial",
+  "project_n:run.star_trial.description": "Five floors: three combat floors, one floor to choose between the shop and a fight, then the boss.",
   "project_n:interact.room_start": "Start the room",
   "project_n:interact.room_exit": "Take the gate",
   "project_n:interact.rest_heal": "Healing fountain",

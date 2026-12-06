@@ -129,6 +129,8 @@ public sealed class PNSyncService : IDisposable
         return lease;
     }
 
+    // A view that is switched off while its session ends asks first: a disposed service has nothing left to mark.
+    public bool IsDisposed => disposed;
     public void MarkDirty(PNSyncTarget target, EveId stateId)
     {
         Live(); if (Retired(target)) return;

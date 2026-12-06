@@ -80,6 +80,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private readonly EveRegistryHub hub;
     private readonly VisualElement root, aura, dial, motes, strip, track, portrait, portraitInner, tabsBox, tabFlash, ring, info, body, statsBox, divider, tipWrap, tipBox, tipNotch;
     private readonly PNSparkleGlyph tabStar;
+    private PNSparkleGlyph switchStar;
     private readonly ScrollView scroll;
     private readonly PNArcLayer layerA, layerB;
     private readonly Button continueButton;
@@ -206,7 +207,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         groundShadowTexture = GroundShadowTexture();
         groundShadow = new VisualElement { name = "pn-char-ground-shadow", pickingMode = PickingMode.Ignore }; groundShadow.style.position = Position.Absolute;
         groundShadow.style.backgroundImage = groundShadowTexture; groundShadow.style.unityBackgroundImageTintColor = GroundShadowColor; portrait.Add(groundShadow);
-        portraitInner = new VisualElement { pickingMode = PickingMode.Ignore }; Stretch(portraitInner); portrait.Add(portraitInner); root.Add(portrait); items.Add(portrait);
+        portraitInner = new VisualElement { pickingMode = PickingMode.Ignore }; Stretch(portraitInner); portrait.Add(portraitInner);
+        switchStar = new PNSparkleGlyph(true, true, Color.white) { name = "pn-char-switch-star" }; switchStar.style.position = Position.Absolute; switchStar.style.left = Length.Percent(50); switchStar.style.top = Length.Percent(12); switchStar.style.width = 34; switchStar.style.height = 34; switchStar.style.marginLeft = -17; switchStar.style.marginTop = -17; switchStar.style.opacity = 0; portrait.Add(switchStar); root.Add(portrait); items.Add(portrait);
 
         // slot icons on the dial (Skills tab)
         ring = Absolute("pn-char-ring"); Stretch(ring); ring.style.display = DisplayStyle.None; root.Add(ring);
@@ -373,9 +375,10 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     public void Select(int i, bool animate)
     {
         if (i < 0 || i >= entries.Count || i == index && animate) return;
+        int previous = index, direction = previous < 0 ? 0 : Math.Sign(i - previous);
         index = i; var entry = entries[i]; var a = entry.Settings.AccentRgb;
         tint = new Color(a[0] / 255f, a[1] / 255f, a[2] / 255f, 1f);
-        aura.style.unityBackgroundImageTintColor = new Color(tint.r, tint.g, tint.b, .5f);
+        FadeTint(tint, animate);
         PNLocalizationUI.Content(nameLabel, entry.Id, "character", "name", entry.Settings.Name);
         PNLocalizationUI.Content(descriptionLabel, entry.Id, "character", "description", entry.Settings.Description);
         statsBox.Clear();
@@ -396,10 +399,8 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             circleNames[c].style.color = on ? new Color(.16f, .22f, .26f) : new Color(.26f, .33f, .37f, .8f);
             circleNames[c].style.unityFontStyleAndWeight = on ? FontStyle.Bold : FontStyle.Normal;
         }
-        var moteColor = Color.Lerp(tint, Color.white, .45f);
-        foreach (var m in moteList) { m.Element.style.backgroundColor = moteColor; }
         LoadPage(entry);
-        ShowPortrait(entry, animate);
+        ShowPortrait(entry, animate, direction);
         CenterStrip(i);
         RenderPanel(animate);
     }
@@ -898,7 +899,24 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
 
     // ---- portrait ----
 
-    private void ShowPortrait(PNPlayableEntry entry, bool animate)
+    // The aura and the motes glide to the new character's colour (0.35 s) instead of jumping.
+    private Color shownTint; private bool tintShown; private IVisualElementScheduledItem tintFade;
+    private void ShowTint(Color c)
+    {
+        shownTint = c; tintShown = true;
+        aura.style.unityBackgroundImageTintColor = new Color(c.r, c.g, c.b, .5f);
+        var moteColor = Color.Lerp(c, Color.white, .45f);
+        foreach (var m in moteList) m.Element.style.backgroundColor = moteColor;
+    }
+    private void FadeTint(Color target, bool animate)
+    {
+        tintFade?.Pause();
+        if (!animate || !tintShown) { ShowTint(target); return; }
+        var from = shownTint; float start = time;
+        tintFade = aura.schedule.Execute(() => { float k = Mathf.Clamp01((time - start) / .35f); k = k * k * (3 - 2 * k); ShowTint(Color.Lerp(from, target, k)); }).Every(16).Until(() => time - start >= .36f);
+    }
+
+    private void ShowPortrait(PNPlayableEntry entry, bool animate, int direction = 0)
     {
         fade?.Pause();
         void Apply()
@@ -912,15 +930,28 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             else if (sprite != null) { portraitInner.style.backgroundImage = new StyleBackground(sprite); portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = sprite.rect.width / sprite.rect.height; groundShadowShown = false; }   // a head icon has no feet
             else portraitInner.Add(new Silhouette(new Color(1f, 1f, 1f, .85f)));   // white default like the HUD's (user 2026-12-06), never a dark figure
         }
+        switchStar.style.opacity = 0; portraitInner.style.translate = new Translate(0, 0);
         if (!animate) { Apply(); portraitInner.style.opacity = 1; return; }
-        // Cross-fade: out in 0.14 s, in over 0.26 s.
-        float start = time; bool swapped = false;
+        // Slide and fade (user 2026-12-06): the old picture slides 24 px away from the side the new character stands on while it fades (0.14 s), the new one slides in from that side (0.26 s);
+        // a plump star flashes over its head (turning 90 degrees) as it arrives.
+        float start = time; bool swapped = false; const float Slide = 24f;
         fade = portrait.schedule.Execute(() =>
         {
             float t = time - start;
-            if (t < .14f) portraitInner.style.opacity = 1f - t / .14f;
-            else { if (!swapped) { swapped = true; Apply(); } portraitInner.style.opacity = Mathf.Clamp01((t - .14f) / .26f); }
-        }).Every(16).Until(() => time - start >= .4f);
+            if (t < .14f)
+            {
+                float k = t / .14f; k = k * k * (3 - 2 * k);
+                portraitInner.style.opacity = 1f - k; portraitInner.style.translate = new Translate(-direction * Slide * k, 0);
+            }
+            else
+            {
+                if (!swapped) { swapped = true; Apply(); }
+                float k = Mathf.Clamp01((t - .14f) / .26f), e = k * k * (3 - 2 * k);
+                portraitInner.style.opacity = k; portraitInner.style.translate = new Translate(direction * Slide * (1f - e), 0);
+                float u = Mathf.Clamp01((t - .14f) / .42f), pulse = Mathf.Sin(u * Mathf.PI);
+                switchStar.style.opacity = pulse; switchStar.style.scale = new Scale(Vector2.one * (.3f + .9f * pulse)); switchStar.style.rotate = new Rotate(Angle.Degrees(90f * u));
+            }
+        }).Every(16).Until(() => time - start >= .58f);
     }
 
     private sealed class Silhouette : VisualElement

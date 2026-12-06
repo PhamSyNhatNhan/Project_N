@@ -463,9 +463,12 @@ public partial class PNStat : EveStat, EveIEntityLoadPreparation
         buffSourceIds.Clear();
         ResetTargetLayers();
         HasHealth = false; DamageMode = PNDamageMode.Normal; HealthBar = PNHealthBarMode.Auto; AggroMode = PNAggroMode.Normal;
-        CharacterId = default;
+        CharacterId = default; Absent = false;
         base.Unload();
     }
+
+    // Not in the world yet (Docs/EnemyEntranceExitPlan.md): still arriving or lying unwoken. Nothing targets it, hits it or claims a hit on it; set only by the entity's presence (PNEntityPresence).
+    public bool Absent { get; set; }
 
     public virtual EveId CharacterId { get; protected set; }
     public virtual Guid SessionId

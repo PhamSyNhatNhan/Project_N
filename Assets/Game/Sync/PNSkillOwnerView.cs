@@ -82,7 +82,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
     private PNAbilityClockValues AuthorityDelta() => new PNAbilityClockValues(Time.unscaledDeltaTime * replicaRates.Game, Time.unscaledDeltaTime * replicaRates.Entity, Time.unscaledDeltaTime * replicaRates.Raw);
     private void OnAbilityChanged(PNAbilityChange change) => Resync();
     private void OnBindingChanged(PNSkillBindingChange change) => Resync();
-    public void Resync() { if (IsBound && sync != null && sync.IsAuthority) sync.MarkDirty(target, State); }
+    public void Resync() { if (IsBound && sync != null && !sync.IsDisposed && sync.IsAuthority) sync.MarkDirty(target, State); }
     private void OnEnable() => Resync();
     private void OnDisable() => Resync();
     public JToken Capture()

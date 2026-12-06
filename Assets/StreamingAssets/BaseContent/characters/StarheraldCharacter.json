@@ -7,6 +7,8 @@
       "data": {
         "enemyTypeId": "base:normal",
         "body": {
+          "entrance": { "id": "project_n:entrance.falling_star", "arriving": 0.8, "dormant": 0.8, "waking": 0.7 },
+          "exit": "project_n:exit.star_dust",
           "prefab": "starherald",
           "visual": "project_n:starherald",
           "build": "normal"

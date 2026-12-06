@@ -241,6 +241,8 @@ public static partial class PNVisualEditorChecks
             var character = new EveCharacterDefinition(EveId.Parse("project_n:starweaver_visual"), new List<EveInitialStat>(), null, "", Newtonsoft.Json.Linq.JObject.Parse("{'body':{'visual':'project_n:starweaver','build':'short'}}"));
             Require(body.Begin(character, hub) && body.Actor.QuadCount == 23, "the character's body block gives the Starweaver puppet"); checks++;
             Require(Mathf.Abs(capsule.height - .34f) < 1e-4f && Mathf.Abs(capsule.radius - .099f) < 1e-4f && Mathf.Abs(capsule.center.y - capsule.height * .5f - feet0) < 1e-4f, "the low build: capsule 0.34 x 0.099, feet fixed (" + capsule.height + " x " + capsule.radius + ")"); checks++;
+            Require(!body.PullingUp, "the string entrance no longer starts by itself (the entity's presence starts it)"); checks++;
+            body.StartEntrance();
             Require(body.PullingUp, "the Starweaver comes in on its strings (the entrance holds the movement feed)"); checks++;
             for (int i = 0; i < 55; i++) { body.Actor.Tick(.05f); body.Feed(.05f); }       // the entrance: strings lowered, puppet pulled up with the recover motion
             Require(!body.PullingUp, "after the entrance the movement feed is free"); checks++;
@@ -568,6 +570,7 @@ public static partial class PNVisualEditorChecks
             // ---- a puppet with strings: the entrance ----
             Require(body.Begin(Character("{'body':{'visual':'project_n:starweaver'}}"), hub), "a Starweaver gets its puppet"); checks++;
             var actor = body.Actor; var set = actor.Strings;
+            body.StartEntrance();   // the presence calls it at Dormant (Docs/EnemyEntranceExitPlan.md)
             Require(actor.HasStrings && set.Count == 2 && body.PullingUp && set.State(0).Phase == PNVisualStringPhase.Lowering, "the strings come down onto the new puppet (entrance \"slumped\")"); checks++;
             Require(actor.Animator.BaseState == "stun", "the new puppet hangs slumped until the strings are on (state " + actor.Animator.BaseState + ")"); checks++;
             Run(.3f); Require(body.PullingUp && actor.Animator.BaseState == "stun", "while the strings are still coming down it stays slumped"); checks++;
@@ -578,11 +581,13 @@ public static partial class PNVisualEditorChecks
             broken = true; Run(.2f);
             Require(body.LoricaBroken && actor.Animator.BaseState == "stun" && set.State(0).Phase != PNVisualStringPhase.Attached, "a Lorica break cuts the strings and the puppet slumps"); checks++;
             Run(.8f); Require(set.State(0).Phase == PNVisualStringPhase.Hidden && set.State(1).Phase == PNVisualStringPhase.Hidden, "both strings end cut and hidden"); checks++;
+            Require(Mathf.Abs(actor.Grey - PNVisualBody.LoricaGrey) < 1e-3f, "a broken puppet is grey (" + actor.Grey + ")"); checks++;
             instance.transform.position += new Vector3(.5f, 0f, 0f); Run(.2f); Require(actor.Animator.BaseState == "stun", "a broken puppet does not walk"); checks++;
             broken = false; Run(.2f);
             Require(!body.LoricaBroken && !body.PullingUp && set.State(0).Phase == PNVisualStringPhase.Attached, "when the break ends the strings are attached immediately"); checks++;
             Run(.2f); Require(!body.PullingUp && set.State(0).Phase == PNVisualStringPhase.Attached && actor.Animator.BaseState == "recover", "recover starts without a post-break lowering delay (state " + actor.Animator.BaseState + ")"); checks++;
             Run(1.0f); Require(actor.Animator.BaseState == "idle", "then the idle"); checks++;
+            Require(actor.Grey == 0f, "and its colour is back (" + actor.Grey + ")"); checks++;
             // an action (a cast) holds the locomotion states until it ends or the Lorica breaks
             Require(body.PlayAction("cast_weave", .95f) && actor.Animator.BaseState == "cast_weave" && body.Holding, "a cast plays its motion"); checks++;
             instance.transform.position += new Vector3(.5f, 0f, 0f); Run(.3f); Require(actor.Animator.BaseState == "cast_weave", "a cast is not interrupted by movement"); checks++;
@@ -593,7 +598,9 @@ public static partial class PNVisualEditorChecks
             broken = true; Run(.2f); broken = false; Run(.2f); broken = true; Run(.2f); Require(body.LoricaBroken && !body.PullingUp, "a new break during the pull-up cancels it"); checks++;
             body.Clear(); Require(body.Actor == null && PNVisualSystem.Count == 0, "Clear releases the puppet and its strings"); checks++;
             body.BreakSource = null;
-            Require(body.Begin(Character("{'body':{'visual':'project_n:starweaver'}}"), hub) && body.Actor.Strings.Count == 2 && body.PullingUp && body.Actor.Strings.State(0).Phase == PNVisualStringPhase.Lowering, "a pooled body begins again with the appearance's strings and the entrance"); checks++;
+            Require(body.Begin(Character("{'body':{'visual':'project_n:starweaver'}}"), hub) && !body.PullingUp && body.Actor.Grey == 0f, "a pooled body begins without an entrance of its own and with full colour"); checks++;
+            body.StartEntrance();
+            Require(body.Actor.Strings.Count == 2 && body.PullingUp && body.Actor.Strings.State(0).Phase == PNVisualStringPhase.Lowering, "a pooled body begins again with the appearance's strings and the entrance"); checks++;
             body.Clear();
             // ---- a puppet without strings: no entrance, no pull-up, a break only slumps it ----
             Require(body.Begin(Character("{'body':{'visual':'project_n:visual_test'}}"), hub), "a humanoid puppet begins"); checks++;

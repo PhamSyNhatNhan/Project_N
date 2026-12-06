@@ -45,7 +45,7 @@ public sealed class PNEnemyTargeting
     }
 
     // Valid hostile: not the enemy itself, ready, alive, hostile to it, not aggro-ignored, in the same world and both able to act.
-    public bool Valid(PNStat value) => value != null && value != context.Stat && value.IsReady && !value.IsDead && context.Stat.Targets(value) && PNTargetSelector.IsAggroEligible(value) && PNWorldGameplay.CanTarget(context.Owner, value);
+    public bool Valid(PNStat value) => value != null && value != context.Stat && value.IsReady && !value.IsDead && !value.Absent && context.Stat.Targets(value) && PNTargetSelector.IsAggroEligible(value) && PNWorldGameplay.CanTarget(context.Owner, value);
 
     public bool Sight(PNStat target)
     {

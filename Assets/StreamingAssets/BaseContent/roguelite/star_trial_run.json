@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "rogueliteRuns": [
+        {
+          "id": "project_n:star_trial_run",
+          "name": "project_n:run.star_trial.name",
+          "description": "project_n:run.star_trial.description",
+          "art": "UI/Gates/map_trial",
+          "accent": [ 176, 140, 214 ],
+          "floors": [ "project_n:floor_trial_1", "project_n:floor_trial_2", "project_n:floor_trial_3", "project_n:floor_trial_4", "project_n:floor_trial_5" ],
+          "startShards": 0,
+          "reviveHealth": 0.3,
+          "victory": "last_room_cleared",
+          "stella": { "perFloor": 10, "perShard": 0.1, "randomPerFloor": 3 },
+          "rogue": { "offer": 3, "emptyOfferShards": 20, "shop": { "stock": 4, "rerollBase": 20, "rerollStep": 10, "sellRatio": 0.5, "exchangeRatio": 0.5 } }
+        }
+      ],
+      "rogueliteFloors": [
+        {
+          "id": "project_n:floor_trial_1",
+          "choices": 1,
+          "rooms": [
+            { "room": "project_n:room_trial_1a", "weight": 1 },
+            { "room": "project_n:room_trial_1b", "weight": 1 }
+          ]
+        },
+        {
+          "id": "project_n:floor_trial_2",
+          "choices": 1,
+          "rooms": [
+            { "room": "project_n:room_trial_2a", "weight": 1 },
+            { "room": "project_n:room_trial_2b", "weight": 1 }
+          ]
+        },
+        {
+          "id": "project_n:floor_trial_3",
+          "choices": 1,
+          "rooms": [
+            { "room": "project_n:room_trial_3a", "weight": 1 },
+            { "room": "project_n:room_trial_3b", "weight": 1 }
+          ]
+        },
+        {
+          "id": "project_n:floor_trial_4",
+          "choices": 2,
+          "rooms": [
+            { "room": "project_n:room_trial_shop", "weight": 1 },
+            { "room": "project_n:room_trial_4", "weight": 1 }
+          ]
+        },
+        { "id": "project_n:floor_trial_5", "choices": 1, "rooms": [ { "room": "project_n:room_trial_boss", "weight": 1 } ] }
+      ],
+      "rogueliteRooms": [
+        {
+          "id": "project_n:room_trial_1a",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 3, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_1b",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "north" }, { "character": "project_n:starkeeper", "count": 1, "group": "south" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_2a",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starkeeper", "count": 2, "group": "north" } ] },
+            { "delay": 1.5, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "south" }, { "character": "project_n:starchanter", "count": 1, "group": "center" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_2b",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" } ] },
+            { "delay": 1.5, "spawns": [ { "character": "project_n:starkeeper", "count": 2, "group": "south" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_3a",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
+            { "delay": 2, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "south" }, { "character": "project_n:starchanter", "count": 1, "group": "north" } ] },
+            { "delay": 2, "spawns": [ { "character": "project_n:starkeeper", "count": 2, "group": "south" }, { "character": "project_n:starweaver", "count": 1, "group": "center" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_3b",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starkeeper", "count": 2, "group": "south" } ] },
+            { "delay": 2, "spawns": [ { "character": "project_n:starchanter", "count": 1, "group": "south" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
+            { "delay": 2, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" }, { "character": "project_n:starkeeper", "count": 1, "group": "center" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_4",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starkeeper", "count": 1, "group": "north" }, { "character": "project_n:starchanter", "count": 1, "group": "south" } ] },
+            { "delay": 2, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "center" } ] }
+          ],
+          "clear": "all_waves",
+          "reward": { "shards": 30, "rogue": true },
+          "exits": [ "gate_a", "gate_b", "gate_c" ]
+        },
+        {
+          "id": "project_n:room_trial_shop",
+          "kind": "shop",
+          "world": "project_n:map_trial_shop",
+          "start": { "mode": "none" },
+          "clear": "none",
+          "exits": [ "gate_a" ],
+          "interactables": [ "shop_heal", "shop_rogue" ]
+        },
+        {
+          "id": "project_n:room_trial_boss",
+          "kind": "boss",
+          "world": "project_n:map_trial_boss",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starforger", "count": 1, "group": "center" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        }
+      ]
+    }
+  }
+}

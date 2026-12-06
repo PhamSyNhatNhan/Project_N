@@ -14,6 +14,7 @@ internal static class PNMenuButtons
     {
         var b = new Button(click) { name = name, text = text };
         b.AddToClassList("pause-choice"); if (primary) b.AddToClassList("pause-primary");
+        PNMenuFonts.Apply(b, false);
         var halo = new PNPauseDrawing(PNPauseDrawing.Shape.ButtonHalo); halo.AddToClassList("pause-button-halo"); b.Insert(0, halo);
         return b;
     }

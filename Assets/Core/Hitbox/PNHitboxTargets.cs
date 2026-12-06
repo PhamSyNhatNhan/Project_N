@@ -27,7 +27,7 @@ public sealed class PNHitboxTargets
             {
                 PNStat target = Resolve(collider);
                 if (target == null || !IsCurrent(target, session) || !PNWorldGameplay.CanExecute(target) || (source != null && (!PNWorldGameplay.CanTarget(source,target)||target.EntityId == source.EntityId)) ||
-                    (!includeDead && target.IsDead) || !seen.Add(target.EntityId)) continue;
+                    (!includeDead && target.IsDead) || target.Absent || !seen.Add(target.EntityId)) continue;
                 if (filter == null || filter(target)) results.Add(target);
             }
             // Stable order independent of PhysX result order; caller may sort by distance if needed.

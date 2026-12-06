@@ -34,5 +34,7 @@ namespace EveEngine
         public static EveRegistry<PNWorkTypeDefinition> WorkTypes(this EveRegistryHub hub) => hub.Get<PNWorkTypeDefinition>();
         public static EveRegistry<PNTerrainDefinition> Terrains(this EveRegistryHub hub) => hub.Get<PNTerrainDefinition>();
         public static EveRegistry<PNLocomotionDefinition> Locomotions(this EveRegistryHub hub) => hub.Get<PNLocomotionDefinition>();
+        public static EveRegistry<PNEntranceDefinition> Entrances(this EveRegistryHub hub) => hub.Get<PNEntranceDefinition>();
+        public static EveRegistry<PNExitDefinition> Exits(this EveRegistryHub hub) => hub.Get<PNExitDefinition>();
     }
 }

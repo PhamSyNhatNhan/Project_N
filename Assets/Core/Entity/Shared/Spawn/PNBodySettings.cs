@@ -22,6 +22,9 @@ public enum PNAggroMode { Normal, Ignored }
 //               { "scale": number in [0.1, 5], "opacity": number in [0, 1] } (both optional, unknown fields rejected) = the default shadow scaled and fainter. A body in the air needs nothing: the shadow follows the height.
 //       locomotion: id of a registered locomotion (registry `locomotions`: project_n:ground | project_n:air | a mod's): which terrains the body can stand on, so which terrain barriers stop it. Absent = project_n:ground.
 //               It is the body's own locomotion; a skill changes it only by pushing another one for a while (PNTraversal), never by itself.
+//       entrance: how it comes into the world when a room or a spawner brings it (registry `entrances`, Docs/EnemyEntranceExitPlan.md): an id, or { "id", "arriving", "dormant", "waking", "greyLevel" }.
+//               Absent = it is there at once. Pre-placed entities and summons never play one.
+//       exit: what happens after its death (registry `exits`): an id, or { "id", "greySeconds", "hold", "vanish", "greyLevel" }; it is removed from the world when the exit ends. Absent = the body stays.
 //     Absent block = every default. Damageable <=> the character declares a project_n:health stat.
 // VI: Khối `body` trong dữ liệu character: thứ đó là gì khi được sinh. Có Health <=> nhận sát thương được. `loot` chưa có nơi dùng.
 // The ground shadow of a body (G10a follow-up): on/off plus a scale and an opacity multiplier over the size and look the shadow gets from the capsule.
@@ -68,9 +71,14 @@ public sealed class PNBodySettings
     public PNBodyShadow Shadow { get; }
     // The body's own locomotion (a registered id; checked against the registry when the content is validated).
     public EveId Locomotion { get; }
+    // How it enters and leaves the world (null = not at all); the ids and overrides are checked against the registries when the content is validated.
+    public PNPresenceChoice Entrance { get; }
+    public PNPresenceChoice Exit { get; }
 
-    public PNBodySettings(string prefab, PNDamageMode damageMode, PNHealthBarMode healthBar, EveId? loot, PNAggroMode aggro = PNAggroMode.Normal, EveId? visual = null, string build = "", float vision = 0f, PNBodyShadow shadow = null, EveId? locomotion = null)
+    public PNBodySettings(string prefab, PNDamageMode damageMode, PNHealthBarMode healthBar, EveId? loot, PNAggroMode aggro = PNAggroMode.Normal, EveId? visual = null, string build = "", float vision = 0f, PNBodyShadow shadow = null, EveId? locomotion = null,
+        PNPresenceChoice entrance = null, PNPresenceChoice exit = null)
     {
+        Entrance = entrance; Exit = exit;
         Shadow = shadow ?? PNBodyShadow.Default;
         if (locomotion.HasValue && !locomotion.Value.IsValid) throw new FormatException("body locomotion needs a valid id.");
         Locomotion = locomotion ?? PNTerrainIds.Ground;
@@ -118,7 +126,7 @@ public sealed class PNBodySettings
         var token = root["body"];
         if (token == null) return Default;
         var obj = PNBuffContentBatch.Object(token);
-        PNBuffContentBatch.Fields(obj, "prefab", "damageMode", "healthBar", "aggro", "loot", "visual", "build", "vision", "shadow", "locomotion");
+        PNBuffContentBatch.Fields(obj, "prefab", "damageMode", "healthBar", "aggro", "loot", "visual", "build", "vision", "shadow", "locomotion", "entrance", "exit");
         var mode = PNDamageMode.Normal;
         if (obj["damageMode"] != null)
             switch (PNBuffContentBatch.String(obj, "damageMode"))
@@ -168,7 +176,8 @@ public sealed class PNBodySettings
             if (!EveId.TryParse(PNBuffContentBatch.String(obj, "locomotion"), out var locomotionId)) throw new FormatException("body locomotion must be a namespaced id.");
             locomotion = locomotionId;
         }
-        return new PNBodySettings(PNBuffContentBatch.OptionalString(obj, "prefab"), mode, bar, loot, aggro, visual, PNBuffContentBatch.OptionalString(obj, "build"), vision, PNBodyShadow.Parse(obj["shadow"]), locomotion);
+        return new PNBodySettings(PNBuffContentBatch.OptionalString(obj, "prefab"), mode, bar, loot, aggro, visual, PNBuffContentBatch.OptionalString(obj, "build"), vision, PNBodyShadow.Parse(obj["shadow"]), locomotion,
+            PNPresenceChoice.Parse(obj["entrance"], "entrance", PNEntranceTiming.Fields), PNPresenceChoice.Parse(obj["exit"], "exit", PNExitTiming.Fields));
     }
 
     // Whole check for one character: block fields plus the rules that need its stats and its playable block.
