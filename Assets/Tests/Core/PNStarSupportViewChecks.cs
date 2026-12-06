@@ -75,16 +75,18 @@ public static class PNStarSupportViewChecks
             h.Advance(hw - .05, 1, false); Check(!h.Pulsed && !hp.RingVisible, "no pulse before the windup ends");
             h.Advance(hw + .02, 1, false); Check(h.Pulsed && hp.RingVisible, "the pulse ring appears when the windup ends");
             long hid = herald.GetComponent<PNStat>().EntityId.Value;
-            hp.Advance(.001f); int sparks0 = hp.LiveSparks; h.Fact(PNHeraldSidusView.RecipientsFact, new[] { (double)hid }, hw); hp.Advance(.001f);
-            Check(hp.LiveSparks > sparks0, "a recipients fact for a known entity adds particles (" + sparks0 + " -> " + hp.LiveSparks + ")");
-            int sparks1 = hp.LiveSparks; h.Fact(PNHeraldSidusView.RecipientsFact, new[] { (double)hid, 9999999d, (double)hid }, hw); hp.Advance(.001f);
-            Check(hp.LiveSparks - sparks1 == 2 * (sparks1 - sparks0), "two known ids in one fact give two bursts, the unknown id none");
-            int sparks2 = hp.LiveSparks; h.Fact(PNHeraldSidusView.RecipientsFact, new[] { 9999999d }, hw); h.Fact("other", new[] { 1d }, hw); h.Fact(PNHeraldSidusView.RecipientsFact, null, hw); hp.Advance(.001f);
-            Check(hp.LiveSparks == sparks2, "an unknown entity, an unknown key and an empty fact add no particle");
-            Check(hs.ActionViewFailures == 0, "an unknown entity, an unknown key and an empty fact are ignored");
-            h.End(PNActionViewEnd.Completed); Check(!hb.Actor.IsDriven && !hp.RingVisible, "End releases the body and the ring");
+            h.Advance(hw + PNHeraldPresentation.RingSeconds * .5f, 1, false); Check(hp.LiveLeftStars > 0, "the spreading wall leaves stars behind (" + hp.LiveLeftStars + ")");
+            h.Fact(PNHeraldSidusView.RecipientsFact, new[] { (double)hid, 9999999d }, hw); h.Fact("other", new[] { 1d }, hw); h.Fact(PNHeraldSidusView.RecipientsFact, null, hw);
+            Check(hs.ActionViewFailures == 0, "recipients facts (known, unknown, empty) and unknown keys draw nothing and fail nothing");
+            float total = hw + pAction["release"].Value<float>() + pAction["recovery"].Value<float>();
+            h.Advance(total - .01f, 1, false); h.End(PNActionViewEnd.Completed);
+            Check(!hb.Actor.IsDriven && hp.HasEffects && hp.LiveLeftStars > 0, "a completed cast releases the body and lets the left stars finish");
+            for (int i = 0; i < 200 && hp.HasEffects; i++) hp.AdvanceTail(.02f);
+            Check(!hp.HasEffects, "the tail ends by itself on the Herald's clock");
+            var hc = (PNHeraldSidusView)PNHeraldSidusView.Create(Build(hs, sidus, Vector3.right, null));
+            hc.Advance(hw + .1f, 1, false); hc.End(PNActionViewEnd.Cancelled); Check(!hp.HasEffects && !hp.RingVisible, "a cancelled cast removes everything at once");
             var hl = (PNHeraldSidusView)PNHeraldSidusView.Create(Build(hs, sidus, Vector3.right, null));
-            hl.Advance(hw + 1f, 1, true); Check(hl.Pulsed && !hp.RingVisible, "a joiner placed long after the pulse does not draw its ring");
+            hl.Advance(hw + 1f, 1, true); Check(hl.Pulsed && !hp.RingVisible, "a joiner placed long after the release does not draw the ring");
             hl.End(PNActionViewEnd.Cancelled);
 
             // ---- Starchanter: heal ----

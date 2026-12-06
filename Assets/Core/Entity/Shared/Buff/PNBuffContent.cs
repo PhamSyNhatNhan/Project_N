@@ -51,7 +51,7 @@ public sealed partial class PNBuffContentBatch : EveIContentExtensionBatch
             }
             foreach (var value in Array(data["buffs"]))
             {
-                var obj = Object(value); Fields(obj, "id", "factoryId", "data", "tags", "multipleInstances", "maximumInstances", "scope", "canDispel", "iconPath", "glow", "showInUI", "countdown");
+                var obj = Object(value); Fields(obj, "id", "factoryId", "data", "tags", "multipleInstances", "maximumInstances", "scope", "canDispel", "iconPath", "glow", "showInUI", "countdown", "presenter");
                 var id = Owned(String(obj, "id"), document);
                 if (buffs.ContainsKey(id) || hub.Buffs().TryGet(id, out _)) throw new FormatException("Duplicate Buff " + id);
                 var factoryId = EveId.Parse(String(obj, "factoryId")); Reference(factoryId, document, hub.Buffs());
@@ -62,6 +62,8 @@ public sealed partial class PNBuffContentBatch : EveIContentExtensionBatch
                 var scope = scopeText == "Target" ? PNBuffInstanceScope.Target : scopeText == "Source" ? PNBuffInstanceScope.Source : throw new FormatException("Unknown Buff scope.");
                 var profile = factory.Derive(id, obj["data"], tagIds, multiple, maximum, scope, Bool(obj, "canDispel"), OptionalString(obj, "iconPath"), OptionalString(obj, "glow"), Bool(obj, "showInUI"));
                 // Opt-in only; Derive never inherits the factory's descriptor, so a mod profile declares its own.
+                // Optional: replaces the factory's presenter (the look shown on every machine). Absent keeps it.
+                if (obj["presenter"] != null) profile = profile.WithPresenter(EveId.Parse(String(obj, "presenter")));
                 var countdown = Countdown(obj["countdown"]);
                 if (countdown != null) profile = profile.WithCountdown(countdown);
                 buffs.Add(id, profile);

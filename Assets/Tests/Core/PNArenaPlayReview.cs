@@ -56,6 +56,40 @@ public sealed class PNArenaPlayReview : MonoBehaviour
         Check(herald != null && !herald.IsSidus, "the Starherald did not give itself Sidus");
         foreach (var stat in UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Where(x => x.IsSidus)) lines.Add("NOTE Sidus on " + stat.CharacterDefinitionId);
         var presentation = herald != null ? herald.GetComponent<PNHeraldPresentation>() : null; lines.Add("NOTE herald effect objects: " + (presentation != null && presentation.HasEffects));
+        // The Sidus look (Docs/BuffLookPlan.md): every Sidus monster wears the star crown (a Buff presenter fed by the replica), which reserves room over its head; end effects are configured for the session.
+        yield return new WaitForSeconds(.6f);
+        int crowns = UnityEngine.Object.FindObjectsByType<MeshRenderer>().Count(r => r.name == "Sidus crown" && r.enabled);
+        Check(crowns == sidus, "each Sidus monster draws a star crown (" + crowns + ")");
+        foreach (var stat in UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Where(x => x.IsSidus)) Check(Mathf.Abs(PNOverheadSpace.HeightOf(stat.gameObject) - PNSidusCrownTimeline.Reserve) < 1e-4f, "the crown reserves room over " + stat.CharacterDefinitionId);
+        Check(PNBuffDetachedEffects.For(EveRegistrySession.Context) != null, "Buff end effects are configured for the session");
+        {   // diagnostics (screen px): head_top, body top, crown mesh bounds, health bar root, per Sidus monster
+            var cam = PNCameraDirector.Current?.ViewCamera;
+            var crownRenderers = UnityEngine.Object.FindObjectsByType<MeshRenderer>().Where(r => r.name == "Sidus crown").ToArray();
+            foreach (var stat in UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Where(x => x.IsSidus))
+            {
+                var actor = stat.GetComponentInChildren<PNVisualActor>(); if (cam == null || actor == null) continue;
+                actor.TryGetSocketWorld("head_top", out var headTop); var bodyTop = actor.transform.TransformPoint(new Vector3(0, actor.BodyTopLocal, 0));
+                var crown = crownRenderers.OrderBy(r => Vector3.Distance(r.bounds.center, headTop)).FirstOrDefault();
+                var bar = GameObject.Find("Combat UI " + stat.EntityId);
+                Vector3 S(Vector3 w) => cam.WorldToScreenPoint(w);
+                float ringTop = float.MinValue; var ringCenter = bodyTop + Vector3.up * PNSidusCrownTimeline.Height(1f); var tilt = Quaternion.Euler(PNSidusCrownTimeline.Tilt, 0f, 0f);
+                for (int a = 0; a < 360; a += 5) ringTop = Mathf.Max(ringTop, S(ringCenter + tilt * new Vector3(Mathf.Cos(a * Mathf.Deg2Rad), 0f, Mathf.Sin(a * Mathf.Deg2Rad)) * PNSidusCrownTimeline.Radius + cam.transform.up * .05f).y);
+                lines.Add("NOTE " + stat.CharacterDefinitionId + " ring top (stars included) " + ringTop.ToString("0") + " bar root " + (bar != null ? S(bar.transform.position).y.ToString("0") : "none") + " room " + PNOverheadSpace.HeightOf(stat.gameObject));
+                if (crown != null && bar != null)
+                {   // the highest star (its centre plus half its size) against the bar's ring, both in screen px: the bar sits just over the crown
+                    var mesh = crown.GetComponent<MeshFilter>().sharedMesh; var v = mesh.vertices; var uv = mesh.uv; var cell = PNHeraldArt.Cell(PNHeraldArt.Star); float top = float.MinValue;
+                    for (int k = 0; k < v.Length; k += 4) if (cell.Contains(uv[k] + new Vector2(1e-4f, 1e-4f))) top = Mathf.Max(top, S((v[k] + v[k + 2]) * .5f).y + .5f * Mathf.Abs(S(v[k + 2]).y - S(v[k]).y));
+                    float ring = S(bar.transform.position).y + 6f * cam.pixelHeight / 720f;   // the ring's lower edge sits one glow margin over the document root (PNUiRuntime.WorldView)
+                    float gap = ring - top; lines.Add("NOTE " + stat.CharacterDefinitionId + " crown-to-bar gap " + gap.ToString("0.0") + " px");
+                    Check(gap > -6f * cam.pixelHeight / 720f && gap < 14f * cam.pixelHeight / 720f, "the bar sits just over the crown (a light touch is fine, user 2026-12-06) on " + stat.CharacterDefinitionId + " (" + gap.ToString("0.0") + " px)");
+                }
+                lines.Add("NOTE " + stat.CharacterDefinitionId + " feet " + S(stat.transform.position) + " headTop " + S(headTop) + " bodyTop " + S(bodyTop)
+                    + " crown " + (crown != null ? S(crown.bounds.center) + " ext " + crown.bounds.extents : "none") + " bar " + (bar != null ? S(bar.transform.position).ToString() : "none")
+                    + " actorScale " + actor.transform.lossyScale + " actorRot " + actor.transform.rotation.eulerAngles + " headLocal " + actor.transform.InverseTransformPoint(headTop) + " bodyTopLocal " + actor.BodyTopLocal);
+            }
+        }
+        yield return new WaitForEndOfFrame();
+        var crownFrame = ScreenCapture.CaptureScreenshotAsTexture(); File.WriteAllBytes(Path.Combine(output, "crown.png"), crownFrame.EncodeToPNG()); Destroy(crownFrame); lines.Add("frame " + Path.Combine(output, "crown.png"));
         yield return new WaitForSeconds(3f);
         var view = PNCameraDirector.Current?.ViewCamera;
         Check(view != null && Mathf.Abs(view.transform.rotation.eulerAngles.x - 45f) < 1f && view.clearFlags == CameraClearFlags.SolidColor, "the camera shows the shell view (pitch 45, solid colour background)");

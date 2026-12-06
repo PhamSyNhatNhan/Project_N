@@ -162,6 +162,7 @@
           "showInUI": true,
           "iconPath": "PNBuffIcons/PNSidus",
           "glow": "#9aa8ff",
+          "presenter": "project_n:sidus_crown",
           "countdown": {
             "slot": "BottomRight",
             "rounding": "Ceiling",

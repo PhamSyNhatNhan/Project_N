@@ -127,6 +127,16 @@ public sealed class PNBuffDefinition : EveIIdentified
         copy.Countdown = descriptor;
         return copy;
     }
+    // Returns a copy whose presenter is replaced (Buff JSON "presenter"). Copies every component, the countdown
+    // included. The id is checked by ValidateReferences (existence plus pack dependency).
+    public PNBuffDefinition WithPresenter(EveId presenterId)
+    {
+        if (!presenterId.IsValid) throw new ArgumentException("Valid presenter ID required.", nameof(presenterId));
+        var copy = new PNBuffDefinition(Id, ImplementationId, factory, payload, Tags, MultipleInstances, MaximumInstances, Scope, CanDispel,
+            validate, validateInput, IconPath, Glow, ShowInUI, validateReferences, presenterId);
+        copy.Countdown = Countdown;
+        return copy;
+    }
 }
 
 public abstract class PNBuffBehavior

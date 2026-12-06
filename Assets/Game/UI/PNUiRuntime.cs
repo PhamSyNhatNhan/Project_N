@@ -436,6 +436,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         private readonly PNLoricaOverlay lorica;
         private readonly Dictionary<EveId,AbilityCard> cards=new Dictionary<EveId,AbilityCard>();
         private bool initialSnapshot=true;
+        private float overhead=float.NaN;   // shown share of PNOverheadSpace (metres), eased toward the reserved height once per frame in Refresh
         public WorldView(PNUiRuntime owner, PNStat stat)
         {
             this.owner=owner; this.stat=stat;
@@ -512,7 +513,8 @@ public sealed class PNUiRuntime : MonoBehaviour
             // The root only moves on physics steps while the camera and the puppet are drawn between them (PNPhysicsPose), so the bars anchor to the drawn place too. Zero for a body without it.
             var smoothing=PNPhysicsPose.OffsetOf(stat.transform);
             var drawn=stat.transform.position+smoothing;
-            var position=drawn+(PNEntityRoles.IsPlayer(stat)?owner.playerOffset:owner.enemyOffset);
+            float lift=float.IsNaN(overhead)?0:overhead;
+            var position=drawn+(PNEntityRoles.IsPlayer(stat)?owner.playerOffset:owner.enemyOffset)+Vector3.up*lift;
             if(camera!=null && characterSprite!=null && characterSprite.enabled && characterSprite.sprite!=null)
             {
                 var anchor=camera.WorldToScreenPoint(drawn);
@@ -529,6 +531,7 @@ public sealed class PNUiRuntime : MonoBehaviour
                     left=Mathf.Min(left,projected.x); right=Mathf.Max(right,projected.x);
                 }
                 float gap=14*camera.pixelHeight/referenceHeight;
+                if(lift>0) top+=camera.WorldToScreenPoint(drawn+stat.transform.up*lift).y-anchor.y;   // room reserved over the head (PNOverheadSpace)
                 anchor.x=(left+right)*.5f; anchor.y=top+gap; position=camera.ScreenToWorldPoint(anchor);
             }
             else if(camera!=null && rigActor!=null && rigActor.isActiveAndEnabled)
@@ -536,7 +539,7 @@ public sealed class PNUiRuntime : MonoBehaviour
                 // The head on the puppet's own axis, in its local space (feet = origin), carried by its transform: it tilts with the camera facing like the drawn body, so the bar sits over the head at any
                 // view angle and does not jump when the puppet turns. (The renderer's bounds are a padded culling box, and a world-vertical point above the feet drifts with perspective.)
                 var anchor=camera.WorldToScreenPoint(drawn);
-                var head=camera.WorldToScreenPoint(rigActor.transform.TransformPoint(new Vector3(0f,rigActor.BodyTopLocal,0f)));   // the puppet is already placed at the drawn point
+                var head=camera.WorldToScreenPoint(rigActor.transform.TransformPoint(new Vector3(0f,rigActor.BodyTopLocal+lift,0f)));   // the puppet is already placed at the drawn point
                 float gap=14*camera.pixelHeight/referenceHeight;
                 anchor.x=head.x; anchor.y=Mathf.Max(anchor.y,head.y)+gap; position=camera.ScreenToWorldPoint(anchor);
             }
@@ -572,6 +575,7 @@ public sealed class PNUiRuntime : MonoBehaviour
                 }
                 else document.worldSpaceSize=new Vector2(PNBuffView.Width,Math.Max(14,buffs.Height+18));
             }
+            overhead=PNOverheadSpace.Approach(overhead,PNOverheadSpace.HeightOf(stat.gameObject),Time.unscaledDeltaTime);
             if(!Place(camera)) return;
             if(!owner.IsLocalPlayer(stat)) Health(health,stat,false);
             if(lorica!=null) PresentLorica((PNEnemyStat)stat,camera);

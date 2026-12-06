@@ -53,6 +53,17 @@ A StackCount exception during publisher Capture is reported, the instance is ret
 Capture and ended with RuntimeError if the retry fails; other instances keep publishing and the manager is not torn
 down. Contract details: `PNBuffCoopREADME.md` ("StackCount failures during publication").
 
+## Presenter picked by the Buff package (RulesVersion226, additive)
+
+A `project_n.buffs` entry may name its look: `"presenter": "<presenter id>"` replaces the
+factory template's `PresenterId` (`definition.WithPresenter(id)`, which copies every component,
+the countdown included). Absent keeps the template's presenter; `Derive` inherits it. The id must
+exist in `BuffPresenters()` (staged or registered) and, in a scoped pack, belong to the pack or a
+declared dependency (`ValidateReferences`). Whether the payload fits is the presenter's own check
+at runtime (`PayloadVersion` match plus its `DynamicData` validator); a presenter meant for any
+Buff ignores `DynamicData`. Presenters run on every machine from the replica, so a look never
+needs network code. NetworkVersion is unchanged: the wire already carries the profile id.
+
 ## Replica-derived countdown (RulesVersion70 / Mod API6, additive)
 
 A Buff definition may opt in to a countdown slot: `definition.WithCountdown(new PNBuffCountdown(slot))`

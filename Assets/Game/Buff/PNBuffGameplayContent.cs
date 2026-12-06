@@ -10,6 +10,7 @@ public static class PNBuffGameplayContent
     {
         var registry = hub.Buffs();
         PNBuffElementPresenterContent.Register(hub);
+        PNSidusCrownContent.Register(hub);
         void Add(string name, Func<JToken, PNBuffBehavior> factory, string json, string[] tags = null, bool multiple = false)
         {
             var payload = JObject.Parse(json);

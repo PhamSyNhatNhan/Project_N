@@ -41,8 +41,9 @@ internal sealed class PNPlaystyleIcon : VisualElement
     private void Draw(MeshGenerationContext context)
     {
         var p = context.painter2D; p.lineJoin = LineJoin.Round; p.lineCap = LineCap.Round;
-        float size = Mathf.Min(contentRect.width, contentRect.height) * .95f, line = size * .044f;
-        var half = Vector2.one * (size * .36f);
+        float size = Mathf.Min(contentRect.width, contentRect.height) * .95f, line = size * .05f;
+        // .46 (was .36, user 2026-12-06): a four-point star needs a wider span than the circle/square to look as big.
+        var half = Vector2.one * (size * .46f);
         for (int layer = 3; layer >= 0; layer--)
         {
             PNSparklePath.Draw(p, contentRect.center, half, true);
@@ -201,16 +202,20 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
 
         // picture
         portrait = Absolute("pn-char-portrait"); portrait.style.left = Length.Percent(50); portrait.style.top = Length.Percent(53);
+        // A soft blue-grey ground shadow under the picture's feet (user 2026-12-06), behind the picture so it never covers it.
+        groundShadowTexture = GroundShadowTexture();
+        groundShadow = new VisualElement { name = "pn-char-ground-shadow", pickingMode = PickingMode.Ignore }; groundShadow.style.position = Position.Absolute;
+        groundShadow.style.backgroundImage = groundShadowTexture; groundShadow.style.unityBackgroundImageTintColor = GroundShadowColor; portrait.Add(groundShadow);
         portraitInner = new VisualElement { pickingMode = PickingMode.Ignore }; Stretch(portraitInner); portrait.Add(portraitInner); root.Add(portrait); items.Add(portrait);
 
         // slot icons on the dial (Skills tab)
         ring = Absolute("pn-char-ring"); Stretch(ring); ring.style.display = DisplayStyle.None; root.Add(ring);
 
-        // tabs (left): one star slides to the chosen tab
+        // tabs (left): one star (22 px, user 2026-12-06) slides to the chosen tab
         tabsBox = Absolute("pn-char-tabs"); tabsBox.style.left = Length.Percent(5); tabsBox.style.top = Length.Percent(24); tabsBox.style.width = 190;
-        tabFlash = new VisualElement { name = "pn-char-tab-flash", pickingMode = PickingMode.Ignore }; tabFlash.style.position = Position.Absolute; tabFlash.style.left = -2; tabFlash.style.top = -14; tabFlash.style.width = 28; tabFlash.style.height = 28;
+        tabFlash = new VisualElement { name = "pn-char-tab-flash", pickingMode = PickingMode.Ignore }; tabFlash.style.position = Position.Absolute; tabFlash.style.left = -6; tabFlash.style.top = -18; tabFlash.style.width = 36; tabFlash.style.height = 36;
         tabFlash.style.backgroundImage = light; tabFlash.style.unityBackgroundImageTintColor = Color.white; tabFlash.style.opacity = 0; tabsBox.Add(tabFlash);
-        tabStar = new PNSparkleGlyph(true) { name = "pn-char-tab-star" }; tabStar.style.position = Position.Absolute; tabStar.style.left = 4; tabStar.style.top = -8; tabStar.style.width = 16; tabStar.style.height = 16; tabsBox.Add(tabStar);
+        tabStar = new PNSparkleGlyph(true) { name = "pn-char-tab-star" }; tabStar.style.position = Position.Absolute; tabStar.style.left = 1; tabStar.style.top = -11; tabStar.style.width = 22; tabStar.style.height = 22; tabsBox.Add(tabStar);
         AddTab("stats", "project_n:ui.character_tab_stats", "Chỉ số"); AddTab("skills", "project_n:ui.character_tab_skills", "Kỹ năng");
         root.Add(tabsBox); items.Add(tabsBox);
 
@@ -291,7 +296,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         int captured = tabButtons.Count;
         var b = new Button(() => SelectTab(captured)) { name = "pn-char-tab-" + key, text = fallback, focusable = true };
         PNLocalizationUI.Bind(b, textKey, fallback);
-        b.style.height = 46; b.style.width = 190; b.style.marginLeft = b.style.marginRight = 0; b.style.marginTop = b.style.marginBottom = 2; b.style.paddingLeft = 30; b.style.paddingRight = 14;
+        b.style.height = 46; b.style.width = 190; b.style.marginLeft = b.style.marginRight = 0; b.style.marginTop = b.style.marginBottom = 2; b.style.paddingLeft = 32; b.style.paddingRight = 14;
         b.style.backgroundColor = Color.clear; Border(b, 0); b.style.unityTextAlign = TextAnchor.MiddleLeft; b.style.fontSize = 15.5f; b.style.letterSpacing = .5f;
         if (regular != null) b.style.unityFontDefinition = FontDefinition.FromFont(regular);
         b.RegisterCallback<FocusInEvent>(_ => SelectTab(captured));
@@ -902,9 +907,9 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
             Texture2D texture = string.IsNullOrEmpty(entry.Settings.Art) ? null : Resources.Load<Texture2D>(entry.Settings.Art);
             Sprite sprite = texture == null && !string.IsNullOrEmpty(entry.Definition.PortraitPath) ? Resources.Load<Sprite>(entry.Definition.PortraitPath) : null;
             // The frame takes the picture's own proportions (layout below), so a wide drawing is not shrunk into the old 0.55 slot.
-            portraitAspect = DefaultPortraitAspect;
+            portraitAspect = DefaultPortraitAspect; groundShadowShown = true;
             if (texture != null) { portraitInner.style.backgroundImage = texture; portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = texture.width / (float)texture.height; }
-            else if (sprite != null) { portraitInner.style.backgroundImage = new StyleBackground(sprite); portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = sprite.rect.width / sprite.rect.height; }
+            else if (sprite != null) { portraitInner.style.backgroundImage = new StyleBackground(sprite); portraitInner.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain); portraitAspect = sprite.rect.width / sprite.rect.height; groundShadowShown = false; }   // a head icon has no feet
             else portraitInner.Add(new Silhouette(new Color(1f, 1f, 1f, .85f)));   // white default like the HUD's (user 2026-12-06), never a dark figure
         }
         if (!animate) { Apply(); portraitInner.style.opacity = 1; return; }
@@ -935,6 +940,22 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     private float stripLayoutWidth;
     private const float DefaultPortraitAspect = .55f;   // the silhouette's frame, and the old frame for every picture
     private float portraitAspect = DefaultPortraitAspect;
+    private VisualElement groundShadow; private Texture2D groundShadowTexture; private bool groundShadowShown;
+    // Link blue-grey, not black, so it reads as a soft shade on the light screen.
+    private static readonly Color GroundShadowColor = new Color(45 / 255f, 81 / 255f, 99 / 255f, .30f);
+    private static Texture2D GroundShadowTexture()
+    {
+        const int w = 128, h = 32;
+        var texture = new Texture2D(w, h, TextureFormat.RGBA32, false) { name = "Character ground shadow", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var pixels = new Color[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                float u = (x + .5f) / w * 2f - 1f, v = (y + .5f) / h * 2f - 1f, d = Mathf.Clamp01(Mathf.Sqrt(u * u + v * v));
+                float a = 1f - d * d; pixels[y * w + x] = new Color(1, 1, 1, a * a);   // soft ellipse, densest in the middle
+            }
+        texture.SetPixels(pixels); texture.Apply(false, true); return texture;
+    }
     // Tip colours: lighter than the shared panel grey (never white), a softer rim, dividers and thumb in the link's blue-grey.
     private static readonly Color TipSurface = new Color(224 / 255f, 230 / 255f, 233 / 255f, .90f), TipRim = new Color(1, 1, 1, .8f),
         TipLine = new Color(45 / 255f, 81 / 255f, 99 / 255f, .2f);
@@ -1001,6 +1022,11 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
         float centerY = Phone ? .51f : .53f, ph = h * (Phone ? .40f : .52f), pw = Mathf.Min(ph * portraitAspect, h * (Phone ? .34f : .46f));
         portrait.style.top = Length.Percent(centerY * 100f);
         portrait.style.width = pw; portrait.style.height = ph; portrait.style.marginLeft = -pw * .5f; portrait.style.marginTop = -ph * .5f;
+        // The shadow sits under the drawn picture (Contain: a capped wide picture is shorter than its frame), a little above its lowest edge, and fades with it.
+        float drawnH = Mathf.Min(ph, pw / Mathf.Max(.01f, portraitAspect)), drawnW = drawnH * portraitAspect, sw = drawnW * .62f, sh = Mathf.Max(10f, drawnH * .07f);
+        float feet = ph - (ph - drawnH) * .5f - drawnH * .012f;
+        groundShadow.style.width = sw; groundShadow.style.height = sh; groundShadow.style.left = (pw - sw) * .5f; groundShadow.style.top = feet - sh * .5f;
+        groundShadow.style.opacity = groundShadowShown ? portraitInner.resolvedStyle.opacity : 0f;
         float D = Mathf.Max(700f, h * 1.9f); dial.style.width = D; dial.style.height = D; dial.style.marginLeft = -D * .5f; dial.style.marginTop = -D * .5f;
         layerA.style.rotate = new Rotate(time / 220f * 360f); layerB.style.rotate = new Rotate(-time / 340f * 360f);
         info.style.width = Mathf.Max(250f, Mathf.Min(320f, w * .3f));
@@ -1091,7 +1117,7 @@ internal sealed class PNCharacterScreen : IPNMenuScreen
     {
         if (disposed) return; disposed = true;
         fade?.Pause(); Watch(null); CloseTip(); ResetStagger();
-        root.RemoveFromHierarchy(); PNUiRuntime.Retire(light); if (feather != null) PNUiRuntime.Retire(feather); if (tipGlow != null) PNUiRuntime.Retire(tipGlow);
+        root.RemoveFromHierarchy(); PNUiRuntime.Retire(light); if (feather != null) PNUiRuntime.Retire(feather); if (tipGlow != null) PNUiRuntime.Retire(tipGlow); if (groundShadowTexture != null) PNUiRuntime.Retire(groundShadowTexture);
     }
 }
 #endif

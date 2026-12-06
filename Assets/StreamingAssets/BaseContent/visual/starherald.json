@@ -2603,9 +2603,8 @@
               "socket": "halo_l"
             },
             {
-              "style": "project_n:puppet_drape",
-              "socket": "halo_r",
-              "lean": 1
+              "style": "project_n:puppet_drape_mirror",
+              "socket": "halo_r"
             }
           ]
         }

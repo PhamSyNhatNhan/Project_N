@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 public static class PNHeraldCombatContent
 {
     public static readonly EveId SidusAction = EveId.Parse("project_n:herald_sidus_action");
+    public static readonly EveId HeraldArtPrewarm = EveId.Parse("project_n:prewarm_herald_art");
     public static void Register(EveRegistryHub hub)
     {
         var sidus = new PNSkillActionDefinition(SidusAction, typeof(PNHeraldSidusAction), (a, h) => Validate(a, h), PNSkillContextRequirements.Direction,
@@ -21,6 +22,10 @@ public static class PNHeraldCombatContent
             });
 #if UNITY_5_3_OR_NEWER
         sidus.WithView(PNHeraldSidusView.Create);                 // PV6: the picture is a view placed by the run's age on every machine
+        // The Herald art (cast and Sidus crown, All In 1, Resources/PNVfx/Herald) goes into the shader warm-up.
+        var prewarm = hub.GetOrCreate<PNPrewarmDefinition>();
+        prewarm.Register(new PNPrewarmDefinition(HeraldArtPrewarm, () => { foreach (var m in PNHeraldArt.WarmMaterials()) if (m.shader != null) PNShaderWarmup.Enqueue(m.shader, m.shaderKeywords); }));
+        prewarm.RegisterBase(EveId.Parse("base:prewarm_herald_art"), HeraldArtPrewarm, "project_n");
 #endif
         hub.Actions().Register(sidus);
     }

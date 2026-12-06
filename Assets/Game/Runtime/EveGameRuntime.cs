@@ -29,7 +29,7 @@ public class EveGameRuntime : EveRuntime
 #endif
     // EN: Bump when executable gameplay rules change, even if JSON stays the same.
     // VI: TÄƒng phiÃªn báº£n khi luáº­t gameplay trong code Ä‘á»•i dÃ¹ JSON váº«n giá»¯ nguyÃªn.
-    public const string CurrentRulesVersion = "project_n:224";
+    public const string CurrentRulesVersion = "project_n:226";
     public override string RulesVersion => CurrentRulesVersion;
 #if UNITY_5_3_OR_NEWER
     internal bool IsBootstrapOwner { get; set; }
@@ -54,6 +54,8 @@ public class EveGameRuntime : EveRuntime
         PNProjectileManager.Attach(this, PNGameBootstrap.Config.Projectiles);
         PNUiRuntime.Attach(this);
         PNGameSession.Attach(this, session);
+        // Buff end effects that outlive their presenter (the Sidus crown shattering): capped, short, real clock; disposed with the session. No drawing without a GPU.
+        PNBuffDetachedEffects.Configure(session, 64, 2, () => Time.realtimeSinceStartupAsDouble, SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null);
     }
 #endif
     protected virtual bool ModsAllowed

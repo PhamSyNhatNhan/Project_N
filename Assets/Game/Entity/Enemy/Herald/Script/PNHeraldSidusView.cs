@@ -4,14 +4,14 @@ using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
-// EN: The picture of one Herald Sidus cast (Docs/ObservedViewPlan.md PV6, group 2): the cast pose and the gathering light placed by the run's AGE, the pulse ring at the end of the windup (its own clock, started when the age
-//     reaches `windup`; a joiner placed long after it does not draw it), and one burst at each ally that got the Buff, from `recipients` facts (up to 4 entity ids each) the Action presents when it decided. The Buff and the guard are the Action's.
-// VI: Hình của một lần Herald Sidus: tư thế, ánh sáng gom theo tuổi, vòng xung lúc hết windup, và tia lên từng đồng minh nhận Buff (dữ kiện `recipients`).
+// EN: The picture of one Herald Sidus cast (Docs/ObservedViewPlan.md PV6, look: Docs/BuffLookPlan.md 3.6): the cast pose and PNHeraldPresentation (halo rays, gathering stars and wall,
+//     the spreading wall, its floor line and the stars it leaves) are placed by the run's AGE, so a joiner sees the same moment. The Action still presents `recipients` facts
+//     (up to 4 entity ids each); the picture no longer draws anything at them (the recipients wear the Sidus crown, a Buff presenter), so they are ignored here.
+// VI: Hình của một lần Herald Sidus: tư thế và hiệu ứng theo tuổi; dữ kiện `recipients` không còn vẽ gì (người nhận đã có vương miện Sidus).
 public sealed class PNHeraldSidusView : IPNActionView
 {
     public const string RecipientsFact = "recipients";
     public const int IdsPerFact = 4;
-    private const float PulseSeconds = .45f;                                   // the ring's own life (PNHeraldPresentation); a pulse older than this is not drawn for a joiner
     private readonly PNSkill skill; private readonly float windup, release, recovery, radius;
     private PNHeraldPresentation presentation; private PNVisualBody body;
     private bool lead = true, pulsed, ended;
@@ -34,21 +34,16 @@ public sealed class PNHeraldSidusView : IPNActionView
         if (ended) return;
         float t = (float)age;
         if (lead) body?.PlayActionAt("cast", age, windup + release + recovery, seeking);
-        presentation?.Cast(t, windup, release);
-        if (!pulsed && t >= windup) { pulsed = true; if (t - windup <= PulseSeconds) presentation?.Pulse(radius); }
+        presentation?.Cast(t, windup, release, recovery, radius);
+        if (t >= windup) pulsed = true;
     }
-    public void Fact(string key, double[] values, double age)
-    {
-        if (ended || key != RecipientsFact || values == null) return;
-        for (int i = 0; i < values.Length && i < IdsPerFact; i++)
-            if (skill.TryFindEntity((long)values[i], out var target) && target != null) presentation?.Recipient(target.transform.position);
-    }
+    public void Fact(string key, double[] values, double age) { }
     public void Result(in PNActionViewResult result) { }
     public void Hide() { }
     public void End(PNActionViewEnd kind)
     {
         if (ended) return; ended = true;
-        presentation?.EndCast(); presentation = null;
+        presentation?.EndCast(kind == PNActionViewEnd.Completed); presentation = null;
         body?.EndAction(); body = null;
     }
 }

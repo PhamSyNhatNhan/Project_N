@@ -25,7 +25,7 @@ The skill JSON `action.perform` (`windup`, `release`, `recovery`, `radius`, `app
 
 ## Files
 
-- `Script/PNHeraldCombatContent.cs` (Action registration + validator, in `PNGameplayContentModule`), `PNHeraldTargets.cs`, `PNHeraldSidusAction.cs` (Action and `PNHeraldSelection`), `PNHeraldBehavior.cs`, `PNHeraldStat.cs`, `PNHeraldSkill.cs`, `PNHeraldPresentation.cs`.
+- `Script/PNHeraldCombatContent.cs` (Action registration + validator + art prewarm, in `PNGameplayContentModule`), `PNHeraldTargets.cs`, `PNHeraldSidusAction.cs` (Action and `PNHeraldSelection`), `PNHeraldBehavior.cs`, `PNHeraldStat.cs`, `PNHeraldSkill.cs`, `PNHeraldPresentation.cs` (cast picture, age-driven, Docs/BuffLookPlan.md 3.6), `PNHeraldArt.cs` (shared atlas `Resources/PNVfx/Herald`, Herald colours, quad batch). The Sidus look on recipients is the Buff presenter `Assets/Game/Buff/PNSidusCrown.cs`; Edit Mode preview `Assets/Tests/Core/PNHeraldFxPreview.cs`.
 - `../Starherald/Prefab/Starherald.prefab` (key `project_n:starherald`).
 - Visual: `StreamingAssets/BaseContent/visual/starherald.json` + `starherald/*.png` (source `ArtSource/VisualDemo/work/starherald.json`).
 - Only in the test arena (group `starherald` in `PNArenaMaps`); no run room uses it yet (H14).
