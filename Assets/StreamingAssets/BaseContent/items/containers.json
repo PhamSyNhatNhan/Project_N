@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "containerTypes": [
+        { "id": "project_n:storage", "scope": "project_n:scope_profile", "slots": 200, "maxSlots": 1000, "view": "grouped", "description": "The game's shared storage, kept with the person's profile." },
+        { "id": "project_n:sandbox_bag", "scope": "project_n:scope_player", "slots": 40, "quickSlots": 10, "description": "A player's bag in a test or sandbox world; the first 10 slots are the quick bar." },
+        { "id": "project_n:chest", "scope": "project_n:scope_placed", "slots": 20, "visibility": "openers", "description": "A sample chest, kept with its world." },
+        { "id": "project_n:run_bag", "scope": "project_n:scope_run", "slots": 10, "lifetime": "scope", "onExpire": "move", "moveTo": "project_n:storage", "description": "A bag for one run; what is left goes to the storage when the run ends." }
+      ]
+    }
+  }
+}

@@ -9,18 +9,20 @@ using Newtonsoft.Json.Linq;
 //     "itemStates":      [ { "id", "fields": [ { "name", "kind": "integer" | "number" | "flag" | "text" | "id", "min", "max", "length" } ] } ]
 //     "items":           [ { "id", "maxStack" (default 1), "tags", "icon", "parts": [ { "part", "data" } ] } ]
 //     "itemAttachments": [ { "id", "items", "tags", "part", "data" } ]
+//     "containerTypes":  [ { "id", "scope", "slots", "maxSlots", "quickSlots", "view", "lifetime", "onExpire", "moveTo", "visibility", "filter", "slotRules", "description" } ]  (IT2; scopes are code)
 //     Part types are registered in code. Parsed into pending dictionaries without touching the hub, checked with the batch, committed atomically; ids belong to the pack.
 //     Part data and the rules across registries (one part per action, no part twice) are checked after sealing by PNItemCatalog.
 // VI: JSON vật phẩm. Loại bộ phận đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments" };
+    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments", "containerTypes" };
     private readonly Dictionary<EveId, PNItemTagDefinition> itemTags = new Dictionary<EveId, PNItemTagDefinition>();
     private readonly Dictionary<EveId, PNItemStateDefinition> itemStates = new Dictionary<EveId, PNItemStateDefinition>();
     private readonly Dictionary<EveId, PNItemDefinition> items = new Dictionary<EveId, PNItemDefinition>();
     private readonly Dictionary<EveId, PNItemAttachmentDefinition> itemAttachments = new Dictionary<EveId, PNItemAttachmentDefinition>();
+    private readonly Dictionary<EveId, PNContainerTypeDefinition> containerTypes = new Dictionary<EveId, PNContainerTypeDefinition>();
 
-    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values);
+    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values).Concat(containerTypes.Values);
 
     private void CommitItems()
     {
@@ -28,6 +30,7 @@ public sealed partial class PNBuffContentBatch
         foreach (var x in itemStates.Values) hub.ItemStates().Register(x);
         foreach (var x in items.Values) hub.Items().Register(x);
         foreach (var x in itemAttachments.Values) hub.ItemAttachments().Register(x);
+        foreach (var x in containerTypes.Values) hub.ContainerTypes().Register(x);
     }
 
     private void ParseItems(JObject root, EveContentExtensionDocument document, IReadOnlyList<EveIIdentified> initial)
@@ -81,6 +84,59 @@ public sealed partial class PNBuffContentBatch
                 foreach (var tag in tags) ItemTagReference(id, tag, document);
             });
         }
+        foreach (var token in Array(root["containerTypes"]))
+        {
+            var obj = Object(token); Fields(obj, "id", "scope", "slots", "maxSlots", "quickSlots", "view", "lifetime", "onExpire", "moveTo", "visibility", "filter", "slotRules", "description");
+            var id = Owned(String(obj, "id"), document);
+            if (containerTypes.ContainsKey(id) || hub.ContainerTypes().TryGet(id, out _)) throw new FormatException("Duplicate container type " + id);
+            var scope = EveId.Parse(String(obj, "scope"));
+            EveId? moveTo = obj["moveTo"] == null ? (EveId?)null : EveId.Parse(String(obj, "moveTo"));
+            var filter = ItemFilter(obj["filter"], id);
+            var rules = new List<PNContainerSlotRule>();
+            foreach (var value in Array(obj["slotRules"]))
+            {
+                var rule = Object(value); Fields(rule, "from", "to", "filter", "maxStack");
+                var ruleFilter = ItemFilter(rule["filter"], id);
+                rules.Add(ItemChecked(id, () => new PNContainerSlotRule(Integer(rule, "from"), Integer(rule, "to"), ruleFilter, rule["maxStack"] == null ? 0 : Integer(rule, "maxStack"))));
+            }
+            var type = ItemChecked(id, () => new PNContainerTypeDefinition(id, scope, Integer(obj, "slots"), obj["maxSlots"] == null ? 0 : Integer(obj, "maxSlots"),
+                obj["quickSlots"] == null ? 0 : Integer(obj, "quickSlots"), Choice(obj, "view", PNContainerView.Grid), Choice(obj, "lifetime", PNContainerLifetime.Forever),
+                Choice(obj, "onExpire", PNContainerExpiry.Discard), moveTo, Choice(obj, "visibility", PNContainerVisibility.Owner), filter, rules, OptionalString(obj, "description")));
+            containerTypes.Add(id, type);
+            checks.Add(() =>
+            {
+                Reference(scope, document, hub.ContainerScopes());
+                if (!hub.ContainerScopes().TryGet(scope, out _)) throw new FormatException("Container type " + id + " names unknown scope " + scope);
+                if (moveTo.HasValue)
+                {
+                    Reference(moveTo.Value, document, hub.ContainerTypes());
+                    if (!containerTypes.ContainsKey(moveTo.Value) && !hub.ContainerTypes().TryGet(moveTo.Value, out _)) throw new FormatException("Container type " + id + " moves into unknown type " + moveTo);
+                }
+                foreach (var f in new[] { filter }.Concat(rules.Select(r => r.Filter)))
+                {
+                    foreach (var item in f.Items) { Reference(item, document, hub.Items()); if (!items.ContainsKey(item) && !hub.Items().TryGet(item, out _)) throw new FormatException("Container type " + id + " filters on unknown item " + item); }
+                    foreach (var tag in f.Tags) ItemTagReference(id, tag, document);
+                    foreach (var part in f.Parts) { Reference(part, document, hub.ItemPartFactories()); if (!hub.ItemPartFactories().TryGet(part, out _)) throw new FormatException("Container type " + id + " filters on unknown part " + part); }
+                }
+            });
+        }
+    }
+
+    private static PNItemFilter ItemFilter(JToken token, EveId owner)
+    {
+        if (token == null) return PNItemFilter.Any;
+        var obj = Object(token); Fields(obj, "items", "tags", "parts");
+        var items = ItemIds(obj["items"], "items"); var tags = ItemIds(obj["tags"], "tags"); var parts = ItemIds(obj["parts"], "parts");
+        return ItemChecked(owner, () => new PNItemFilter(items, tags, parts));
+    }
+
+    // A lower-case enum name ("grid", "grouped", "forever", "scope", "discard", "move", "drop", "owner", "everyone", "openers").
+    private static T Choice<T>(JObject obj, string field, T fallback) where T : struct
+    {
+        if (obj[field] == null) return fallback;
+        var text = String(obj, field);
+        foreach (T value in Enum.GetValues(typeof(T))) if (value.ToString().ToLowerInvariant() == text) return value;
+        throw new FormatException(field + " is one of " + string.Join(", ", Enum.GetNames(typeof(T)).Select(x => x.ToLowerInvariant())) + ".");
     }
 
     private PNItemPartData ItemPart(JObject obj, EveContentExtensionDocument document, IReadOnlyList<EveIIdentified> initial)

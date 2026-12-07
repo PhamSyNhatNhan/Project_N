@@ -1,9 +1,9 @@
 # Items / Vật phẩm
 
-EN: The item foundation (`Docs/ItemFoundationPlan.md`, stage IT1). Definitions, parts, per-item state, stacks and content loading. Unity-free.
-**Not here yet:** containers and the transaction gate (IT2), drops (IT3), any concrete part (IT4), UI (IT5), recipes (IT7).
+EN: The item foundation (`Docs/ItemFoundationPlan.md`, stages IT1 and IT2a). Definitions, parts, per-item state, stacks, content loading, and containers with their gate, handoff, saved form and channel data. Unity-free.
+**Not here yet:** game wiring of containers, the Mirror message and test commands (IT2b), drops (IT3), any concrete part (IT4), UI (IT5), recipes (IT7).
 
-VI: Nền vật phẩm, giai đoạn IT1: định nghĩa, bộ phận, trạng thái từng món, chồng và đọc nội dung. Chưa có nơi chứa, đồ rơi, bộ phận cụ thể, giao diện, công thức.
+VI: Nền vật phẩm, giai đoạn IT1 và IT2a: định nghĩa, bộ phận, trạng thái từng món, chồng, đọc nội dung; nơi chứa, cổng giao dịch, bàn giao hai bước, dạng lưu, dữ liệu kênh. Chưa nối vào trò chơi và Mirror (IT2b), chưa có đồ rơi, bộ phận cụ thể, giao diện, công thức.
 
 ## Registries
 
@@ -15,7 +15,10 @@ VI: Nền vật phẩm, giai đoạn IT1: định nghĩa, bộ phận, trạng t
 | `itemStates` | `PNItemStateDefinition` | JSON or code |
 | `itemAttachments` | `PNItemAttachmentDefinition` | JSON or code |
 
-All five are part of the compatibility hash. Items are **not** a kind of `instances`: an item answers "what can be kept in a container"; a part points at what the item creates.
+| `containerScopes` | `PNContainerScopeDefinition` | code only (8 base scopes in `PNContainerScopeIds`) |
+| `containerTypes` | `PNContainerTypeDefinition` | JSON or code |
+
+All seven are part of the compatibility hash. Items are **not** a kind of `instances`: an item answers "what can be kept in a container"; a part points at what the item creates.
 
 ## An item
 
@@ -70,8 +73,37 @@ Building it is the validation of all item content and runs from `PNContentModule
 - A code item may publish a `base:` id. **The JSON base items publish none yet** (like ground materials), so a mod cannot replace a base item definition; it can add parts to it.
 - Nothing here runs on the network. Stacks are data with a fixed shape and hard bounds, ready for the IT2 container channel and saves.
 - When reading saved JSON with a reader of your own, keep date parsing off (`DateParseHandling.None`) so a state text that looks like a date stays text (`JObject.Parse` already does).
-- Inner container ids are not checked against container types yet (there are none before IT2).
+- Inner container ids are not checked against container types yet (still open after IT2a).
+
+## Containers (IT2a)
+
+A container is a row of slots with a **type** (data: slots and the most it may grow to, quick slots = the first slots, view grid / grouped, lifetime forever / scope, onExpire
+discard / move (+ `moveTo`) / drop, visibility owner / everyone / openers, filter and slot rules) and a **scope** (code: what owns it and which machine decides:
+`Local` profile, `Host` world things, `Carried` character, `Inherit` inside an item). `PNContainerKey` = type + owner text (`a-z0-9_.:/@-`, up to 128; use the profile's
+`PlayerId`, never the session owner number).
+
+```json
+"containerTypes": [ { "id": "pack:pouch", "scope": "project_n:scope_player", "slots": 4, "filter": { "tags": ["pack:gem"] },
+                      "slotRules": [ { "from": 0, "to": 1, "filter": { "items": ["pack:ruby"] }, "maxStack": 5 } ] } ]
+```
+
+Base types (`BaseContent/items/containers.json`): `storage` (profile, 200 up to 1000, grouped), `sandbox_bag` (player, 40, 10 quick), `chest` (placed, 20, openers),
+`run_bag` (run, 10, moves its leftovers to `storage` when the run ends).
+
+- **The gate:** `PNContainerStore.Apply(PNItemTransaction)` is the only way to change a container. Operations: `Move` (onto empty / same item: what fits; onto another item with
+  the whole stack: swap), `QuickMove`, `Add` (a slot, or anywhere; `partial` returns leftovers), `Remove`, `Replace` (needs the expected stack), `Resize` (shrinks only over
+  empty slots). Whole or nothing; each container that really changed rises one version, and each changed slot remembers that version. `Expect` refuses a stale sender.
+  An item of a removed mod stays where it is and cannot be moved or placed.
+- **Two deciding machines** (profile storage <-> host run bag): `BeginSend` (out of the slot into the saved outbox) -> receiver `Receive(id, ...)` (taken once; a retry
+  answers `Duplicate`) -> `Confirm`; on refusal or a lost connection `Return` (own slot, else anywhere, else it stays in the outbox, `Stuck`). Never lost, never doubled.
+- **End of life:** `Expire` hands back the items and closes the container; `MoveInto` puts what fits elsewhere and returns the rest to be dropped.
+- **Saved form** `PNContainerSave` `{ schema 1, containers, outbox, received }`; a removed type or a container larger than its type now allows is kept dormant and written back.
+  `PNContainerFile` keeps the profile storage (`containers.json`, 1 MiB, `.bak`, `.corrupt`, a newer file untouched).
+- **Channel data** `PNContainerSender` (host, per client: `Watch` / `Unwatch`, `Peek` / `Commit`) and `PNContainerReplica` (client, read-only copies): full image first, then
+  changed slots; split at 8192 bytes / 64 slots, applied only at the part marked final; closing packets. Client commands: `PNContainerCommand` (moves only, the versions seen,
+  512 bytes). Who may see: `PNContainerAccess.MaySee` over the type's visibility; the game says who owns and who has it open. A client never changes its copy itself.
+- Measured (smoke): a full 1000-slot storage with long states = 19 packets, about 148 KB, largest 8038 bytes; a full 40-slot bag 1781 bytes; one move 146 bytes.
 
 ## Checks
 
-`Tests/EveEngine/PNItemTests.cs` (smoke suite).
+`Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs` (smoke suite).
