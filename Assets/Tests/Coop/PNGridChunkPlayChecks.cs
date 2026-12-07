@@ -80,6 +80,12 @@ namespace ProjectN.Coop.Tests
                 hash = (hash ^ (ulong)(ushort)data.HeightRaw(x, z)) * 1099511628211UL;
                 hash = (hash ^ data.GroundAt(x, z)) * 1099511628211UL;
             }
+            // GS2: the layer stacks too (both sides number materials and shapes alike, so the packed layers compare)
+            for (int gz = 0; gz < data.GroundRows; gz++) for (int gx = 0; gx < data.GroundColumns; gx++)
+            {
+                hash = (hash ^ (ulong)data.LayerCount(gx, gz)) * 1099511628211UL;
+                foreach (var layer in data.Stack(gx, gz)) hash = (hash ^ layer.Pack()) * 1099511628211UL;
+            }
             return hash;
         }
 
@@ -88,6 +94,23 @@ namespace ProjectN.Coop.Tests
             var scene = world.PhysicsOwner.GetPhysicsScene(); float cell = data.CellSize;
             // From above, a wall is hit about 2 m up; open ground about 5 m down.
             return scene.Raycast(new Vector3((x + .5f) * cell, 5f, (z + .5f) * cell), Vector3.down, out var hit, 10f) && hit.distance < 4f;
+        }
+
+        // Stacks of up to 8 layers, a diagonal, a pinned variant and surface, empty cells, and a 2 x 2 arc whose cells sit in two chunks.
+        private static bool Layer(PNGridWorldData data)
+        {
+            var materials = Enumerable.Range(0, data.Palette.Count).Where(i => i != data.VoidIndex).Select(i => (ushort)i).Take(3).ToArray();
+            ushort a = materials[0], b = materials[1], c = materials[Math.Min(2, materials.Length - 1)];
+            int diag = data.ShapeIndexOf("project_n:shape.diag_sw"), arc2 = data.ShapeIndexOf("project_n:shape.arc2_ne"), arc = data.ShapeIndexOf("project_n:shape.arc_ne");
+            if (diag < 0 || arc2 < 0 || arc < 0) throw new InvalidOperationException("The registered shapes are missing from the world's palette.");
+            int g = data.GroundPerChunk;
+            for (int i = 0; i < 12; i++) data.SetStack(2 + i, 2, Enumerable.Range(0, 1 + i % 8).Select(k => PNGroundLayer.Square(k % 2 == 0 ? a : b)).ToArray());
+            data.SetStack(2, 3, new[] { PNGroundLayer.Square(a), new PNGroundLayer(b, (byte)diag) });
+            data.SetStack(3, 3, new[] { PNGroundLayer.Square(a), new PNGroundLayer(c, (byte)arc, 0, true, 2) });
+            data.SetStack(4, 3, new PNGroundLayer[0]);
+            for (int gz = 4; gz < 6; gz++) for (int gx = g - 1; gx < g + 1; gx++) data.SetStack(gx, gz, new[] { PNGroundLayer.Square(a), PNGroundLayer.Square(b) });
+            data.SetShape(g - 1, 4, 1, arc2, 0, false);
+            return data.LayerCount(9, 2) == 8 && data.Layer(g, 5, 1).InCluster && data.LayerCount(4, 3) == 0 && data.Layer(3, 3, 1).Pinned;
         }
 
         // ------------------------------------------------------------------------------------------------ host
@@ -107,6 +130,9 @@ namespace ProjectN.Coop.Tests
             var build = Manager.Worlds.Get(grid); var data = build.GridWorld; var controller = PNGridWorldController.Find(grid);
             Verdict("the host's grid world is ready with its cells, descriptor and controller", grid.State == EveWorldState.Ready && data != null && build.GridDescriptor != null && controller != null, "state=" + grid.State);
             if (data == null || controller == null) yield break;
+            // GS2: make it a multi-layer map before anyone subscribes, so every client receives format 2 chunks with stacks, shapes, pins, surfaces and a cluster across a chunk boundary
+            try { Verdict("GS2: the host's world holds multi-layer cells", Layer(data), "stacked cells " + data.ChunkCount + " chunks"); }
+            catch (Exception error) { Verdict("GS2: the host's world holds multi-layer cells", false, error.Message); yield break; }
             Mark("grid-world", gridId.ToString());
 
             var subscribed = new HashSet<int>();

@@ -31,6 +31,28 @@ public static class PNGridChunkLimits
     // Shared blob cache of a world (one blob, the newest, per chunk), the longest the host holds updates back while a batch of edits is still being applied, and the resync requests per packet.
     public const int BlobCacheBytes = 4 << 20, MaxResyncPerPacket = 64;
     public const double SettleSeconds = 0.5;
+    // GS2 (Docs/GroundSurfacePlan.md 3.4): the palette entries (material ids, shape ids) one packet carries at most, of each kind, and the longest id. A world's palettes only grow, so they go out once, from the
+    // start, and again only from where the client's copy ends; the wire bound of the entries is PaletteBytes.
+    public const int MaxPaletteEntriesPerPacket = 32, PaletteIdChars = 128;
+    public const int PaletteBytes = 16 + 2 * MaxPaletteEntriesPerPacket * (2 + 3 * PaletteIdChars);
+}
+
+// GS2: the palette entries a packet brings, in order: materials MaterialFrom.. and shapes ShapeFrom.. of the host's world. The client checks each lands at the same index in its own world.
+public sealed class PNGridPaletteUpdate
+{
+    public int MaterialFrom, ShapeFrom;
+    public string[] Materials = Array.Empty<string>(), Shapes = Array.Empty<string>();
+    public bool IsEmpty => Materials.Length == 0 && Shapes.Length == 0;
+
+    public static void Validate(PNGridPaletteUpdate update)
+    {
+        if (update == null) return;
+        if (update.Materials == null || update.Shapes == null || update.MaterialFrom < 0 || update.ShapeFrom < 0) throw new FormatException("A palette update is malformed.");
+        if (update.Materials.Length > PNGridChunkLimits.MaxPaletteEntriesPerPacket || update.Shapes.Length > PNGridChunkLimits.MaxPaletteEntriesPerPacket) throw new FormatException("A packet carries at most " + PNGridChunkLimits.MaxPaletteEntriesPerPacket + " palette entries of each kind.");
+        if ((long)update.MaterialFrom + update.Materials.Length > PNGridWorldLimits.MaxPalette || (long)update.ShapeFrom + update.Shapes.Length > PNGroundLimits.MaxShapePalette) throw new FormatException("A palette update reaches past the palette limit.");
+        foreach (var id in update.Materials) if (string.IsNullOrEmpty(id) || id.Length > PNGridChunkLimits.PaletteIdChars) throw new FormatException("A palette id is 1 to " + PNGridChunkLimits.PaletteIdChars + " characters.");
+        foreach (var id in update.Shapes) if (string.IsNullOrEmpty(id) || id.Length > PNGridChunkLimits.PaletteIdChars) throw new FormatException("A palette id is 1 to " + PNGridChunkLimits.PaletteIdChars + " characters.");
+    }
 }
 
 public struct PNGridChunkItem
@@ -76,7 +98,11 @@ public sealed class PNGridChunkSender
     public long BytesSent { get; private set; }
     public int DeltasSent { get; private set; }
     public int FullsSent { get; private set; }
-    public bool HasHeldPacket => held.Count > 0;
+    public bool HasHeldPacket => held.Count > 0 || heldPalette != null;
+    // GS2: the palette entries of the held packet (null when it carries none); they go out before its chunks, which are only added once the client's palettes will be complete.
+    public PNGridPaletteUpdate HeldPalette => heldPalette;
+    private PNGridPaletteUpdate heldPalette;
+    private int sentMaterials, sentShapes;
     public int SentVersion(int index) => sent[index];
     // True when the client holds this chunk at the version the host has now.
     public bool IsCurrent(int index) => sent[index] == data.ChunkRevisionAt(index);
@@ -88,9 +114,11 @@ public sealed class PNGridChunkSender
     // encoding early so a frame is never held by a long list. Returns false when there is nothing to send.
     public bool Collect(IReadOnlyList<(float X, float Z)> focus, int maxChunks, int maxBytes, long deadline, out List<PNGridChunkItem> items, out bool final)
     {
-        if (held.Count > 0) { items = held; final = heldFinal; return true; }
+        if (held.Count > 0 || heldPalette != null) { items = held; final = heldFinal; return true; }
         items = held; final = false;
-        if (maxChunks < 1 || maxBytes < 1) return false;
+        // GS2: palette entries the client has not had go first; while they do not all fit, a packet carries entries only (no chunk can name an index the client does not have yet).
+        if (!TakePalette()) return true;
+        if (maxChunks < 1 || maxBytes < 1) return heldPalette != null;
         var chunkFocus = new List<(int X, int Z)>(focus == null ? 1 : Math.Max(1, focus.Count));
         float size = data.CellSize * PNGridWorldLimits.ChunkCells;
         if (focus != null) foreach (var point in focus) chunkFocus.Add((Clamp((int)Math.Floor(point.X / size), data.ChunksX), Clamp((int)Math.Floor(point.Z / size), data.ChunksZ)));
@@ -110,7 +138,7 @@ public sealed class PNGridChunkSender
             if (sent[i] < 0 && !lost[i] && distance > interestRadius && !initial[i]) continue;
             candidates.Add(i); keys.Add(((long)distance << 32) | (uint)i);
         }
-        if (candidates.Count == 0) return false;
+        if (candidates.Count == 0) return heldPalette != null;
 
         // The nearest first, by selection: a packet takes a few chunks and the list can hold thousands.
         int taken = 0, bytes = 0, remaining = initialRemaining;
@@ -127,7 +155,7 @@ public sealed class PNGridChunkSender
             bytes += item.Blob.Length; taken++;
             if (!finalSent && initial[index] && sent[index] < 0) remaining--;
         }
-        if (held.Count == 0) return false;
+        if (held.Count == 0) return heldPalette != null;
         heldFinal = !finalSent && remaining == 0;
         items = held; final = heldFinal;
         return true;
@@ -136,7 +164,8 @@ public sealed class PNGridChunkSender
     // The held packet went out.
     public void Commit()
     {
-        if (held.Count == 0) throw new InvalidOperationException("There is no packet to commit.");
+        if (held.Count == 0 && heldPalette == null) throw new InvalidOperationException("There is no packet to commit.");
+        if (heldPalette != null) { sentMaterials = heldPalette.MaterialFrom + heldPalette.Materials.Length; sentShapes = heldPalette.ShapeFrom + heldPalette.Shapes.Length; PaletteEntriesSent += heldPalette.Materials.Length + heldPalette.Shapes.Length; heldPalette = null; }
         long bytes = 0;
         foreach (var item in held)
         {
@@ -150,7 +179,23 @@ public sealed class PNGridChunkSender
     }
 
     // Drops a held packet that could not be sent (the connection went away); the chunks are offered again.
-    public void Discard() { held.Clear(); heldFinal = false; }
+    public void Discard() { held.Clear(); heldFinal = false; heldPalette = null; }
+    public int PaletteEntriesSent { get; private set; }
+
+    // Holds the next palette entries (at most MaxPaletteEntriesPerPacket of each kind); true when the client will have every entry once this packet is in.
+    private bool TakePalette()
+    {
+        int max = PNGridChunkLimits.MaxPaletteEntriesPerPacket;
+        int m = Math.Min(data.Palette.Count - sentMaterials, max), s = Math.Min(data.Shapes.Count - sentShapes, max);
+        if (m > 0 || s > 0)
+        {
+            var update = new PNGridPaletteUpdate { MaterialFrom = sentMaterials, ShapeFrom = sentShapes, Materials = new string[Math.Max(m, 0)], Shapes = new string[Math.Max(s, 0)] };
+            for (int i = 0; i < update.Materials.Length; i++) update.Materials[i] = data.Palette[sentMaterials + i];
+            for (int i = 0; i < update.Shapes.Length; i++) update.Shapes[i] = data.Shapes[sentShapes + i].Id;
+            heldPalette = update;
+        }
+        return sentMaterials + Math.Max(m, 0) == data.Palette.Count && sentShapes + Math.Max(s, 0) == data.Shapes.Count;
+    }
 
     // A delta when the journal covers what the client misses and it is smaller than the whole chunk; the whole chunk (from the shared cache) otherwise.
     private PNGridChunkItem Build(int index)
@@ -222,16 +267,20 @@ public sealed class PNGridChunkInbox
         ulong prior = Subscription;
         var shape = PNGridWorldDescriptor.Parse(JToken.Parse(descriptor));
         if (shape.Restore != null) throw new FormatException("A world offered to a client carries no restore token.");
-        if (subscription > Subscription) { Placements.Clear(); queue.Clear(); queuedBytes = 0; InitialComplete = false; ChunksReceived = 0; BytesReceived = 0; }
+        if (subscription > Subscription) { Placements.Clear(); queue.Clear(); queuedBytes = 0; InitialComplete = false; ChunksReceived = 0; BytesReceived = 0; pendingMaterials.Clear(); pendingShapes.Clear(); receivedMaterials = 0; receivedShapes = 0; appliedMaterials = 0; appliedShapes = 0; }
         Subscription = subscription; Descriptor = descriptor; Shape = shape; ChunkCount = shape.Width / PNGridWorldLimits.ChunkCells * (shape.Depth / PNGridWorldLimits.ChunkCells);
         if (holding == null || holding.Length != ChunkCount || subscription > prior) { holding = new int[ChunkCount]; for (int i = 0; i < holding.Length; i++) holding[i] = -1; resyncQueue.Clear(); resyncPending.Clear(); DeltasApplied = 0; ResyncsRequested = 0; }
     }
 
     // Keeps a packet's chunks (the inbox must have been declared). A packet that would put more than the bound into the inbox is a protocol failure (the host paces itself, so it cannot happen between honest peers).
-    public void Offer(IReadOnlyList<PNGridChunkItem> items, bool final)
+    // GS2: a packet may also bring palette entries (then it may hold no chunk); they must continue exactly where the earlier ones ended.
+    public void Offer(IReadOnlyList<PNGridChunkItem> items, bool final, PNGridPaletteUpdate palette = null)
     {
         if (Shape == null) throw new InvalidOperationException("The inbox has no descriptor yet.");
-        if (items == null || items.Count == 0 || items.Count > PNGridChunkLimits.MaxChunksPerPacket) throw new FormatException("A chunk packet holds 1 to " + PNGridChunkLimits.MaxChunksPerPacket + " chunks.");
+        PNGridPaletteUpdate.Validate(palette);
+        bool hasPalette = palette != null && !palette.IsEmpty;
+        if (items == null || items.Count == 0 && !hasPalette || items.Count > PNGridChunkLimits.MaxChunksPerPacket) throw new FormatException("A chunk packet holds 1 to " + PNGridChunkLimits.MaxChunksPerPacket + " chunks.");
+        if (hasPalette && (palette.MaterialFrom != receivedMaterials || palette.ShapeFrom != receivedShapes)) throw new FormatException("A palette update does not continue where the last one ended.");
         long add = 0;
         foreach (var item in items)
         {
@@ -239,6 +288,11 @@ public sealed class PNGridChunkInbox
             add += item.Blob.Length;
         }
         if (queuedBytes + add > PNGridChunkLimits.InboxBytes) throw new FormatException("The chunk inbox is full.");
+        if (hasPalette)
+        {
+            pendingMaterials.AddRange(palette.Materials); pendingShapes.AddRange(palette.Shapes);
+            receivedMaterials += palette.Materials.Length; receivedShapes += palette.Shapes.Length;
+        }
         foreach (var item in items) queue.Enqueue(item);
         queuedBytes += (int)add; ChunksReceived += items.Count; BytesReceived += add;
         if (final) InitialComplete = true;
@@ -251,16 +305,17 @@ public sealed class PNGridChunkInbox
     }
 
     // Decodes up to `maxChunks` waiting chunks into the world (or fewer when `deadline`, a Stopwatch tick count, passes); returns how many.
-    public int Apply(PNGridWorldData data, int maxChunks, long deadline = 0)
+    // `resolveShape` (GS2) finds the geometry of a shape id the host's palette has and this world's does not yet (the registered shape of that id); without one such a shape fails the world.
+    public int Apply(PNGridWorldData data, int maxChunks, long deadline = 0, Func<string, PNGroundShape> resolveShape = null)
     {
+        ApplyPalette(data, resolveShape);
         int done = 0;
         while (done < maxChunks && TryTake(out var item))
         {
             if (item.IsDelta) ApplyDelta(data, item);
             else
             {
-                PNGridChunkCopy.Decode(item.Blob, data.GroundPerChunk, out var ground, out var height, out var solid);
-                data.ImportChunk(item.Index % data.ChunksX, item.Index / data.ChunksX, ground, height, solid);
+                PNGridChunkCopy.Decode(item.Blob, data.GroundPerChunk, item.Index).ImportInto(data, item.Index);
                 holding[item.Index] = item.Version; resyncPending.Remove(item.Index);
             }
             done++;
@@ -278,6 +333,35 @@ public sealed class PNGridChunkInbox
         if (PNGridChunkCopy.Checksum(data, item.Index) != expected) { RequestResync(item.Index); return; }
         holding[item.Index] = item.Version; DeltasApplied++;
     }
+    // The palette entries that arrived go into the world in order, each at the index the host gave it; a world that numbers one differently cannot read the host's chunks (a protocol failure).
+    private readonly List<string> pendingMaterials = new List<string>(), pendingShapes = new List<string>();
+    private int receivedMaterials, receivedShapes, appliedMaterials, appliedShapes;
+    public int PaletteEntriesApplied => appliedMaterials + appliedShapes;
+    private void ApplyPalette(PNGridWorldData data, Func<string, PNGroundShape> resolveShape)
+    {
+        foreach (var id in pendingMaterials)
+        {
+            int index;
+            try { index = data.AddGround(id); } catch (Exception error) when (error is ArgumentException || error is InvalidOperationException) { throw new FormatException("The host's ground palette cannot be copied: " + error.Message); }
+            if (index != appliedMaterials) throw new FormatException("The host numbers ground " + id + " as " + appliedMaterials + ", this world as " + index + ".");
+            appliedMaterials++;
+        }
+        pendingMaterials.Clear();
+        foreach (var id in pendingShapes)
+        {
+            int index = data.ShapeIndexOf(id);
+            if (index < 0)
+            {
+                var shape = resolveShape?.Invoke(id) ?? throw new FormatException("The host uses shape " + id + ", which this game does not register.");
+                if (shape.Id != id) throw new FormatException("Shape " + id + " resolved to " + shape.Id + ".");
+                try { index = data.AddShape(shape); } catch (InvalidOperationException error) { throw new FormatException("The host's shape palette cannot be copied: " + error.Message); }
+            }
+            if (index != appliedShapes) throw new FormatException("The host numbers shape " + id + " as " + appliedShapes + ", this world as " + index + ".");
+            appliedShapes++;
+        }
+        pendingShapes.Clear();
+    }
+
     private void RequestResync(int index) { if (resyncPending.Add(index)) { resyncQueue.Add(index); ResyncsRequested++; } }
 
     // The chunks whose copy is wrong and that the host has not been asked for yet (at most `max`); each is asked once until the whole chunk arrives.
@@ -292,7 +376,7 @@ public sealed class PNGridChunkInbox
     public int HeldRevision(int index) => holding == null ? -1 : holding[index];
 
     // The world has what the host called the first set, and nothing waits to be applied.
-    public bool Ready => InitialComplete && queue.Count == 0;
+    public bool Ready => InitialComplete && queue.Count == 0 && pendingMaterials.Count == 0 && pendingShapes.Count == 0;
 }
 
 // The inboxes of a session's client worlds, by world id. The network layer fills them (the offer brings the descriptor, packets bring chunks); the world provider reads them while it loads. They are weakly

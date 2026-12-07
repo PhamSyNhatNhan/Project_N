@@ -18,6 +18,8 @@ namespace ProjectN.Coop
         // The last chunk of the first set (the ones around the client's players) is in this packet or an earlier one.
         public bool Final;
         public PNGridChunkItem[] Items;
+        // GS2: palette entries the client has not had (null = none); with entries the packet may hold no chunk.
+        public PNGridPaletteUpdate Palette;
     }
 
     // Client -> host (G8b): the chunks whose copy disagreed with the host's checksum (or whose base revision did not match); the host sends each again whole.
@@ -44,15 +46,26 @@ namespace ProjectN.Coop
         }
         public static void WriteGridChunkPacket(this NetworkWriter w,PNGridChunkPacket p)
         {
-            Validate(p);w.WriteByte(1);w.WriteWorldTicket(p.Ticket);w.WriteByte((byte)(p.Final?1:0));w.WriteByte((byte)p.Items.Length);
+            Validate(p);bool palette=p.Palette!=null&&!p.Palette.IsEmpty;
+            w.WriteByte(Schema);w.WriteWorldTicket(p.Ticket);w.WriteByte((byte)((p.Final?1:0)|(palette?2:0)));w.WriteByte((byte)p.Items.Length);
+            if(palette)
+            {
+                w.WriteInt(p.Palette.MaterialFrom);w.WriteByte((byte)p.Palette.Materials.Length);foreach(var id in p.Palette.Materials)w.WriteString(id);
+                w.WriteInt(p.Palette.ShapeFrom);w.WriteByte((byte)p.Palette.Shapes.Length);foreach(var id in p.Palette.Shapes)w.WriteString(id);
+            }
             foreach(var item in p.Items){w.WriteInt(item.Index);w.WriteInt(item.Version);w.WriteInt(item.IsDelta?item.Base:-1);w.WriteUShort((ushort)item.Blob.Length);w.WriteBytes(item.Blob,0,item.Blob.Length);}
         }
         public static PNGridChunkPacket ReadGridChunkPacket(this NetworkReader r)
         {
-            if(r.Remaining>PNGridChunkLimits.PacketBytes+PNWorldWire.ControlBytes)throw new FormatException("Grid chunk packet bound.");
-            if(r.ReadByte()!=1)throw new FormatException("Grid chunk packet schema.");
-            var p=new PNGridChunkPacket{Ticket=r.ReadWorldTicket()};byte flags=r.ReadByte();if(flags>1)throw new FormatException("Grid chunk packet flags.");p.Final=flags==1;
-            int count=r.ReadByte();if(count<1||count>PNGridChunkLimits.MaxChunksPerPacket)throw new FormatException("Grid chunk count.");
+            if(r.Remaining>PNGridChunkLimits.PacketBytes+PNWorldWire.ControlBytes+PNGridChunkLimits.PaletteBytes)throw new FormatException("Grid chunk packet bound.");
+            if(r.ReadByte()!=Schema)throw new FormatException("Grid chunk packet schema.");
+            var p=new PNGridChunkPacket{Ticket=r.ReadWorldTicket()};byte flags=r.ReadByte();if(flags>3)throw new FormatException("Grid chunk packet flags.");p.Final=(flags&1)!=0;
+            int count=r.ReadByte();if(count>PNGridChunkLimits.MaxChunksPerPacket||count<1&&(flags&2)==0)throw new FormatException("Grid chunk count.");
+            if((flags&2)!=0)
+            {
+                var update=new PNGridPaletteUpdate{MaterialFrom=r.ReadInt()};update.Materials=ReadIds(r);update.ShapeFrom=r.ReadInt();update.Shapes=ReadIds(r);
+                PNGridPaletteUpdate.Validate(update);if(update.IsEmpty)throw new FormatException("Grid chunk palette is empty.");p.Palette=update;
+            }
             p.Items=new PNGridChunkItem[count];int total=0;
             for(int i=0;i<count;i++)
             {
@@ -63,9 +76,18 @@ namespace ProjectN.Coop
             if(r.Remaining!=0)throw new FormatException("Grid chunk packet length.");
             return p;
         }
+        // Schema 2 (GS2, NetworkVersion 51): format 2 chunk blobs and deltas, and the palette entries.
+        public const byte Schema=2;
+        private static string[] ReadIds(NetworkReader r)
+        {
+            int n=r.ReadByte();if(n>PNGridChunkLimits.MaxPaletteEntriesPerPacket)throw new FormatException("Grid chunk palette count.");
+            var ids=new string[n];for(int i=0;i<n;i++){ids[i]=r.ReadString();if(string.IsNullOrEmpty(ids[i])||ids[i].Length>PNGridChunkLimits.PaletteIdChars)throw new FormatException("Grid chunk palette id.");}
+            return ids;
+        }
         public static void Validate(PNGridChunkPacket p)
         {
-            p.Ticket.Validate();if(p.Items==null||p.Items.Length<1||p.Items.Length>PNGridChunkLimits.MaxChunksPerPacket)throw new FormatException("Grid chunk count.");
+            p.Ticket.Validate();PNGridPaletteUpdate.Validate(p.Palette);bool palette=p.Palette!=null&&!p.Palette.IsEmpty;
+            if(p.Items==null||p.Items.Length<1&&!palette||p.Items.Length>PNGridChunkLimits.MaxChunksPerPacket)throw new FormatException("Grid chunk count.");
             int total=0;foreach(var item in p.Items){if(item.Index<0||item.Version<0||item.IsDelta&&(item.Base<0||item.Base>=item.Version)||item.Blob==null||item.Blob.Length<6||item.Blob.Length>PNGridSaveLimits.MaxChunkBlobBytes)throw new FormatException("Grid chunk item.");total+=item.Blob.Length;}
             if(total>PNGridChunkLimits.PacketBytes)throw new FormatException("Grid chunk packet size.");
         }
@@ -150,7 +172,7 @@ namespace ProjectN.Coop
             while(packets<PNGridChunkLimits.PacketsPerFrame&&bytes<PNGridChunkLimits.BytesPerFrame)
             {
                 if(!sender.Collect(gridFocus,PNGridChunkLimits.ChunksPerFrame,PNGridChunkLimits.PacketBytes,deadline,out var items,out bool final))return;
-                var packet=new PNGridChunkPacket{Ticket=entry.Offer.Ticket,Final=final,Items=items.ToArray()};
+                var packet=new PNGridChunkPacket{Ticket=entry.Offer.Ticket,Final=final,Items=items.ToArray(),Palette=sender.HeldPalette};
                 int size;
                 using(var writer=NetworkWriterPool.Get())
                 {
@@ -231,7 +253,7 @@ namespace ProjectN.Coop
                 // Stale: the offer it belongs to was replaced or closed. Dropped, never a disconnect.
                 if(inbox==null||inbox.Subscription!=packet.Ticket.Subscription)return;
                 if(!clientWorlds.TryGetValue(packet.Ticket.World,out var entry)&&!waitingWorldOffers.ContainsKey(packet.Ticket.World))return;
-                inbox.Offer(packet.Items,packet.Final);
+                inbox.Offer(packet.Items,packet.Final,packet.Palette);
             }
             catch(Exception error){ProtocolFailure(error,false);}
         }

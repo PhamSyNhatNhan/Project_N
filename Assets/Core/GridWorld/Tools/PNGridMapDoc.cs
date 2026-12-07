@@ -140,7 +140,8 @@ public sealed class PNGridMapDoc
             {
                 case PNGridEditKind.Solid: batch.AddSolid(e.X, e.Z, e.Value != 0); break;
                 case PNGridEditKind.Ground: batch.AddGround(e.X, e.Z, e.Value); break;
-                default: batch.AddHeight(e.X, e.Z, e.Value); break;
+                case PNGridEditKind.Height: batch.AddHeight(e.X, e.Z, e.Value); break;
+                default: batch.Add(e); break;
             }
             if (++queued >= MaxCellsPerSlice) Flush();
         }
@@ -162,10 +163,20 @@ public sealed class PNGridMapDoc
                     if (Data.IsSolid(e.X, e.Z) == (e.Value != 0)) continue;
                     forward.Add(e); backward.Add(new PNGridEdit(PNGridEditKind.Solid, e.X, e.Z, e.Value != 0 ? 0 : 1)); break;
                 case PNGridEditKind.Ground:
+                case PNGridEditKind.GroundStack:
+                {
+                    // A ground cell takes the first edit that names it; undo puts its whole stack back (Docs/GroundSurfacePlan.md GS1).
                     int gx = e.X / Data.GroundFactor, gz = e.Z / Data.GroundFactor;
-                    if (Data.GroundCell(gx, gz) == e.Value || !seenGround.Add(((long)gz << 32) | (uint)gx)) continue;
-                    forward.Add(new PNGridEdit(PNGridEditKind.Ground, gx * Data.GroundFactor, gz * Data.GroundFactor, e.Value));
-                    backward.Add(new PNGridEdit(PNGridEditKind.Ground, gx * Data.GroundFactor, gz * Data.GroundFactor, Data.GroundCell(gx, gz))); break;
+                    var target = e.Kind == PNGridEditKind.GroundStack ? e.Layers.ToArray() : e.Value == Data.VoidIndex ? new PNGroundLayer[0] : new[] { PNGroundLayer.Square((ushort)e.Value) };
+                    var current = Data.Stack(gx, gz);
+                    if (current.SequenceEqual(target) || !seenGround.Add(((long)gz << 32) | (uint)gx)) continue;
+                    if (current.Any(l => l.InCluster || Data.Shapes[l.Shape].IsMultiCell)) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") is part of a multi-cell shape; the map tool edits those from GS7 on.");
+                    forward.Add(PNGridEdit.GroundStack(gx * Data.GroundFactor, gz * Data.GroundFactor, target));
+                    backward.Add(PNGridEdit.GroundStack(gx * Data.GroundFactor, gz * Data.GroundFactor, current)); break;
+                }
+                case PNGridEditKind.GroundLayer:
+                case PNGridEditKind.GroundShape:
+                    throw new NotSupportedException("Layer and shape edits in the map tool arrive with Docs/GroundSurfacePlan.md GS7.");
                 default:
                     if (Data.HeightRaw(e.X, e.Z) == e.Value) continue;
                     forward.Add(e); backward.Add(new PNGridEdit(PNGridEditKind.Height, e.X, e.Z, Data.HeightRaw(e.X, e.Z))); break;
@@ -306,7 +317,9 @@ public sealed class PNGridMapDoc
         var target = new PNGridRegion(x, z, x + stamp.Width - 1, z + stamp.Depth - 1);
         if (x < 0 || z < 0 || target.X1 >= Data.Width || target.Z1 >= Data.Depth) throw new InvalidOperationException("The stamp does not fit there.");
         if (x % Data.GroundFactor != 0 || z % Data.GroundFactor != 0) throw new InvalidOperationException("A stamp goes on a multiple of the ground cell (" + Data.GroundFactor + " cells).");
-        var map = stamp.PaletteMap(Data.Palette);
+        if (stamp.GroundFactor != Data.GroundFactor) throw new InvalidOperationException("The stamp's ground cell (" + stamp.GroundFactor + " cells) is not this world's (" + Data.GroundFactor + ").");
+        var map = stamp.PaletteMap(Data.Palette); var shapeMap = stamp.ShapeMap(Data.Shapes);
+        if (stamp.HasClusters(Data.Shapes, shapeMap)) throw new NotSupportedException("The stamp holds multi-cell ground shapes; the map tool pastes those from Docs/GroundSurfacePlan.md GS7 on.");
         Compound("paste stamp", () =>
         {
             foreach (var thing in Placements.InRegion(target).ToList()) RemoveAt(thing.X, thing.Z);
@@ -317,7 +330,7 @@ public sealed class PNGridMapDoc
                 edits.Add(new PNGridEdit(PNGridEditKind.Height, x + cx, z + cz, stamp.HeightAt(cx, cz)));
             }
             for (int gz = 0; gz < stamp.Depth / Data.GroundFactor; gz++) for (int gx = 0; gx < stamp.Width / Data.GroundFactor; gx++)
-                edits.Add(new PNGridEdit(PNGridEditKind.Ground, x + gx * Data.GroundFactor, z + gz * Data.GroundFactor, map[stamp.GroundAt(gx, gz)]));
+                edits.Add(PNGridEdit.GroundStack(x + gx * Data.GroundFactor, z + gz * Data.GroundFactor, stamp.MappedStack(gx, gz, map, shapeMap)));
             // the solid flags of a stamp already include the footprints of its blocking things
             Change("stamp cells", edits);
             foreach (var thing in stamp.Things) PlaceStamped(thing, x, z);

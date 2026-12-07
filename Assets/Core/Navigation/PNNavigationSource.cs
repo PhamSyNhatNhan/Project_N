@@ -75,6 +75,7 @@ public sealed class PNGridNavigationSource : IPNNavigationSource
 {
     private readonly PNGridWorldData data;
     private readonly byte[] groundTag;
+    private readonly int voidTag;
     private readonly IReadOnlyDictionary<EveId, int> terrainTags;
     private readonly int neededClearance;
     public PNNavigationProfile Profile { get; }
@@ -99,6 +100,7 @@ public sealed class PNGridNavigationSource : IPNNavigationSource
         if (groundTag != null) foreach (var tag in groundTag) if (tag > 31) throw new ArgumentException("A terrain tag is at most 31.", nameof(groundTag));
         this.groundTag = groundTag != null ? (byte[])groundTag.Clone() : groundWalkable.Select(x => x ? (byte)0 : (byte)1).ToArray();
         this.terrainTags = terrainTags ?? new Dictionary<EveId, int> { [PNTerrainIds.Land] = 0 };
+        voidTag = this.terrainTags.TryGetValue(PNTerrainIds.Void, out int v) ? v : 1;
         Profile = profile ?? throw new ArgumentNullException(nameof(profile));
         OriginX = originX; OriginZ = originZ;
         // Cells are walls or free; a body fits a free cell when its radius is within half a cell. A bigger body needs free cells around the one it stands in: one more cell of clearance per cell of extra radius.
@@ -107,10 +109,12 @@ public sealed class PNGridNavigationSource : IPNNavigationSource
         if (neededClearance >= PNGridWorldLimits.ClearanceCap) throw new ArgumentException("The profile is too big for the clearance field (" + neededClearance + " cells).", nameof(profile));
     }
 
-    public int Tag(int x, int z) => data.InBounds(x, z) ? groundTag[data.GroundAt(x, z)] : 0;
+    // The tag of a cell's derived ground (Docs/GroundSurfacePlan.md 3.2); a cell no layer covers and no palette entry names is the void.
+    private int TagOf(int x, int z) { int g = data.GroundAt(x, z); return g < groundTag.Length ? groundTag[g] : voidTag; }
+    public int Tag(int x, int z) => data.InBounds(x, z) ? TagOf(x, z) : 0;
     public uint MaskOf(PNLocomotionDefinition locomotion) => locomotion == null ? GroundMask : PNTerrainLayers.TagMask(locomotion, terrainTags);
     public bool Passable(int x, int z) => data.InBounds(x, z) && !data.IsSolid(x, z) && data.Clearance(x, z) >= neededClearance;
-    public bool BlocksFor(int x, int z, uint mask) => !data.InBounds(x, z) || data.IsSolid(x, z) || (mask >> groundTag[data.GroundAt(x, z)] & 1u) == 0;
+    public bool BlocksFor(int x, int z, uint mask) => !data.InBounds(x, z) || data.IsSolid(x, z) || (mask >> TagOf(x, z) & 1u) == 0;
     public bool WalkableFor(int x, int z, uint mask) => !BlocksFor(x, z, mask) && data.Clearance(x, z) >= neededClearance;
     public bool Blocks(int x, int z) => BlocksFor(x, z, GroundMask);
     public bool Walkable(int x, int z) => WalkableFor(x, z, GroundMask);

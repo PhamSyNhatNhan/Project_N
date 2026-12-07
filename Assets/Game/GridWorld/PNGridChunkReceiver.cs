@@ -37,13 +37,16 @@ public sealed class PNGridChunkReceiver : MonoBehaviour
         if (inbox == null || data == null) return 0;
         long deadline = Stopwatch.GetTimestamp() + (long)(BudgetMilliseconds * Stopwatch.Frequency / 1000.0);
         int done;
-        try { done = inbox.Apply(data, ChunksPerFrame, deadline); }
+        try { done = inbox.Apply(data, ChunksPerFrame, deadline, ResolveShape); }
         catch (FormatException error) { if (world.State != EveWorldState.Disposed) world.Fail(error); return 0; }
         Applied += done;
         if (done > 0) { PushOwnedOut(); nextRecheck = Time.unscaledTime + RecheckSeconds; }
         ApplyPlacements();
         return done;
     }
+
+    // GS2: a shape the host's palette has and this world's does not yet is the registered shape of that id.
+    private PNGroundShape ResolveShape(string id) => PNGroundValidation.Shape(world.Session.Registry, id);
 
     // The placed things the host told this client about (G9c part 2): a few per frame into the world's list, which makes the markers and the world objects of interactable things. Nothing here edits cells.
     public const int PlacementsPerFrame = 64;

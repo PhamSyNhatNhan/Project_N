@@ -6,11 +6,12 @@ using Newtonsoft.Json.Linq;
 
 // EN: Cell data of a grid world (Docs/SandboxPlan.md, step G1). Pure C# on purpose: no Unity, no registry, so the smoke suite checks it. The cells are the single truth of the ground:
 //     what is solid, how high the floor is and which ground type lies where. What can be walked on, how much room a cell has and what the mesh looks like are derived from them, never stored twice.
-//     A world is `Width x Depth` cells of `CellSize` metres (multiples of one chunk of 32 cells). The ground TYPE is kept on a coarser cell (2 m, so 4x4 navigation cells at 0.5 m).
+//     A world is `Width x Depth` cells of `CellSize` metres (multiples of one chunk of 32 cells). The GROUND is kept on a coarser cell (2 m, so 4x4 navigation cells at 0.5 m) as a stack of layers, each a material
+//     with a shape (Docs/GroundSurfacePlan.md GS1); which material a navigation cell has is derived from the layers at its centre.
 // VI: Dữ liệu ô của world lưới (SandboxPlan G1). Thuần C#: ô là sự thật duy nhất của nền (đặc, độ cao, loại đất); đi được, khoảng thoáng và mesh đều là dẫn xuất.
 public static class PNGridWorldLimits
 {
-    public const int ChunkCells = 32, MinCells = 32, MaxCells = 2048, ClearanceCap = 8, MaxPalette = 255, MaxMapIdLength = 128;
+    public const int ChunkCells = 32, MinCells = 32, MaxCells = 2048, ClearanceCap = 8, MaxPalette = 65534, MaxMapIdLength = 128;
     public const float MinCellSize = .25f, MaxCellSize = 1f, GroundMeters = 2f, HeightStep = .25f, WallHeight = 2f;
 }
 
@@ -83,19 +84,36 @@ public sealed class PNGridWorldDescriptor
 
 public sealed class PNGridWorldData
 {
+    // The derived ground of a navigation cell when no layer covers its centre and the palette has no `project_n:void` to name it (only in worlds built without it, as in pure tests).
+    public const ushort NoGround = 0xFFFF;
+    private const ushort Mixed = 0xFFFE;
     public int Width { get; }
     public int Depth { get; }
     public float CellSize { get; }
+    public long Seed { get; }
     public int ChunksX { get; }
     public int ChunksZ { get; }
     // Navigation cells along one side of a ground cell.
     public int GroundFactor { get; }
     public int GroundColumns { get; }
     public int GroundRows { get; }
+    // The ground materials this world uses (Docs/GroundSurfacePlan.md 3.4): append-only while the world lives, at most PNGridWorldLimits.MaxPalette.
     public IReadOnlyList<string> Palette { get; }
+    // The palette index of `project_n:void` (how format 1 writes an empty cell), or -1.
+    public int VoidIndex { get; private set; }
+    // The shapes this world uses: index 0 is always the full square; at most PNGroundLimits.MaxShapePalette.
+    public IReadOnlyList<PNGroundShape> Shapes { get; }
     public int SolidCount { get; private set; }
 
-    private readonly ushort[] ground;
+    private readonly List<string> palette;
+    private readonly Dictionary<string, int> paletteIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+    private readonly List<PNGroundShape> shapes = new List<PNGroundShape>();
+    // Layer stacks, per chunk: `starts[chunk]` has one entry per ground cell of the chunk plus one; `layers[chunk]` holds the packed layers of its cells one after the other (bottom first).
+    private readonly ushort[][] starts;
+    private readonly ulong[][] layers;
+    // The derived top material per ground cell (Mixed when its navigation cells differ; those are in `mixedTop`).
+    private readonly ushort[] groundTop;
+    private readonly Dictionary<int, ushort[]> mixedTop = new Dictionary<int, ushort[]>();
     private readonly short[] height;
     private readonly byte[] solid;
     private readonly byte[] clearance;
@@ -109,24 +127,35 @@ public sealed class PNGridWorldData
     {
         if (descriptor == null) throw new ArgumentNullException(nameof(descriptor));
         if (palette == null || palette.Count == 0 || palette.Count > PNGridWorldLimits.MaxPalette) throw new ArgumentException("A world uses 1 to " + PNGridWorldLimits.MaxPalette + " ground types.");
-        var copy = new string[palette.Count];
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < copy.Length; i++)
+        this.palette = new List<string>(palette.Count);
+        foreach (var id in palette)
         {
-            if (string.IsNullOrEmpty(palette[i]) || !seen.Add(palette[i])) throw new ArgumentException("The ground palette needs distinct, non-empty ids.");
-            copy[i] = palette[i];
+            if (string.IsNullOrEmpty(id) || paletteIndex.ContainsKey(id)) throw new ArgumentException("The ground palette needs distinct, non-empty ids.");
+            paletteIndex[id] = this.palette.Count; this.palette.Add(id);
         }
-        Palette = Array.AsReadOnly(copy);
-        Width = descriptor.Width; Depth = descriptor.Depth; CellSize = descriptor.CellSize;
+        Palette = this.palette.AsReadOnly();
+        VoidIndex = paletteIndex.TryGetValue(PNGridIds.Void.ToString(), out int v) ? v : -1;
+        shapes.Add(PNGroundShape.Square); Shapes = shapes.AsReadOnly();
+        Width = descriptor.Width; Depth = descriptor.Depth; CellSize = descriptor.CellSize; Seed = descriptor.Seed;
         ChunksX = Width / PNGridWorldLimits.ChunkCells; ChunksZ = Depth / PNGridWorldLimits.ChunkCells;
         GroundFactor = (int)Math.Round(PNGridWorldLimits.GroundMeters / CellSize);
         GroundColumns = Width / GroundFactor; GroundRows = Depth / GroundFactor;
-        ground = new ushort[GroundColumns * GroundRows];
+        groundTop = new ushort[GroundColumns * GroundRows];
         height = new short[Width * Depth];
         solid = new byte[Width * Depth];
         clearance = new byte[Width * Depth];
         chunkVersion = new int[ChunksX * ChunksZ];
         chunkRevision = new int[chunkVersion.Length]; journalFloor = new int[chunkVersion.Length];
+        // A new world is the first palette entry everywhere (one full square each), or empty when that entry is the void.
+        int g = GroundPerChunk; var first = VoidIndex == 0 ? (ulong?)null : PNGroundLayer.Square(0).Pack();
+        starts = new ushort[chunkVersion.Length][]; layers = new ulong[chunkVersion.Length][];
+        for (int i = 0; i < chunkVersion.Length; i++)
+        {
+            var s = new ushort[g * g + 1]; for (int k = 0; k <= g * g; k++) s[k] = (ushort)(first.HasValue ? k : 0);
+            var l = new ulong[first.HasValue ? g * g : 0]; for (int k = 0; k < l.Length; k++) l[k] = first.Value;
+            starts[i] = s; layers[i] = l;
+        }
+        for (int i = 0; i < groundTop.Length; i++) groundTop[i] = first.HasValue ? (ushort)0 : EmptyGround;
         RecomputeClearance(new PNGridRegion(0, 0, Width - 1, Depth - 1));
     }
 
@@ -134,24 +163,317 @@ public sealed class PNGridWorldData
     private int Index(int x, int z) => z * Width + x;
     private void Require(int x, int z) { if (!InBounds(x, z)) throw new ArgumentOutOfRangeException("cell", "Cell (" + x + "," + z + ") is outside the world."); }
 
-    // ---- ground type (coarse cells) ----
+    // ---- palettes (Docs/GroundSurfacePlan.md 3.4) ----
+    public int GroundIndexOf(string id) => id != null && paletteIndex.TryGetValue(id, out int i) ? i : -1;
+    // Adds a material at the end of the palette (or returns its index). The palette only grows while the world lives.
+    public int AddGround(string id)
+    {
+        if (string.IsNullOrEmpty(id)) throw new ArgumentException("A ground id is required.", nameof(id));
+        if (paletteIndex.TryGetValue(id, out int found)) return found;
+        if (palette.Count >= PNGridWorldLimits.MaxPalette) throw new InvalidOperationException("A world uses at most " + PNGridWorldLimits.MaxPalette + " ground materials.");
+        paletteIndex[id] = palette.Count; palette.Add(id);
+        if (id == PNGridIds.Void.ToString()) VoidIndex = palette.Count - 1;
+        return palette.Count - 1;
+    }
+    public int ShapeIndexOf(string id) { for (int i = 0; i < shapes.Count; i++) if (shapes[i].Id == id) return i; return -1; }
+    // Adds a shape to the world's shape palette (or returns the index of the one with its id, which must be the same geometry object).
+    public int AddShape(PNGroundShape shape)
+    {
+        if (shape == null) throw new ArgumentNullException(nameof(shape));
+        int found = ShapeIndexOf(shape.Id);
+        if (found >= 0) { if (!ReferenceEquals(shapes[found], shape) && found != 0) throw new InvalidOperationException("The world already has another shape " + shape.Id + "."); return found; }
+        if (shapes.Count >= PNGroundLimits.MaxShapePalette) throw new InvalidOperationException("A world uses at most " + PNGroundLimits.MaxShapePalette + " shapes.");
+        shapes.Add(shape); return shapes.Count - 1;
+    }
+
+    // ---- ground layers (coarse cells; Docs/GroundSurfacePlan.md 3.1) ----
+    // What an empty ground cell reads as: the void material when the palette has it, NoGround otherwise.
+    public ushort EmptyGround => VoidIndex >= 0 ? (ushort)VoidIndex : NoGround;
+    private void RequireGround(int gx, int gz) { if (gx < 0 || gz < 0 || gx >= GroundColumns || gz >= GroundRows) throw new ArgumentOutOfRangeException("ground cell", "Ground cell (" + gx + "," + gz + ") is outside the world."); }
+    private int GroundPerChunkSide => PNGridWorldLimits.ChunkCells / GroundFactor;
+    private void Locate(int gx, int gz, out int chunk, out int local) { int g = GroundPerChunkSide; chunk = (gz / g) * ChunksX + gx / g; local = (gz % g) * g + gx % g; }
+
+    public int LayerCount(int gx, int gz) { RequireGround(gx, gz); Locate(gx, gz, out int c, out int l); return starts[c][l + 1] - starts[c][l]; }
+    public PNGroundLayer Layer(int gx, int gz, int index)
+    {
+        RequireGround(gx, gz); Locate(gx, gz, out int c, out int l);
+        int from = starts[c][l], count = starts[c][l + 1] - from;
+        if (index < 0 || index >= count) throw new ArgumentOutOfRangeException(nameof(index), "Ground cell (" + gx + "," + gz + ") has " + count + " layers.");
+        return PNGroundLayer.Unpack(layers[c][from + index]);
+    }
+    public PNGroundLayer[] Stack(int gx, int gz)
+    {
+        RequireGround(gx, gz); Locate(gx, gz, out int c, out int l);
+        int from = starts[c][l], count = starts[c][l + 1] - from; var result = new PNGroundLayer[count];
+        for (int i = 0; i < count; i++) result[i] = PNGroundLayer.Unpack(layers[c][from + i]);
+        return result;
+    }
+    // The variant in force: the pinned one, or the one the world seed gives the cell.
+    public int EffectiveVariant(int gx, int gz, int index)
+    {
+        var layer = Layer(gx, gz, index);
+        if (layer.InCluster) throw new InvalidOperationException("A cluster member has no shape of its own; ask its anchor.");
+        return layer.Pinned ? Math.Min(layer.Variant, shapes[layer.Shape].Variants - 1) : PNGroundSeed.Variant(Seed, gx, gz, index, shapes[layer.Shape].Variants);
+    }
+
+    // The top material of a ground cell as format 1 writes it: the material of its only full-square layer, the void index when it is empty. Throws when the cell holds more than format 1 can say
+    // (several layers, a shape, a pinned variant or surface). Saves and the channel use format 2 (GS2); this stays for tools and tests that read the single-material view.
     public ushort GroundCell(int gx, int gz)
     {
-        if (gx < 0 || gz < 0 || gx >= GroundColumns || gz >= GroundRows) throw new ArgumentOutOfRangeException("ground cell");
-        return ground[gz * GroundColumns + gx];
+        if (TryLegacyGround(gx, gz, out ushort value)) return value;
+        throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") has layers or a shape that the format 1 ground cell cannot hold (GroundSurfacePlan GS2).");
     }
-    public ushort GroundAt(int x, int z) { Require(x, z); return ground[(z / GroundFactor) * GroundColumns + x / GroundFactor]; }
+    public bool TryLegacyGround(int gx, int gz, out ushort value)
+    {
+        RequireGround(gx, gz); Locate(gx, gz, out int c, out int l);
+        int from = starts[c][l], count = starts[c][l + 1] - from;
+        value = EmptyGround;
+        if (count == 0) return VoidIndex >= 0;
+        if (count != 1) return false;
+        var layer = PNGroundLayer.Unpack(layers[c][from]);
+        if (layer != PNGroundLayer.Square(layer.Material)) return false;
+        value = layer.Material; return true;
+    }
+    // The material on top of a ground cell, whatever covers how much of it (the void index or NoGround when empty).
+    public ushort TopGround(int gx, int gz) { int n = LayerCount(gx, gz); return n == 0 ? EmptyGround : Layer(gx, gz, n - 1).Material; }
+
+    // The DERIVED ground of a navigation cell (3.2): the material of the highest layer that covers the cell's centre, by the shapes' canonical polygons; EmptyGround when none does.
+    // Every reader of "which ground / terrain is here" goes through this (terrain, navigation tags, placement, the map tool).
+    public ushort GroundAt(int x, int z)
+    {
+        Require(x, z);
+        int gi = (z / GroundFactor) * GroundColumns + x / GroundFactor;
+        ushort top = groundTop[gi];
+        if (top != Mixed) return top;
+        return mixedTop[gi][(z % GroundFactor) * GroundFactor + x % GroundFactor];
+    }
+    public string GroundId(int x, int z) { ushort g = GroundAt(x, z); return g == NoGround ? PNGridIds.Void.ToString() : Palette[g]; }
+
+    // The ground at an exact POINT (GS3, Docs/GroundSurfacePlan.md 6): the material of the highest layer whose canonical polygon covers the point, in world lattice units (PNGroundLimits.Lattice per ground cell);
+    // EmptyGround when none does or the point is outside the world. The fall rule and the terrain barriers read this; the navigation keeps the derived field of the cell centres.
+    public ushort GroundAtPoint(long lx, long lz)
+    {
+        int lattice = PNGroundLimits.Lattice;
+        if (lx < 0 || lz < 0) return EmptyGround;
+        long gx = lx / lattice, gz = lz / lattice;
+        if (gx >= GroundColumns || gz >= GroundRows) return EmptyGround;
+        int x = (int)gx, z = (int)gz, px = (int)(lx - gx * lattice), pz = (int)(lz - gz * lattice);
+        for (int i = LayerCount(x, z) - 1; i >= 0; i--) if (Covers(x, z, i, px, pz)) return Layer(x, z, i).Material;
+        return EmptyGround;
+    }
+    // The same for a point in metres (floored onto the lattice).
+    public ushort GroundAtPoint(double x, double z) => GroundAtPoint(ToLattice(x), ToLattice(z));
+    public static long ToLattice(double metres) => (long)Math.Floor(metres / PNGridWorldLimits.GroundMeters * PNGroundLimits.Lattice);
+    // True when every layer of the ground cell is a full square outside any cluster (its ground is one material from edge to edge).
+    public bool IsPlainGround(int gx, int gz)
+    {
+        RequireGround(gx, gz); Locate(gx, gz, out int c, out int l);
+        for (int i = starts[c][l]; i < starts[c][l + 1]; i++) { var layer = PNGroundLayer.Unpack(layers[c][i]); if (layer.Shape != 0 || layer.InCluster) return false; }
+        return true;
+    }
+
+    // Legacy single-material write: the cell becomes one full square of `type`, or empty when `type` is the void (Docs/GroundSurfacePlan.md 7: the old Ground edit).
     public void SetGroundCell(int gx, int gz, ushort type)
     {
-        if (gx < 0 || gz < 0 || gx >= GroundColumns || gz >= GroundRows) throw new ArgumentOutOfRangeException("ground cell");
+        RequireGround(gx, gz);
         if (type >= Palette.Count) throw new ArgumentOutOfRangeException(nameof(type), "Ground type is not in the palette.");
-        int i = gz * GroundColumns + gx; if (ground[i] == type) return;
-        ground[i] = type;
-        int gc = PNGridWorldLimits.ChunkCells / GroundFactor;
-        Mutated((gz / gc) * ChunksX + gx / gc, PNGridJournalKind.Ground, (gz % gc) * gc + gx % gc);
-        Touch(new PNGridRegion(gx * GroundFactor, gz * GroundFactor, (gx + 1) * GroundFactor - 1, (gz + 1) * GroundFactor - 1));
+        SetStack(gx, gz, type == VoidIndex ? Array.Empty<PNGroundLayer>() : new[] { PNGroundLayer.Square(type) });
     }
-    public string GroundId(int x, int z) => Palette[GroundAt(x, z)];
+
+    // Replaces the whole stack of a ground cell. The layers may not be cluster members or multi-cell shapes (SetShape places those); the bottom layer is a full square. Clusters the cell belonged to are split first.
+    public void SetStack(int gx, int gz, IReadOnlyList<PNGroundLayer> stack)
+    {
+        RequireGround(gx, gz);
+        if (stack == null) throw new ArgumentNullException(nameof(stack));
+        CheckStack(stack, "Ground cell (" + gx + "," + gz + ")");
+        var current = Stack(gx, gz);
+        if (current.Length == stack.Count && current.SequenceEqual(stack)) return;
+        var changed = new List<(int, int)>();
+        for (int i = 0; i < current.Length; i++) SplitCluster(gx, gz, i, changed);
+        Write(gx, gz, stack.ToArray()); changed.Add((gx, gz));
+        Rederive(changed);
+    }
+
+    // Puts a layer at `index`: replaces the layer there, or adds one on top when `index` is the layer count. A single-cell shape only (SetShape places a multi-cell one).
+    public void SetLayer(int gx, int gz, int index, PNGroundLayer layer)
+    {
+        var current = Stack(gx, gz);
+        if (index < 0 || index > current.Length) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") has " + current.Length + " layers; a layer goes at 0.." + current.Length + ".");
+        if (index == current.Length && current.Length >= PNGroundLimits.MaxLayers) throw new InvalidOperationException("A ground cell holds at most " + PNGroundLimits.MaxLayers + " layers.");
+        CheckLayer(layer, index, "Ground cell (" + gx + "," + gz + ")");
+        if (index < current.Length && current[index] == layer) return;
+        var changed = new List<(int, int)>();
+        if (index < current.Length) SplitCluster(gx, gz, index, changed);
+        var after = Stack(gx, gz).ToList(); if (index == after.Count) after.Add(layer); else after[index] = layer;
+        Write(gx, gz, after.ToArray()); changed.Add((gx, gz));
+        Rederive(changed);
+    }
+
+    // Removes the layer at `index`; the layers above move down one. The new bottom must be a full square.
+    public void RemoveLayer(int gx, int gz, int index)
+    {
+        var current = Stack(gx, gz);
+        if (index < 0 || index >= current.Length) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") has no layer " + index + ".");
+        if (index == 0 && current.Length > 1 && (current[1].Shape != 0 || current[1].InCluster)) throw new InvalidOperationException("Removing the bottom of ground cell (" + gx + "," + gz + ") would leave a shaped layer at the bottom.");
+        var changed = new List<(int, int)>();
+        for (int i = index; i < current.Length; i++) SplitCluster(gx, gz, i, changed);
+        var after = Stack(gx, gz).ToList(); after.RemoveAt(index);
+        if (after.Count > 0 && (after[0].Shape != 0 || after[0].InCluster)) throw new InvalidOperationException("Removing layer " + index + " of ground cell (" + gx + "," + gz + ") would leave a shaped layer at the bottom.");
+        Write(gx, gz, after.ToArray()); changed.Add((gx, gz));
+        Rederive(changed);
+    }
+
+    // Gives the layer at `index` a shape (an index into Shapes). A multi-cell shape makes this cell the anchor (lower-left) of a cluster: every cell of its frame must have a layer at the same index with the
+    // same material; those layers become members. Any cluster the touched layers belonged to is split back to squares first. Not on the bottom layer, which stays a full square.
+    public void SetShape(int gx, int gz, int index, int shape, int variant, bool pinned)
+    {
+        var layer = Layer(gx, gz, index);
+        if (shape < 0 || shape >= shapes.Count) throw new ArgumentOutOfRangeException(nameof(shape), "Shape " + shape + " is not in the world's shape palette.");
+        var geometry = shapes[shape];
+        if (variant < 0 || variant >= geometry.Variants) throw new ArgumentOutOfRangeException(nameof(variant), "Shape " + geometry.Id + " has " + geometry.Variants + " variants.");
+        if (index == 0 && shape != 0) throw new InvalidOperationException("The bottom layer of a ground cell is a full square.");
+        int sx = geometry.SizeX, sz = geometry.SizeZ;
+        if (gx + sx > GroundColumns || gz + sz > GroundRows) throw new InvalidOperationException("Shape " + geometry.Id + " at (" + gx + "," + gz + ") reaches past the world.");
+        for (int dz = 0; dz < sz; dz++) for (int dx = 0; dx < sx; dx++)
+        {
+            if (dx == 0 && dz == 0) continue;
+            if (LayerCount(gx + dx, gz + dz) <= index || Layer(gx + dx, gz + dz, index).Material != layer.Material)
+                throw new InvalidOperationException("Shape " + geometry.Id + " at (" + gx + "," + gz + ") layer " + index + " needs the same material at layer " + index + " of ground cell (" + (gx + dx) + "," + (gz + dz) + ").");
+        }
+        if (!layer.InCluster && layer.Shape == shape && layer.Pinned == pinned && (!pinned || layer.Variant == variant) && !geometry.IsMultiCell) return;
+        var changed = new List<(int, int)>();
+        for (int dz = 0; dz < sz; dz++) for (int dx = 0; dx < sx; dx++) SplitCluster(gx + dx, gz + dz, index, changed);
+        ReplaceLayer(gx, gz, index, Layer(gx, gz, index).WithShape((byte)shape, (byte)(pinned ? variant : 0), pinned)); changed.Add((gx, gz));
+        for (int dz = 0; dz < sz; dz++) for (int dx = 0; dx < sx; dx++)
+        {
+            if (dx == 0 && dz == 0) continue;
+            ReplaceLayer(gx + dx, gz + dz, index, Layer(gx + dx, gz + dz, index).AsMember(PNGroundLayer.ClusterOffset(dx, dz))); changed.Add((gx + dx, gz + dz));
+        }
+        Rederive(changed);
+    }
+
+    // Pins a surface of the layer's material (0 = automatic).
+    public void SetSurface(int gx, int gz, int index, int surface)
+    {
+        var layer = Layer(gx, gz, index);
+        if (surface < 0 || surface > PNGroundLimits.MaxSurfaces) throw new ArgumentOutOfRangeException(nameof(surface));
+        if (layer.Surface == surface) return;
+        ReplaceLayer(gx, gz, index, layer.WithSurface((byte)surface));
+        Rederive(new List<(int, int)> { (gx, gz) });
+    }
+
+    // Where the anchor of the cluster a layer belongs to is, and its shape; false for a layer outside any multi-cell shape.
+    public bool TryClusterOf(int gx, int gz, int index, out int ax, out int az, out PNGroundShape shape)
+    {
+        var layer = Layer(gx, gz, index);
+        ax = gx - layer.ClusterDx; az = gz - layer.ClusterDz;
+        shape = null;
+        if (ax < 0 || az < 0 || LayerCount(ax, az) <= index) return false;
+        var anchor = Layer(ax, az, index);
+        if (anchor.InCluster) return false;
+        shape = shapes[anchor.Shape];
+        return shape.IsMultiCell && layer.ClusterDx < shape.SizeX && layer.ClusterDz < shape.SizeZ;
+    }
+
+    // Splits the multi-cell shape the layer at `index` belongs to (if any) back to full squares, every cell of its frame.
+    private void SplitCluster(int gx, int gz, int index, List<(int, int)> changed)
+    {
+        if (LayerCount(gx, gz) <= index) return;
+        var layer = Layer(gx, gz, index);
+        if (!layer.InCluster && !shapes[layer.Shape].IsMultiCell) return;
+        if (!TryClusterOf(gx, gz, index, out int ax, out int az, out var shape)) { ReplaceLayer(gx, gz, index, layer.Detached()); changed.Add((gx, gz)); return; }
+        for (int dz = 0; dz < shape.SizeZ; dz++) for (int dx = 0; dx < shape.SizeX; dx++)
+        {
+            int x = ax + dx, z = az + dz;
+            if (x >= GroundColumns || z >= GroundRows || LayerCount(x, z) <= index) continue;
+            var member = Layer(x, z, index);
+            bool belongs = dx == 0 && dz == 0 ? !member.InCluster : member.InCluster && member.ClusterDx == dx && member.ClusterDz == dz;
+            if (!belongs) continue;
+            ReplaceLayer(x, z, index, member.Detached()); changed.Add((x, z));
+        }
+    }
+
+    private void CheckStack(IReadOnlyList<PNGroundLayer> stack, string what)
+    {
+        if (stack.Count > PNGroundLimits.MaxLayers) throw new InvalidOperationException(what + ": a ground cell holds at most " + PNGroundLimits.MaxLayers + " layers.");
+        for (int i = 0; i < stack.Count; i++) CheckLayer(stack[i], i, what);
+    }
+    private void CheckLayer(PNGroundLayer l, int i, string what)
+    {
+        if (l.Material >= Palette.Count) throw new ArgumentOutOfRangeException("layer", what + ": material " + l.Material + " is not in the palette.");
+        if (l.Material == VoidIndex) throw new InvalidOperationException(what + ": " + PNGridIds.Void + " is no layer (an empty cell is nothing).");
+        if (l.Shape >= shapes.Count) throw new ArgumentOutOfRangeException("layer", what + ": shape " + l.Shape + " is not in the world's shape palette.");
+        if (l.InCluster) throw new InvalidOperationException(what + ": a cluster member is made by SetShape on its anchor.");
+        if (shapes[l.Shape].IsMultiCell) throw new InvalidOperationException(what + ": a multi-cell shape is placed with SetShape.");
+        if (l.Pinned && l.Variant >= shapes[l.Shape].Variants) throw new ArgumentOutOfRangeException("layer", what + ": shape " + shapes[l.Shape].Id + " has " + shapes[l.Shape].Variants + " variants.");
+        if (i == 0 && l.Shape != 0) throw new InvalidOperationException(what + ": the bottom layer is a full square.");
+    }
+
+    private void ReplaceLayer(int gx, int gz, int index, PNGroundLayer layer)
+    {
+        Locate(gx, gz, out int c, out int l);
+        ulong packed = layer.Pack(); int at = starts[c][l] + index;
+        if (layers[c][at] == packed) return;
+        layers[c][at] = packed;
+        Mutated(c, PNGridJournalKind.Ground, l); TouchGround(gx, gz);
+    }
+
+    private void Write(int gx, int gz, PNGroundLayer[] stack)
+    {
+        Locate(gx, gz, out int c, out int l);
+        var s = starts[c]; int from = s[l], count = s[l + 1] - from;
+        if (count == stack.Length)
+        {
+            for (int i = 0; i < count; i++) layers[c][from + i] = stack[i].Pack();
+        }
+        else
+        {
+            var old = layers[c]; var next = new ulong[old.Length - count + stack.Length];
+            Array.Copy(old, 0, next, 0, from);
+            for (int i = 0; i < stack.Length; i++) next[from + i] = stack[i].Pack();
+            Array.Copy(old, from + count, next, from + stack.Length, old.Length - from - count);
+            layers[c] = next;
+            int delta = stack.Length - count; for (int k = l + 1; k < s.Length; k++) s[k] = (ushort)(s[k] + delta);
+        }
+        Mutated(c, PNGridJournalKind.Ground, l); TouchGround(gx, gz);
+    }
+
+    private void TouchGround(int gx, int gz) => Touch(new PNGridRegion(gx * GroundFactor, gz * GroundFactor, (gx + 1) * GroundFactor - 1, (gz + 1) * GroundFactor - 1));
+
+    private void Rederive(List<(int gx, int gz)> cells) { foreach (var (gx, gz) in cells.Distinct()) Derive(gx, gz); }
+
+    // The derived field of one ground cell: per navigation cell, the material of the highest layer covering its centre.
+    private void Derive(int gx, int gz)
+    {
+        int gi = gz * GroundColumns + gx, n = LayerCount(gx, gz), f = GroundFactor;
+        mixedTop.Remove(gi);
+        if (n == 0) { groundTop[gi] = EmptyGround; return; }
+        var top = Layer(gx, gz, n - 1);
+        if (!top.InCluster && top.Shape == 0) { groundTop[gi] = top.Material; return; }
+        var cells = new ushort[f * f]; bool same = true;
+        for (int lz = 0; lz < f; lz++) for (int lx = 0; lx < f; lx++)
+        {
+            int px = PNGroundLimits.Lattice * (2 * lx + 1) / (2 * f), pz = PNGroundLimits.Lattice * (2 * lz + 1) / (2 * f);
+            ushort value = EmptyGround;
+            for (int i = n - 1; i >= 0; i--) if (Covers(gx, gz, i, px, pz)) { value = Layer(gx, gz, i).Material; break; }
+            cells[lz * f + lx] = value; if (value != cells[0]) same = false;
+        }
+        if (same) groundTop[gi] = cells[0];
+        else { groundTop[gi] = Mixed; mixedTop[gi] = cells; }
+    }
+
+    // True when layer `index` of the ground cell covers the point (lattice units inside the cell).
+    public bool Covers(int gx, int gz, int index, int px, int pz)
+    {
+        var layer = Layer(gx, gz, index);
+        if (layer.InCluster)
+        {
+            if (!TryClusterOf(gx, gz, index, out int ax, out int az, out var shape)) return true;   // a broken cluster reads as a square (never written by this class)
+            return shape.Contains(EffectiveVariant(ax, az, index), layer.ClusterDx * PNGroundLimits.Lattice + px, layer.ClusterDz * PNGroundLimits.Lattice + pz);
+        }
+        if (layer.Shape == 0) return true;
+        return shapes[layer.Shape].Contains(EffectiveVariant(gx, gz, index), px, pz);
+    }
 
     // ---- floor height (steps of PNGridWorldLimits.HeightStep) ----
     public short HeightRaw(int x, int z) { Require(x, z); return height[Index(x, z)]; }
@@ -249,35 +571,181 @@ public sealed class PNGridWorldData
     public int GroundCellsPerChunk => GroundPerChunk * GroundPerChunk;
     public const int CellsPerChunk = PNGridWorldLimits.ChunkCells * PNGridWorldLimits.ChunkCells;
 
-    // Copies one chunk into the three arrays (row by row, z then x): the ground types of its coarse cells, the floor heights and the solid flags (0 or 1) of its cells. Nothing else is touched.
-    public void ExportChunk(int cx, int cz, ushort[] groundOut, short[] heightOut, byte[] solidOut)
+    // ---- chunk copies (format 2, Docs/GroundSurfacePlan.md GS2) ----
+    // The most packed layers one chunk can hold (every ground cell full).
+    public int MaxLayersPerChunk => GroundCellsPerChunk * PNGroundLimits.MaxLayers;
+
+    // Copies one chunk (row by row, z then x): the layer count of each ground cell, their packed layers one after the other (bottom first), the floor heights and the solid flags (0 or 1). Returns how many
+    // layers were written into `layersOut` (which holds MaxLayersPerChunk). Nothing else is touched.
+    public int ExportChunk(int cx, int cz, byte[] countsOut, ulong[] layersOut, short[] heightOut, byte[] solidOut)
     {
-        ChunkIndex(cx, cz); int g = GroundPerChunk, c = PNGridWorldLimits.ChunkCells;
-        if (groundOut == null || heightOut == null || solidOut == null || groundOut.Length != g * g || heightOut.Length != c * c || solidOut.Length != c * c) throw new ArgumentException("A chunk copy needs arrays of " + g * g + ", " + c * c + " and " + c * c + " entries.");
-        for (int gz = 0; gz < g; gz++) Array.Copy(ground, (cz * g + gz) * GroundColumns + cx * g, groundOut, gz * g, g);
+        int chunk = ChunkIndex(cx, cz), g = GroundPerChunk, c = PNGridWorldLimits.ChunkCells;
+        if (countsOut == null || layersOut == null || heightOut == null || solidOut == null || countsOut.Length != g * g || layersOut.Length < MaxLayersPerChunk || heightOut.Length != c * c || solidOut.Length != c * c)
+            throw new ArgumentException("A chunk copy needs arrays of " + g * g + ", at least " + MaxLayersPerChunk + ", " + c * c + " and " + c * c + " entries.");
+        var s = starts[chunk];
+        for (int i = 0; i < g * g; i++) countsOut[i] = (byte)(s[i + 1] - s[i]);
+        int n = s[g * g]; Array.Copy(layers[chunk], 0, layersOut, 0, n);
         for (int z = 0; z < c; z++)
         {
             int at = Index(cx * c, cz * c + z);
             Array.Copy(height, at, heightOut, z * c, c); Array.Copy(solid, at, solidOut, z * c, c);
         }
+        return n;
     }
 
-    // Replaces one chunk from a copy (a restored save). The clearance field is NOT recomputed: call RecomputeClearance once over the whole world after the last chunk. The chunk's version moves on, so the mesh and any other user rebuild.
-    public void ImportChunk(int cx, int cz, ushort[] groundIn, short[] heightIn, byte[] solidIn)
+    // Replaces one chunk from a copy (a restored save or map, a chunk from the host). `materialMap` / `shapeMap` turn the copy's palette indices into this world's (null = the same palette). `legacy` is a format 1
+    // copy: a cell whose only layer is the void becomes empty. Every layer is checked on its own (palettes, bottom square, the void is no layer, a multi-cell shape stays inside the world, at most 8 layers);
+    // clusters may cross into chunks not imported yet, so whole clusters are checked by FindBrokenCluster after the last chunk. The clearance field is NOT recomputed: call RecomputeClearance once over the
+    // whole world after the last chunk. The chunk's version moves on, so the mesh and any other user rebuild.
+    public void ImportChunk(int cx, int cz, byte[] countsIn, ulong[] layersIn, int layerCount, short[] heightIn, byte[] solidIn, int[] materialMap = null, int[] shapeMap = null, bool legacy = false)
     {
-        ChunkIndex(cx, cz); int g = GroundPerChunk, c = PNGridWorldLimits.ChunkCells;
-        if (groundIn == null || heightIn == null || solidIn == null || groundIn.Length != g * g || heightIn.Length != c * c || solidIn.Length != c * c) throw new ArgumentException("A chunk copy needs arrays of " + g * g + ", " + c * c + " and " + c * c + " entries.");
-        for (int i = 0; i < groundIn.Length; i++) if (groundIn[i] >= Palette.Count) throw new FormatException("Ground type " + groundIn[i] + " is not in the palette.");
+        int chunk = ChunkIndex(cx, cz), g = GroundPerChunk, c = PNGridWorldLimits.ChunkCells;
+        if (countsIn == null || layersIn == null || heightIn == null || solidIn == null || countsIn.Length != g * g || layerCount < 0 || layerCount > layersIn.Length || heightIn.Length != c * c || solidIn.Length != c * c)
+            throw new ArgumentException("A chunk copy needs arrays of " + g * g + " counts, its layers, " + c * c + " heights and " + c * c + " solid flags.");
         for (int i = 0; i < solidIn.Length; i++) if (solidIn[i] > 1) throw new FormatException("A solid flag is 0 or 1.");
-        for (int gz = 0; gz < g; gz++) Array.Copy(groundIn, gz * g, ground, (cz * g + gz) * GroundColumns + cx * g, g);
+        var s = new ushort[g * g + 1]; var packed = new List<ulong>(layerCount); int read = 0;
+        for (int i = 0; i < g * g; i++)
+        {
+            int count = countsIn[i];
+            if (count > PNGroundLimits.MaxLayers) throw new FormatException("A ground cell holds at most " + PNGroundLimits.MaxLayers + " layers.");
+            if (read + count > layerCount) throw new FormatException("A chunk copy has fewer layers than its counts say.");
+            int gx = cx * g + i % g, gz = cz * g + i / g;
+            var stack = new PNGroundLayer[count];
+            for (int k = 0; k < count; k++) stack[k] = MapLayer(Unpacked(layersIn[read + k]), materialMap, shapeMap);
+            read += count;
+            if (legacy && count == 1 && stack[0].Material == VoidIndex) stack = Array.Empty<PNGroundLayer>();
+            CheckImported(gx, gz, stack);
+            s[i] = (ushort)packed.Count; foreach (var layer in stack) packed.Add(layer.Pack());
+        }
+        if (read != layerCount) throw new FormatException("A chunk copy has more layers than its counts say.");
+        s[g * g] = (ushort)packed.Count;
+        starts[chunk] = s; layers[chunk] = packed.ToArray();
         for (int z = 0; z < c; z++)
         {
             int at = Index(cx * c, cz * c + z);
             for (int x = 0; x < c; x++) SolidCount += solidIn[z * c + x] - solid[at + x];
             Array.Copy(heightIn, z * c, height, at, c); Array.Copy(solidIn, z * c, solid, at, c);
         }
-        int chunk = cz * ChunksX + cx; chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk];
+        chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk];
         Touch(ChunkRegion(cx, cz));
+        RederiveAround(cx * g, cz * g, cx * g + g - 1, cz * g + g - 1);
+    }
+
+    // A format 1 copy (one ground value per ground cell, an index into the same palette): each becomes one full square, the void an empty cell.
+    public void ImportChunk(int cx, int cz, ushort[] groundIn, short[] heightIn, byte[] solidIn)
+    {
+        int g = GroundPerChunk;
+        if (groundIn == null || groundIn.Length != g * g) throw new ArgumentException("A format 1 chunk copy needs " + g * g + " ground values.");
+        var counts = new byte[g * g]; var packed = new ulong[g * g];
+        for (int i = 0; i < g * g; i++)
+        {
+            if (groundIn[i] >= Palette.Count) throw new FormatException("Ground type " + groundIn[i] + " is not in the palette.");
+            counts[i] = 1; packed[i] = PNGroundLayer.Square(groundIn[i]).Pack();
+        }
+        ImportChunk(cx, cz, counts, packed, g * g, heightIn, solidIn, null, null, true);
+    }
+
+    // Writes the whole stack of one ground cell as a copy holds it (a chunk delta from the host): checked layer by layer like ImportChunk, clusters are taken as they come (no split). Journaled like any change.
+    public void ReplicaStack(int gx, int gz, IReadOnlyList<PNGroundLayer> stack)
+    {
+        RequireGround(gx, gz);
+        if (stack == null) throw new ArgumentNullException(nameof(stack));
+        if (stack.Count > PNGroundLimits.MaxLayers) throw new FormatException("A ground cell holds at most " + PNGroundLimits.MaxLayers + " layers.");
+        var copy = stack.ToArray(); CheckImported(gx, gz, copy);
+        var current = Stack(gx, gz);
+        if (current.Length == copy.Length && current.SequenceEqual(copy)) return;
+        Write(gx, gz, copy);
+        RederiveAround(gx, gz, gx, gz);
+    }
+
+    // A packed layer from a copy; bad bits are a format error, not an argument error.
+    public static PNGroundLayer Unpacked(ulong bits)
+    {
+        try { return PNGroundLayer.Unpack(bits); }
+        catch (ArgumentException error) { throw new FormatException("A packed ground layer is invalid: " + error.Message); }
+    }
+
+    private PNGroundLayer MapLayer(PNGroundLayer layer, int[] materialMap, int[] shapeMap)
+    {
+        int material = layer.Material, shape = layer.Shape;
+        if (materialMap != null) { if (material >= materialMap.Length) throw new FormatException("A chunk copy names material " + material + ", which is not in its palette."); material = materialMap[material]; }
+        if (shapeMap != null) { if (shape >= shapeMap.Length) throw new FormatException("A chunk copy names shape " + shape + ", which is not in its shape palette."); shape = shapeMap[shape]; }
+        if (material < 0 || material >= Palette.Count) throw new FormatException("Material " + material + " is not in the palette.");
+        if (shape < 0 || shape >= shapes.Count) throw new FormatException("Shape " + shape + " is not in the world's shape palette.");
+        return new PNGroundLayer((ushort)material, (byte)shape, layer.Variant, layer.Pinned, layer.Surface, layer.Cluster);
+    }
+
+    // The checks a copied stack must pass on its own; the rest of a cluster may not be there yet.
+    private void CheckImported(int gx, int gz, PNGroundLayer[] stack)
+    {
+        string what = "Ground cell (" + gx + "," + gz + ")";
+        for (int i = 0; i < stack.Length; i++)
+        {
+            var l = stack[i];
+            if (l.Material == VoidIndex) throw new FormatException(what + ": " + PNGridIds.Void + " is no layer.");
+            if (i == 0 && (l.Shape != 0 || l.InCluster)) throw new FormatException(what + ": the bottom layer is a full square.");
+            if (l.InCluster && l.Shape != 0) throw new FormatException(what + ": a cluster member has no shape of its own.");
+            if (l.InCluster && (gx - l.ClusterDx < 0 || gz - l.ClusterDz < 0)) throw new FormatException(what + ": a cluster member points outside the world.");
+            var shape = shapes[l.Shape];
+            if (l.Pinned && l.Variant >= shape.Variants) throw new FormatException(what + ": shape " + shape.Id + " has " + shape.Variants + " variants.");
+            if (shape.IsMultiCell && (gx + shape.SizeX > GroundColumns || gz + shape.SizeZ > GroundRows)) throw new FormatException(what + ": shape " + shape.Id + " reaches past the world.");
+        }
+    }
+
+    // Derives the ground cells of a rectangle again, and the cells a cluster anchored inside it can reach (MaxShapeCells - 1 further along x and z).
+    private void RederiveAround(int gx0, int gz0, int gx1, int gz1)
+    {
+        int reach = PNGroundLimits.MaxShapeCells - 1;
+        int x1 = Math.Min(GroundColumns - 1, gx1 + reach), z1 = Math.Min(GroundRows - 1, gz1 + reach);
+        for (int gz = gz0; gz <= z1; gz++) for (int gx = gx0; gx <= x1; gx++) Derive(gx, gz);
+        if (x1 > gx1 || z1 > gz1) Touch(new PNGridRegion(gx0 * GroundFactor, gz0 * GroundFactor, (x1 + 1) * GroundFactor - 1, (z1 + 1) * GroundFactor - 1));
+    }
+
+    // The first broken multi-cell shape of the world (a member without its anchor, an anchor missing a member), or null. A loaded save or map runs it after its last chunk.
+    public string FindBrokenCluster()
+    {
+        int g = GroundPerChunk;
+        for (int chunk = 0; chunk < layers.Length; chunk++)
+        {
+            // most chunks hold squares only: nothing to look at (a member has cluster bits, an anchor a shape that is not the square)
+            bool any = false; var list = layers[chunk];
+            for (int i = 0; i < list.Length && !any; i++) if ((list[i] >> 16 & 0xFF) != 0 || (list[i] >> 33) != 0) any = true;
+            if (!any) continue;
+            int cx = chunk % ChunksX, cz = chunk / ChunksX;
+            for (int gz = cz * g; gz < cz * g + g; gz++) for (int gx = cx * g; gx < cx * g + g; gx++)
+            {
+                var why = BrokenAt(gx, gz);
+                if (why != null) return why;
+            }
+        }
+        return null;
+    }
+
+    private string BrokenAt(int gx, int gz)
+    {
+        {
+            int n = LayerCount(gx, gz);
+            for (int i = 0; i < n; i++)
+            {
+                var layer = Layer(gx, gz, i);
+                if (layer.InCluster)
+                {
+                    if (!TryClusterOf(gx, gz, i, out int ax, out int az, out _) || Layer(ax, az, i).Material != layer.Material) return "Ground cell (" + gx + "," + gz + ") layer " + i + " belongs to no multi-cell shape.";
+                    continue;
+                }
+                var shape = shapes[layer.Shape];
+                if (!shape.IsMultiCell) continue;
+                for (int dz = 0; dz < shape.SizeZ; dz++) for (int dx = 0; dx < shape.SizeX; dx++)
+                {
+                    if ((dx | dz) == 0) continue;
+                    int x = gx + dx, z = gz + dz;
+                    if (LayerCount(x, z) <= i) return "Shape " + shape.Id + " at (" + gx + "," + gz + ") misses ground cell (" + x + "," + z + ").";
+                    var member = Layer(x, z, i);
+                    if (!member.InCluster || member.ClusterDx != dx || member.ClusterDz != dz || member.Material != layer.Material) return "Shape " + shape.Id + " at (" + gx + "," + gz + ") misses ground cell (" + x + "," + z + ").";
+                }
+            }
+        }
+        return null;
     }
 
     // Every user of the data (the mesh, a save, the network) keeps the version it last used per chunk and compares it with this; nobody has to coordinate who clears a dirty flag.

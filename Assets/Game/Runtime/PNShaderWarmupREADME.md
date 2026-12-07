@@ -52,7 +52,7 @@ registry.RegisterBase(EveId.Parse("base:prewarm_myeffect"), id, "project_n");  /
 ## Phase B: recorded graphics states (DX12, Vulkan, Metal)
 Shader variants are not the whole cost on DX12: each draw also needs a pipeline state object (PSO). `GraphicsStateCollection` records the PSOs a real run used and compiles
 them ahead of time. DX11 has no PSOs, so there the recording is skipped (the variant warm-up above still applies).
-- **File**: `Assets/StreamingAssets/GraphicsStates/<RuntimePlatform>_<GraphicsDeviceType>.graphicsstate` (now `WindowsPlayer_Direct3D12`, 29 states from three recordings). `PNShaderWarmup.Begin`
+- **File**: `Assets/StreamingAssets/GraphicsStates/<RuntimePlatform>_<GraphicsDeviceType>.graphicsstate` (now `WindowsPlayer_Direct3D12`, 42 states / 91 variants: the three earlier recordings plus one of the solo flow Hall -> lobby -> room with the baked ground, 2026-12-07, `.utmp/Camera/RecordGroundStates.ps1`). `PNShaderWarmup.Begin`
   loads it (skipped with a log line when missing, unreadable, or recorded for another platform/API) and `Pump` calls `WarmUpProgressively(8)` per frame after the variants;
   `IsDone`/`Fraction` include it. Android needs a real file path (StreamingAssets is inside the APK), so Android recording/loading is **not done**.
 - **Record**: tracing works only in **Development** Players (a release build records nothing: variants=0). Start such a Player with `-pn-gsc-record=<file>` (optional
@@ -63,6 +63,10 @@ them ahead of time. DX11 has no PSOs, so there the recording is skipped (the var
   (default output is the StreamingAssets path above; all inputs must share platform and API). Re-record when shaders, the URP asset or the Unity version change.
 - **Result so far**: first lorica break on DX12 stays at 17-22 ms with the recording installed (same as variants only): the remaining cost is creating the particle systems, and this
   machine's driver cache hides cold PSO compilation, so the benefit of the recording itself is not measured here.
+- **Waiting for the warm-up**: `PNShaderWarmup.Warming` is true while work is left and the cover pumped it in the last two frames. A system that draws with a registered shader under the
+  cover before the warm-up reaches it waits on it (the grid world provider before the first ground bake, GS5); with nobody pumping (empty-scene fixture) it is false and nothing waits.
+  Ground bake, DX12 Player, first Hall bake: before, 28-163 ms CPU submit for the first chunk (it ran before the warm-up); after waiting (about 0.5 s, inside the cover's own warm-up time,
+  cover lift unchanged at 2.3 s) and with the new recording, 14-15 ms alone, 20-24 ms with three Players on the machine. What is left of it (render target creation, first texture use) is not broken down.
 
 ## Checks
 - Smoke `PNShaderWarmupTests`: definition validation, the twelve game registrations, `holding` in the machine, `PNTransitionTests` unchanged.

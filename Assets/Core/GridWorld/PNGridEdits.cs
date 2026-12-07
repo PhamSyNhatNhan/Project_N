@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 // EN: The gateway for changing the cells of a grid world (Docs/SandboxPlan.md, step G3). Every change after the world was built goes through here: a batch of cell edits is validated (inside the world, a known ground
 //     type, a bounded size and extent), queued, and applied on the authority a limited number of cells per tick. The cells that changed are grouped into SMALL regions (clusters of nearby cells, never one bounding box
@@ -13,14 +14,29 @@ public static class PNGridEditLimits
     public const int MaxBatchCells = 4096, MaxBatchExtent = 129, MaxCellsPerTick = 1024, MaxCellsPerTickTimed = 4096, MaxQueuedCells = 65536, ClusterTile = 8, MaxHeightRaw = 4000;
 }
 
-public enum PNGridEditKind : byte { Solid = 0, Ground = 1, Height = 2 }
+public enum PNGridEditKind : byte { Solid = 0, Ground = 1, Height = 2, GroundStack = 3, GroundLayer = 4, GroundShape = 5 }
 
-// One change of one cell. Solid: Value 0 or 1. Ground: Value is the palette index (it sets the whole 2 m ground cell the navigation cell lies in). Height: Value is the raw height (steps of 0.25 m).
+// One change of one cell. Solid: Value 0 or 1. Height: Value is the raw height (steps of 0.25 m). The ground kinds change the whole 2 m ground cell the navigation cell lies in (Docs/GroundSurfacePlan.md 7):
+//   Ground       Value is a palette index: the stack becomes one full square of it (empty for the void). The old single-material edit.
+//   GroundStack  Layers is the new stack (0..8 layers, bottom first; single-cell shapes only).
+//   GroundLayer  Index is the layer; Layers is { the layer } to put there (replace, or add on top at Index = count) or null to remove it.
+//   GroundShape  Index is the layer; Value is the shape (index into the world's shape palette), Variant/Pinned pick the variant, Surface pins a surface (-1 keeps it). A multi-cell shape makes the cell its anchor.
 public readonly struct PNGridEdit
 {
     public readonly PNGridEditKind Kind;
     public readonly int X, Z, Value;
-    public PNGridEdit(PNGridEditKind kind, int x, int z, int value) { Kind = kind; X = x; Z = z; Value = value; }
+    public readonly int Index, Variant, Surface;
+    public readonly bool Pinned;
+    private readonly PNGroundLayer[] layers;
+    public IReadOnlyList<PNGroundLayer> Layers => layers;
+    public PNGridEdit(PNGridEditKind kind, int x, int z, int value) { Kind = kind; X = x; Z = z; Value = value; Index = 0; Variant = 0; Surface = -1; Pinned = false; layers = null; }
+    private PNGridEdit(PNGridEditKind kind, int x, int z, int value, int index, PNGroundLayer[] layers, int variant, bool pinned, int surface)
+    { Kind = kind; X = x; Z = z; Value = value; Index = index; this.layers = layers; Variant = variant; Pinned = pinned; Surface = surface; }
+    public static PNGridEdit GroundStack(int x, int z, IEnumerable<PNGroundLayer> stack) => new PNGridEdit(PNGridEditKind.GroundStack, x, z, 0, 0, (stack ?? throw new ArgumentNullException(nameof(stack))).ToArray(), 0, false, -1);
+    public static PNGridEdit SetLayer(int x, int z, int index, PNGroundLayer layer) => new PNGridEdit(PNGridEditKind.GroundLayer, x, z, 0, index, new[] { layer }, 0, false, -1);
+    public static PNGridEdit RemoveLayer(int x, int z, int index) => new PNGridEdit(PNGridEditKind.GroundLayer, x, z, 0, index, null, 0, false, -1);
+    public static PNGridEdit Shape(int x, int z, int index, int shape, int variant = 0, bool pinned = false, int surface = -1) => new PNGridEdit(PNGridEditKind.GroundShape, x, z, shape, index, null, variant, pinned, surface);
+    public bool IsGround => Kind == PNGridEditKind.Ground || Kind == PNGridEditKind.GroundStack || Kind == PNGridEditKind.GroundLayer || Kind == PNGridEditKind.GroundShape;
 }
 
 public sealed class PNGridEditBatch
@@ -31,6 +47,7 @@ public sealed class PNGridEditBatch
     public PNGridEditBatch AddSolid(int x, int z, bool value) { edits.Add(new PNGridEdit(PNGridEditKind.Solid, x, z, value ? 1 : 0)); return this; }
     public PNGridEditBatch AddGround(int x, int z, int paletteIndex) { edits.Add(new PNGridEdit(PNGridEditKind.Ground, x, z, paletteIndex)); return this; }
     public PNGridEditBatch AddHeight(int x, int z, int raw) { edits.Add(new PNGridEdit(PNGridEditKind.Height, x, z, raw)); return this; }
+    public PNGridEditBatch Add(PNGridEdit edit) { edits.Add(edit); return this; }
     public PNGridEditBatch AddSolidRegion(PNGridRegion region, bool value)
     { for (int z = region.Z0; z <= region.Z1; z++) for (int x = region.X0; x <= region.X1; x++) AddSolid(x, z, value); return this; }
 
@@ -104,6 +121,11 @@ public sealed class PNGridEditor
     public long AppliedCells { get; private set; }
     // The first release of the grid navigation supports a flat floor only, so height edits are refused until it does.
     public bool AllowHeight { get; set; }
+    // The material rules (allowed shapes, allowedBelow, indestructible) checked when a ground edit is applied; null checks only the structure (Docs/GroundSurfacePlan.md 3.1).
+    public PNGroundRules GroundRules { get; set; }
+    // Ground edits that were valid when submitted but not when their turn came (the cell had changed, a material rule refused it); they change nothing.
+    public long RejectedEdits { get; private set; }
+    public string LastRejection { get; private set; }
 
     public PNGridEditor(PNGridWorldData data) { this.data = data ?? throw new ArgumentNullException(nameof(data)); }
 
@@ -158,6 +180,20 @@ public sealed class PNGridEditor
             {
                 case PNGridEditKind.Solid: if (e.Value != 0 && e.Value != 1) return Refuse("A solid edit is 0 or 1."); break;
                 case PNGridEditKind.Ground: if (e.Value < 0 || e.Value >= data.Palette.Count) return Refuse("Ground type " + e.Value + " is not in the palette."); break;
+                case PNGridEditKind.GroundStack:
+                    if (e.Layers == null || e.Layers.Count > PNGroundLimits.MaxLayers) return Refuse("A ground stack holds 0 to " + PNGroundLimits.MaxLayers + " layers.");
+                    foreach (var layer in e.Layers) { var why = CheckLayer(layer); if (why != null) return Refuse(why); }
+                    break;
+                case PNGridEditKind.GroundLayer:
+                    if (e.Index < 0 || e.Index >= PNGroundLimits.MaxLayers) return Refuse("A layer index is 0 to " + (PNGroundLimits.MaxLayers - 1) + ".");
+                    if (e.Layers != null) { var why = e.Layers.Count != 1 ? "A layer edit puts one layer." : CheckLayer(e.Layers[0]); if (why != null) return Refuse(why); }
+                    break;
+                case PNGridEditKind.GroundShape:
+                    if (e.Index < 0 || e.Index >= PNGroundLimits.MaxLayers) return Refuse("A layer index is 0 to " + (PNGroundLimits.MaxLayers - 1) + ".");
+                    if (e.Value < 0 || e.Value >= data.Shapes.Count) return Refuse("Shape " + e.Value + " is not in the world's shape palette.");
+                    if (e.Variant < 0 || e.Variant >= data.Shapes[e.Value].Variants) return Refuse("Shape " + data.Shapes[e.Value].Id + " has " + data.Shapes[e.Value].Variants + " variants.");
+                    if (e.Surface < -1 || e.Surface > PNGroundLimits.MaxSurfaces) return Refuse("A pinned surface is -1 (keep), 0 (automatic) or 1 to " + PNGroundLimits.MaxSurfaces + ".");
+                    break;
                 case PNGridEditKind.Height:
                     if (!AllowHeight) return Refuse("Height edits are not supported yet (grid navigation is flat only).");
                     if (Math.Abs(e.Value) > PNGridEditLimits.MaxHeightRaw) return Refuse("Height " + e.Value + " is out of range."); break;
@@ -169,6 +205,71 @@ public sealed class PNGridEditor
         return new PNGridEditSubmit(true, batch.Count, null);
     }
     private static PNGridEditSubmit Refuse(string reason) => new PNGridEditSubmit(false, 0, reason);
+    private string CheckLayer(PNGroundLayer layer)
+    {
+        if (layer.Material >= data.Palette.Count) return "Ground type " + layer.Material + " is not in the palette.";
+        if (layer.Material == data.VoidIndex) return PNGridIds.Void + " is no layer (an empty cell is nothing).";
+        if (layer.Shape >= data.Shapes.Count) return "Shape " + layer.Shape + " is not in the world's shape palette.";
+        if (layer.InCluster || data.Shapes[layer.Shape].IsMultiCell) return "A multi-cell shape is placed with a GroundShape edit on its anchor.";
+        return null;
+    }
+
+    // Applies one ground edit; the cells it changed (every ground cell of a split or placed cluster) are added to `applied`. False when the edit no longer fits the cell or a material rule refuses it.
+    private bool ApplyGround(PNGridEdit e)
+    {
+        int gx = e.X / data.GroundFactor, gz = e.Z / data.GroundFactor;
+        var before = data.Stack(gx, gz);
+        PNGroundLayer[] after;
+        switch (e.Kind)
+        {
+            case PNGridEditKind.Ground: after = e.Value == data.VoidIndex ? new PNGroundLayer[0] : new[] { PNGroundLayer.Square((ushort)e.Value) }; break;
+            case PNGridEditKind.GroundStack: after = e.Layers.ToArray(); break;
+            case PNGridEditKind.GroundLayer:
+                var list = before.ToList();
+                if (e.Layers == null) { if (e.Index >= list.Count) return Reject("Ground cell (" + gx + "," + gz + ") has no layer " + e.Index + "."); list.RemoveAt(e.Index); }
+                else if (e.Index == list.Count) list.Add(e.Layers[0]);
+                else if (e.Index < list.Count) list[e.Index] = e.Layers[0];
+                else return Reject("Ground cell (" + gx + "," + gz + ") has " + list.Count + " layers; a layer goes at 0.." + list.Count + ".");
+                after = list.ToArray(); break;
+            default:
+                if (e.Index >= before.Length) return Reject("Ground cell (" + gx + "," + gz + ") has no layer " + e.Index + ".");
+                after = before.ToArray();
+                after[e.Index] = before[e.Index].WithShape((byte)e.Value, (byte)(e.Pinned ? e.Variant : 0), e.Pinned);
+                if (e.Surface >= 0) after[e.Index] = after[e.Index].WithSurface((byte)e.Surface);
+                break;
+        }
+        bool multi = e.Kind == PNGridEditKind.GroundShape && data.Shapes[e.Value].IsMultiCell;
+        if (!multi && before.Length == after.Length && before.SequenceEqual(after)) return true;   // nothing to change
+        if (GroundRules != null)
+        {
+            var why = GroundRules.Check(data, before, after, e.Kind == PNGridEditKind.GroundShape ? e.Index : -1, ProtectIndestructible);
+            if (why != null) return Reject("Ground cell (" + gx + "," + gz + "): " + why);
+        }
+        try
+        {
+            switch (e.Kind)
+            {
+                case PNGridEditKind.Ground: case PNGridEditKind.GroundStack: data.SetStack(gx, gz, after); break;
+                case PNGridEditKind.GroundLayer: if (e.Layers == null) data.RemoveLayer(gx, gz, e.Index); else data.SetLayer(gx, gz, e.Index, e.Layers[0]); break;
+                default:
+                    data.SetShape(gx, gz, e.Index, e.Value, e.Variant, e.Pinned);
+                    if (e.Surface >= 0) data.SetSurface(gx, gz, e.Index, e.Surface);
+                    var shape = data.Shapes[e.Value];
+                    applied.Add(((gx + shape.SizeX) * data.GroundFactor - 1, (gz + shape.SizeZ) * data.GroundFactor - 1));
+                    break;
+            }
+        }
+        catch (InvalidOperationException error) { return Reject(error.Message); }
+        catch (ArgumentException error) { return Reject(error.Message); }
+        // A split cluster can reach up to three ground cells on each side; the region covers them so meshes and the derived field around are looked at again.
+        int reach = before.Any(l => l.InCluster || data.Shapes[l.Shape].IsMultiCell) ? (PNGroundLimits.MaxShapeCells - 1) : 0;
+        applied.Add((Math.Max(0, (gx - reach) * data.GroundFactor), Math.Max(0, (gz - reach) * data.GroundFactor)));
+        applied.Add((Math.Min(data.Width - 1, (gx + 1 + reach) * data.GroundFactor - 1), Math.Min(data.Depth - 1, (gz + 1 + reach) * data.GroundFactor - 1)));
+        return true;
+    }
+    private bool Reject(string reason) { RejectedEdits++; LastRejection = reason; return false; }
+    // True (default false) when a sandbox edit may not take away or replace a layer of an indestructible material; the map tool leaves it off.
+    public bool ProtectIndestructible { get; set; }
 
     // Applies up to `budget` queued edits (never more than PNGridEditLimits.MaxCellsPerTick) and returns the clusters of cells that changed in `regions`; the clearance field is already recomputed for them.
     // Returns the number of edits taken from the queue.
@@ -190,13 +291,9 @@ public sealed class PNGridEditor
                 case PNGridEditKind.Solid:
                     if (data.IsSolid(e.X, e.Z) == (e.Value != 0)) continue;
                     data.SetSolid(e.X, e.Z, e.Value != 0, false); solidChanged = true; break;
-                case PNGridEditKind.Ground:
-                    int gx = e.X / data.GroundFactor, gz = e.Z / data.GroundFactor;
-                    if (data.GroundCell(gx, gz) == e.Value) continue;
-                    data.SetGroundCell(gx, gz, (ushort)e.Value);
-                    // The whole 2 m ground cell changed, so the cluster must cover all its navigation cells.
-                    applied.Add((gx * data.GroundFactor, gz * data.GroundFactor));
-                    applied.Add(((gx + 1) * data.GroundFactor - 1, (gz + 1) * data.GroundFactor - 1)); continue;
+                case PNGridEditKind.Ground: case PNGridEditKind.GroundStack: case PNGridEditKind.GroundLayer: case PNGridEditKind.GroundShape:
+                    // The whole 2 m ground cell (and a cluster it belongs to) changed, so the region covers all their navigation cells.
+                    ApplyGround(e); continue;
                 case PNGridEditKind.Height:
                     if (data.HeightRaw(e.X, e.Z) == e.Value) continue;
                     data.SetHeightRaw(e.X, e.Z, (short)e.Value); break;

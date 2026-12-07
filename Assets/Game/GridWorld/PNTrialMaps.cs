@@ -90,7 +90,7 @@ public static class PNTrialMaps
         {
             int x = gx * data.GroundFactor, z = gz * data.GroundFactor;
             bool inside = x >= Start && x < end && z >= Start && z < end;
-            edits.Add(new PNGridEdit(PNGridEditKind.Ground, x, z, inside || nothing < 0 ? floor : nothing));
+            edits.Add(PNGridEdit.GroundStack(x, z, inside || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("trial room floor", edits);
         foreach (var thing in layout.Things) doc.Place(thing.placeable, thing.x, thing.z, 0, thing.key);

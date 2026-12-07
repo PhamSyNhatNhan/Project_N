@@ -2,6 +2,7 @@
 // computed once per image when the visual atlas is built. A port of the fragment code of PN/VisualActor with the screen-pixel terms replaced by _Scale art pixels per screen pixel
 // (the reference game scale), so the baked image looks like the dynamic shader at that scale. The source image is surrounded by a transparent border so the marks can leave the silhouette.
 // Output: straight colour + alpha, no part tint, no flash/fade, no overlap shadow (those stay at run time).
+// The ground bake (Docs/GroundSurfacePlan.md GS4) runs the same pass GPU to GPU on a layer of a chunk; `_ArtPerTexel` (1 for actors) scales the art-space pattern sizes for its coarser texels.
 Shader "Hidden/PN/VisualInkBake"
 {
     Properties
@@ -22,6 +23,8 @@ Shader "Hidden/PN/VisualInkBake"
         _LooseOutline ("Broken second contour", Float) = 0.32
         _DryFiber ("Dry colour flecks", Float) = 0.12
         _AaScale ("Hatch stroke softness multiplier", Float) = 1
+        _ArtPerTexel ("Art pixels per texel (pattern sizes)", Float) = 1
+        _ArtOrigin ("Texel position of the source origin (world-anchored patterns)", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -34,8 +37,8 @@ Shader "Hidden/PN/VisualInkBake"
             #pragma target 3.5
             #include "UnityCG.cginc"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
-            float _AaScale, _Scale, _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber;
-            float4 _OutlineColor;
+            float _AaScale, _ArtPerTexel, _Scale, _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber;
+            float4 _OutlineColor; float4 _ArtOrigin;
             float hashPaper(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
             float paperNoise(float2 p)
             {
@@ -54,7 +57,7 @@ Shader "Hidden/PN/VisualInkBake"
             {
                 float2 uv = input.uv;
                 float2 dx = float2(_Scale * _MainTex_TexelSize.x, 0), dy = float2(0, _Scale * _MainTex_TexelSize.y);
-                float2 art = uv * _MainTex_TexelSize.zw;
+                float2 art = (uv * _MainTex_TexelSize.zw + _ArtOrigin.xy) * _ArtPerTexel;   // the ground bake (GS4) maps its coarse texels to actor art pixels so patterns keep their size against the outline
                 float2 wobble = float2(paperNoise(art / 17), paperNoise(art / 19 + 31)) - .5;
                 float2 drawUv = uv + (dx * wobble.x + dy * wobble.y) * (_LineWobble * _DrawnAmount * 2);
                 float4 texel = samplePart(drawUv);
@@ -64,7 +67,7 @@ Shader "Hidden/PN/VisualInkBake"
                 if (_OutlineWidth > 0)
                     edge = max(max(samplePart(drawUv + ex).a, samplePart(drawUv - ex).a), max(samplePart(drawUv + ey).a, samplePart(drawUv - ey).a));
                 float fibreScale = max(1, _PaperScale);
-                float footprint = _Scale;
+                float footprint = _Scale * _ArtPerTexel;   // art pixels per screen pixel
                 float fine = (paperNoise(art / fibreScale) - .5) / (1 + footprint / fibreScale);
                 float broad = paperNoise(art / 28) - .5;
                 float3 rgb = texel.rgb;
@@ -83,7 +86,7 @@ Shader "Hidden/PN/VisualInkBake"
                     float patch = smoothstep(.43, .65, paperNoise(art / 95 + 19));
                     float strokeCoord = (art.x * .8 + art.y * .6) / 30 + .12 * paperNoise(art / 26);
                     float dist = abs(frac(strokeCoord) - .5);
-                    float aa = max(_Scale * (.8 + .6) / 30 * _AaScale, .008);   // fwidth(strokeCoord) at the reference scale: the dynamic shader softens the strokes by one screen pixel
+                    float aa = max(_Scale * _ArtPerTexel * (.8 + .6) / 30 * _AaScale, .008);   // fwidth(strokeCoord) at the reference scale: the dynamic shader softens the strokes by one screen pixel
                     float stroke = 1 - smoothstep(.018, .018 + aa, dist);
                     float broken = smoothstep(.23, .42, paperNoise(art / 12 + 3));
                     float brightness = smoothstep(.18, .82, lum);

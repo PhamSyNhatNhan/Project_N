@@ -77,6 +77,31 @@ public static class PNInkBake
         m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber);
         m.SetVector("_OverlapOffset", new Vector4(2, -3.6f, 0, 0)); m.SetFloat("_OverlapSoftness", .8f);
     }
-    public static void Release() { if (material != null) { if (Application.isPlaying) Object.Destroy(material); else Object.DestroyImmediate(material); material = null; } }
+    // GPU to GPU (Docs/GroundSurfacePlan.md GS4, the ground bake): draws `source` with the ink marks of `preset` into `target` (same size, no border, nothing read back). `scale` is source texels per screen pixel
+    // at the reference game scale (stroke widths); the art-space pattern sizes follow it so they keep their size against the outline as on an actor. `artOrigin`: the texel position of the source's corner in a shared space (world texels for chunks), so neighbouring pictures join without a seam. Uses its own material: the actor path above is unchanged.
+    public static void BakeInto(Texture source, RenderTexture target, Preset preset, float scale, Vector2 artOrigin = default, float hatchSoftness = .75f)
+    {
+        if (source == null) throw new System.ArgumentNullException(nameof(source));
+        if (target == null) throw new System.ArgumentNullException(nameof(target));
+        if (!(scale > 0)) throw new System.ArgumentOutOfRangeException(nameof(scale));
+        if (gpuMaterial == null)
+        {
+            var shader = Resources.Load<Shader>("PNInkBake"); if (shader == null) shader = Shader.Find("Hidden/PN/VisualInkBake");
+            if (shader == null || !shader.isSupported) throw new System.InvalidOperationException("Shader Hidden/PN/VisualInkBake is missing or unsupported.");
+            gpuMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+        }
+        var m = gpuMaterial; var p = preset;
+        m.SetFloat("_Scale", scale); m.SetFloat("_ArtPerTexel", ReferenceScale / scale); m.SetFloat("_AaScale", hatchSoftness); m.SetFloat("_PaperStrength", p.Paper); m.SetFloat("_PaperScale", p.PaperScale);
+        m.SetFloat("_OutlineWidth", p.Outline); m.SetFloat("_SketchStrength", p.Sketch); m.SetFloat("_DrawnAmount", p.Drawn); m.SetFloat("_DryInk", p.DryInk); m.SetFloat("_HatchStrength", p.Hatch);
+        m.SetFloat("_HatchCoverage", p.HatchCoverage); m.SetFloat("_PigmentStrength", p.Pigment); m.SetFloat("_LineWobble", p.Wobble); m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber);
+        m.SetColor("_OutlineColor", p.Ink); m.SetVector("_ArtOrigin", artOrigin);
+        Graphics.Blit(source, target, m, 0);
+    }
+    private static Material gpuMaterial;
+    public static void Release()
+    {
+        if (material != null) { if (Application.isPlaying) Object.Destroy(material); else Object.DestroyImmediate(material); material = null; }
+        if (gpuMaterial != null) { if (Application.isPlaying) Object.Destroy(gpuMaterial); else Object.DestroyImmediate(gpuMaterial); gpuMaterial = null; }
+    }
 }
 #endif

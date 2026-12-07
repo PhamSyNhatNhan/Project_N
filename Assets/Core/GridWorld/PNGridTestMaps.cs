@@ -23,9 +23,12 @@ public static class PNGridTestMaps
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
         if (!Knows(map)) throw new ArgumentException("Unknown built-in grid map: " + map);
-        int second = data.Palette.Count > 1 ? 1 : 0;
+        // Grass with room floor squares, chosen by id (the palette is sorted by id, so its indices move when materials are added: GS4 export added bedrock before grass); a palette without them
+        // (a test palette) uses its first two entries as before.
+        int first = data.GroundIndexOf(PNGridIds.Grass.ToString()), second = data.GroundIndexOf(PNGridIds.RoomFloor.ToString());
+        if (first < 0 || second < 0) { first = 0; second = data.Palette.Count > 1 ? 1 : 0; }
         for (int gz = 0; gz < data.GroundRows; gz++) for (int gx = 0; gx < data.GroundColumns; gx++)
-            data.SetGroundCell(gx, gz, (ushort)((((gx / 4) + (gz / 4)) & 1) == 1 ? second : 0));
+            data.SetGroundCell(gx, gz, (ushort)((((gx / 4) + (gz / 4)) & 1) == 1 ? second : first));
         if (map != PNGridIds.TestMazeMap.ToString()) return;
         foreach (var wall in MazeWalls)
         {

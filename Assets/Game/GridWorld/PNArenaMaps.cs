@@ -62,7 +62,7 @@ public static class PNArenaMaps
         {
             bool main = gx >= FloorBlock0 && gx <= FloorBlock1 && gz >= FloorBlock0 && gz <= FloorBlock1;
             bool island = gx >= IslandBlockX0 && gx <= IslandBlockX1 && gz >= IslandBlockZ0 && gz <= IslandBlockZ1;
-            edits.Add(new PNGridEdit(PNGridEditKind.Ground, gx * data.GroundFactor, gz * data.GroundFactor, main || island || nothing < 0 ? floor : nothing));
+            edits.Add(PNGridEdit.GroundStack(gx * data.GroundFactor, gz * data.GroundFactor, main || island || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("arena floor", edits);
         for (int x = WallX0; x < WallX1; x += 2) doc.Place(PNPlaceableIds.Rock.ToString(), x, WallZ, 0);

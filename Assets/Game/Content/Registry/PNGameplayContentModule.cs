@@ -250,6 +250,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNGameSkillBindings.Register(hub);
         PNSummonGameplayContent.RegisterBindings(hub);
         PNGuraContent.RegisterBindings(hub);
+        PNPlaceableContent.RegisterGroundSamples(hub);
         foreach(var behavior in hub.Get<PNSkillBehaviorDefinition>().Snapshot().Values.Where(x=>x.Id.Namespace=="project_n"))
             hub.Get<PNSkillBehaviorDefinition>().RegisterBase(new EveId("base",behavior.Id.Path),behavior.Id,"project_n",compatible:(original,replacement)=>true);
         foreach(var profile in hub.Get<PNSkillBindingProfile>().Snapshot().Values.Where(x=>x.Id.Namespace=="project_n"))

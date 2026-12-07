@@ -61,7 +61,7 @@ public static class PNRoomMaps
         {
             int x = gx * data.GroundFactor, z = gz * data.GroundFactor;
             bool inside = x > Inset && x < Last && z > Inset && z < Last;   // ground comes in 2 m blocks (4 cells): the floor is cells Inset+1 .. Last-1, the ring cells Inset and Last and everything outside are void
-            edits.Add(new PNGridEdit(PNGridEditKind.Ground, x, z, inside || nothing < 0 ? floor : nothing));
+            edits.Add(PNGridEdit.GroundStack(x, z, inside || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("room floor", edits);
         foreach (var thing in Things) doc.Place(thing.placeable, thing.x + Shift, thing.z + Shift, 0, thing.key);

@@ -29,7 +29,7 @@ public class EveGameRuntime : EveRuntime
 #endif
     // EN: Bump when executable gameplay rules change, even if JSON stays the same.
     // VI: TÄƒng phiÃªn báº£n khi luáº­t gameplay trong code Ä‘á»•i dÃ¹ JSON váº«n giá»¯ nguyÃªn.
-    public const string CurrentRulesVersion = "project_n:230";
+    public const string CurrentRulesVersion = "project_n:232";
     public override string RulesVersion => CurrentRulesVersion;
 #if UNITY_5_3_OR_NEWER
     internal bool IsBootstrapOwner { get; set; }
@@ -96,6 +96,15 @@ public class EveGameRuntime : EveRuntime
         // They retain base presentation; the normal pack path always supplies its staged catalogue.
         if(localizationCandidate==null){PNLocalization.EnsureBase();return;}
         PNLocalization.PublishContent(localizationCandidate,content);localizationCandidate=null;
+#endif
+    }
+
+    // The ground looks (surface picture arrays, GS5) belong to the content that is unloaded; a later content loads its own.
+    public override void UnloadContent()
+    {
+        base.UnloadContent();
+#if UNITY_5_3_OR_NEWER
+        if (Content == null) PNGroundLooks.Release();
 #endif
     }
 

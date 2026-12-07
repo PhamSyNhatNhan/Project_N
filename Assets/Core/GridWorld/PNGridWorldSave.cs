@@ -21,7 +21,7 @@ public static class PNGridSaveIds
 
 public static class PNGridSaveLimits
 {
-    public const int Format = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16;
+    public const int Format = 2, LegacyFormat = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16;
 }
 
 // A thing placed in the world, as the save keeps it.
@@ -40,67 +40,88 @@ public sealed class PNGridSavedPlayer
     public float X, Y, Z;
 }
 
-// An immutable-by-convention copy of one chunk, taken on the main thread and encoded on a worker.
+// An immutable-by-convention copy of one chunk, taken on the main thread and encoded on a worker (or decoded from a blob).
 public sealed class PNGridChunkCopy
 {
+    // The chunk blob formats: 1 = one ground value per ground cell (read only), 2 = the layer stacks (Docs/GroundSurfacePlan.md GS2).
+    public const byte Format = 2, LegacyFormat = 1;
+    // Bytes of one packed layer in the raw form (its 37 bits, little-endian).
+    public const int LayerBytes = 5;
     public int Cx { get; }
     public int Cz { get; }
     public int Index { get; }
     // The chunk version at the moment of the copy.
     public int Version { get; }
-    public ushort[] Ground { get; private set; }
+    // Per ground cell (z then x) its layer count; `Layers` holds the packed layers one after the other (bottom first), `LayerCount` of them.
+    public byte[] Counts { get; private set; }
+    public ulong[] Layers { get; private set; }
+    public int LayerCount { get; private set; }
     public short[] Height { get; private set; }
     public byte[] Solid { get; private set; }
+    // A copy decoded from a format 1 blob: its single layers are one ground value each (the void included), turned into empty cells on import.
+    public bool Legacy { get; private set; }
 
-    private PNGridChunkCopy(int cx, int cz, int index, int version, ushort[] ground, short[] height, byte[] solid)
-    { Cx = cx; Cz = cz; Index = index; Version = version; Ground = ground; Height = height; Solid = solid; }
+    private PNGridChunkCopy(int cx, int cz, int index, int version, byte[] counts, ulong[] layers, int layerCount, short[] height, byte[] solid, bool legacy)
+    { Cx = cx; Cz = cz; Index = index; Version = version; Counts = counts; Layers = layers; LayerCount = layerCount; Height = height; Solid = solid; Legacy = legacy; }
 
-    // The three arrays of a copy are reused: a save that copies hundreds of chunks on the main thread would otherwise allocate about 3 KB per chunk, and a garbage collection in the middle of a capture frame is the one hitch
+    // The arrays of a copy are reused: a save that copies hundreds of chunks on the main thread would otherwise allocate several KB per chunk, and a garbage collection in the middle of a capture frame is the one hitch
     // the time budget cannot prevent. `Release` (called by whoever is done with the copy, normally the worker after `Encode`) hands the arrays back; the copy must not be used afterwards.
-    private static readonly Stack<ushort[]> groundPool = new Stack<ushort[]>();
+    private static readonly Stack<byte[]> countsPool = new Stack<byte[]>();
+    private static readonly Stack<ulong[]> layersPool = new Stack<ulong[]>();
     private static readonly Stack<short[]> heightPool = new Stack<short[]>();
     private static readonly Stack<byte[]> solidPool = new Stack<byte[]>();
     private static readonly object poolLock = new object();
     private const int PoolLimit = 2048;
     public static int PooledCount { get { lock (poolLock) return solidPool.Count; } }
-    public static void ClearPool() { lock (poolLock) { groundPool.Clear(); heightPool.Clear(); solidPool.Clear(); } }
+    public static void ClearPool() { lock (poolLock) { countsPool.Clear(); layersPool.Clear(); heightPool.Clear(); solidPool.Clear(); } }
 
     public void Release()
     {
-        var ground = Ground; var height = Height; var solid = Solid;
-        if (ground == null) return;
-        Ground = null; Height = null; Solid = null;
+        var counts = Counts; var layers = Layers; var height = Height; var solid = Solid;
+        if (counts == null) return;
+        Counts = null; Layers = null; Height = null; Solid = null;
         lock (poolLock)
         {
             if (solidPool.Count >= PoolLimit) return;
-            groundPool.Push(ground); heightPool.Push(height); solidPool.Push(solid);
+            countsPool.Push(counts); layersPool.Push(layers); heightPool.Push(height); solidPool.Push(solid);
         }
     }
 
     public static PNGridChunkCopy Capture(PNGridWorldData data, int cx, int cz)
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
-        ushort[] ground = null; short[] height = null; byte[] solid = null;
+        byte[] counts = null; ulong[] layers = null; short[] height = null; byte[] solid = null;
         lock (poolLock)
         {
-            if (solidPool.Count > 0 && groundPool.Peek().Length == data.GroundCellsPerChunk) { ground = groundPool.Pop(); height = heightPool.Pop(); solid = solidPool.Pop(); }
+            if (solidPool.Count > 0 && countsPool.Peek().Length == data.GroundCellsPerChunk) { counts = countsPool.Pop(); layers = layersPool.Pop(); height = heightPool.Pop(); solid = solidPool.Pop(); }
         }
-        if (ground == null) { ground = new ushort[data.GroundCellsPerChunk]; height = new short[PNGridWorldData.CellsPerChunk]; solid = new byte[PNGridWorldData.CellsPerChunk]; }
+        if (counts == null) { counts = new byte[data.GroundCellsPerChunk]; layers = new ulong[data.MaxLayersPerChunk]; height = new short[PNGridWorldData.CellsPerChunk]; solid = new byte[PNGridWorldData.CellsPerChunk]; }
         int version = data.ChunkVersion(cx, cz);
-        data.ExportChunk(cx, cz, ground, height, solid);
-        return new PNGridChunkCopy(cx, cz, data.ChunkIndex(cx, cz), version, ground, height, solid);
+        int n = data.ExportChunk(cx, cz, counts, layers, height, solid);
+        return new PNGridChunkCopy(cx, cz, data.ChunkIndex(cx, cz), version, counts, layers, n, height, solid, false);
     }
 
-    // The blob: a format byte, the deflated little-endian ground, height and solid arrays, and the Adler-32 sum of the raw bytes (four bytes, little-endian). The sum also pins the end of the blob: bytes added or cut off change it.
-    public byte[] Encode()
+    // The largest raw form of a chunk of `groundCells` ground cells: every cell full.
+    public static int MaxRawBytes(int groundCells) => groundCells + groundCells * PNGroundLimits.MaxLayers * LayerBytes + PNGridWorldData.CellsPerChunk * 3;
+
+    // The raw form (format 2): the counts, the layers (5 bytes each), the heights (2 bytes each) and the solid flags, little-endian. The blob deflates it and the checksum sums it.
+    private byte[] Raw()
     {
-        var raw = new byte[Ground.Length * 2 + Height.Length * 2 + Solid.Length]; int at = 0;
-        foreach (var value in Ground) { raw[at++] = (byte)value; raw[at++] = (byte)(value >> 8); }
+        var raw = new byte[Counts.Length + LayerCount * LayerBytes + Height.Length * 2 + Solid.Length]; int at = 0;
+        Buffer.BlockCopy(Counts, 0, raw, 0, Counts.Length); at += Counts.Length;
+        for (int i = 0; i < LayerCount; i++) { ulong v = Layers[i]; for (int b = 0; b < LayerBytes; b++) raw[at++] = (byte)(v >> (8 * b)); }
         foreach (var value in Height) { raw[at++] = (byte)value; raw[at++] = (byte)(value >> 8); }
         Buffer.BlockCopy(Solid, 0, raw, at, Solid.Length);
+        return raw;
+    }
+
+    // The blob: the format byte, the deflated raw form, and the Adler-32 sum of the raw bytes (four bytes, little-endian). The sum also pins the end of the blob: bytes added or cut off change it.
+    public byte[] Encode()
+    {
+        var raw = Raw();
         using (var output = new MemoryStream())
         {
-            output.WriteByte(1);
+            output.WriteByte(Format);
             using (var deflate = new DeflateStream(output, CompressionLevel.Fastest, true)) deflate.Write(raw, 0, raw.Length);
             uint sum = Adler(raw);
             output.WriteByte((byte)sum); output.WriteByte((byte)(sum >> 8)); output.WriteByte((byte)(sum >> 16)); output.WriteByte((byte)(sum >> 24));
@@ -108,18 +129,11 @@ public sealed class PNGridChunkCopy
         }
     }
 
-    // Adler-32 of the chunk's raw bytes as they are now (ground, height, solid; the same layout the blob checksums). A client compares it with the host's after it applied a delta.
+    // Adler-32 of the chunk's raw form as it is now (the same bytes the blob checksums). A client compares it with the host's after it applied a delta.
     public static uint Checksum(PNGridWorldData data, int index)
     {
         var copy = Capture(data, index % data.ChunksX, index / data.ChunksX);
-        try
-        {
-            uint a = 1, b = 0;
-            foreach (var value in copy.Ground) { a = (a + (byte)value) % 65521; b = (b + a) % 65521; a = (a + (byte)(value >> 8)) % 65521; b = (b + a) % 65521; }
-            foreach (var value in copy.Height) { a = (a + (byte)value) % 65521; b = (b + a) % 65521; a = (a + (byte)(value >> 8)) % 65521; b = (b + a) % 65521; }
-            foreach (var value in copy.Solid) { a = (a + value) % 65521; b = (b + a) % 65521; }
-            return b << 16 | a;
-        }
+        try { return Adler(copy.Raw()); }
         finally { copy.Release(); }
     }
 
@@ -130,30 +144,62 @@ public sealed class PNGridChunkCopy
         return b << 16 | a;
     }
 
-    // Reads a blob back. The deflated size is exact, so a blob that inflates to more or less is refused (no decompression bomb, no truncated file).
-    public static void Decode(byte[] blob, int groundPerChunk, out ushort[] ground, out short[] height, out byte[] solid)
+    // Reads a blob back (format 2, or format 1 as single layers marked Legacy). The inflated size is bounded by the largest chunk and must match what the counts say exactly (no decompression bomb, no
+    // truncated file). Cell values are checked against the world when the copy is imported.
+    public static PNGridChunkCopy Decode(byte[] blob, int groundPerChunk, int index = 0)
     {
         if (blob == null || blob.Length < 6 || blob.Length > PNGridSaveLimits.MaxChunkBlobBytes) throw new FormatException("A saved chunk is 6 to " + PNGridSaveLimits.MaxChunkBlobBytes + " bytes.");
-        if (blob[0] != 1) throw new FormatException("Unknown saved chunk format " + blob[0] + ".");
-        int groundCount = groundPerChunk * groundPerChunk, cells = PNGridWorldData.CellsPerChunk, expected = groundCount * 2 + cells * 2 + cells;
-        var raw = new byte[expected];
+        if (blob[0] != Format && blob[0] != LegacyFormat) throw new FormatException("Unknown saved chunk format " + blob[0] + ".");
+        if (groundPerChunk < 1 || groundPerChunk > PNGridWorldLimits.ChunkCells) throw new ArgumentOutOfRangeException(nameof(groundPerChunk));
+        int groundCount = groundPerChunk * groundPerChunk, cells = PNGridWorldData.CellsPerChunk;
+        int max = blob[0] == LegacyFormat ? groundCount * 2 + cells * 3 : MaxRawBytes(groundCount);
+        var buffer = new byte[max + 1]; int read = 0;
         try
         {
             using (var input = new MemoryStream(blob, 1, blob.Length - 5))
             using (var deflate = new DeflateStream(input, CompressionMode.Decompress))
             {
-                int read = 0;
-                while (read < expected) { int n = deflate.Read(raw, read, expected - read); if (n == 0) throw new FormatException("A saved chunk is shorter than its size."); read += n; }
-                if (deflate.ReadByte() != -1) throw new FormatException("A saved chunk is longer than its size.");
+                while (true) { int n = deflate.Read(buffer, read, buffer.Length - read); if (n == 0) break; read += n; if (read > max) throw new FormatException("A saved chunk is longer than its size."); }
             }
         }
         catch (InvalidDataException error) { throw new FormatException("A saved chunk is damaged: " + error.Message); }
         uint stored = (uint)(blob[blob.Length - 4] | blob[blob.Length - 3] << 8 | blob[blob.Length - 2] << 16 | blob[blob.Length - 1] << 24);
+        var raw = new byte[read]; Buffer.BlockCopy(buffer, 0, raw, 0, read);
         if (stored != Adler(raw)) throw new FormatException("A saved chunk fails its checksum.");
-        ground = new ushort[groundCount]; height = new short[cells]; solid = new byte[cells]; int at = 0;
-        for (int i = 0; i < groundCount; i++, at += 2) ground[i] = (ushort)(raw[at] | raw[at + 1] << 8);
+        var counts = new byte[groundCount]; var height = new short[cells]; var solid = new byte[cells]; ulong[] layers; int layerCount, at = 0;
+        if (blob[0] == LegacyFormat)
+        {
+            if (read != max) throw new FormatException("A saved chunk is " + (read < max ? "shorter" : "longer") + " than its size.");
+            layers = new ulong[groundCount]; layerCount = groundCount;
+            for (int i = 0; i < groundCount; i++, at += 2)
+            {
+                int value = raw[at] | raw[at + 1] << 8;
+                if (value >= 0xFFFE) throw new FormatException("A saved chunk names ground " + value + ".");
+                counts[i] = 1; layers[i] = PNGroundLayer.Square((ushort)value).Pack();
+            }
+        }
+        else
+        {
+            if (read < groundCount) throw new FormatException("A saved chunk is shorter than its size.");
+            layerCount = 0;
+            for (int i = 0; i < groundCount; i++) { counts[i] = raw[i]; if (raw[i] > PNGroundLimits.MaxLayers) throw new FormatException("A ground cell holds at most " + PNGroundLimits.MaxLayers + " layers."); layerCount += raw[i]; }
+            int expected = groundCount + layerCount * LayerBytes + cells * 3;
+            if (read != expected) throw new FormatException("A saved chunk is " + (read < expected ? "shorter" : "longer") + " than its size.");
+            at = groundCount; layers = new ulong[layerCount];
+            for (int i = 0; i < layerCount; i++) { ulong v = 0; for (int b = 0; b < LayerBytes; b++) v |= (ulong)raw[at++] << (8 * b); layers[i] = v; PNGridWorldData.Unpacked(v); }
+        }
         for (int i = 0; i < cells; i++, at += 2) height[i] = (short)(raw[at] | raw[at + 1] << 8);
         Buffer.BlockCopy(raw, at, solid, 0, cells);
+        return new PNGridChunkCopy(0, 0, index, 0, counts, layers, layerCount, height, solid, blob[0] == LegacyFormat);
+    }
+
+    // Puts a decoded copy into chunk `index` of a world, with the palette maps of its source (null = the world's own palette).
+    public void ImportInto(PNGridWorldData data, int index, int[] materialMap = null, int[] shapeMap = null)
+    {
+        if (data == null) throw new ArgumentNullException(nameof(data));
+        if (Counts == null) throw new InvalidOperationException("The copy was released.");
+        if (Counts.Length != data.GroundCellsPerChunk) throw new FormatException("A saved chunk is of another ground cell size.");
+        data.ImportChunk(index % data.ChunksX, index / data.ChunksX, Counts, Layers, LayerCount, Height, Solid, materialMap, shapeMap, Legacy);
     }
 }
 
@@ -161,6 +207,8 @@ public sealed class PNGridWorldSnapshot
 {
     public PNGridWorldDescriptor Descriptor { get; }
     public IReadOnlyList<string> Palette { get; }
+    // The shape ids its layers name, by index (index 0 is always the full square; a format 1 save has only that).
+    public IReadOnlyList<string> Shapes { get; }
     // One blob per chunk, in chunk index order.
     public IReadOnlyList<byte[]> Blobs { get; }
     public IReadOnlyList<PNGridSavedPlacement> Placed { get; }
@@ -169,8 +217,11 @@ public sealed class PNGridWorldSnapshot
     public PNGridMapMeta Meta { get; }
     public int ChunkCount { get; }
 
-    public PNGridWorldSnapshot(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, IReadOnlyList<byte[]> blobs, IReadOnlyList<PNGridSavedPlacement> placed, IReadOnlyList<PNGridSavedPlayer> players, PNGridMapMeta meta = null)
+    public PNGridWorldSnapshot(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, IReadOnlyList<byte[]> blobs, IReadOnlyList<PNGridSavedPlacement> placed, IReadOnlyList<PNGridSavedPlayer> players, PNGridMapMeta meta = null, IReadOnlyList<string> shapes = null)
     {
+        shapes = shapes ?? new[] { PNGroundShape.SquareId };
+        if (shapes.Count == 0 || shapes.Count > PNGroundLimits.MaxShapePalette || shapes[0] != PNGroundShape.SquareId || shapes.Any(x => string.IsNullOrEmpty(x) || x.Length > PNGridWorldLimits.MaxMapIdLength) || shapes.Distinct(StringComparer.Ordinal).Count() != shapes.Count)
+            throw new FormatException("A save names 1 to " + PNGroundLimits.MaxShapePalette + " distinct shapes, the full square first.");
         Descriptor = (descriptor ?? throw new ArgumentNullException(nameof(descriptor))).WithoutRestore();
         if (palette == null || palette.Count == 0 || palette.Count > PNGridWorldLimits.MaxPalette || palette.Any(string.IsNullOrEmpty) || palette.Distinct(StringComparer.Ordinal).Count() != palette.Count) throw new FormatException("A save needs 1 to " + PNGridWorldLimits.MaxPalette + " distinct ground ids.");
         ChunkCount = (descriptor.Width / PNGridWorldLimits.ChunkCells) * (descriptor.Depth / PNGridWorldLimits.ChunkCells);
@@ -193,7 +244,7 @@ public sealed class PNGridWorldSnapshot
         if (meta != null && meta.IsEmpty) meta = null;
         meta?.CheckShape(descriptor.Width, descriptor.Depth);
         Meta = meta;
-        Palette = Array.AsReadOnly(palette.ToArray()); Blobs = Array.AsReadOnly(blobs.ToArray()); Placed = Array.AsReadOnly(placed.ToArray()); Players = Array.AsReadOnly(players.ToArray());
+        Palette = Array.AsReadOnly(palette.ToArray()); Shapes = Array.AsReadOnly(shapes.ToArray()); Blobs = Array.AsReadOnly(blobs.ToArray()); Placed = Array.AsReadOnly(placed.ToArray()); Players = Array.AsReadOnly(players.ToArray());
     }
 
     private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -204,7 +255,7 @@ public sealed class PNGridWorldSnapshot
         if (data == null) throw new ArgumentNullException(nameof(data));
         var blobs = new byte[data.ChunkCount][];
         for (int cz = 0; cz < data.ChunksZ; cz++) for (int cx = 0; cx < data.ChunksX; cx++) blobs[data.ChunkIndex(cx, cz)] = PNGridChunkCopy.Capture(data, cx, cz).Encode();
-        return new PNGridWorldSnapshot(descriptor, data.Palette, blobs, placed?.ToList(), players?.ToList(), meta);
+        return new PNGridWorldSnapshot(descriptor, data.Palette, blobs, placed?.ToList(), players?.ToList(), meta, data.Shapes.Select(x => x.Id).ToList());
     }
 
     public JObject ToJson()
@@ -227,6 +278,7 @@ public sealed class PNGridWorldSnapshot
         {
             ["format"] = PNGridSaveLimits.Format,
             ["palette"] = new JArray(Palette),
+            ["shapes"] = new JArray(Shapes),
             ["chunks"] = new JArray(Blobs.Select(Convert.ToBase64String)),
             ["placed"] = new JArray(Placed.Select(PlacedJson)),
             ["players"] = new JArray(Players.Select(x => new JObject { ["key"] = x.Key, ["pos"] = new JArray(x.X, x.Y, x.Z) }))
@@ -251,10 +303,15 @@ public sealed class PNGridWorldSnapshot
     public static PNGridWorldSnapshot Parse(JToken token, PNGridWorldDescriptor descriptor)
     {
         if (!(token is JObject obj)) throw new FormatException("A grid save is a JSON object.");
-        foreach (var property in obj.Properties()) if (property.Name != "format" && property.Name != "palette" && property.Name != "chunks" && property.Name != "placed" && property.Name != "players" && property.Name != "map") throw new FormatException("Unknown grid save field: " + property.Name);
-        if (obj["format"]?.Type != JTokenType.Integer || (int)obj["format"] != PNGridSaveLimits.Format) throw new FormatException("Unknown grid save format.");
+        foreach (var property in obj.Properties()) if (property.Name != "format" && property.Name != "palette" && property.Name != "shapes" && property.Name != "chunks" && property.Name != "placed" && property.Name != "players" && property.Name != "map") throw new FormatException("Unknown grid save field: " + property.Name);
+        if (obj["format"]?.Type != JTokenType.Integer || (int)obj["format"] != PNGridSaveLimits.Format && (int)obj["format"] != PNGridSaveLimits.LegacyFormat) throw new FormatException("Unknown grid save format.");
+        int format = (int)obj["format"];
+        // Format 1 knows no shapes (every layer is a square); format 2 names them.
+        if (format == PNGridSaveLimits.LegacyFormat && obj["shapes"] != null) throw new FormatException("A format 1 grid save has no shapes.");
+        if (format == PNGridSaveLimits.Format && !(obj["shapes"] is JArray)) throw new FormatException("A format 2 grid save names its shapes.");
         JArray Items(string name) => obj[name] as JArray ?? throw new FormatException("Grid save field " + name + " must be an array.");
         var palette = Items("palette").Select(x => x.Type == JTokenType.String ? (string)x : throw new FormatException("A palette entry is a string.")).ToList();
+        var shapes = format == PNGridSaveLimits.LegacyFormat ? null : Items("shapes").Select(x => x.Type == JTokenType.String ? (string)x : throw new FormatException("A shape entry is a string.")).ToList();
         var blobs = new List<byte[]>();
         foreach (var chunk in Items("chunks"))
         {
@@ -281,32 +338,62 @@ public sealed class PNGridWorldSnapshot
             players.Add(new PNGridSavedPlayer { Key = (string)o["key"], X = (float)pos[0], Y = (float)pos[1], Z = (float)pos[2] });
         }
         PNGridMapMeta meta = obj["map"] == null ? null : PNGridMapMeta.Parse(obj["map"], descriptor.Width, descriptor.Depth);
-        return new PNGridWorldSnapshot(descriptor, palette, blobs, placed, players, meta);
+        var snapshot = new PNGridWorldSnapshot(descriptor, palette, blobs, placed, players, meta, shapes);
+        // A format 1 save holds format 1 chunks only; a format 2 save holds format 2 chunks only.
+        byte chunkFormat = format == PNGridSaveLimits.LegacyFormat ? PNGridChunkCopy.LegacyFormat : PNGridChunkCopy.Format;
+        if (snapshot.Blobs.Any(x => x[0] != chunkFormat)) throw new FormatException("A format " + format + " grid save holds a chunk of another format.");
+        return snapshot;
     }
 
-    // The save must have been taken from a world of this shape and these ground types, or it is refused whole.
-    public void CheckAgainst(PNGridWorldData data)
+    // The save must have been taken from a world of this shape, and every ground it names must be in the world's palette (Docs/GroundSurfacePlan.md 3.4: matched by id, so a game that registers more
+    // grounds, or registers them in another order, still loads it). Returns the palette index in `data` of each entry of the save's palette.
+    public int[] CheckAgainst(PNGridWorldData data)
     {
         if (data == null) throw new ArgumentNullException(nameof(data));
         if (data.Width != Descriptor.Width || data.Depth != Descriptor.Depth || Math.Abs(data.CellSize - Descriptor.CellSize) > 1e-4f) throw new FormatException("The save is of a different world size.");
-        if (!data.Palette.SequenceEqual(Palette, StringComparer.Ordinal)) throw new FormatException("The save was made with other ground types than this game registers.");
+        var map = new int[Palette.Count];
+        for (int i = 0; i < map.Length; i++)
+        {
+            map[i] = data.GroundIndexOf(Palette[i]);
+            if (map[i] < 0) throw new FormatException("The save uses ground " + Palette[i] + ", which this game does not register.");
+        }
+        return map;
+    }
+
+    // The shape index in `data` of each entry of the save's shape palette, matched by id. A shape the world does not have yet is added through `resolve` (its registered geometry); without one, or when the
+    // game does not register it, the save is refused naming the shape.
+    public int[] ShapeMap(PNGridWorldData data, Func<string, PNGroundShape> resolve = null)
+    {
+        if (data == null) throw new ArgumentNullException(nameof(data));
+        var map = new int[Shapes.Count];
+        for (int i = 0; i < map.Length; i++)
+        {
+            map[i] = data.ShapeIndexOf(Shapes[i]);
+            if (map[i] >= 0) continue;
+            var geometry = resolve?.Invoke(Shapes[i]);
+            if (geometry == null || geometry.Id != Shapes[i]) throw new FormatException("The save uses ground shape " + Shapes[i] + ", which this game does not register.");
+            map[i] = data.AddShape(geometry);
+        }
+        return map;
     }
 
     // Restores `count` chunks from chunk index `start` and returns the next index; the caller loops (over frames, if it likes) until it reaches ChunkCount and then calls Finish. Cells are written straight into the world.
-    public int ApplyChunks(PNGridWorldData data, int start, int count)
+    public int ApplyChunks(PNGridWorldData data, int start, int count, Func<string, PNGroundShape> resolve = null)
     {
-        CheckAgainst(data);
+        var map = CheckAgainst(data); var shapes = ShapeMap(data, resolve);
         if (start < 0 || count < 0 || start > ChunkCount) throw new ArgumentOutOfRangeException(nameof(start));
         int end = Math.Min(ChunkCount, start + count);
-        for (int i = start; i < end; i++)
-        {
-            PNGridChunkCopy.Decode(Blobs[i], data.GroundPerChunk, out var ground, out var height, out var solid);
-            data.ImportChunk(i % data.ChunksX, i / data.ChunksX, ground, height, solid);
-        }
+        for (int i = start; i < end; i++) PNGridChunkCopy.Decode(Blobs[i], data.GroundPerChunk, i).ImportInto(data, i, map, shapes);
         return end;
     }
 
-    public void Finish(PNGridWorldData data) => data.RecomputeClearance(new PNGridRegion(0, 0, data.Width - 1, data.Depth - 1));
+    // After the last chunk: every multi-cell shape must be whole (clusters may cross chunks, so this is checked once), then the clearance field.
+    public void Finish(PNGridWorldData data)
+    {
+        var broken = data.FindBrokenCluster();
+        if (broken != null) throw new FormatException("The save holds a broken ground shape: " + broken);
+        data.RecomputeClearance(new PNGridRegion(0, 0, data.Width - 1, data.Depth - 1));
+    }
 
-    public void ApplyAll(PNGridWorldData data) { ApplyChunks(data, 0, ChunkCount); Finish(data); }
+    public void ApplyAll(PNGridWorldData data, Func<string, PNGroundShape> resolve = null) { ApplyChunks(data, 0, ChunkCount, resolve); Finish(data); }
 }

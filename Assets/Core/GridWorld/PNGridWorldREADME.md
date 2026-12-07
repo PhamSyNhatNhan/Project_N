@@ -87,10 +87,64 @@ and its rebuild, the lease, five Star enemy bodies (production `PNEnemyStat` + `
 
 ## Terrains, locomotions and barriers (G12)
 - A ground names a TERRAIN (`terrains` registry: `project_n:land`, `void`, `rock`; a mod adds more). A body has a LOCOMOTION (`locomotions` registry: the terrains it stands on; `project_n:ground` = land, `project_n:air` = land + void + rock). `solid` is only "a cell with an obstacle"; the border of a map is a ring of void cells.
-- Where cells of different terrain meet, `PNGridWorldHost` builds a thin barrier inside the border terrain's cell, on a physics layer of its own (`PNTerrainLayers`: layers 14-17, one per terrain except land, by id order; more than 4 terrains is a content error). A body ignores (`Rigidbody.excludeLayers`) the layers of the terrains its locomotion stands on. The floor collider is continuous under void (void draws nothing).
+- Where grounds of different terrain meet (GS3: along the polygon edges of the layers, `PNGroundBorders`), `PNGridWorldHost` builds a thin barrier on the border terrain's side, on a physics layer of its own (`PNTerrainLayers`: layers 14-17, one per terrain except land, by id order; more than 4 terrains is a content error). A body ignores (`Rigidbody.excludeLayers`) the layers of the terrains its locomotion stands on. The floor collider is continuous under void (void draws nothing).
 - `PNTraversal` (on every body the factory spawns) holds the locomotion in force: the body's own (`body.locomotion`, default ground) unless `Push(id)` puts another on it (highest priority wins) until `Pop(handle)`. The registered Action `project_n:locomotion_action` (`{locomotion, duration}`) does this for a skill. Nothing else changes it: a high jump is still ground.
-- Fall rule: a body on a cell its locomotion cannot stand on (a push ended over a hole) goes back to the last cell its own locomotion stood on, no damage; it reads cells, never rays, and runs only where the body is moved (host or owner, not `RemoteOwnerHost`).
+- Fall rule: a body on a point its locomotion cannot stand on (GS3: the terrain at the exact point, `TerrainAtPoint`; a push ended over a hole) goes back to the last cell its own locomotion stood on, no damage; it reads the ground data, never rays, and runs only where the body is moved (host or owner, not `RemoteOwnerHost`).
 - Not done: pathfinding per locomotion (non-land cells block every body), coop sync of pushes, `solid` against `air`.
 - Checks: smoke `Tests/EveEngine/PNTerrainTests.cs`; Play Mode scenario `terrain` of `Assets/Tests/Core/PNRunFlowPlayReview.cs`.
 
 G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLayers.Tags/TagMask`), so pathfinding, projection and the spawn planner can be asked per locomotion; see `PNNavigationREADME.md`.
+
+## Ground layers, shapes and materials (Docs/GroundSurfacePlan.md GS1; RulesVersion project_n:231)
+
+**Ground layers**
+- A 2 m ground cell holds a stack of 0 to 8 layers (`PNGroundLayer`). Each layer is packed in 37 bits: material, shape, variant, pin, surface, cluster.
+- An empty stack is void. The void is never a layer.
+- The bottom layer is always the full square (shape index 0).
+- A multi-cell shape (at most 4 x 4) is a cluster. Its anchor is the lower-left cell and holds the shape. Each member stores its offset to the anchor.
+- Editing a member, or a layer under it, splits the cluster back to squares.
+- An unpinned variant comes from `PNGroundSeed(world seed, cell, layer)`.
+
+**Reading the ground**
+- `GroundAt(x, z)` reads a derived field: the material of the top layer whose shape covers the navigation cell's centre. Every terrain reader (walkable, navigation tags, placement) goes through it.
+- GS3: `GroundAtPoint(lx, lz)` / `GroundAtPoint(x, z)` give the ground at an exact point (the fall rule). `PNGroundBorders.ForChunk` gives the borders a chunk owns: cell edges and polygon edges cut at every crossing, sampled on both sides in doubles (`GroundAtFine`), joined into straight runs. Axis-aligned borders become boxes, slanted ones closed prisms in one MeshCollider per (chunk, layer); every barrier collider uses a frictionless physics material so a body slides along a slanted bank. `placeable_leave_ground` puts its ground on top of each ground cell under the footprint as a square layer.
+- Shapes are integer polygons on a 256-unit lattice per ground cell (`PNGroundGeometry.cs`). Point-in-polygon is an integer half-open test. Arcs use a fixed integer sine table, so every machine gets the same field.
+
+**Writes**
+- The data API: `SetStack`, `SetLayer`, `RemoveLayer`, `SetShape`, `SetSurface`.
+- `SetGroundCell` stays as the single-square write.
+- The edit gateway adds the kinds `GroundStack`, `GroundLayer` and `GroundShape`, and checks `PNGroundRules` (allowed shapes, `allowedBelow`, `indestructible` when `ProtectIndestructible` is on).
+- An edit that no longer fits when its turn comes is counted in `RejectedEdits` / `LastRejection` and changes nothing.
+
+**Registries and JSON** (`extensions.project_n`)
+- `groundShapes` and `groundShapeRules`: data for a factory chosen by `factoryId` (`project_n:shape_polygon`, `project_n:shape_rules_table`). Factories are registered in code.
+- `groundInks`.
+- `grounds`: `extends` up to 4 deep, `shapes` patterns, `rules`, `allowedBelow`, `indestructible`, `order`, `look` (mode `baked` only).
+- The base set is in `StreamingAssets/BaseContent/world/grounds.json`. Only the factories and the full square `project_n:shape.square` are in code.
+- Checks that span registries run after sealing (`PNGroundValidation`).
+
+**Format 2** (GS2; NetworkVersion 51; details in Docs/GroundSurfacePlan.md 10.2)
+- Chunk blob: format byte 2, the deflated raw form (layer count per ground cell, 5-byte layers, heights, solid flags) and its Adler-32. Deltas carry whole stacks.
+- Save, map file and stamp name their shapes (`shapes`, the square first) and map materials and shapes by id; a world missing a registered shape gets it through a resolver, an unknown one is refused by name.
+- Format 1 blobs, saves, map files and stamps are still read: the void becomes an empty cell, anything else one full square.
+- The chunk channel sends the palettes (materials and shapes, at most 32 of each per packet) before the chunks that use them; the client checks each lands at the host's index.
+- The map block may carry `surfaceWeights` (per material, per surface image), checked against the registered materials when the map loads.
+
+**Placeables**
+- The sand-leaving sample placeable is registered in `FinalizeContent`, and only when `project_n:sand` is registered.
+
+**Checks**
+- Smoke: `Tests/EveEngine/PNGroundLayerTests.cs`, `Tests/EveEngine/PNGroundFormatTests.cs` (GS2).
+- Native Edit Mode: `Assets/Tests/Core/PNGroundTerrainChecks.cs` hashes the terrain of the base maps. The baseline is `.utmp/ground_terrain_baseline_preGS1.txt`.
+
+## Baked ground in the game (Docs/GroundSurfacePlan.md GS4 export + GS5; RulesVersion project_n:232)
+
+- The base materials, inks and surface pictures are in `StreamingAssets/BaseContent/world/grounds.json` and `world/ground/*.png`. The palette is sorted by id, so `bedrock` is first: an unfilled world (a client replica before its chunks arrive) shows bedrock.
+- `PNGroundLooks` (`Assets/Game/GridWorld/Bake`) loads one Texture2DArray per material with a `look`, read through `PNVisualPacks` from the material's own pack and downscaled to 16 m x density. A material whose picture fails is logged once and drawn in its placeholder colour.
+- `PNGroundView` sits on the host root. Each chunk near the view focus gets its own baked RenderTexture (with mips), set on the chunk renderer through a MaterialPropertyBlock. The ground material is `PN/GroundSurface`, which falls back to the vertex placeholder colour while a chunk is not baked.
+  - Wanted chunks: within `ViewRadius` (1) of where the view camera's forward ray meets the floor; a world that fits the budget keeps every chunk.
+  - Memory budget PC 160 MB, phone 32 MB; the least recently wanted chunk is released first, a wanted one never. At most 1 bake per frame (4 ms budget). A chunk is rebaked when the summed version of its 3x3 neighbourhood changes.
+  - Density 64 px/m on PC, 16 on phone, lowered if the bake canvas would pass 4096 px. No graphics device: no bake.
+- `PNGridWorldProvider` loads the looks and bakes the first ring around the entry point under the cover, then logs `Ground bake <map>: ...`.
+- Presentation only: every machine bakes from its own cells; nothing is sent.
+- Play review: `Assets/Tests/Core/PNGroundSurfacePlayReview.cs` (trigger `.utmp/GroundSurfaceTrigger.txt`; run it in an empty scene, PNHall reloads itself to the title screen).

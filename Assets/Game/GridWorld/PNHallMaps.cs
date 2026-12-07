@@ -55,7 +55,7 @@ public static class PNHallMaps
         for (int gz = 0; gz < data.GroundRows; gz++) for (int gx = 0; gx < data.GroundColumns; gx++)
         {
             bool inside = gx >= BlockX0 && gx <= BlockX1 && gz >= BlockZ0 && gz <= BlockZ1;
-            edits.Add(new PNGridEdit(PNGridEditKind.Ground, gx * data.GroundFactor, gz * data.GroundFactor, inside || nothing < 0 ? floor : nothing));
+            edits.Add(PNGridEdit.GroundStack(gx * data.GroundFactor, gz * data.GroundFactor, inside || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("platform", edits);
     }

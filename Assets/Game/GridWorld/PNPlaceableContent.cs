@@ -12,10 +12,6 @@ public static class PNPlaceableContent
         // A 1x1 block that blocks the way and simply disappears when broken.
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Vanish, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 30 }));
-        // A 2x2 block that blocks the way and leaves sand behind.
-        instances.Register(new PNPlaceableDefinition(PNPlaceableIds.LeaveGround, typeof(PNPlaceableLeaveGroundLogic), () => new PNPlaceableLeaveGroundLogic(),
-            new JObject { ["footprint"] = new JObject { ["width"] = 2, ["depth"] = 2 }, ["health"] = 20, ["params"] = new JObject { ["ground"] = PNGridIds.Sand.ToString() } },
-            PNPlaceableLeaveGroundLogic.ValidateParams, PNPlaceableLeaveGroundLogic.ValidateReferences));
         // A 1x1 marker that does not block the way (a bodies walk over it) and keeps monsters from spawning near it.
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Marker, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["blocksPath"] = false, ["health"] = 5, ["spawnBlock"] = true, ["safetyRadius"] = 6 }));
@@ -26,8 +22,21 @@ public static class PNPlaceableContent
             new JObject { ["footprint"] = new JObject { ["width"] = 2, ["depth"] = 2 }, ["breakable"] = false, ["work"] = new JObject { ["types"] = new JArray(PNWorkIds.Pickaxe.ToString()), ["left"] = 60, ["minPower"] = 50 } }));
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Wall, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 40, ["work"] = new JObject { ["types"] = new JArray(PNWorkIds.Pickaxe.ToString(), PNWorkIds.Axe.ToString()), ["left"] = 20, ["enemy"] = true } }));
-        foreach (var id in new[] { PNPlaceableIds.Vanish, PNPlaceableIds.LeaveGround, PNPlaceableIds.Marker, PNPlaceableIds.Tree, PNPlaceableIds.Rock, PNPlaceableIds.Wall })
+        foreach (var id in new[] { PNPlaceableIds.Vanish, PNPlaceableIds.Marker, PNPlaceableIds.Tree, PNPlaceableIds.Rock, PNPlaceableIds.Wall })
             instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", id.Path), id, "project_n", compatible: (original, replacement) => true);
+    }
+
+    // Placeables that name a ground (Docs/GroundSurfacePlan.md GS1): the base grounds are JSON in BaseContent, so these are registered when the module finalizes, after the documents, and only when the ground
+    // they leave is registered (the standalone smoke hubs load no BaseContent). A JSON `instances` entry cannot derive from them (it is parsed before they exist).
+    public static void RegisterGroundSamples(EveRegistryHub hub)
+    {
+        if (!hub.Grounds().TryGet(PNGridIds.Sand, out _)) return;
+        var instances = hub.Instances();
+        // A 2x2 block that blocks the way and leaves sand behind.
+        instances.Register(new PNPlaceableDefinition(PNPlaceableIds.LeaveGround, typeof(PNPlaceableLeaveGroundLogic), () => new PNPlaceableLeaveGroundLogic(),
+            new JObject { ["footprint"] = new JObject { ["width"] = 2, ["depth"] = 2 }, ["health"] = 20, ["params"] = new JObject { ["ground"] = PNGridIds.Sand.ToString() } },
+            PNPlaceableLeaveGroundLogic.ValidateParams, PNPlaceableLeaveGroundLogic.ValidateReferences));
+        instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", PNPlaceableIds.LeaveGround.Path), PNPlaceableIds.LeaveGround, "project_n", compatible: (original, replacement) => true);
     }
 
     // Placeables that carry an interactable (G9c). Registered after the interactable definitions, which exist only in the Unity build (the standalone smoke suite has no interactables).

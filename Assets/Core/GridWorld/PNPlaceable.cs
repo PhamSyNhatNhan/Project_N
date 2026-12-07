@@ -113,8 +113,18 @@ public sealed class PNPlaceableLeaveGroundLogic : IPNPlaceableLogic
         var id = (string)(context.Params as JObject)?["ground"]; if (id == null) return;
         int index = -1; for (int i = 0; i < context.Data.Palette.Count; i++) if (context.Data.Palette[i] == id) { index = i; break; }
         if (index < 0) return;   // this world's palette does not have the ground: the thing just vanishes
-        var batch = new PNGridEditBatch(); var o = context.Object;
-        for (int z = o.Z; z < o.Z + o.CellsZ; z++) for (int x = o.X; x < o.X + o.CellsX; x++) batch.AddGround(x, z, index);
+        var batch = new PNGridEditBatch(); var o = context.Object; var data = context.Data; int f = data.GroundFactor;
+        // GS3 (Docs/GroundSurfacePlan.md 6): every ground cell under the footprint gets the ground as its TOP layer, a full square, over what it had (a full stack has its top replaced). A cell whose top is already
+        // that ground as a plain square keeps its stack. The void stays the old meaning: the cell becomes empty.
+        for (int gz = o.Z / f; gz <= (o.Z + o.CellsZ - 1) / f; gz++) for (int gx = o.X / f; gx <= (o.X + o.CellsX - 1) / f; gx++)
+        {
+            int x = gx * f, z = gz * f;
+            if (index == data.VoidIndex) { batch.AddGround(x, z, index); continue; }
+            int n = data.LayerCount(gx, gz); var square = PNGroundLayer.Square((ushort)index);
+            if (n > 0 && data.Layer(gx, gz, n - 1) == square) continue;
+            if (n == 0) batch.Add(PNGridEdit.GroundStack(x, z, new[] { square }));
+            else batch.Add(PNGridEdit.SetLayer(x, z, n < PNGroundLimits.MaxLayers ? n : n - 1, square));
+        }
         context.Editor.Submit(batch);
     }
 }
@@ -275,7 +285,7 @@ public sealed class PNGridPlacements
         {
             if (data.IsSolid(cx, cz)) { reason = "Cell (" + cx + "," + cz + ") is solid."; return false; }
             if (occupied.ContainsKey(Key(cx, cz))) { reason = "Cell (" + cx + "," + cz + ") is taken."; return false; }
-            if (!buildableGround(data.GroundAt(cx, cz))) { reason = "Cell (" + cx + "," + cz + ") is not buildable ground."; return false; }
+            if (data.GroundAt(cx, cz) == PNGridWorldData.NoGround || !buildableGround(data.GroundAt(cx, cz))) { reason = "Cell (" + cx + "," + cz + ") is not buildable ground."; return false; }
         }
         if (definition.Settings.BlocksPath && BlockedByBody != null && BlockedByBody(new PNGridRegion(x, z, x + w - 1, z + d - 1))) { reason = "Something stands there."; return false; }
         return true;

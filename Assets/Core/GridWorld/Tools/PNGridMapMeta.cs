@@ -55,7 +55,9 @@ public sealed class PNGridMapMeta
     public List<PNMapGate> Gates { get; } = new List<PNMapGate>();
     public List<PNMapZone> Zones { get; } = new List<PNMapZone>();
     public List<PNMapGroup> Groups { get; } = new List<PNMapGroup>();
-    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0;
+    // Docs/GroundSurfacePlan.md 4.6 (GS2): per material id, the surface weights this map uses instead of the material's (by surface image); a surface not named keeps its weight. Optional.
+    public SortedDictionary<string, SortedDictionary<string, double>> SurfaceWeights { get; } = new SortedDictionary<string, SortedDictionary<string, double>>(StringComparer.Ordinal);
+    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0;
 
     public PNGridMapMeta Clone()
     {
@@ -64,6 +66,7 @@ public sealed class PNGridMapMeta
         copy.Gates.AddRange(Gates.Select(x => new PNMapGate { Name = x.Name, To = x.To, Region = x.Region }));
         copy.Zones.AddRange(Zones.Select(x => new PNMapZone { Name = x.Name, Region = x.Region, SpawnBlock = x.SpawnBlock, RateScale = x.RateScale }));
         copy.Groups.AddRange(Groups.Select(x => new PNMapGroup { Name = x.Name, X = x.X, Z = x.Z, Radius = x.Radius, Entries = x.Entries.Select(e => new PNMapGroupEntry { Entity = e.Entity, Count = e.Count }).ToList() }));
+        foreach (var m in SurfaceWeights) copy.SurfaceWeights[m.Key] = new SortedDictionary<string, double>(m.Value, StringComparer.Ordinal);
         return copy;
     }
 
@@ -109,23 +112,52 @@ public sealed class PNGridMapMeta
             foreach (var e in g.Entries)
                 if (e.Entity == null || e.Entity.Length > 128 || !EveId.TryParse(e.Entity, out _) || e.Count < 1 || e.Count > PNGridMapLimits.MaxCount) throw new FormatException("Group " + g.Name + " has a bad entry.");
         }
+        if (SurfaceWeights.Count > PNGridMapLimits.MaxEach) throw new FormatException("A map overrides the surfaces of at most " + PNGridMapLimits.MaxEach + " materials.");
+        foreach (var m in SurfaceWeights)
+        {
+            if (m.Key == null || m.Key.Length > 128 || !EveId.TryParse(m.Key, out _)) throw new FormatException("surfaceWeights names a material id of the form namespace:name.");
+            if (m.Value == null || m.Value.Count < 1 || m.Value.Count > PNGroundLimits.MaxSurfaces) throw new FormatException("surfaceWeights of " + m.Key + " lists 1 to " + PNGroundLimits.MaxSurfaces + " surfaces.");
+            foreach (var w in m.Value)
+            {
+                if (string.IsNullOrEmpty(w.Key) || w.Key.Length > 256) throw new FormatException("surfaceWeights of " + m.Key + " names a surface image.");
+                if (double.IsNaN(w.Value) || w.Value < 0 || w.Value > PNGroundLook.MaxWeight) throw new FormatException("A surface weight of " + m.Key + " is 0 to " + PNGroundLook.MaxWeight + ".");
+            }
+        }
+    }
+
+    // Against the registered materials (a map load): every material named exists and every image named is one of its surfaces, and a material keeps a surface above weight 0. Throws FormatException.
+    public void CheckSurfaces(Func<string, PNGroundLook> look)
+    {
+        foreach (var m in SurfaceWeights)
+        {
+            var l = look(m.Key) ?? throw new FormatException("surfaceWeights names " + m.Key + ", which is not a registered material with surfaces.");
+            foreach (var w in m.Value) if (!l.Surfaces.Any(s => s.Image == w.Key)) throw new FormatException("surfaceWeights of " + m.Key + " names " + w.Key + ", which is not one of its surfaces.");
+            if (l.Surfaces.All(s => (m.Value.TryGetValue(s.Image, out double v) ? v : s.Weight) <= 0)) throw new FormatException("surfaceWeights of " + m.Key + " leaves no surface above weight 0.");
+        }
     }
 
     public JObject ToJson()
     {
-        return new JObject
+        var json = new JObject
         {
             ["spawns"] = new JArray(Spawns.Select(x => new JObject { ["name"] = x.Name, ["kind"] = x.Kind, ["x"] = x.X, ["z"] = x.Z })),
             ["gates"] = new JArray(Gates.Select(x => new JObject { ["name"] = x.Name, ["to"] = x.To, ["x0"] = x.Region.X0, ["z0"] = x.Region.Z0, ["x1"] = x.Region.X1, ["z1"] = x.Region.Z1 })),
             ["zones"] = new JArray(Zones.Select(x => new JObject { ["name"] = x.Name, ["x0"] = x.Region.X0, ["z0"] = x.Region.Z0, ["x1"] = x.Region.X1, ["z1"] = x.Region.Z1, ["spawnBlock"] = x.SpawnBlock, ["rateScale"] = x.RateScale })),
             ["groups"] = new JArray(Groups.Select(x => new JObject { ["name"] = x.Name, ["x"] = x.X, ["z"] = x.Z, ["radius"] = x.Radius, ["entries"] = new JArray(x.Entries.Select(e => new JObject { ["entity"] = e.Entity, ["count"] = e.Count })) }))
         };
+        if (SurfaceWeights.Count > 0)
+        {
+            var weights = new JObject();
+            foreach (var m in SurfaceWeights) { var o = new JObject(); foreach (var w in m.Value) o[w.Key] = w.Value; weights[m.Key] = o; }
+            json["surfaceWeights"] = weights;
+        }
+        return json;
     }
 
     public static PNGridMapMeta Parse(JToken token, int width, int depth)
     {
         var obj = token as JObject ?? throw new FormatException("A map block is an object.");
-        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups") throw new FormatException("Unknown map field: " + p.Name);
+        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights") throw new FormatException("Unknown map field: " + p.Name);
         JArray Items(string name) => obj[name] == null ? new JArray() : obj[name] as JArray ?? throw new FormatException("Map field " + name + " must be an array.");
         var meta = new PNGridMapMeta();
         foreach (var item in Items("spawns"))
@@ -161,6 +193,21 @@ public sealed class PNGridMapMeta
                 group.Entries.Add(new PNMapGroupEntry { Entity = Str(e, "entity"), Count = Int(e, "count") });
             }
             meta.Groups.Add(group);
+        }
+        if (obj["surfaceWeights"] != null)
+        {
+            if (!(obj["surfaceWeights"] is JObject weights)) throw new FormatException("surfaceWeights is an object of materials.");
+            foreach (var m in weights.Properties())
+            {
+                if (!(m.Value is JObject surfaces)) throw new FormatException("surfaceWeights of " + m.Name + " is an object of surface images.");
+                var map = new SortedDictionary<string, double>(StringComparer.Ordinal);
+                foreach (var w in surfaces.Properties())
+                {
+                    if (w.Value.Type != JTokenType.Integer && w.Value.Type != JTokenType.Float) throw new FormatException("A surface weight is a number.");
+                    map[w.Name] = (double)w.Value;
+                }
+                meta.SurfaceWeights[m.Name] = map;
+            }
         }
         meta.CheckShape(width, depth);
         return meta;

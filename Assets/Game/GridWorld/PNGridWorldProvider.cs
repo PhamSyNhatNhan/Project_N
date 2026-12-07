@@ -50,9 +50,14 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         used = descriptor;
 
         var grounds = context.World.Session.Registry.Get<PNGroundDefinition>();
-        var definitions = grounds.Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).Take(PNGridWorldLimits.MaxPalette).ToArray();
+        var definitions = grounds.Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
         if (definitions.Length == 0) throw new InvalidOperationException("A grid world needs at least one registered ground type.");
+        if (definitions.Length > PNGridWorldLimits.MaxPalette) throw new InvalidOperationException("More than " + PNGridWorldLimits.MaxPalette + " ground materials are registered.");
         var data = new PNGridWorldData(descriptor, definitions.Select(x => x.Id.ToString()).ToArray());
+        // The shape palette (Docs/GroundSurfacePlan.md 3.4, GS1): every registered shape, the square first and the rest by id, so every machine with the same content numbers them alike. GS2 sends it with the chunks.
+        var registry = context.World.Session.Registry;
+        foreach (var shape in registry.GroundShapes().Snapshot().Values.Where(x => x.Id != PNGridIds.SquareShape).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal)) data.AddShape(shape.Geometry);
+        var groundRules = new PNGroundRules(definitions);
         // A map made with the map tool (a file or a generated one, step G9) fills the world like a restored save does; the built-in test maps are still filled by code.
         var mapEntry = PNGridMaps.Get(descriptor.Map);
         if (!replica && restored == null && mapEntry != null)
@@ -62,6 +67,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
                 id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null);
         }
         var meta = replica ? mapEntry?.Meta : restored?.Meta ?? mapEntry?.Meta;
+        // GS2: the map's surface weights name registered materials and their surfaces (Docs/GroundSurfacePlan.md 4.6).
+        meta?.CheckSurfaces(id => definitions.FirstOrDefault(x => x.Id.ToString() == id)?.Look);
         if (replica) { }
         else if (restored == null) PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
         else
@@ -70,6 +77,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             restored.CheckAgainst(data);
             for (int next = 0; next < restored.ChunkCount;) { next = restored.ApplyChunks(data, next, 32); yield return null; }
             restored.Finish(data);
+            var broken = groundRules.CheckWorld(data);
+            if (broken != null) throw new FormatException("The map or save of " + descriptor.Map + " breaks a ground material rule. " + broken);
         }
 
         var barrierLayers = PNTerrainLayers.Assign(context.World.Session.Registry.Get<PNTerrainDefinition>().Snapshot().Values.Select(x => x.Id));
@@ -88,6 +97,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var controller = PNGridWorldController.Create(context.World, host, definitions.Select(x => x.Walkable).ToArray());
         context.Own(controller.Dispose);
         controller.Meta = meta;
+        controller.Editor.GroundRules = groundRules;
         context.SetGridPlacements(controller.Placements);
         host.gameObject.AddComponent<PNWorldObject>().Configure(PNGridCommands.ObjectKey);
         if (replica && mapEntry != null)
@@ -128,6 +138,24 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             // The spawner (step G9) for worlds that have the feature; it stays idle until a mode configures it.
             if (context.Features.Has(PNSpawnerIds.Feature)) context.Own(PNSpawnerService.Create(context.World, context.PhysicsScene, controller, definitions.Select(x => x.Walkable).ToArray(), descriptor.Seed).Dispose);
         }
+        // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
+        // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
+        if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")
+        {
+            float density = PNGroundView.DeviceDensity;
+            while (!PNGroundLooks.Prepare(context.World.Session.Registry, PNGroundLooks.PictureSizeFor(density), 8)) yield return null;
+            // The bake shaders are in the shader warm-up (PNShaderWarmup, run by the cover): bake only after it, so the first bake does not compile them (and their pipeline states) itself.
+            // The cover waits for the warm-up anyway, so this adds no time; nothing waits when nobody pumps it (no cover). The cap only guards against a stuck warm-up.
+            float warmStart = Time.realtimeSinceStartup;
+            while (PNShaderWarmup.Warming && Time.realtimeSinceStartup - warmStart < 20f) yield return null;
+            float warmWait = Time.realtimeSinceStartup - warmStart;
+            var view = PNGroundView.Create(host, PNGroundLooks.Get, density, meta?.SurfaceWeights);
+            float bakeStart = Time.realtimeSinceStartup;
+            var prepare = view.Prepare(GroundFocus(data, meta));
+            while (prepare.MoveNext()) yield return null;
+            Debug.Log("Ground bake " + descriptor.Map + ": " + view.Bakes + " of " + data.ChunkCount + " chunks under the cover in " + ((Time.realtimeSinceStartup - bakeStart) * 1000).ToString("F0") + " ms (CPU submit max " +
+                view.MaxBakeMs.ToString("F1") + " ms), " + view.PixelsPerMetre + " px/m, " + view.Resident + " pictures " + (view.Resident * view.BytesPerChunk >> 20) +  " MB; looks " + PNGroundLooks.Count + " in " + PNGroundLooks.LoadMilliseconds.ToString("F0") + " ms; waited " + (warmWait * 1000).ToString("F0") + " ms for the shader warm-up (done=" + PNShaderWarmup.IsDone + ")");
+        }
         AddPlayerSpawn(context, data, host, meta);   // a client's copy has it too: the client side of a transfer looks the entry up in its own copy of the world
         // AddSlot wants the root to be in the scene it names as the source: the world's own physics scene.
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(host.gameObject, context.PhysicsScene);
@@ -154,6 +182,14 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         }
         if (!PNGridBodies.FindFreeSpot(data, data.Width * data.CellSize / 2f, data.Depth * data.CellSize / 2f, out float x, out float z)) { Debug.LogWarning("Grid world: no player spawn point (no free ground near the middle)."); return; }
         MakeSpawn(host, prefab, PlayerSpawnEntry, x, z);
+    }
+
+    // Where players will first look: the map's first player spawn, else the middle of the world (the default spawn is near it).
+    private static Vector3 GroundFocus(PNGridWorldData data, PNGridMapMeta meta)
+    {
+        var spawn = meta?.Spawns.FirstOrDefault(x => x.Kind == PNGridMapMeta.PlayerKind);
+        if (spawn != null) return new Vector3((spawn.X + .5f) * data.CellSize, 0, (spawn.Z + .5f) * data.CellSize);
+        return new Vector3(data.Width * data.CellSize / 2f, 0, data.Depth * data.CellSize / 2f);
     }
 
     private static void MakeSpawn(PNGridWorldHost host, GameObject prefab, string entry, float x, float z)

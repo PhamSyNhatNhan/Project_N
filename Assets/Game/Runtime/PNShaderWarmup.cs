@@ -17,7 +17,7 @@ public static class PNShaderWarmupContent
     private static readonly string[] Names =
     {
         "PN/StarweaverEffects", "PN/StarreaperWeapon", "PN/StarreaperPierce", "PN/StarchanterHealingField", "Project_N/VFX/GlassShard", "Project_N/VFX/GlassGlint", "Project_N/VFX/EveEnergy", "Project_N/VFX/EveBlade", "Project_N/VFX/ProjectileTrail", "Project_N/VFX/GuraWater", "Project_N/VFX/GuraEcho", "Project_N/VFX/GuraWave", "Project_N/VFX/GuraSlashComet", "Project_N/VFX/GuraTidePool", "Project_N/VFX/BuffElemental",
-        "Project_N/VFX/TimeScaleArea", "Project_N/VFX/TimeScaleDust", "Project_N/Environment/SpriteGroundDepth", "ProjectN/DamagePopupSDF", "ProjectN/DamagePopupSprite"
+        "Project_N/VFX/TimeScaleArea", "Project_N/VFX/TimeScaleDust", "Project_N/Environment/SpriteGroundDepth", "Hidden/PN/GroundBake", "PN/GroundSurface", "ProjectN/DamagePopupSDF", "ProjectN/DamagePopupSprite"
     };
     public static void Register(EveRegistryHub hub)
     {
@@ -103,10 +103,14 @@ public static class PNShaderWarmup
         }
     }
     public static int Compiled => done;
+    // True while the warm-up has work left AND someone (the transition controller under the cover) pumped it in the last two frames. A system that would otherwise compile on first use
+    // (the ground bake, GS5) waits for this to turn false; with nobody pumping (a test fixture in an empty scene, no cover) it is false and nothing waits.
+    private static int lastPumpFrame = int.MinValue / 2;
+    public static bool Warming => begun && !IsDone && Time.frameCount - lastPumpFrame <= 2;
     public static double Seconds { get; private set; }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void Reset() { Clear(); generation = default; }
+    private static void Reset() { Clear(); generation = default; lastPumpFrame = int.MinValue / 2; }
     private static void Clear() { states = null; statesHandle = default; pending.Clear(); seen.Clear(); scanned.Clear(); prewarm.Clear(); begun = false; total = done = frames = prewarmTotal = prewarmDone = 0; Seconds = 0; }
 
     // Once per content generation: later sessions that keep the same content find it already done (or already running).
@@ -185,6 +189,7 @@ public static class PNShaderWarmup
     // Called every frame by the transition controller: a few variants per frame so the cover keeps animating; true when nothing is left.
     public static bool Pump()
     {
+        lastPumpFrame = Time.frameCount;
         if (!begun || IsDone) return IsDone;
         double start = Time.realtimeSinceStartupAsDouble;
         // Registered prewarm entries: one call each per frame until finished, within the budget (the first call of a Pump always happens, so the queue always moves).

@@ -1,0 +1,1139 @@
+{
+ "schemaVersion": 1,
+ "extensions": {
+  "project_n": {
+   "groundShapes": [
+    {
+     "id": "project_n:shape.diag_sw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "Triangle in the south-west half."
+    },
+    {
+     "id": "project_n:shape.diag_se",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        256
+       ]
+      ]
+     },
+     "description": "Triangle in the south-east half."
+    },
+    {
+     "id": "project_n:shape.diag_ne",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "Triangle in the north-east half."
+    },
+    {
+     "id": "project_n:shape.diag_nw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "Triangle in the north-west half."
+    },
+    {
+     "id": "project_n:shape.half_n",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        128
+       ],
+       [
+        256,
+        128
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "1 m strip along the north side."
+    },
+    {
+     "id": "project_n:shape.half_s",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        128
+       ],
+       [
+        0,
+        128
+       ]
+      ]
+     },
+     "description": "1 m strip along the south side."
+    },
+    {
+     "id": "project_n:shape.half_e",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        128,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        128,
+        256
+       ]
+      ]
+     },
+     "description": "1 m strip along the east side."
+    },
+    {
+     "id": "project_n:shape.half_w",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        128,
+        0
+       ],
+       [
+        128,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "1 m strip along the west side."
+    },
+    {
+     "id": "project_n:shape.notch_ne",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        128
+       ],
+       [
+        128,
+        128
+       ],
+       [
+        128,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "Square missing its north-east 1 m corner."
+    },
+    {
+     "id": "project_n:shape.notch_nw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        128,
+        256
+       ],
+       [
+        128,
+        128
+       ],
+       [
+        0,
+        128
+       ]
+      ]
+     },
+     "description": "Square missing its north-west 1 m corner."
+    },
+    {
+     "id": "project_n:shape.notch_se",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       [
+        128,
+        0
+       ],
+       [
+        128,
+        128
+       ],
+       [
+        256,
+        128
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        0,
+        256
+       ]
+      ]
+     },
+     "description": "Square missing its south-east 1 m corner."
+    },
+    {
+     "id": "project_n:shape.notch_sw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        128,
+        0
+       ],
+       [
+        256,
+        0
+       ],
+       [
+        256,
+        256
+       ],
+       [
+        0,
+        256
+       ],
+       [
+        0,
+        128
+       ],
+       [
+        128,
+        128
+       ]
+      ]
+     },
+     "description": "Square missing its south-west 1 m corner."
+    },
+    {
+     "id": "project_n:shape.arc_ne",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 256,
+         "from": 0,
+         "to": 90
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the north-east (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_nw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        256,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          256,
+          0
+         ],
+         "radius": 256,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the north-west (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_sw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        256,
+        256
+       ],
+       {
+        "arc": {
+         "center": [
+          256,
+          256
+         ],
+         "radius": 256,
+         "from": 180,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the south-west (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_se",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        256
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          256
+         ],
+         "radius": 256,
+         "from": 270,
+         "to": 360
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the south-east (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_in_ne",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          256,
+          256
+         ],
+         "radius": 256,
+         "from": 270,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing north-east (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_in_nw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        256,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          256
+         ],
+         "radius": 256,
+         "from": 360,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing north-west (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_in_se",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        0,
+        256
+       ],
+       {
+        "arc": {
+         "center": [
+          256,
+          0
+         ],
+         "radius": 256,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing south-east (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc_in_sw",
+     "factoryId": "project_n:shape_polygon",
+     "params": {
+      "outline": [
+       [
+        256,
+        256
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 256,
+         "from": 90,
+         "to": 0
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing south-west (radius 2 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_ne",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 512,
+         "from": 0,
+         "to": 90
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the north-east (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_nw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        512,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          512,
+          0
+         ],
+         "radius": 512,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the north-west (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_sw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        512,
+        512
+       ],
+       {
+        "arc": {
+         "center": [
+          512,
+          512
+         ],
+         "radius": 512,
+         "from": 180,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the south-west (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_se",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        512
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          512
+         ],
+         "radius": 512,
+         "from": 270,
+         "to": 360
+        }
+       }
+      ]
+     },
+     "description": "Convex corner rounded at the south-east (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_in_ne",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          512,
+          512
+         ],
+         "radius": 512,
+         "from": 270,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing north-east (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_in_nw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        512,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          512
+         ],
+         "radius": 512,
+         "from": 360,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing north-west (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_in_se",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        512
+       ],
+       {
+        "arc": {
+         "center": [
+          512,
+          0
+         ],
+         "radius": 512,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing south-east (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.arc2_in_sw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      2,
+      2
+     ],
+     "params": {
+      "outline": [
+       [
+        512,
+        512
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 512,
+         "from": 90,
+         "to": 0
+        }
+       }
+      ]
+     },
+     "description": "Concave fillet facing south-west (2 x 2 cells, radius 4 m)."
+    }
+   ],
+   "groundShapeRules": [
+    {
+     "id": "project_n:rules.round",
+     "factoryId": "project_n:shape_rules_table",
+     "params": {
+      "neighbours": 24,
+      "table": [
+       {
+        "mask": "??00?/?1110/?1x10/??11?/?????",
+        "shape": "project_n:shape.arc2_ne"
+       },
+       {
+        "mask": "??00?/?0111/?0x11/??11?/?????",
+        "shape": "project_n:shape.arc2_nw"
+       },
+       {
+        "mask": "??11?/?1110/?1x10/??00?/?????",
+        "shape": "project_n:shape.arc2_se"
+       },
+       {
+        "mask": "??11?/?0111/?0x11/??00?/?????",
+        "shape": "project_n:shape.arc2_sw"
+       },
+       {
+        "mask": "?????/??0??/?1x0?/??1??/?????",
+        "shape": "project_n:shape.arc_ne"
+       },
+       {
+        "mask": "?????/??0??/?0x1?/??1??/?????",
+        "shape": "project_n:shape.arc_nw"
+       },
+       {
+        "mask": "?????/??1??/?1x0?/??0??/?????",
+        "shape": "project_n:shape.arc_se"
+       },
+       {
+        "mask": "?????/??1??/?0x1?/??0??/?????",
+        "shape": "project_n:shape.arc_sw"
+       }
+      ]
+     },
+     "description": "Rounds outer corners: a 2 x 2 arc where the corner is wide, a 1 x 1 arc otherwise."
+    },
+    {
+     "id": "project_n:rules.diagonal",
+     "factoryId": "project_n:shape_rules_table",
+     "params": {
+      "neighbours": 8,
+      "table": [
+       {
+        "mask": "?0?/1x0/?1?",
+        "shape": "project_n:shape.diag_sw"
+       },
+       {
+        "mask": "?0?/0x1/?1?",
+        "shape": "project_n:shape.diag_se"
+       },
+       {
+        "mask": "?1?/1x0/?0?",
+        "shape": "project_n:shape.diag_nw"
+       },
+       {
+        "mask": "?1?/0x1/?0?",
+        "shape": "project_n:shape.diag_ne"
+       }
+      ]
+     },
+     "description": "Cuts outer corners with a diagonal."
+    }
+   ],
+   "groundInks": [
+    {
+     "id": "project_n:ink.ground_light",
+     "description": "Light ink for soft grounds (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.35,
+     "sketch": 0.1,
+     "hatch": 0,
+     "dryInk": 0.5,
+     "pigment": 0.18,
+     "loose": 0.2,
+     "wobble": 0.6,
+     "scale": 0.8
+    },
+    {
+     "id": "project_n:ink.ground_medium",
+     "description": "Medium ink (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.5,
+     "sketch": 0.12,
+     "hatch": 0,
+     "dryInk": 0.7,
+     "pigment": 0.24,
+     "loose": 0.28,
+     "wobble": 0.7,
+     "scale": 1.0
+    },
+    {
+     "id": "project_n:ink.ground_strong",
+     "description": "Strong ink for hard grounds (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.6,
+     "sketch": 0.12,
+     "hatch": 0,
+     "dryInk": 0.85,
+     "pigment": 0.28,
+     "loose": 0.32,
+     "wobble": 0.7,
+     "scale": 1.2
+    }
+   ],
+   "grounds": [
+    {
+     "id": "project_n:bedrock",
+     "terrain": "project_n:rock",
+     "mapColor": "#4a4650",
+     "indestructible": true,
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.diagonal",
+     "order": 0,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_light",
+      "edge": {
+       "soften": 0.03,
+       "noise": 0.03,
+       "noiseScale": 0.3,
+       "overlap": 0.03,
+       "shadow": 0.3
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/bedrock.png",
+        "weight": 1
+       }
+      ]
+     },
+     "description": "Dark base rock under everything; cannot be walked on or removed."
+    },
+    {
+     "id": "project_n:soil",
+     "terrain": "project_n:land",
+     "mapColor": "#8a6a4c",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 100,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_medium",
+      "edge": {
+       "soften": 0.05,
+       "noise": 0.05,
+       "noiseScale": 0.3,
+       "overlap": 0.05,
+       "shadow": 0.4
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/soil.png",
+        "weight": 70
+       },
+       {
+        "image": "world/ground/soil_gravel.png",
+        "weight": 30
+       }
+      ],
+      "surfacePatch": 3,
+      "surfaceBlend": 0.5
+     },
+     "description": "Soil, the layer under grass and sand."
+    },
+    {
+     "id": "project_n:room_floor",
+     "terrain": "project_n:land",
+     "mapColor": "#5c4d80",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 100,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_light",
+      "edge": {
+       "soften": 0.03,
+       "noise": 0.02,
+       "noiseScale": 0.3,
+       "overlap": 0.03,
+       "shadow": 0.4
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/room_floor.png",
+        "weight": 1
+       }
+      ]
+     },
+     "description": "Floor of the roguelite room maps."
+    },
+    {
+     "id": "project_n:water",
+     "terrain": "project_n:rock",
+     "mapColor": "#6c9cb4",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 150,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_medium",
+      "edge": {
+       "soften": 0.05,
+       "noise": 0.02,
+       "noiseScale": 0.5,
+       "overlap": 0.02,
+       "shadow": 0.6
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/water.png",
+        "weight": 80
+       },
+       {
+        "image": "world/ground/water_dark.png",
+        "weight": 20
+       }
+      ],
+      "surfacePatch": 5,
+      "surfaceBlend": 0.8
+     },
+     "description": "Still water. Uses the rock terrain until the water terrain arrives (GroundSurfacePlan GS9)."
+    },
+    {
+     "id": "project_n:sand",
+     "terrain": "project_n:land",
+     "mapColor": "#d6c48a",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 200,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_light",
+      "edge": {
+       "soften": 0.08,
+       "noise": 0.04,
+       "noiseScale": 0.4,
+       "overlap": 0.06,
+       "shadow": 0.3
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/sand.png",
+        "weight": 80
+       },
+       {
+        "image": "world/ground/sand_ripples.png",
+        "weight": 20
+       }
+      ],
+      "surfacePatch": 4,
+      "surfaceBlend": 0.6
+     },
+     "description": "Sand."
+    },
+    {
+     "id": "project_n:path",
+     "terrain": "project_n:land",
+     "mapColor": "#ae9070",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 250,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_light",
+      "edge": {
+       "soften": 0.06,
+       "noise": 0.05,
+       "noiseScale": 0.25,
+       "overlap": 0.04,
+       "shadow": 0.3
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/path.png",
+        "weight": 1
+       }
+      ]
+     },
+     "description": "Packed earth path."
+    },
+    {
+     "id": "project_n:grass",
+     "terrain": "project_n:land",
+     "mapColor": "#70a060",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.round",
+     "order": 300,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_medium",
+      "edge": {
+       "soften": 0.04,
+       "noise": 0.07,
+       "noiseScale": 0.2,
+       "overlap": 0.08,
+       "shadow": 0.5
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/grass.png",
+        "weight": 70
+       },
+       {
+        "image": "world/ground/grass_flowers.png",
+        "weight": 20
+       },
+       {
+        "image": "world/ground/grass_dry.png",
+        "weight": 10
+       }
+      ],
+      "surfacePatch": 3,
+      "surfaceBlend": 0.4
+     },
+     "description": "Grass."
+    },
+    {
+     "id": "project_n:stone",
+     "terrain": "project_n:rock",
+     "mapColor": "#787880",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "rules": "project_n:rules.diagonal",
+     "order": 400,
+     "look": {
+      "mode": "baked",
+      "ink": "project_n:ink.ground_strong",
+      "edge": {
+       "soften": 0.02,
+       "noise": 0.02,
+       "noiseScale": 0.4,
+       "overlap": 0.03,
+       "shadow": 0.8
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/stone.png",
+        "weight": 70
+       },
+       {
+        "image": "world/ground/stone_moss.png",
+        "weight": 30
+       }
+      ],
+      "surfacePatch": 3,
+      "surfaceBlend": 0.3
+     },
+     "description": "Bare stone that cannot be walked on."
+    },
+    {
+     "id": "project_n:grass_withered",
+     "extends": "project_n:grass",
+     "mapColor": "#9aa462",
+     "look": {
+      "surfaces": [
+       {
+        "image": "world/ground/grass_dry.png",
+        "weight": 60
+       },
+       {
+        "image": "world/ground/grass.png",
+        "weight": 35
+       },
+       {
+        "image": "world/ground/grass_flowers.png",
+        "weight": 5
+       }
+      ]
+     },
+     "description": "Withered grass: grass with other surface weights (a material that extends another)."
+    },
+    {
+     "id": "project_n:void",
+     "terrain": "project_n:void",
+     "mapColor": "#1e2028",
+     "visible": false,
+     "description": "Nothing: no floor, cannot be walked on. An empty ground cell; format 1 maps and saves write empty cells with this id."
+    }
+   ]
+  }
+ }
+}

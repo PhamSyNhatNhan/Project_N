@@ -1,4 +1,5 @@
 using EveEngine;
+using Newtonsoft.Json.Linq;
 
 // EN: Registers definitions owned by Project_N; add further game definitions here.
 // VI: Đăng ký định nghĩa thuộc Project_N; thêm các định nghĩa của game tại đây.
@@ -188,12 +189,19 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNLocomotionDefinition>(); hub.NameRegistry<PNLocomotionDefinition>("locomotions");
         hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Ground, new[] { PNTerrainIds.Land }, 0, "Walking: on land only (the default)."));
         hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Air, new[] { PNTerrainIds.Land, PNTerrainIds.Void, PNTerrainIds.Rock }, 10, "Flying: over land, holes and rock alike."));
+        // Ground materials, shapes, shaping rules and inks (Docs/GroundSurfacePlan.md section 4, GS1): the registries and the built-in implementations live here; the base materials, shapes, rules and inks
+        // are JSON (BaseContent/world/grounds.json). A mod adds factories in code and definitions in JSON.
         hub.GetOrCreate<PNGroundDefinition>(); hub.NameRegistry<PNGroundDefinition>("grounds");
-        hub.Grounds().Register(new PNGroundDefinition(PNGridIds.Grass, PNTerrainIds.Land, 112, 160, 96, "Grass."));
-        hub.Grounds().Register(new PNGroundDefinition(PNGridIds.Sand, PNTerrainIds.Land, 214, 196, 138, "Sand."));
-        hub.Grounds().Register(new PNGroundDefinition(PNGridIds.RoomFloor, PNTerrainIds.Land, 92, 77, 128, "Floor of the roguelite room maps."));
-        hub.Grounds().Register(new PNGroundDefinition(PNGridIds.Stone, PNTerrainIds.Rock, 120, 120, 128, "Bare stone that cannot be walked on."));
-        hub.Grounds().Register(new PNGroundDefinition(PNGridIds.Void, PNTerrainIds.Void, 30, 32, 40, "Nothing: no floor, cannot be walked on.", false));
+        hub.GetOrCreate<PNGroundShapeFactoryDefinition>(); hub.NameRegistry<PNGroundShapeFactoryDefinition>("groundShapeFactories");
+        hub.GetOrCreate<PNGroundShapeDefinition>(); hub.NameRegistry<PNGroundShapeDefinition>("groundShapes");
+        hub.GetOrCreate<PNGroundShapeRulesFactoryDefinition>(); hub.NameRegistry<PNGroundShapeRulesFactoryDefinition>("groundShapeRuleFactories");
+        hub.GetOrCreate<PNGroundShapeRulesDefinition>(); hub.NameRegistry<PNGroundShapeRulesDefinition>("groundShapeRules");
+        hub.GetOrCreate<PNGroundInkDefinition>(); hub.NameRegistry<PNGroundInkDefinition>("groundInks");
+        hub.GroundShapeFactories().Register(new PNGroundShapeFactoryDefinition(PNGroundPolygonShapes.FactoryId, typeof(PNGroundPolygonShapes), () => new PNGroundPolygonShapes(), "Polygons and arcs given as data."));
+        hub.GroundShapeRuleFactories().Register(new PNGroundShapeRulesFactoryDefinition(PNGroundRulesTable.FactoryId, typeof(PNGroundRulesTable), parameters => new PNGroundRulesTable(parameters), "A table of neighbour masks; the first match wins."));
+        // The full square is shape 0 of every world (the only shape a bottom layer has), so it is part of the engine, not of a pack.
+        hub.GroundShapes().Register(new PNGroundShapeDefinition(PNGridIds.SquareShape, hub.GroundShapeFactories().Get(PNGroundPolygonShapes.FactoryId), 1, 1, 1,
+            JObject.Parse("{\"outline\":[[0,0],[256,0],[256,256],[0,256]]}"), "The full square of one ground cell."));
         // Work types of placeable things (Docs/SandboxPlan.md): the vocabulary a work packet and a placeable's `work.types` share. Named after the tool, like Terraria; a mod registers more.
         hub.GetOrCreate<PNWorkTypeDefinition>(); hub.NameRegistry<PNWorkTypeDefinition>("work_types");
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Pickaxe, "Digs and breaks stone and ore."));
@@ -210,6 +218,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
     {
         foreach (var display in hub.Displays().Snapshot().Values) display.Validate(hub);
         PNTerrainLayers.Validate(hub);
+        PNGroundValidation.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
         {

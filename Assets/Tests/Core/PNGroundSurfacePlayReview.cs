@@ -1,0 +1,237 @@
+#if UNITY_5_3_OR_NEWER
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using EveEngine;
+using UnityEngine;
+
+// Fixture for Docs/GroundSurfacePlan.md GS5 (Play Mode in the main Editor, no scene file touched, nothing saved): the production content and the flat grid test world (4 chunks, grass with room floor squares).
+// Checks that the world comes up with the baked ground (PN/GroundSurface, a picture per chunk, made under the loading cover), that an edit through the gateway (a round stone lake at the corner of the four
+// chunks) is baked again into every chunk it touches, that the LRU releases pictures past the memory budget (the released chunk falls back to the placeholder colours) and bakes them again when they are wanted,
+// and that ending the session leaves no chunk picture, canvas or surface array behind. Pictures: the game view (perspective 38 degrees, 6.5 m, FOV 38) before and after the edit, and the chunk pictures.
+// Start it with `PNGroundSurfacePlayReview.Begin(outputDirectory)` in Play Mode (or the trigger file `.utmp/GroundSurfaceTrigger.txt`); read `results.txt`.
+public sealed class PNGroundSurfacePlayReview : MonoBehaviour
+{
+    public static event Action<bool, string> Finished;
+    private readonly List<string> evidence = new List<string>();
+    private EveEntityPreparationScheduler scheduler;
+    private PNWorldRuntime worlds;
+    private EveSessionContext session;
+    private PNGridReviewRuntime runtime;
+    private EveWorldContext world;
+    private PNGridWorldHost host;
+    private PNGridWorldData data;
+    private PNGroundView view;
+    private Camera camera;
+    private string output;
+    private int errors, checks, arraysBefore;
+    private int previousRadius; private long previousBudget = -1;
+    private int previousFrameRate, previousVSync; private bool previousBackground;
+
+#if UNITY_EDITOR
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void AutoBegin()
+    {
+        var trigger = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".utmp", "GroundSurfaceTrigger.txt");
+        if (!File.Exists(trigger)) return;
+        var directory = File.ReadAllText(trigger).Trim(); File.Delete(trigger);
+        Begin(directory);
+    }
+#endif
+
+    public static void Begin(string directory)
+    {
+        if (!Application.isPlaying) throw new InvalidOperationException("Start the ground surface review in Play Mode.");
+        var root = new GameObject("Ground Surface Review"); DontDestroyOnLoad(root);
+        root.AddComponent<PNGroundSurfacePlayReview>().Go(directory);
+    }
+
+    private void Go(string directory)
+    {
+        output = directory; Directory.CreateDirectory(output);
+        previousFrameRate = Application.targetFrameRate; previousVSync = QualitySettings.vSyncCount; previousBackground = Application.runInBackground;
+        Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; Application.runInBackground = true;
+        Application.logMessageReceived += Logged;
+        var cameraObject = new GameObject("Ground surface camera"); cameraObject.transform.SetParent(transform);
+        camera = cameraObject.AddComponent<Camera>(); camera.orthographic = false; camera.fieldOfView = 38; camera.nearClipPlane = .1f; camera.farClipPlane = 200;
+        camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = new Color(.07f, .09f, .13f); camera.enabled = false;
+        previousRadius = PNGroundView.ViewRadius;
+        PNGroundView.CameraOverride = camera;
+        StartCoroutine(Drive(Run()));
+    }
+
+    private void Check(bool ok, string name) { checks += ok ? 1 : 0; evidence.Add((ok ? "PASS " : "FAIL ") + name); if (!ok) throw new Exception(name); }
+    private void Note(string text) => evidence.Add("NOTE " + text);
+    private void Logged(string message, string stack, LogType type)
+    {
+        if (type != LogType.Error && type != LogType.Exception) return;
+        errors++; File.AppendAllText(Path.Combine(output, "errors.txt"), message + "\n" + stack + "\n");
+    }
+    private void Update() { if (scheduler != null && (session?.IsActive == true || EveRegistrySession.State == EveSessionState.Stopping)) scheduler.AdvanceFrame(); }
+
+    private IEnumerator Drive(IEnumerator routine)
+    {
+        var stack = new Stack<IEnumerator>(); stack.Push(routine); Exception failure = null;
+        while (stack.Count > 0)
+        {
+            object yielded = null; bool more = false;
+            try { more = stack.Peek().MoveNext(); if (more) yielded = stack.Peek().Current; }
+            catch (Exception e) { failure = e; break; }
+            if (!more) { stack.Pop(); continue; }
+            if (yielded is IEnumerator nested) stack.Push(nested); else yield return yielded;
+        }
+        if (failure != null) { evidence.Add("FAIL " + failure); Debug.LogWarning("Ground surface review failure: " + failure); }
+        PNGroundView.ViewRadius = previousRadius; PNGroundView.CameraOverride = null;
+        if (view != null && previousBudget >= 0) view.MemoryBudget = previousBudget;
+        if (world != null && failure != null) { try { worlds?.Unload(world); } catch (Exception e) { evidence.Add("UNLOAD " + e); } }
+        try { runtime?.EndSession(); } catch (Exception e) { failure = failure ?? e; evidence.Add("STOP " + e); }
+        float deadline = Time.realtimeSinceStartup + 10;
+        while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
+        try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
+        PNGroundLooks.Release();   // the review runtime is not EveGameRuntime, whose UnloadContent does this
+        yield return null; yield return null;
+        // Nothing of the ground view outlives the session.
+        int leftPictures = Resources.FindObjectsOfTypeAll<RenderTexture>().Count(x => x != null && (x.name == "ground chunk" || x.name == "ground canvas"));
+        int leftArrays = Resources.FindObjectsOfTypeAll<Texture2DArray>().Length - arraysBefore;
+        if (leftPictures != 0 || leftArrays > 0) { failure = failure ?? new Exception("left behind"); evidence.Add("FAIL cleanup: " + leftPictures + " chunk pictures/canvas, " + leftArrays + " surface arrays left"); }
+        else { evidence.Add("PASS cleanup: no chunk picture, canvas or surface array left after the session"); checks++; }
+        Application.logMessageReceived -= Logged;
+        Application.targetFrameRate = previousFrameRate; QualitySettings.vSyncCount = previousVSync; Application.runInBackground = previousBackground;
+        bool pass = failure == null && errors == 0 && EveRegistrySession.State == EveSessionState.Stopped;
+        evidence.Add($"RESULT {(pass ? "PASS" : "FAIL")} checks={checks} errors={errors} session={EveRegistrySession.State}");
+        File.WriteAllLines(Path.Combine(output, "results.txt"), evidence);
+        Finished?.Invoke(pass, output); Destroy(gameObject);
+    }
+
+    private IEnumerator Until(Func<bool> condition, float seconds, string name)
+    {
+        float deadline = Time.realtimeSinceStartup + seconds;
+        while (!condition() && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(condition(), name);
+    }
+
+    // The game view looking at `target` (perspective, 38 degrees down, 6.5 m, FOV 38); also the focus the ground view uses.
+    private void Aim(Vector3 target)
+    {
+        camera.transform.position = target + new Vector3(0, Mathf.Sin(38 * Mathf.Deg2Rad) * 6.5f, -Mathf.Cos(38 * Mathf.Deg2Rad) * 6.5f); camera.transform.LookAt(target);
+    }
+
+    private void Capture(string name)
+    {
+        var texture = RenderTexture.GetTemporary(1920, 1080, 24); var previous = RenderTexture.active; Texture2D image = null;
+        try
+        {
+            camera.targetTexture = texture; camera.Render(); RenderTexture.active = texture;
+            image = new Texture2D(1920, 1080, TextureFormat.RGB24, false); image.ReadPixels(new Rect(0, 0, 1920, 1080), 0, 0); image.Apply();
+            File.WriteAllBytes(Path.Combine(output, name + ".png"), image.EncodeToPNG());
+        }
+        finally { if (image != null) Destroy(image); camera.targetTexture = null; RenderTexture.active = previous; RenderTexture.ReleaseTemporary(texture); }
+    }
+
+    private void SavePicture(int index, string name)
+    {
+        var rt = view.PictureOf(index); if (rt == null) return;
+        var previous = RenderTexture.active; var image = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+        try { RenderTexture.active = rt; image.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); image.Apply(); File.WriteAllBytes(Path.Combine(output, name + ".png"), image.EncodeToPNG()); }
+        finally { RenderTexture.active = previous; Destroy(image); }
+    }
+
+    // The mean colour of a 16 x 16 texel block of chunk `index`'s picture around (u, v).
+    private Color32 Mean(int index, float u, float v)
+    {
+        var rt = view.PictureOf(index); var previous = RenderTexture.active; var image = new Texture2D(16, 16, TextureFormat.RGBA32, false);
+        try
+        {
+            RenderTexture.active = rt; image.ReadPixels(new Rect(Mathf.Clamp(u * rt.width - 8, 0, rt.width - 16), Mathf.Clamp(v * rt.height - 8, 0, rt.height - 16), 16, 16), 0, 0); image.Apply();
+            int r = 0, g = 0, b = 0, a = 0; foreach (var c in image.GetPixels32()) { r += c.r; g += c.g; b += c.b; a += c.a; }
+            return new Color32((byte)(r / 256), (byte)(g / 256), (byte)(b / 256), (byte)(a / 256));
+        }
+        finally { RenderTexture.active = previous; Destroy(image); }
+    }
+    private static string Text(Color32 c) => "(" + c.r + "," + c.g + "," + c.b + "," + c.a + ")";
+    private float BakedOn(int index) { var block = new MaterialPropertyBlock(); host.ChunkRenderer(index).GetPropertyBlock(block); return block.GetFloat("_BakedOn"); }
+
+    private IEnumerator Run()
+    {
+        Check(Application.isPlaying && EveRegistrySession.State == EveSessionState.Stopped, "starts in Play Mode with no running session");
+        arraysBefore = Resources.FindObjectsOfTypeAll<Texture2DArray>().Length;
+        var documents = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "Mods"), Array.Empty<string>()).ReadDocuments().ToArray();
+        runtime = gameObject.AddComponent<PNGridReviewRuntime>(); runtime.Documents = documents;
+        runtime.BeginSession(EveSessionRole.Offline); session = EveRegistrySession.Context;
+        PNVisualPacks.Set("project_n", Path.Combine(Application.streamingAssetsPath, "BaseContent"));   // the review runtime publishes no packs
+        scheduler = new EveEntityPreparationScheduler(session, PNGameBootstrap.Config.Preparation); worlds = new PNWorldRuntime(session, scheduler);
+        gameObject.AddComponent<PNWorldPhysicsLoop>().Bind(session);
+        Aim(new Vector3(16, 0, 14));
+        float loadStart = Time.realtimeSinceStartup;
+        world = worlds.Create(PNGridIds.SandboxTestFlat);
+        float readyDeadline = Time.realtimeSinceStartup + 60;
+        while (!world.CanExecute && world.State != EveWorldState.Failed && Time.realtimeSinceStartup < readyDeadline) yield return null;
+        if (!world.CanExecute) throw new Exception("the flat grid world did not become ready: " + world.State + " " + (world.Failure ?? world.FirstFailure));
+        var build = worlds.Get(world); data = build.GridWorld; host = build.Slots[0].Roots[0].GetComponent<PNGridWorldHost>();
+        view = host.GetComponent<PNGroundView>();
+        var controller = PNGridWorldController.Find(world);
+        Note("world ready in " + (Time.realtimeSinceStartup - loadStart).ToString("F2") + " s; looks loaded in " + PNGroundLooks.LoadMilliseconds.ToString("F0") + " ms");
+
+        // ---- the world comes up baked ----
+        Check(view != null && host.GroundMaterial.shader.name == "PN/GroundSurface", "the grid world draws its ground with PN/GroundSurface and has a ground view");
+        Check(PNGroundLooks.Count == 9 && PNGroundLooks.Get("project_n:grass") != null && PNGroundLooks.Get("project_n:void") == null, "the nine visible base materials have looks (the void has none)");
+        Check(Mathf.Approximately(view.PixelsPerMetre, PNGroundBaker.PcPixelsPerMetre) && view.ChunkPixels == 1024, "PC density 64 px/m: a chunk picture is 1024 px");
+        Check(Enumerable.Range(0, data.ChunkCount).All(i => view.HasPicture(i) && BakedOn(i) > .5f), "every chunk was baked under the loading cover and shows its picture (" + view.Bakes + " bakes, max " + view.MaxBakeMs.ToString("F1") + " ms CPU)");
+        var grassBefore = Mean(0, 14f / 16, 14f / 16);
+        Check(grassBefore.a > 250 && grassBefore.g > grassBefore.r && grassBefore.g > grassBefore.b, "the picture is grass where the map has grass " + Text(grassBefore));
+        var roomBefore = Mean(0, 4f / 16, 12f / 16);
+        Check(roomBefore.a > 250 && roomBefore.b > roomBefore.g, "and room floor in its squares " + Text(roomBefore));
+        int bakesAfterLoad = view.Bakes;
+        yield return null; yield return null;
+        Check(view.Bakes == bakesAfterLoad, "nothing is baked again while nothing changes");
+        Capture("game_before"); SavePicture(0, "chunk0_before");
+
+        // ---- an edit is baked again ----
+        int stone = data.GroundIndexOf("project_n:stone");
+        int Shape(string id) { for (int i = 1; i < data.Shapes.Count; i++) if (data.Shapes[i].Id == id) return i; throw new Exception("no shape " + id); }
+        var stacks = new PNGridEditBatch(); var shapes = new PNGridEditBatch(); int f = data.GroundFactor;
+        for (int gz = 6; gz < 10; gz++) for (int gx = 6; gx < 10; gx++) stacks.Add(PNGridEdit.GroundStack(gx * f, gz * f, new[] { data.Layer(gx, gz, 0), PNGroundLayer.Square((ushort)stone) }));
+        int bakesBeforeEdit = view.Bakes;
+        Check(controller.Editor.Submit(stacks).Accepted, "a stone patch at the corner of the four chunks is accepted");
+        controller.Pump(); controller.Pump();
+        shapes.Add(PNGridEdit.Shape(8 * f, 8 * f, 1, Shape("project_n:shape.arc2_ne"))).Add(PNGridEdit.Shape(6 * f, 8 * f, 1, Shape("project_n:shape.arc2_nw")))
+              .Add(PNGridEdit.Shape(8 * f, 6 * f, 1, Shape("project_n:shape.arc2_se"))).Add(PNGridEdit.Shape(6 * f, 6 * f, 1, Shape("project_n:shape.arc2_sw")));
+        Check(controller.Editor.Submit(shapes).Accepted, "its four 2 x 2 arcs (a round lake) are accepted");
+        controller.Pump(); controller.Pump();
+        yield return Until(() => host.PendingChunks == 0 && controller.Editor.QueuedCells == 0, 5, "the edited chunks are rebuilt");
+        yield return Until(() => view.PendingWanted == 0 && view.Bakes >= bakesBeforeEdit + 4, 10, "every chunk the lake touches is baked again (" + (view.Bakes - bakesBeforeEdit) + " bakes)");
+        int frames = 0; int settled = view.Bakes; while (frames++ < 10) yield return null;
+        Check(view.Bakes == settled && view.Bakes - bakesBeforeEdit <= 8, "the bakes stop once the pictures match the cells: " + (view.Bakes - bakesBeforeEdit) + " bakes for 4 chunks over two edit batches (one bake per chunk per frame at most)");
+        var stoneAfter = Mean(0, 14.5f / 16, 14.5f / 16);
+        Check(stoneAfter.a > 250 && Math.Abs(stoneAfter.r - stoneAfter.b) < 30 && Math.Abs(stoneAfter.g - stoneAfter.b) < 30 && !(stoneAfter.g > stoneAfter.r + 15 && stoneAfter.g > stoneAfter.b + 15), "the picture is stone inside the lake " + Text(stoneAfter) + " (was " + Text(grassBefore) + ")");
+        var outside = Mean(0, 4f / 16, 4f / 16);
+        Check(outside.g > outside.r && outside.g > outside.b, "and still grass away from it " + Text(outside));
+        Note("bake CPU submit: last " + view.LastBakeMs.ToString("F1") + " ms, max " + view.MaxBakeMs.ToString("F1") + " ms, mean " + (view.TotalBakeMs / Math.Max(1, view.Bakes)).ToString("F1") + " ms over " + view.Bakes + " bakes");
+        yield return null;
+        Capture("game_after"); SavePicture(0, "chunk0_after"); SavePicture(3, "chunk3_after");
+
+        // ---- the LRU ----
+        previousBudget = view.MemoryBudget;
+        PNGroundView.ViewRadius = 0; view.MemoryBudget = view.BytesPerChunk * 2;
+        int releasedBefore = view.Released;
+        var order = new[] { new Vector3(8, 0, 8), new Vector3(24, 0, 8), new Vector3(24, 0, 24), new Vector3(8, 0, 24) };
+        foreach (var target in order)
+        {
+            Aim(target); int index = data.ChunkIndex((int)(target.x / 16), (int)(target.z / 16));
+            for (int k = 0; k < 3; k++) yield return null;   // the view runs in LateUpdate: let it see the new focus
+            yield return Until(() => view.HasPicture(index), 5, "the chunk under the view (" + index + ") has its picture");
+        }
+        Check(view.Resident <= 2 && view.Released - releasedBefore >= 2, "past the budget of 2 pictures the least recently wanted are released (" + view.Resident + " resident, " + (view.Released - releasedBefore) + " released)");
+        Check(!view.HasPicture(0) && BakedOn(0) < .5f && !view.HasPicture(1), "a released chunk falls back to the placeholder colours");
+        Capture("game_lru_fallback_far");
+        Aim(new Vector3(16, 0, 14)); yield return null; yield return null; Capture("game_lru_partial");
+        PNGroundView.ViewRadius = previousRadius; view.MemoryBudget = previousBudget; previousBudget = -1;
+        yield return Until(() => Enumerable.Range(0, data.ChunkCount).All(i => view.HasPicture(i) && BakedOn(i) > .5f), 10, "with the budget back every chunk is baked again, one per frame");
+        var stoneAgain = Mean(0, 14.5f / 16, 14.5f / 16);
+        Check(Math.Abs(stoneAgain.r - stoneAfter.r) <= 2 && Math.Abs(stoneAgain.g - stoneAfter.g) <= 2 && Math.Abs(stoneAgain.b - stoneAfter.b) <= 2, "a chunk baked again is the same picture " + Text(stoneAgain));
+        Capture("game_final");
+    }
+}
+#endif

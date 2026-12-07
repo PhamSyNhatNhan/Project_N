@@ -8,7 +8,8 @@
         "body": {
           "prefab": "starreaper_shadow",
           "aggro": "ignored",
-          "healthBar": "hidden"
+          "healthBar": "hidden",
+          "exit": "project_n:exit.star_dust"
         },
         "shadow": {
           "delay": 2.0,

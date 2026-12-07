@@ -31,6 +31,12 @@ namespace EveEngine
         public static EveRegistry<PNWorldFeatureDefinition> WorldFeatures(this EveRegistryHub hub) => hub.Get<PNWorldFeatureDefinition>();
         public static EveRegistry<PNEntityModuleDefinition> EntityModules(this EveRegistryHub hub) => hub.Get<PNEntityModuleDefinition>();
         public static EveRegistry<PNGroundDefinition> Grounds(this EveRegistryHub hub) => hub.Get<PNGroundDefinition>();
+        // Ground shapes, their factories, shaping rules and inks (Docs/GroundSurfacePlan.md section 4).
+        public static EveRegistry<PNGroundShapeDefinition> GroundShapes(this EveRegistryHub hub) => hub.Get<PNGroundShapeDefinition>();
+        public static EveRegistry<PNGroundShapeFactoryDefinition> GroundShapeFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeFactoryDefinition>();
+        public static EveRegistry<PNGroundShapeRulesDefinition> GroundShapeRules(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesDefinition>();
+        public static EveRegistry<PNGroundShapeRulesFactoryDefinition> GroundShapeRuleFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesFactoryDefinition>();
+        public static EveRegistry<PNGroundInkDefinition> GroundInks(this EveRegistryHub hub) => hub.Get<PNGroundInkDefinition>();
         public static EveRegistry<PNWorkTypeDefinition> WorkTypes(this EveRegistryHub hub) => hub.Get<PNWorkTypeDefinition>();
         public static EveRegistry<PNTerrainDefinition> Terrains(this EveRegistryHub hub) => hub.Get<PNTerrainDefinition>();
         public static EveRegistry<PNLocomotionDefinition> Locomotions(this EveRegistryHub hub) => hub.Get<PNLocomotionDefinition>();

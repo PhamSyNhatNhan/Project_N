@@ -9,7 +9,8 @@ using UnityEngine;
 // EN: The Unity side of a grid world (Docs/SandboxPlan.md, step G1): one root object with one child per 32x32 chunk, a ground mesh + its collider (layer 13 `Ground`) and, where the chunk has solid cells, a wall child
 //     (layer 9 `Wall`) with a mesh and merged box colliders. The cells (PNGridWorldData) are the truth; this keeps meshes and colliders equal to them by comparing each chunk's version with the one it built.
 //     Chunk objects are made BEFORE the root is registered with the world presentation, because registration scans (and watches) every child once (measured: 4096 children cost 74 ms to scan once, 1.4 ms per later
-//     change), and rebuilding a chunk only swaps its mesh, never adds or removes children of the registered root. The look is a placeholder: flat vertex colours per ground type.
+//     change), and rebuilding a chunk only swaps its mesh, never adds or removes children of the registered root. The ground is drawn with PN/GroundSurface: the baked chunk picture (PNGroundView, GS5) or, until a chunk is baked, the
+//     placeholder colour of each cell's material (vertex colours).
 // VI: Phía Unity của world lưới: một root, mỗi mảnh 32x32 một con (mesh nền + collider layer 13; mảnh có ô đặc thì thêm con tường layer 9). Ô là sự thật; lớp này giữ mesh/collider khớp phiên bản của mảnh.
 public sealed class PNGridWorldHost : MonoBehaviour
 {
@@ -19,6 +20,7 @@ public sealed class PNGridWorldHost : MonoBehaviour
     private static readonly List<Vector3> vertices = new List<Vector3>();
     private static readonly List<Vector3> normals = new List<Vector3>();
     private static readonly List<Color32> colors = new List<Color32>();
+    private static readonly List<Vector2> uvs = new List<Vector2>();
     private static readonly List<int> triangles = new List<int>();
 
     public PNGridWorldData Data { get; private set; }
@@ -38,11 +40,17 @@ public sealed class PNGridWorldHost : MonoBehaviour
     public int BarrierObjectCount => barrierObjects.Count;
     public EveId TerrainOfPalette(int index) => paletteTerrain[index];
     // The terrain of a cell (the terrain of its ground); an invalid id outside the world.
-    public EveId TerrainAt(int x, int z) => Data.InBounds(x, z) ? paletteTerrain[Data.GroundAt(x, z)] : default;
+    // The terrain of a cell: the terrain of its derived ground (Docs/GroundSurfacePlan.md 3.2, the top layer at the cell's centre); void where nothing covers it.
+    public EveId TerrainAt(int x, int z) { if (!Data.InBounds(x, z)) return default; int g = Data.GroundAt(x, z); return g < paletteTerrain.Length ? paletteTerrain[g] : PNTerrainIds.Void; }
     private GameObject[] chunkObjects, wallObjects;
     private Mesh[] groundMeshes, wallMeshes;
     private int[] built;
     private Material material;
+    // The ground's own material (Docs/GroundSurfacePlan.md GS5, shader PN/GroundSurface): the baked chunk picture where PNGroundView gave one (per renderer), the placeholder colour elsewhere. Walls keep `material`.
+    private Material groundMaterial;
+    public Material GroundMaterial => groundMaterial != null ? groundMaterial : material;
+    // The ground renderer of a chunk (null until the chunk is built); PNGroundView sets its baked picture.
+    public MeshRenderer ChunkRenderer(int index) => chunkObjects[index] != null ? chunkObjects[index].GetComponent<MeshRenderer>() : null;
     private bool disposed;
     // Solid cells are invisible walls in the game: their colliders stay, their mesh is not drawn (a thing that should look like a wall is a placeable with a picture). The map tool turns the picture on.
     private bool showWalls;
@@ -68,6 +76,8 @@ public sealed class PNGridWorldHost : MonoBehaviour
         for (int i = 0; i < n; i++) host.built[i] = -1;
         var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
         if (shader != null) host.material = new Material(shader) { name = "PN Grid World (placeholder)" };
+        var ground = Resources.Load<Shader>("PNGroundSurface"); if (ground == null) ground = Shader.Find("PN/GroundSurface");
+        if (ground != null && ground.isSupported) host.groundMaterial = new Material(ground) { name = "PN Grid World ground" };
         return host;
     }
 
@@ -109,17 +119,20 @@ public sealed class PNGridWorldHost : MonoBehaviour
         {
             if (Data.HeightRaw(x, z) != level) flat = false;
             if (Data.IsSolid(x, z)) continue;
-            float y = Data.Height(x, z); var color = groundColors[Data.GroundAt(x, z)];
+            float y = Data.Height(x, z); int g = Data.GroundAt(x, z); var color = g < groundColors.Length ? groundColors[g] : new Color32(0, 0, 0, 0);
             // A ground that is nothing (`project_n:void`) has no picture but keeps a floor collider: its vertex colour is clear, so the quad is there for the collider only. Standing over a hole is the fall rule's business
             // (PNTraversal), not physics: the world never drops anyone through the floor.
             AddQuad(new Vector3(x * cell, y, z * cell), new Vector3(x * cell, y, (z + 1) * cell), new Vector3((x + 1) * cell, y, (z + 1) * cell), new Vector3((x + 1) * cell, y, z * cell), Vector3.up, color);
         }
+        // UV 0..1 across the chunk (the baked picture covers exactly the chunk).
+        float chunkMetres = PNGridWorldLimits.ChunkCells * cell, u0 = region.X0 * cell, v0 = region.Z0 * cell;
+        foreach (var v in vertices) uvs.Add(new Vector2((v.x - u0) / chunkMetres, (v.z - v0) / chunkMetres));
         var chunk = chunkObjects[index];
         if (chunk == null)
         {
             chunk = new GameObject("chunk " + cx + "_" + cz) { layer = GroundLayer };
             chunk.transform.SetParent(transform, false);
-            chunk.AddComponent<MeshFilter>(); var renderer = chunk.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material; renderer.sortingOrder = GroundSortingOrder;
+            chunk.AddComponent<MeshFilter>(); var renderer = chunk.AddComponent<MeshRenderer>(); renderer.sharedMaterial = GroundMaterial; renderer.sortingOrder = GroundSortingOrder;
             renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             chunkObjects[index] = chunk;
         }
@@ -171,53 +184,122 @@ public sealed class PNGridWorldHost : MonoBehaviour
         built[index] = version;
     }
 
-    // ---- barriers between terrains (G12) ----
-    // For every terrain with a layer, the cells of that terrain that touch a cell of another terrain get a thin box along the touching edge, inside the cell, on the terrain layer. Edges are merged into runs, so a long
-    // border is a few boxes. The child object of a (chunk, layer) pair is kept between rebuilds; only its colliders are replaced.
-    private static readonly (int dx, int dz)[] Sides = { (-1, 0), (1, 0), (0, -1), (0, 1) };
+    // ---- barriers between terrains (G12; along the ground's polygons since GS3, Docs/GroundSurfacePlan.md 6) ----
+    // The borders a chunk owns (PNGroundBorders: ground cell edges and polygon edges, joined into straight runs) get, on the side of every terrain that has a layer, a thin box from the border line into that terrain,
+    // on the terrain's layer. A border along x or z is a BoxCollider; a slanted one (diagonals, arcs) goes into one MeshCollider per (chunk, layer) made of closed thin prisms. The child object of a (chunk, layer)
+    // pair is kept between rebuilds; only its colliders (and its prism mesh) are replaced.
+    public const float BarrierOverlap = .01f;   // each box reaches this far past the ends of its border, so the boxes of a bend leave no seam
+    private readonly Dictionary<(int chunk, int layer), Mesh> barrierMeshes = new Dictionary<(int, int), Mesh>();
+    // Barriers are invisible walls without friction: a body pressed into a slanted bank at an angle slides along it instead of sticking (the default friction stopped it; GS3 Play review).
+    private PhysicsMaterial barrierSurface;
+    private PhysicsMaterial BarrierSurface => barrierSurface != null ? barrierSurface : barrierSurface = new PhysicsMaterial("barrier") { dynamicFriction = 0, staticFriction = 0, frictionCombine = PhysicsMaterialCombine.Minimum, bounciness = 0, bounceCombine = PhysicsMaterialCombine.Minimum };
+    private EveId[] terrainClasses;
+    private int[] paletteClass;
+    private int voidClass;
+    // Counters of the last build of all chunks (for checks and the GS3 measurements).
+    public int BarrierBoxCount { get; private set; }
+    public int BarrierPrismCount { get; private set; }
+    public double BarrierMilliseconds { get; private set; }
+    public EveId TerrainOfClass(int terrainClass) => terrainClasses[terrainClass];
+    // The terrain at an exact point (metres): the terrain of the highest layer whose polygon covers it; void outside the world or where nothing covers it. The fall rule reads this.
+    public EveId TerrainAtPoint(float x, float z)
+    {
+        long lx = PNGridWorldData.ToLattice(x), lz = PNGridWorldData.ToLattice(z);
+        if (lx < 0 || lz < 0 || lx >= (long)Data.GroundColumns * PNGroundLimits.Lattice || lz >= (long)Data.GroundRows * PNGroundLimits.Lattice) return default;
+        int g = Data.GroundAtPoint(lx, lz); return g < paletteTerrain.Length ? paletteTerrain[g] : PNTerrainIds.Void;
+    }
+    private int ClassOf(ushort material) => material < paletteClass.Length ? paletteClass[material] : voidClass;
+    private void PrepareClasses()
+    {
+        if (paletteClass != null) return;
+        var list = paletteTerrain.Concat(new[] { PNTerrainIds.Void }).Distinct().ToList();
+        terrainClasses = list.ToArray(); voidClass = list.IndexOf(PNTerrainIds.Void);
+        paletteClass = paletteTerrain.Select(x => list.IndexOf(x)).ToArray();
+    }
+
+    private static readonly List<Vector3> prismVertices = new List<Vector3>();
+    private static readonly List<int> prismTriangles = new List<int>();
     private void BuildBarriers(GameObject chunk, int index, PNGridRegion region)
     {
+        PrepareClasses();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        int cx = index % Data.ChunksX, cz = index / Data.ChunksX;
+        var borders = barrierLayers.Count == 0 ? new List<PNGroundBorder>() : PNGroundBorders.ForChunk(Data, cx, cz, ClassOf);
+        float cell = Data.CellSize, depth = cell * BarrierDepth;
         foreach (var pair in barrierLayers)
         {
             var key = (index, pair.Value); barrierObjects.TryGetValue(key, out var holder);
             if (holder != null) foreach (var old in holder.GetComponents<Collider>()) DestroyImmediate(old);
-            int boxes = 0; float cell = Data.CellSize, depth = cell * BarrierDepth;
-            foreach (var side in Sides)
+            int boxes = 0, prisms = 0; prismVertices.Clear(); prismTriangles.Clear();
+            foreach (var border in borders)
             {
-                bool alongX = side.dz != 0;   // the edge runs along x for a neighbour above or below
-                int outer0 = alongX ? region.Z0 : region.X0, outer1 = alongX ? region.Z1 : region.X1, inner0 = alongX ? region.X0 : region.Z0, inner1 = alongX ? region.X1 : region.Z1;
-                for (int a = outer0; a <= outer1; a++)
-                    for (int b = inner0; b <= inner1; b++)
-                    {
-                        if (!Touches(alongX ? b : a, alongX ? a : b, side, pair.Key)) continue;
-                        int start = b; while (b + 1 <= inner1 && Touches(alongX ? b + 1 : a, alongX ? a : b + 1, side, pair.Key)) b++;
-                        int x0 = alongX ? start : a, x1 = alongX ? b : a, z0 = alongX ? a : start, z1 = alongX ? a : b;
-                        if (holder == null)
-                        {
-                            holder = new GameObject("barrier " + pair.Key.Path) { layer = pair.Value };
-                            holder.transform.SetParent(chunk.transform, false); barrierObjects[key] = holder;
-                        }
-                        float h0 = Mathf.Min(Data.Height(x0, z0), Data.Height(x0 + side.dx, z0 + side.dz)), h1 = Mathf.Max(Data.Height(x1, z1), Data.Height(x1 + side.dx, z1 + side.dz));
-                        float bottom = h0 - .5f, top = h1 + PNGridWorldLimits.WallHeight;
-                        // The cells x0..x1 by z0..z1 are the terrain own cells; the box takes the strip of them next to the neighbour.
-                        float cx0 = x0 * cell, cx1 = (x1 + 1) * cell, cz0 = z0 * cell, cz1 = (z1 + 1) * cell;
-                        if (side.dx < 0) cx1 = cx0 + depth; else if (side.dx > 0) cx0 = cx1 - depth;
-                        if (side.dz < 0) cz1 = cz0 + depth; else if (side.dz > 0) cz0 = cz1 - depth;
-                        var box = holder.AddComponent<BoxCollider>(); boxes++;
-                        box.center = new Vector3((cx0 + cx1) * .5f, (bottom + top) * .5f, (cz0 + cz1) * .5f); box.size = new Vector3(cx1 - cx0, top - bottom, cz1 - cz0);
-                    }
+                bool left = terrainClasses[border.Left] == pair.Key, right = terrainClasses[border.Right] == pair.Key;
+                if (!left && !right) continue;
+                var a = new Vector3((float)border.X0, 0, (float)border.Z0); var b = new Vector3((float)border.X1, 0, (float)border.Z1);
+                var along = b - a; float length = along.magnitude; if (length < 1e-4f) continue;
+                along /= length;
+                var normal = new Vector3(-along.z, 0, along.x);   // towards the left side
+                if (!left) normal = -normal;
+                float h0 = Mathf.Min(HeightNear(a), HeightNear(b)), h1 = Mathf.Max(HeightNear(a), HeightNear(b));
+                float bottom = h0 - .5f, top = h1 + PNGridWorldLimits.WallHeight;
+                var p0 = a - along * BarrierOverlap; var p1 = b + along * BarrierOverlap;
+                if (holder == null)
+                {
+                    holder = new GameObject("barrier " + pair.Key.Path) { layer = pair.Value };
+                    holder.transform.SetParent(chunk.transform, false); barrierObjects[key] = holder;
+                }
+                if (Mathf.Abs(along.x) < 1e-5f || Mathf.Abs(along.z) < 1e-5f)
+                {
+                    var q0 = p0 + normal * depth; var q1 = p1 + normal * depth;
+                    float x0 = Mathf.Min(Mathf.Min(p0.x, p1.x), Mathf.Min(q0.x, q1.x)), x1 = Mathf.Max(Mathf.Max(p0.x, p1.x), Mathf.Max(q0.x, q1.x));
+                    float z0 = Mathf.Min(Mathf.Min(p0.z, p1.z), Mathf.Min(q0.z, q1.z)), z1 = Mathf.Max(Mathf.Max(p0.z, p1.z), Mathf.Max(q0.z, q1.z));
+                    var box = holder.AddComponent<BoxCollider>(); box.sharedMaterial = BarrierSurface; boxes++;
+                    box.center = new Vector3((x0 + x1) * .5f, (bottom + top) * .5f, (z0 + z1) * .5f); box.size = new Vector3(x1 - x0, top - bottom, z1 - z0);
+                }
+                else { AddPrism(p0, p1, normal * depth, bottom, top); prisms++; }
             }
-            if (boxes == 0 && holder != null) { barrierObjects.Remove(key); Kill(holder); }
+            barrierMeshes.TryGetValue(key, out var mesh);
+            if (prisms > 0)
+            {
+                if (mesh == null) { mesh = new Mesh { name = "barrier " + index + "_" + pair.Value }; mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; barrierMeshes[key] = mesh; }
+                else mesh.Clear();
+                mesh.SetVertices(prismVertices); mesh.SetTriangles(prismTriangles, 0); mesh.RecalculateBounds();
+                var collider = holder.AddComponent<MeshCollider>(); collider.sharedMesh = mesh; collider.sharedMaterial = BarrierSurface;
+            }
+            else if (mesh != null) { barrierMeshes.Remove(key); Kill(mesh); }
+            if (boxes + prisms == 0 && holder != null) { barrierObjects.Remove(key); Kill(holder); }
+            boxCounts[key] = boxes; prismCounts[key] = prisms;
         }
+        BarrierBoxCount = boxCounts.Values.Sum(); BarrierPrismCount = prismCounts.Values.Sum();
+        BarrierMilliseconds += (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    }
+    private readonly Dictionary<(int, int), int> boxCounts = new Dictionary<(int, int), int>(), prismCounts = new Dictionary<(int, int), int>();
+
+    // The floor height at a point (the navigation cell under it, clamped into the world).
+    private float HeightNear(Vector3 point)
+    {
+        int x = Mathf.Clamp(Mathf.FloorToInt(point.x / Data.CellSize), 0, Data.Width - 1), z = Mathf.Clamp(Mathf.FloorToInt(point.z / Data.CellSize), 0, Data.Depth - 1);
+        return Data.Height(x, z);
     }
 
-    // The cell is of this terrain and the cell next to it (inside the world) is of another one.
-    private bool Touches(int x, int z, (int dx, int dz) side, EveId terrain)
+    // A closed prism: the border p0-p1 and the same line moved by `offset` (into the terrain), from `bottom` to `top`, faces outward.
+    private static void AddPrism(Vector3 p0, Vector3 p1, Vector3 offset, float bottom, float top)
     {
-        if (TerrainAt(x, z) != terrain) return false;
-        int nx = x + side.dx, nz = z + side.dz;
-        if (!Data.InBounds(nx, nz)) return false;
-        return TerrainAt(nx, nz) != terrain;
+        int i = prismVertices.Count;
+        var corners = new[] { p0, p1, p1 + offset, p0 + offset };
+        foreach (var c in corners) prismVertices.Add(new Vector3(c.x, bottom, c.z));
+        foreach (var c in corners) prismVertices.Add(new Vector3(c.x, top, c.z));
+        var centre = (p0 + p1) * .5f + offset * .5f; centre.y = (bottom + top) * .5f;
+        void Face(int a, int b, int c)
+        {
+            var va = prismVertices[i + a]; var vb = prismVertices[i + b]; var vc = prismVertices[i + c];
+            // As AddQuad: keep the order when the cross product of the first two edges points outward, else flip it.
+            if (Vector3.Dot(Vector3.Cross(vb - va, vc - va), (va + vb + vc) / 3f - centre) >= 0) { prismTriangles.Add(i + a); prismTriangles.Add(i + b); prismTriangles.Add(i + c); }
+            else { prismTriangles.Add(i + a); prismTriangles.Add(i + c); prismTriangles.Add(i + b); }
+        }
+        Face(0, 1, 2); Face(0, 2, 3);           // bottom
+        Face(4, 6, 5); Face(4, 7, 6);           // top
+        for (int k = 0; k < 4; k++) { int n = (k + 1) % 4; Face(k, n, n + 4); Face(k, n + 4, k + 4); }
     }
 
     // A wall face is drawn only where the neighbour cell is inside the world and not solid.
@@ -252,7 +334,7 @@ public sealed class PNGridWorldHost : MonoBehaviour
     // Old colliders are removed at once (a ray in the same frame must not see a wall that was taken away); everything else goes through Kill. Edit Mode cannot Destroy, Play Mode should not DestroyImmediate.
     private static void Kill(UnityEngine.Object value) { if (Application.isPlaying) Destroy(value); else DestroyImmediate(value); }
 
-    private static void Begin() { vertices.Clear(); normals.Clear(); colors.Clear(); triangles.Clear(); }
+    private static void Begin() { vertices.Clear(); normals.Clear(); colors.Clear(); uvs.Clear(); triangles.Clear(); }
 
     private static void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 outward, Color32 color)
     {
@@ -268,7 +350,7 @@ public sealed class PNGridWorldHost : MonoBehaviour
     {
         if (mesh == null) { mesh = new Mesh { name = name }; mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32; }
         else mesh.Clear();
-        mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetColors(colors); mesh.SetTriangles(triangles, 0);
+        mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetColors(colors); if (uvs.Count == vertices.Count) mesh.SetUVs(0, uvs); mesh.SetTriangles(triangles, 0);
         mesh.RecalculateBounds();
         return mesh;
     }
@@ -278,7 +360,11 @@ public sealed class PNGridWorldHost : MonoBehaviour
         if (disposed) return; disposed = true;
         foreach (var mesh in groundMeshes ?? Array.Empty<Mesh>()) if (mesh != null) DestroyImmediate(mesh);
         foreach (var mesh in wallMeshes ?? Array.Empty<Mesh>()) if (mesh != null) DestroyImmediate(mesh);
+        foreach (var mesh in barrierMeshes.Values) if (mesh != null) DestroyImmediate(mesh);
+        barrierMeshes.Clear();
+        if (barrierSurface != null) DestroyImmediate(barrierSurface);
         if (material != null) DestroyImmediate(material);
+        if (groundMaterial != null) DestroyImmediate(groundMaterial);
         if (gameObject != null) DestroyImmediate(gameObject);
     }
 
@@ -287,7 +373,11 @@ public sealed class PNGridWorldHost : MonoBehaviour
         if (disposed) return; disposed = true;
         foreach (var mesh in groundMeshes ?? Array.Empty<Mesh>()) if (mesh != null) Kill(mesh);
         foreach (var mesh in wallMeshes ?? Array.Empty<Mesh>()) if (mesh != null) Kill(mesh);
+        foreach (var mesh in barrierMeshes.Values) if (mesh != null) Kill(mesh);
+        barrierMeshes.Clear();
+        if (barrierSurface != null) Kill(barrierSurface);
         if (material != null) Kill(material);
+        if (groundMaterial != null) Kill(groundMaterial);
     }
 }
 #endif
