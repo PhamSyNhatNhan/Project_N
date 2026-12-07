@@ -7,7 +7,7 @@ using EveEngine;
 using UnityEngine;
 
 // EN: The looks of the registered ground materials for one content session (Docs/GroundSurfacePlan.md 5.1, GS5): each material with a `look` block gets its surface pictures as one Texture2DArray
-//     (PNGroundBaker.Look) and its ink. Pictures are read from the pack that owns the material (its id's namespace, PNVisualPacks), so a mod's material reads its own pack; a path that leaves the pack is
+//     (PNGroundBaker.Look) and its ink. Pictures are read from the pack that wrote them (PNGroundDefinition.SurfacePack / DrawnPack, PNVisualPacks): a mod's material reads its own pack, and one that only `extends` a base material keeps reading the base pictures; a path that leaves the pack is
 //     refused. Built in steps under the loading cover (Prepare, a few milliseconds per call) and kept while the content hub and the picture size stay the same; any grid world of the session shares them.
 //     A material whose look cannot be built (missing picture, mixed sizes) is logged once and drawn in its placeholder colour.
 // VI: Hình của các vật liệu nền cho một phiên nội dung: ảnh bề mặt thành Texture2DArray, mực; nạp từng bước dưới màn che, dùng chung cho mọi world lưới của phiên.
@@ -60,14 +60,14 @@ public static class PNGroundLooks
         var loaded = new List<Texture2D>();
         try
         {
-            Texture2D Picture(string image)
+            Texture2D Picture(string pack, string image)
             {
                 var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave };
                 loaded.Add(texture);
-                if (!texture.LoadImage(PNVisualPacks.Read(definition.Id.Namespace, image), false)) throw new InvalidDataException("not a readable PNG: " + image);
+                if (!texture.LoadImage(PNVisualPacks.Read(pack, image), false)) throw new InvalidDataException("not a readable PNG: " + image);
                 return texture;
             }
-            var look = PNGroundBaker.Look.Create(definition, ink, Picture, size, keepReadable: false);
+            var look = PNGroundBaker.Look.Create(definition, ink, image => Picture(definition.SurfacePack, image), size, keepReadable: false, drawnImage: image => Picture(definition.DrawnPack, image));
             // A `frames` material without a frame for some keys draws those cells baked (GS6); said once per material. The base content has every frame (smoke).
             var missing = PNGroundDrawnGeometry.MissingFrames(definition, PNGroundValidation.RegisteredShapes(registry));
             if (missing.Count > 0 || look.UnusableFrames > 0)

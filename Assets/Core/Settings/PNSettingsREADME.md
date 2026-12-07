@@ -1,15 +1,16 @@
 # Machine settings
 
-`PNUserSettings` / `PNSettingsStore` own schema7 for the local machine. The game
+`PNUserSettings` / `PNSettingsStore` own schema8 for the local machine. The game
 owner is `Assets/Game/Runtime/PNSettingsService.cs`; UI and Localization do not
 write their own files. Storage is JSON, with no authored ScriptableObject asset.
 
 Runtime path: `<Application.persistentDataPath>/Settings/settings.json`.
 
 ```json
-{ "schemaVersion": 7, "locale": "vi", "targetFrameRate": 60,
+{ "schemaVersion": 8, "locale": "vi", "targetFrameRate": 60,
   "mobileIconSet": "project_n:mobile_icons_shapes", "mobilePalette": "project_n:mobile_palette_u",
-  "autoTargetMode": "nearest", "showPcControls": false, "showPcBindingLabels": true, "paperShadow": "actors", "inkMode": "baked" }
+  "autoTargetMode": "nearest", "showPcControls": false, "showPcBindingLabels": true, "paperShadow": "actors", "inkMode": "baked",
+  "groundDetail": "device", "windowMode": "default", "resolution": "default" }
 ```
 
 Locale is a validated code, allowed to be temporarily absent from the loaded
@@ -95,3 +96,15 @@ for code and checks. Language and FPS therefore lose their instant preview.
 
 `PNSettingsService.VisualLookChangeAllowed` is true in the Title and the Hall only; the shadow and ink rows are disabled with a reason elsewhere (run, lobby) and `Apply` keeps the saved look when it is false.
 The exit animation of the view: the corner buttons and the rows/headings leave in about 0.2-0.35 s, the star art and the backdrop keep the whole 0.7 s.
+
+## Ground sharpness, window size and mode (schema 8, 2026-12-07)
+
+Machine-local presentation: nothing is sent over the network, no content and no mod is involved. Schemas 1-7 read as `device` / `default` / `default`; the fields in an older file protect it as unknown.
+
+- `groundDetail`: `device` (nothing chosen: PC high, phone low) | `high` | `medium` | `low` = 64 / 32 / 16 px per metre of the baked ground (`PNGroundDetails`). Changes only where the look changes (Title, Hall);
+  `Apply` raises `GroundDetailChanged` when the pixels per metre in force change and `PNGroundDetailApply` bakes the loaded grid worlds again. The picture memory budget stays the device's (160 / 32 MB), so a phone
+  that picks `high` keeps fewer chunks beyond the view, and may exceed the budget with the chunks in view.
+- `windowMode`: `default` | `fullscreen` | `windowed`; `resolution`: `default` or `WIDTHxHEIGHT` (640x360 .. 16384). `default` / `default` leaves the window as the system or the command line opened it; a stored choice
+  is applied at load and overrides the command line. Desktop only (the rows are not shown on a phone, and a phone ignores the fields). Once chosen, the view offers no way back to `default`.
+- A new window size or mode is TRIED, not stored: `Apply` saves everything else, changes the window and sets `DisplayPending`; `ConfirmDisplay` stores it, `RevertDisplay` goes back. The view asks, and reverts on
+  the button, Escape, 15 s without an answer, or when the view goes away; quitting while asking keeps the stored window.

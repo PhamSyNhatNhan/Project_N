@@ -34,5 +34,16 @@
   "project_n:settings.fps": "FPS",
   "project_n:settings.unlimited": "Không giới hạn",
   "project_n:settings.close": "Đóng giao diện",
-  "project_n:settings.save_failed": "Đã áp dụng nhưng chưa lưu được cài đặt."
+  "project_n:settings.save_failed": "Đã áp dụng nhưng chưa lưu được cài đặt.",
+  "project_n:settings.ground_detail": "Độ nét nền",
+  "project_n:settings.ground_detail.high": "Cao",
+  "project_n:settings.ground_detail.medium": "Vừa",
+  "project_n:settings.ground_detail.low": "Thấp (nhẹ nhất)",
+  "project_n:settings.resolution": "Độ phân giải",
+  "project_n:settings.window_mode": "Kiểu cửa sổ",
+  "project_n:settings.window_mode.fullscreen": "Toàn màn hình",
+  "project_n:settings.window_mode.windowed": "Cửa sổ",
+  "project_n:settings.display_confirm": "Giữ cách hiển thị này? Tự trả về sau {0} giây",
+  "project_n:settings.display_keep": "Giữ",
+  "project_n:settings.display_revert": "Trả về"
 }

@@ -4,20 +4,25 @@ using Newtonsoft.Json.Linq;
 // Machine preferences, independent of profile/world/gameplay content.
 public sealed class PNUserSettings
 {
-    public const int SchemaVersion = 7, MaxBytes = 16384;
+    public const int SchemaVersion = 8, MaxBytes = 16384;
     public static bool ValidFrameRate(int value) => value == 0 || value == 30 || value == 60 || value == 90 || value == 120 || value == 144;
-    public string Locale { get; }
-    public int TargetFrameRate { get; }
-    public string MobileIconSet { get; }
-    public string MobilePalette { get; }
+    public string Locale { get; private set; }
+    public int TargetFrameRate { get; private set; }
+    public string MobileIconSet { get; private set; }
+    public string MobilePalette { get; private set; }
     // How the player's character picks its target automatically (schema 3; older files read as Nearest).
-    public PNTargetMode AutoTargetMode { get; }
-    public bool ShowPcControls { get; }
-    public bool ShowPcBindingLabels { get; }
+    public PNTargetMode AutoTargetMode { get; private set; }
+    public bool ShowPcControls { get; private set; }
+    public bool ShowPcBindingLabels { get; private set; }
     // The overlap shadow between the parts of a puppet (schema 6; older files read as Actors).
-    public PNPaperShadowMode PaperShadow { get; }
+    public PNPaperShadowMode PaperShadow { get; private set; }
     // How the ink marks are made: baked into the atlas or live (schema 7; older files read as Baked).
-    public PNInkMode InkMode { get; }
+    public PNInkMode InkMode { get; private set; }
+    // Schema 8 (older files read as: this device's level, the window as the system opened it).
+    public PNGroundDetail GroundDetail { get; private set; }
+    public PNWindowMode WindowMode { get; private set; }
+    public int ScreenWidth { get; private set; }
+    public int ScreenHeight { get; private set; }
     public PNUserSettings(string locale = null, int targetFrameRate = 60)
         :this(locale,targetFrameRate,PNMobileStyleDefaults.IconSet,PNMobileStyleDefaults.Palette) { }
     public PNUserSettings(string locale,int targetFrameRate,string mobileIconSet,string mobilePalette,PNTargetMode autoTargetMode=PNTargetMode.Nearest)
@@ -37,20 +42,30 @@ public sealed class PNUserSettings
         PaperShadow=paperShadow;
         InkMode=inkMode;
     }
-    public PNUserSettings WithLocale(string value)=>new PNUserSettings(value,TargetFrameRate,MobileIconSet,MobilePalette,AutoTargetMode,ShowPcControls,ShowPcBindingLabels,PaperShadow,InkMode);
-    public PNUserSettings WithFrameRate(int value)=>new PNUserSettings(Locale,value,MobileIconSet,MobilePalette,AutoTargetMode,ShowPcControls,ShowPcBindingLabels,PaperShadow,InkMode);
-    public PNUserSettings WithMobileStyle(string iconSet,string palette)=>new PNUserSettings(Locale,TargetFrameRate,iconSet,palette,AutoTargetMode,ShowPcControls,ShowPcBindingLabels,PaperShadow,InkMode);
-    public PNUserSettings WithAutoTargetMode(PNTargetMode value)=>new PNUserSettings(Locale,TargetFrameRate,MobileIconSet,MobilePalette,value,ShowPcControls,ShowPcBindingLabels,PaperShadow,InkMode);
-    public PNUserSettings WithShowPcControls(bool value)=>new PNUserSettings(Locale,TargetFrameRate,MobileIconSet,MobilePalette,AutoTargetMode,value,ShowPcBindingLabels,PaperShadow,InkMode);
-    public PNUserSettings WithShowPcBindingLabels(bool value)=>new PNUserSettings(Locale,TargetFrameRate,MobileIconSet,MobilePalette,AutoTargetMode,ShowPcControls,value,PaperShadow,InkMode);
-    public PNUserSettings WithPaperShadow(PNPaperShadowMode value)=>new PNUserSettings(Locale,TargetFrameRate,MobileIconSet,MobilePalette,AutoTargetMode,ShowPcControls,ShowPcBindingLabels,value,InkMode);
-    public PNUserSettings WithInkMode(PNInkMode value)=>new PNUserSettings(Locale,TargetFrameRate,MobileIconSet,MobilePalette,AutoTargetMode,ShowPcControls,ShowPcBindingLabels,PaperShadow,value);
+    // A copy with one choice changed: every other field is carried over.
+    private PNUserSettings With(Action<PNUserSettings> change) { var copy = (PNUserSettings)MemberwiseClone(); change(copy); return copy; }
+    private static T Known<T>(T value) where T : struct => Enum.IsDefined(typeof(T), value) ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    public PNUserSettings WithLocale(string value) => With(c => c.Locale = value == null ? null : PNLocalizationCatalog.Code(value));
+    public PNUserSettings WithFrameRate(int value) => With(c => c.TargetFrameRate = ValidFrameRate(value) ? value : throw new ArgumentOutOfRangeException(nameof(value)));
+    public PNUserSettings WithMobileStyle(string iconSet, string palette) => With(c => { c.MobileIconSet = EveEngine.EveId.Parse(iconSet).ToString(); c.MobilePalette = EveEngine.EveId.Parse(palette).ToString(); });
+    public PNUserSettings WithAutoTargetMode(PNTargetMode value) => With(c => c.AutoTargetMode = Known(value));
+    public PNUserSettings WithShowPcControls(bool value) => With(c => c.ShowPcControls = value);
+    public PNUserSettings WithShowPcBindingLabels(bool value) => With(c => c.ShowPcBindingLabels = value);
+    public PNUserSettings WithPaperShadow(PNPaperShadowMode value) => With(c => c.PaperShadow = Known(value));
+    public PNUserSettings WithInkMode(PNInkMode value) => With(c => c.InkMode = Known(value));
+    public PNUserSettings WithGroundDetail(PNGroundDetail value) => With(c => c.GroundDetail = Known(value));
+    public PNUserSettings WithWindowMode(PNWindowMode value) => With(c => c.WindowMode = Known(value));
+    public PNUserSettings WithScreenSize(int width, int height) => With(c =>
+    {
+        if (!PNScreenSizes.Valid(width, height)) throw new ArgumentOutOfRangeException(nameof(width));
+        c.ScreenWidth = width; c.ScreenHeight = height;
+    });
     // Comparison helper for a draft: the saved text, or the empty string while the locale is still unresolved.
     public string ToJsonOrNull() => Locale == null ? "" : ToJson();
     public string ToJson()
     {
         if (Locale == null) throw new InvalidOperationException("Default locale must be resolved before saving.");
-        return new JObject(new JProperty("schemaVersion", SchemaVersion), new JProperty("locale", Locale), new JProperty("targetFrameRate", TargetFrameRate),new JProperty("mobileIconSet",MobileIconSet),new JProperty("mobilePalette",MobilePalette),new JProperty("autoTargetMode",PNTargetRule.ModeId(AutoTargetMode)),new JProperty("showPcControls",ShowPcControls),new JProperty("showPcBindingLabels",ShowPcBindingLabels),new JProperty("paperShadow",PNPaperShadowModes.Id(PaperShadow)),new JProperty("inkMode",PNInkModes.Id(InkMode))).ToString();
+        return new JObject(new JProperty("schemaVersion", SchemaVersion), new JProperty("locale", Locale), new JProperty("targetFrameRate", TargetFrameRate),new JProperty("mobileIconSet",MobileIconSet),new JProperty("mobilePalette",MobilePalette),new JProperty("autoTargetMode",PNTargetRule.ModeId(AutoTargetMode)),new JProperty("showPcControls",ShowPcControls),new JProperty("showPcBindingLabels",ShowPcBindingLabels),new JProperty("paperShadow",PNPaperShadowModes.Id(PaperShadow)),new JProperty("inkMode",PNInkModes.Id(InkMode)),new JProperty("groundDetail",PNGroundDetails.Id(GroundDetail)),new JProperty("windowMode",PNWindowModes.Id(WindowMode)),new JProperty("resolution",PNScreenSizes.Id(ScreenWidth,ScreenHeight))).ToString();
     }
     public static PNUserSettings Parse(string json, out bool unsupported)
     {
@@ -61,7 +76,7 @@ public sealed class PNUserSettings
         if (version > SchemaVersion) { unsupported = true; return null; }
         if (version < 1) throw new FormatException("Invalid settings schema.");
         foreach (var field in root.Properties())
-            if (field.Name != "schemaVersion" && field.Name != "locale" && field.Name != "targetFrameRate" && !(version>=2&&(field.Name=="mobileIconSet"||field.Name=="mobilePalette")) && !(version>=3&&field.Name=="autoTargetMode") && !(version>=4&&field.Name=="showPcControls") && !(version>=5&&field.Name=="showPcBindingLabels") && !(version>=6&&field.Name=="paperShadow") && !(version>=7&&field.Name=="inkMode")) { unsupported = true; return null; }
+            if (field.Name != "schemaVersion" && field.Name != "locale" && field.Name != "targetFrameRate" && !(version>=2&&(field.Name=="mobileIconSet"||field.Name=="mobilePalette")) && !(version>=3&&field.Name=="autoTargetMode") && !(version>=4&&field.Name=="showPcControls") && !(version>=5&&field.Name=="showPcBindingLabels") && !(version>=6&&field.Name=="paperShadow") && !(version>=7&&field.Name=="inkMode") && !(version>=8&&(field.Name=="groundDetail"||field.Name=="windowMode"||field.Name=="resolution"))) { unsupported = true; return null; }
         if (root["locale"]?.Type != JTokenType.String || root["targetFrameRate"]?.Type != JTokenType.Integer) throw new FormatException("Invalid settings fields.");
         long fps = (long)root["targetFrameRate"];
         if (fps < 0 || fps > int.MaxValue || !ValidFrameRate((int)fps)) throw new FormatException("Unsupported frame rate.");
@@ -73,6 +88,10 @@ public sealed class PNUserSettings
         if(version>=5&&root["showPcBindingLabels"]?.Type!=JTokenType.Boolean)throw new FormatException("Invalid PC binding labels preference.");
         if(version>=6&&root["paperShadow"]?.Type!=JTokenType.String)throw new FormatException("Invalid paper shadow preference.");
         if(version>=7&&root["inkMode"]?.Type!=JTokenType.String)throw new FormatException("Invalid ink mode preference.");
-        return new PNUserSettings((string)root["locale"], (int)fps,(string)root["mobileIconSet"],(string)root["mobilePalette"],PNTargetRule.ParseMode((string)root["autoTargetMode"]),version>=4&&(bool)root["showPcControls"],version<5||(bool)root["showPcBindingLabels"],version<6?PNPaperShadowMode.Actors:PNPaperShadowModes.Parse((string)root["paperShadow"]),version<7?PNInkMode.Baked:PNInkModes.Parse((string)root["inkMode"]));
+        if(version>=8&&(root["groundDetail"]?.Type!=JTokenType.String||root["windowMode"]?.Type!=JTokenType.String||root["resolution"]?.Type!=JTokenType.String))throw new FormatException("Invalid ground detail or display preference.");
+        var read = new PNUserSettings((string)root["locale"], (int)fps,(string)root["mobileIconSet"],(string)root["mobilePalette"],PNTargetRule.ParseMode((string)root["autoTargetMode"]),version>=4&&(bool)root["showPcControls"],version<5||(bool)root["showPcBindingLabels"],version<6?PNPaperShadowMode.Actors:PNPaperShadowModes.Parse((string)root["paperShadow"]),version<7?PNInkMode.Baked:PNInkModes.Parse((string)root["inkMode"]));
+        if (version < 8) return read;
+        PNScreenSizes.Parse((string)root["resolution"], out int width, out int height);
+        return read.WithGroundDetail(PNGroundDetails.Parse((string)root["groundDetail"])).WithWindowMode(PNWindowModes.Parse((string)root["windowMode"])).WithScreenSize(width, height);
     }
 }

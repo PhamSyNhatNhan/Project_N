@@ -143,7 +143,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")
         {
-            float density = PNGroundView.DeviceDensity;
+            float density = PNGroundView.Density;
             while (!PNGroundLooks.Prepare(context.World.Session.Registry, PNGroundLooks.PictureSizeFor(density), 8)) yield return null;
             // The bake shaders are in the shader warm-up (PNShaderWarmup, run by the cover): bake only after it, so the first bake does not compile them (and their pipeline states) itself.
             // The cover waits for the warm-up anyway, so this adds no time; nothing waits when nobody pumps it (no cover). The cap only guards against a stuck warm-up.

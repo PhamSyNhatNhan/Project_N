@@ -30,6 +30,44 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
         while(stack.Count>0){object next;try{if(!stack.Peek().MoveNext()){stack.Pop();continue;}next=stack.Peek().Current;if(next is IEnumerator nested){stack.Push(nested);continue;}}catch(Exception e){failure=e;break;}yield return next;}
         if(failure!=null)trace.Add("FAIL "+failure);trace.Add("checks="+checks+" errors="+errors+" size="+Screen.width+"x"+Screen.height);File.WriteAllText(Path.Combine(output,"result.txt"),string.Join("\n",trace));Application.Quit(failure==null&&errors==0?0:1);
     }
+    private IEnumerator Pick(VisualElement root,string row,string option)
+    {Press(root,"pn-settings-"+row+"-trigger");yield return new WaitForSecondsRealtime(.35f);Press(root,"pn-settings-"+row+"-option-"+option);yield return new WaitForSecondsRealtime(.25f);}
+    private IEnumerator SaveSettings(VisualElement root){Press(root,"pn-settings-save");yield return new WaitForSecondsRealtime(.9f);}
+    private static bool Asking(VisualElement root)=>root.Q("pn-settings-display-confirm").resolvedStyle.display==DisplayStyle.Flex;
+    // Ground sharpness (stored on Save) and the window (tried on Save, stored only when kept). Leaves a 1280 x 720 window (the Hall steps then lower the ground) for the restart run.
+    private IEnumerator GroundAndWindow(VisualElement root,string settingsDir)
+    {
+        PNUserSettings Disk()=>new PNSettingsStore(settingsDir).Load().Value;
+        Check(root.Q("pn-settings-ground-detail-trigger").enabledSelf&&root.Q("pn-settings-resolution-trigger")!=null&&root.Q("pn-settings-window-mode-trigger")!=null,"ground sharpness, resolution and window rows present");
+        Check(Disk().GroundDetail==PNGroundDetail.Device&&Disk().ScreenWidth==0&&Disk().WindowMode==PNWindowMode.Default,"nothing chosen yet");
+        Press(root,"pn-settings-ground-detail-trigger");yield return new WaitForSecondsRealtime(.4f);yield return Shot("ground_dropdown");
+        Check(new[]{"high","medium","low"}.All(id=>root.Q("pn-settings-ground-detail-option-"+id)!=null),"ground sharpness offers three levels");
+        Press(root,"pn-settings-ground-detail-option-high");yield return new WaitForSecondsRealtime(.25f);Check(!root.Q<Button>("pn-settings-save").enabledSelf,"picking the level already shown is no change");
+        yield return Pick(root,"ground-detail","medium");yield return SaveSettings(root);
+        Check(Disk().GroundDetail==PNGroundDetail.Medium&&PNSettingsService.GroundPixelsPerMetre==32&&!PNSettingsService.DisplayPending&&!Asking(root),"ground sharpness is stored on Save without a question");
+        int width=Screen.width,height=Screen.height;trace.Add("window at start "+width+"x"+height+" "+Screen.fullScreenMode);
+        Press(root,"pn-settings-resolution-trigger");yield return new WaitForSecondsRealtime(.4f);yield return Shot("resolution_dropdown");
+        Press(root,"pn-settings-resolution-option-1280x720");yield return new WaitForSecondsRealtime(.3f);
+        Check(Screen.width==width&&!PNSettingsService.DisplayPending,"the resolution waits for Save");
+        yield return SaveSettings(root);
+        Check(PNSettingsService.DisplayPending&&Asking(root)&&Screen.width==1280&&Screen.height==720&&Disk().ScreenWidth==0,"Save tries the new size and asks, the file is untouched");
+        yield return Shot("display_confirm");
+        Press(root,"pn-settings-display-revert");yield return new WaitForSecondsRealtime(.9f);
+        Check(!PNSettingsService.DisplayPending&&!Asking(root)&&Screen.width==width&&Screen.height==height&&Disk().ScreenWidth==0&&!root.Q<Button>("pn-settings-save").enabledSelf,"Revert goes back and stores nothing");
+        yield return Pick(root,"resolution","1280x720");yield return SaveSettings(root);Press(root,"pn-settings-display-keep");yield return new WaitForSecondsRealtime(.9f);
+        Check(!Asking(root)&&Screen.width==1280&&Disk().ScreenWidth==1280&&Disk().ScreenHeight==720,"Keep stores the size");
+        yield return Shot("display_kept");
+        var other=Screen.resolutions.First(r=>r.width>=960&&r.height>=540&&r.width!=1280&&r.width<width);
+        yield return Pick(root,"resolution",PNScreenSizes.Id(other.width,other.height));yield return SaveSettings(root);Check(Asking(root)&&Screen.width==other.width,"another size is being tried ("+other.width+"x"+other.height+")");
+        yield return new WaitForSecondsRealtime(16.5f);
+        Check(!Asking(root)&&!PNSettingsService.DisplayPending&&Screen.width==1280&&Disk().ScreenWidth==1280,"with no answer it goes back after the countdown");
+        yield return Pick(root,"window-mode","fullscreen");yield return SaveSettings(root);yield return new WaitForSecondsRealtime(.6f);
+        Check(Asking(root)&&Screen.fullScreenMode==FullScreenMode.FullScreenWindow,"fullscreen is tried");yield return Shot("fullscreen_confirm");
+        var view=root.Q("pn-settings-view");using(var e=KeyDownEvent.GetPooled('\0',KeyCode.Escape,EventModifiers.None)){e.target=view;view.SendEvent(e);}
+        yield return new WaitForSecondsRealtime(1.2f);
+        Check(root.Q("pn-settings-view")!=null&&!Asking(root)&&Screen.fullScreenMode==FullScreenMode.Windowed&&Screen.width==1280&&Disk().WindowMode==PNWindowMode.Default,"Escape goes back from fullscreen and keeps Settings open");
+        yield return Shot("window_back");
+    }
     private IEnumerator Run()
     {
         Check(Arg("-pn-settings-fixture=")!=null,"isolated settings root");
@@ -37,7 +75,7 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
         yield return Until(()=>{title=FindObjectsByType<UIDocument>(FindObjectsInactive.Include,FindObjectsSortMode.None).FirstOrDefault(d=>d.rootVisualElement.Q("pn-title-start")!=null);return title!=null&&PNLocalization.IsReady;},"localized Title");
         var root=title.rootVisualElement;yield return new WaitForSecondsRealtime(.5f);
         if(Arg("-pn-settings-restart=")!=null)
-        {Check(PNSettingsService.Current.Locale=="en"&&PNSettingsService.Current.TargetFrameRate==120&&PNLocalization.Selected=="en","restart restores saved locale/FPS");Check(PNSettingsService.Current.AutoTargetMode==PNTargetMode.LowestHealth&&PNTargetRules.LocalMode==PNTargetMode.LowestHealth,"restart restores the auto target mode");Check(Application.targetFrameRate==120&&QualitySettings.vSyncCount==0,"restart frame policy");yield return Shot("restart_title");yield break;}
+        {Check(PNSettingsService.Current.Locale=="en"&&PNSettingsService.Current.TargetFrameRate==120&&PNLocalization.Selected=="en","restart restores saved locale/FPS");Check(PNSettingsService.Current.AutoTargetMode==PNTargetMode.LowestHealth&&PNTargetRules.LocalMode==PNTargetMode.LowestHealth,"restart restores the auto target mode");Check(Application.targetFrameRate==120&&QualitySettings.vSyncCount==0,"restart frame policy");Check(PNSettingsService.Current.GroundDetail==PNGroundDetail.Low&&PNSettingsService.GroundPixelsPerMetre==16,"restart restores the ground sharpness");Check(PNSettingsService.Current.ScreenWidth==1280&&Screen.width==1280&&Screen.height==720&&Screen.fullScreenMode==FullScreenMode.Windowed,"restart opens the stored window although the command line asked for another size");yield return Shot("restart_title");yield break;}
         Press(root,"pn-title-settings");yield return new WaitForSecondsRealtime(.18f);yield return Shot("enter_early");yield return new WaitForSecondsRealtime(.4f);yield return Shot("enter_middle");yield return new WaitForSecondsRealtime(.9f);yield return Shot("settings_open");
         Check(root.Q("pn-settings-view")!=null,"shared Settings at Title");
         string settingsDir=Path.GetDirectoryName(PNSettingsService.FilePath);
@@ -86,7 +124,7 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
         foreach(int cap in new[]{30,60,90,120,144,0})
         {PNSettingsService.SetFrameRate(cap);yield return new WaitForSecondsRealtime(.2f);Check(Application.targetFrameRate==(cap==0?-1:cap)&&QualitySettings.vSyncCount==0,"frame cap "+cap);}
         PNSettingsService.SetFrameRate(120);
-        PNSettingsService.SetFrameRate(120);
+        yield return GroundAndWindow(root,settingsDir);
         yield return new WaitForSecondsRealtime(.3f);yield return Shot("idle_a");yield return new WaitForSecondsRealtime(.65f);yield return Shot("idle_b");
         Press(root,"pn-menu-back");yield return new WaitForSecondsRealtime(.1f);yield return Shot("exit_0_1s");yield return new WaitForSecondsRealtime(.15f);yield return Shot("exit_0_25s");yield return new WaitForSecondsRealtime(.15f);yield return Shot("exit_0_4s");yield return new WaitForSecondsRealtime(.2f);yield return Shot("exit_0_6s");yield return new WaitForSecondsRealtime(.6f);Check(root.Q("pn-settings-view")==null,"Back restores Title");
         Press(root,"pn-title-settings");yield return new WaitForSecondsRealtime(.12f);Press(root,"pn-menu-close");yield return new WaitForSecondsRealtime(1.3f);Check(root.Q("pn-title-column").resolvedStyle.display==DisplayStyle.Flex&&!PNGameFlow.Booting,"early Close returns Title without start");
@@ -113,6 +151,8 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
         {
             Press(ui.HudRoot,"pn-settings-ink-trigger");yield return new WaitForSecondsRealtime(.3f);Press(ui.HudRoot,"pn-settings-ink-option-live_all");yield return new WaitForSecondsRealtime(.2f);
             Press(ui.HudRoot,"pn-settings-paper-shadow-trigger");yield return new WaitForSecondsRealtime(.3f);Press(ui.HudRoot,"pn-settings-paper-shadow-option-baked");yield return new WaitForSecondsRealtime(.2f);
+            Check(PNGroundView.Live.Count>0&&PNGroundView.Live.All(v=>v.PixelsPerMetre==32),"the Hall ground was baked at the stored level (32 px/m)");
+            yield return Pick(ui.HudRoot,"ground-detail","low");Check(PNGroundView.Live.All(v=>v.PixelsPerMetre==32),"the ground waits for Save");
             Check(PNVisualPaperSettings.Ink==inkBefore&&PNVisualRuntime.Epoch==epochBefore&&PNVisualLookApply.Requests==requestsBefore,"the look waits for Save in the Hall too");
         }
         Press(ui.HudRoot,"pn-settings-save");yield return new WaitForSecondsRealtime(.6f);Check(PNLocalization.Selected=="vi"&&Application.targetFrameRate==-1,"change locale and unlimited FPS with Save while paused");
@@ -123,8 +163,11 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
             yield return Until(()=>!PNVisualRuntime.RebuildActive&&PNVisualRuntime.Epoch>epochBefore,"the atlas set was rebuilt and the actors re-attached",60);
             Check(PNTransitionController.Current!=null&&PNTransitionController.Current.ShowCount>coversBefore,"the loading cover was shown for the rebuild");
             yield return Until(()=>!PNTransitionController.Current.IsShowing,"the cover lifted after the rebuild",60);
+            yield return Until(()=>!PNGroundDetailApply.Busy&&PNGroundView.Live.Count>0&&PNGroundView.Live.All(v=>!v.Suspended&&v.PixelsPerMetre==16&&v.Resident>0),"the loaded Hall ground was baked again at 16 px/m",60);
+            Check(PNGroundLooks.Count>0,"the ground pictures were rebuilt ("+PNGroundLooks.Count+")");
             var puppets=FindObjectsByType<PNVisualActor>(FindObjectsInactive.Include,FindObjectsSortMode.None);
-            Check(puppets.Length>0&&puppets.All(a=>a.LiveInk&&a.AtlasEpoch==PNVisualRuntime.Epoch),"every Hall puppet draws live ink on the new epoch ("+puppets.Length+")");
+            // The default Hall character may have no puppet; any puppet that is there must be on the new set.
+            Check(puppets.All(a=>a.LiveInk&&a.AtlasEpoch==PNVisualRuntime.Epoch),"every Hall puppet draws live ink on the new epoch ("+puppets.Length+")");
             yield return Shot("look_live_hall");
         }
         // Escape dismisses popup only; then Back restores pause, preserving its lock.

@@ -186,9 +186,10 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.Terrains().Register(new PNTerrainDefinition(PNTerrainIds.Land, "Ground one can walk on."));
         hub.Terrains().Register(new PNTerrainDefinition(PNTerrainIds.Void, "Nothing under the cell: a hole, or the outside of a map."));
         hub.Terrains().Register(new PNTerrainDefinition(PNTerrainIds.Rock, "A floor that is drawn but cannot be walked on."));
+        hub.Terrains().Register(new PNTerrainDefinition(PNTerrainIds.Water, "Still water: no walking."));
         hub.GetOrCreate<PNLocomotionDefinition>(); hub.NameRegistry<PNLocomotionDefinition>("locomotions");
         hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Ground, new[] { PNTerrainIds.Land }, 0, "Walking: on land only (the default)."));
-        hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Air, new[] { PNTerrainIds.Land, PNTerrainIds.Void, PNTerrainIds.Rock }, 10, "Flying: over land, holes and rock alike."));
+        hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Air, new[] { PNTerrainIds.Land, PNTerrainIds.Void, PNTerrainIds.Rock, PNTerrainIds.Water }, 10, "Flying: over land, holes, rock and water alike."));
         // Ground materials, shapes, shaping rules and inks (Docs/GroundSurfacePlan.md section 4, GS1): the registries and the built-in implementations live here; the base materials, shapes, rules and inks
         // are JSON (BaseContent/world/grounds.json). A mod adds factories in code and definitions in JSON.
         hub.GetOrCreate<PNGroundDefinition>(); hub.NameRegistry<PNGroundDefinition>("grounds");

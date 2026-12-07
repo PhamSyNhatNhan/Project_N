@@ -18,7 +18,13 @@ internal sealed class PNSettingsView : IDisposable
     private readonly ScrollView rowScroll;
     private readonly Label error;
     private readonly PNMenuCorner corners;
-    private readonly PNSettingsDropdown language,fps,autoTarget,paperShadow,ink;
+    private readonly PNSettingsDropdown language,fps,autoTarget,paperShadow,ink,groundDetail,resolution,windowMode;
+    // A new window size or mode is on screen but not stored: keep it within DisplayConfirmSeconds or it goes back.
+    private const float DisplayConfirmSeconds=15;
+    private readonly VisualElement displayConfirm;private readonly Label displayText;private readonly Button displayKeep,displayRevert;
+    private bool displayAsked;private float displayLeft;
+    // What the rows show while nothing was chosen (the device's ground, the window as it is): picking that again is no change.
+    private string shownGround,shownResolution,shownWindowMode;private Vector3Int shownScreen;
     // The view edits a draft; nothing changes until Save (one write, everything applied together).
     private PNUserSettings draft;
     private readonly Button saveButton,discardButton,keepButton;private readonly Label saveStatus,lookReason,confirmText;private readonly VisualElement confirm;
@@ -46,14 +52,25 @@ internal sealed class PNSettingsView : IDisposable
         bool showMobile=mobileOptions||PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)||((Debug.isDebugBuild||Application.isEditor)&&Array.Exists(Environment.GetCommandLineArgs(),a=>a.StartsWith("-pn-mobile-style-review=")));
         bool desktop=!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen);
         var general=Section("general",false);var combat=Section("combat",true);var appearance=Section("interface",true);
-        var languageRow=AddRow(general,"language","language");var fpsRow=AddRow(general,"fps","fps");var shadowRow=AddRow(general,"paper-shadow","paper_shadow");var inkRow=AddRow(general,"ink","ink");
+        var languageRow=AddRow(general,"language","language");var fpsRow=AddRow(general,"fps","fps");
+        // The window rows exist only where the game has a window to change.
+        var resolutionRow=desktop&&PNSettingsService.DisplaySupported?AddRow(general,"resolution","resolution"):null;
+        var windowRow=resolutionRow!=null?AddRow(general,"window-mode","window_mode"):null;
+        var shadowRow=AddRow(general,"paper-shadow","paper_shadow");var inkRow=AddRow(general,"ink","ink");var groundRow=AddRow(general,"ground-detail","ground_detail");
         var targetRow=AddRow(combat,"auto-target","auto_target");
         language=new PNSettingsDropdown("pn-settings-language",languageRow,Root,Opening,code=>Edit(d=>d.WithLocale(PNLocalizationCatalog.Code(code))));
         fps=new PNSettingsDropdown("pn-settings-fps",fpsRow,Root,Opening,code=>Edit(d=>d.WithFrameRate(int.Parse(code))));
         autoTarget=new PNSettingsDropdown("pn-settings-auto-target",targetRow,Root,Opening,id=>Edit(d=>d.WithAutoTargetMode(PNTargetRule.ParseMode(id))));
         paperShadow=new PNSettingsDropdown("pn-settings-paper-shadow",shadowRow,Root,Opening,id=>Edit(d=>d.WithPaperShadow(PNPaperShadowModes.Parse(id))));
         ink=new PNSettingsDropdown("pn-settings-ink",inkRow,Root,Opening,id=>Edit(d=>d.WithInkMode(PNInkModes.Parse(id))));
-        dropdowns.Add(language);dropdowns.Add(fps);dropdowns.Add(autoTarget);dropdowns.Add(paperShadow);dropdowns.Add(ink);
+        groundDetail=new PNSettingsDropdown("pn-settings-ground-detail",groundRow,Root,Opening,id=>{if(id!=shownGround)Edit(d=>d.WithGroundDetail(PNGroundDetails.Parse(id)));});
+        dropdowns.Add(language);dropdowns.Add(fps);dropdowns.Add(autoTarget);dropdowns.Add(paperShadow);dropdowns.Add(ink);dropdowns.Add(groundDetail);
+        if(resolutionRow!=null)
+        {
+            resolution=new PNSettingsDropdown("pn-settings-resolution",resolutionRow,Root,Opening,id=>{if(id==shownResolution)return;Edit(d=>{PNScreenSizes.Parse(id,out int w,out int h);return d.WithScreenSize(w,h);});});
+            windowMode=new PNSettingsDropdown("pn-settings-window-mode",windowRow,Root,Opening,id=>{if(id!=shownWindowMode)Edit(d=>d.WithWindowMode(PNWindowModes.Parse(id)));});
+            dropdowns.Add(resolution);dropdowns.Add(windowMode);
+        }
         // The look rows only change in the Title and the Hall: a short reason under the section when they are locked.
         lookReason=new Label{name="pn-settings-look-reason"};lookReason.AddToClassList("pn-settings-reason");general.parent.Add(lookReason);
         if(desktop)
@@ -79,6 +96,11 @@ internal sealed class PNSettingsView : IDisposable
         var confirmRow=new VisualElement();confirmRow.AddToClassList("pn-settings-confirm-row");confirm.Add(confirmRow);
         discardButton=new Button(()=>{draft=PNSettingsService.Current;confirm.style.display=DisplayStyle.None;RequestClose(closeWholePending,true);}){name="pn-settings-discard"};discardButton.AddToClassList("pn-settings-save");confirmRow.Add(discardButton);
         keepButton=new Button(KeepEditing){name="pn-settings-keep"};keepButton.AddToClassList("pn-settings-save");confirmRow.Add(keepButton);
+        displayConfirm=new VisualElement{name="pn-settings-display-confirm"};displayConfirm.AddToClassList("pn-settings-confirm");displayConfirm.style.display=DisplayStyle.None;Root.Add(displayConfirm);
+        displayText=new Label{name="pn-settings-display-text"};displayText.AddToClassList("pn-settings-confirm-text");displayConfirm.Add(displayText);
+        var displayRow=new VisualElement();displayRow.AddToClassList("pn-settings-confirm-row");displayConfirm.Add(displayRow);
+        displayKeep=new Button(KeepDisplay){name="pn-settings-display-keep"};displayKeep.AddToClassList("pn-settings-save");displayRow.Add(displayKeep);
+        displayRevert=new Button(RevertDisplay){name="pn-settings-display-revert"};displayRevert.AddToClassList("pn-settings-save");displayRow.Add(displayRevert);
         corners=new PNMenuCorner(()=>RequestClose(false),()=>RequestClose(true));Root.Add(corners);corners.Back.focusable=corners.Close.focusable=true;
         Root.RegisterCallback<PointerDownEvent>(e=>{if(dropdowns.Any(d=>d.IsOpen)&&!dropdowns.Any(d=>d.Trigger.worldBound.Contains(e.position)||(d.IsOpen&&d.Popup.worldBound.Contains(e.position)))){foreach(var d in dropdowns)d.Close(false);e.StopImmediatePropagation();}},TrickleDown.TrickleDown);
         Root.RegisterCallback<KeyDownEvent>(e=>{if(e.keyCode==KeyCode.Escape){Cancel();e.StopImmediatePropagation();}});
@@ -118,6 +140,45 @@ internal sealed class PNSettingsView : IDisposable
         try{bool saved=PNSettingsService.Apply(draft);error.text=saved?"":PNLocalization.Text("project_n:settings.save_failed");}
         catch(Exception e){Debug.LogWarning("Settings save: "+e.Message);error.text=PNLocalization.Text("project_n:ui.language.failed");}
         draft=PNSettingsService.Current;Refresh();
+        if(PNSettingsService.DisplayPending)AskDisplay();
+    }
+    private void AskDisplay()
+    {
+        displayAsked=true;displayLeft=DisplayConfirmSeconds;foreach(var d in dropdowns)d.Close(false);
+        displayConfirm.style.display=DisplayStyle.Flex;rows.SetEnabled(false);corners.SetEnabled(false);RefreshDisplayText();displayRevert.Focus();
+    }
+    private void KeepDisplay()
+    {
+        if(disposed||!displayAsked)return;EndDisplayQuestion();
+        bool saved=PNSettingsService.ConfirmDisplay();error.text=saved?"":PNLocalization.Text("project_n:settings.save_failed");
+        draft=PNSettingsService.Current;Refresh();
+    }
+    private void RevertDisplay()
+    {
+        if(disposed||!displayAsked)return;EndDisplayQuestion();
+        PNSettingsService.RevertDisplay();draft=PNSettingsService.Current;Refresh();
+    }
+    private void EndDisplayQuestion(){displayAsked=false;displayConfirm.style.display=DisplayStyle.None;rows.SetEnabled(true);corners.SetEnabled(true);}
+    private void RefreshDisplayText()
+    {
+        displayText.text=PNLocalization.Text("project_n:settings.display_confirm").Replace("{0}",Mathf.CeilToInt(displayLeft).ToString());
+        displayKeep.text=PNLocalization.Text("project_n:settings.display_keep");displayRevert.text=PNLocalization.Text("project_n:settings.display_revert");
+    }
+    private static Vector3Int ScreenState()=>new Vector3Int(Screen.width,Screen.height,(int)Screen.fullScreenMode);
+    private void RefreshDisplayRows()
+    {
+        shownScreen=ScreenState();if(resolution==null)return;
+        shownResolution=draft.ScreenWidth>0?PNScreenSizes.Id(draft.ScreenWidth,draft.ScreenHeight):PNScreenSizes.Id(Screen.width,Screen.height);
+        var sizes=new HashSet<Vector2Int>(Screen.resolutions.Where(r=>r.width>=960&&r.height>=540).Select(r=>new Vector2Int(r.width,r.height)));
+        int width=draft.ScreenWidth>0?draft.ScreenWidth:Screen.width,height=draft.ScreenWidth>0?draft.ScreenHeight:Screen.height;
+        if(PNScreenSizes.Valid(width,height))sizes.Add(new Vector2Int(width,height));
+        var ordered=sizes.OrderByDescending(v=>v.x).ThenByDescending(v=>v.y).ToArray();
+        resolution.SetOptions(ordered.Select(v=>PNScreenSizes.Id(v.x,v.y)).ToArray(),ordered.Select(v=>v.x+" × "+v.y).ToArray(),shownResolution);
+        var mode=draft.WindowMode!=PNWindowMode.Default?draft.WindowMode:Screen.fullScreenMode==FullScreenMode.Windowed?PNWindowMode.Windowed:PNWindowMode.Fullscreen;
+        shownWindowMode=PNWindowModes.Id(mode);
+        string[] windowIds={PNWindowModes.Id(PNWindowMode.Fullscreen),PNWindowModes.Id(PNWindowMode.Windowed)};
+        windowMode.SetOptions(windowIds,windowIds.Select(m=>PNLocalization.Text("project_n:settings.window_mode."+m)).ToArray(),shownWindowMode);
+        resolution.Trigger.tooltip=PNLocalization.Text("project_n:settings.resolution");windowMode.Trigger.tooltip=PNLocalization.Text("project_n:settings.window_mode");
     }
     private void KeepEditing(){confirm.style.display=DisplayStyle.None;rows.SetEnabled(true);corners.SetEnabled(true);}
     private void Refresh()
@@ -135,7 +196,12 @@ internal sealed class PNSettingsView : IDisposable
         string[] inks={PNInkModes.BakedId,PNInkModes.LiveKeyActorsId,PNInkModes.LiveActorsId,PNInkModes.LiveAllId};
         ink.SetOptions(inks,inks.Select(m=>PNLocalization.Text("project_n:settings.ink."+m)).ToArray(),PNInkModes.Id(draft.InkMode));
         ink.Trigger.tooltip=PNLocalization.Text("project_n:settings.ink");
-        bool lookLocked=!PNSettingsService.VisualLookChangeAllowed;paperShadow.Trigger.SetEnabled(!lookLocked);ink.Trigger.SetEnabled(!lookLocked);
+        shownGround=PNGroundDetails.Id(PNGroundDetails.Effective(draft.GroundDetail,Application.isMobilePlatform));
+        string[] grounds={PNGroundDetails.Id(PNGroundDetail.High),PNGroundDetails.Id(PNGroundDetail.Medium),PNGroundDetails.Id(PNGroundDetail.Low)};
+        groundDetail.SetOptions(grounds,grounds.Select(m=>PNLocalization.Text("project_n:settings.ground_detail."+m)).ToArray(),shownGround);
+        groundDetail.Trigger.tooltip=PNLocalization.Text("project_n:settings.ground_detail");
+        RefreshDisplayRows();
+        bool lookLocked=!PNSettingsService.VisualLookChangeAllowed;paperShadow.Trigger.SetEnabled(!lookLocked);ink.Trigger.SetEnabled(!lookLocked);groundDetail.Trigger.SetEnabled(!lookLocked);
         lookReason.text=lookLocked?PNLocalization.Text("project_n:settings.locked_outside_hall"):"";lookReason.style.display=lookLocked?DisplayStyle.Flex:DisplayStyle.None;
         paperShadow.Trigger.tooltip=PNLocalization.Text("project_n:settings.paper_shadow");
         if(icons!=null)
@@ -156,12 +222,14 @@ internal sealed class PNSettingsView : IDisposable
     public void Cancel()
     {
         if(disposed||cancelFrame==Time.frameCount)return;cancelFrame=Time.frameCount;
+        if(displayAsked){RevertDisplay();return;}
         if(confirm.style.display==DisplayStyle.Flex){KeepEditing();return;}
         if(dropdowns.Any(d=>d.IsOpen)){foreach(var d in dropdowns)d.Close();return;}RequestClose(false);
     }
     private void RequestClose(bool whole,bool force=false)
     {
         if(disposed||exiting)return;
+        if(displayAsked)RevertDisplay();
         if(!force&&Dirty){closeWholePending=whole;foreach(var d in dropdowns)d.Close(false);confirm.style.display=DisplayStyle.Flex;rows.SetEnabled(false);corners.SetEnabled(false);discardButton.Focus();return;}
         cornerFrom=corners.resolvedStyle.opacity;exitAlpha=Root.resolvedStyle.opacity;for(int i=0;i<animated.Count;i++)animationExit[i]=animated[i].resolvedStyle.opacity;exiting=true;closeWhole=whole;elapsed=0;exitFrom=artProgress;
         foreach(var d in dropdowns)d.Close(false);rows.SetEnabled(false);corners.SetEnabled(false);
@@ -170,6 +238,9 @@ internal sealed class PNSettingsView : IDisposable
     public void Tick(float dt)
     {
         if(disposed)return;elapsed+=dt;clock+=dt;
+        // The countdown ignores a long frame (the window change itself can stall one).
+        if(displayAsked){displayLeft-=Mathf.Min(dt,.5f);if(displayLeft<=0)RevertDisplay();else RefreshDisplayText();}
+        if(resolution!=null&&ScreenState()!=shownScreen)RefreshDisplayRows();
         float width=Root.resolvedStyle.width,height=Root.resolvedStyle.height;if(!float.IsFinite(width)||width<=0||!float.IsFinite(height)||height<=0)return;
         artProgress=exiting?exitFrom*(1-Ease(elapsed/.7f)):Ease(elapsed/.76f);
         // Exit: the content (corner buttons, rows, headings, confirm) goes early; only the backdrop and the star art last the whole 0.7 s. The entrance is unchanged.
@@ -198,7 +269,7 @@ internal sealed class PNSettingsView : IDisposable
         if(exiting&&elapsed>=.7f){Action callback=closeWhole?closeAll:back;Dispose();callback?.Invoke();}
     }
     public void Dispose()
-    {if(disposed)return;disposed=true;PNLocalization.Changed-=Refresh;PNSettingsService.Changed-=Refresh;PNMobileStyleCatalog.Changed-=Refresh;Root.RemoveFromHierarchy();backdrop.Dispose();sparkles.Dispose();}
+    {if(disposed)return;disposed=true;PNLocalization.Changed-=Refresh;PNSettingsService.Changed-=Refresh;if(displayAsked){displayAsked=false;PNSettingsService.RevertDisplay();}PNMobileStyleCatalog.Changed-=Refresh;Root.RemoveFromHierarchy();backdrop.Dispose();sparkles.Dispose();}
 }
 // Fading rules; only section dividers carry a star, headings have an underline alone.
 internal sealed class PNSettingsRule : VisualElement

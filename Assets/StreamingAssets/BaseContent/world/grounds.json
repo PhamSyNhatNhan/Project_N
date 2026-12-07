@@ -988,7 +988,7 @@
     },
     {
      "id": "project_n:water",
-     "terrain": "project_n:rock",
+     "terrain": "project_n:water",
      "mapColor": "#6c9cb4",
      "shapes": [
       "project_n:shape.*"
@@ -1018,7 +1018,7 @@
       "surfacePatch": 5,
       "surfaceBlend": 0.8
      },
-     "description": "Still water. Uses the rock terrain until the water terrain arrives (GroundSurfacePlan GS9)."
+     "description": "Still water: walking bodies cannot stand on it, flying bodies cross it."
     },
     {
      "id": "project_n:sand",

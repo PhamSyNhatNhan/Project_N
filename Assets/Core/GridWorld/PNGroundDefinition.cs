@@ -27,6 +27,10 @@ public sealed class PNGroundDefinition : EveIIdentified
     public bool Visible { get; }
     // The material this one was derived from (`extends`; its fields are already merged in); default when none.
     public EveId Extends { get; }
+    // The pack (id namespace) whose folder the surface pictures and the drawn pictures are read from: this material's own, unless `extends` took them over from a parent of another pack.
+    public string SurfacePack { get => surfacePack ?? Id.Namespace; internal set => surfacePack = value; }
+    public string DrawnPack { get => drawnPack ?? Id.Namespace; internal set => drawnPack = value; }
+    private string surfacePack, drawnPack;
     // How many `extends` steps lead to this material (0 when it extends nothing); at most PNGroundLimits.MaxExtendsDepth.
     public int ExtendsDepth { get; private set; }
     public bool Indestructible { get; }

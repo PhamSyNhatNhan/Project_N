@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using EveEngine;
 
-// EN: Terrains and locomotions (Docs/SandboxPlan.md, step G12). A ground type names the TERRAIN it makes (land, void, rock; a mod registers more), and a body has a LOCOMOTION (registered `locomotions`) that lists the terrains
+// EN: Terrains and locomotions (Docs/SandboxPlan.md, step G12). A ground type names the TERRAIN it makes (land, void, rock, water; a mod registers more, up to the barrier layers left), and a body has a LOCOMOTION (registered `locomotions`) that lists the terrains
 //     it can stand on. Walking is one locomotion, flying another; a mod adds swimming, hovering and so on. Where two cells of different terrain meet, the grid world builds a barrier on a layer of its own (see PNTerrainLayers):
 //     a body is stopped by the barrier of every terrain its locomotion cannot stand on. Nothing here is a wall placed by hand and nothing changes by itself: a locomotion changes only when something pushes one
 //     on a body (PNTraversal.Push), and a high jump does not make a body fly.
@@ -56,9 +56,11 @@ public static class PNTerrainIds
     public static readonly EveId Void = EveId.Parse("project_n:void");
     // A floor that is drawn but cannot be walked on (bare stone).
     public static readonly EveId Rock = EveId.Parse("project_n:rock");
+    // Still water: no walking; a flying body crosses it, a mod's swimming locomotion would stand on it (GroundSurfacePlan GS9).
+    public static readonly EveId Water = EveId.Parse("project_n:water");
     // The default locomotion: on land only.
     public static readonly EveId Ground = EveId.Parse("project_n:ground");
-    // Flying: land, void and rock alike.
+    // Flying: land, void, rock and water alike.
     public static readonly EveId Air = EveId.Parse("project_n:air");
 }
 

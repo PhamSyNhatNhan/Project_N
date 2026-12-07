@@ -12,7 +12,8 @@ using UnityEngine;
 //     - Edits: a chunk's picture depends on its 3 x 3 neighbourhood (the border reaches BorderCells ground cells into the neighbours); the sum of their chunk versions is its signature, and a resident chunk whose
 //       signature changed is baked again (the old picture stays until then). Several edits in one frame cost one bake.
 //     - Budget: at most BakesPerFrame chunks per frame, and none once BakeBudgetMs of this frame's submit time is spent (the first bake of a frame always runs). Under the loading cover Prepare bakes the first ring.
-//     - Density per device: PcPixelsPerMetre (64) on PC, PhonePixelsPerMetre (16) on a phone (`Application.isMobilePlatform`), lowered when the canvas would pass 4096 px (big cells).
+//     - Density: the player's ground sharpness (Settings, machine-local: 64 / 32 / 16 px/m; until chosen PC 64, phone 16), lowered when the canvas would pass 4096 px (big cells). A changed choice rebakes
+//       the loaded worlds (Suspend / Resume, driven by PNGroundDetailApply). The memory budget stays the device's.
 //     Presentation only: every machine bakes its own cells (host or replica), nothing is sent. No camera (a headless run) = nothing is baked.
 // VI: Nền nướng trong game: mỗi chunk gần tầm nhìn có ảnh riêng (có mip) gắn vào renderer của chunk; ngoài ngân sách bộ nhớ thì nhả theo LRU; sửa ô thì nướng lại chunk và hàng xóm; tối đa N chunk mỗi khung.
 public sealed class PNGroundView : MonoBehaviour
@@ -40,6 +41,12 @@ public sealed class PNGroundView : MonoBehaviour
     public Vector2Int FocusChunk { get; private set; }
 
     private PNGroundBaker baker;
+    private static readonly List<PNGroundView> live = new List<PNGroundView>();
+    public static IReadOnlyList<PNGroundView> Live => live;
+    public Vector3 LastFocus { get; private set; }
+    public bool Suspended => !disposed && baker == null;
+    private Func<string, PNGroundBaker.Look> lookByMaterial;
+    private IReadOnlyDictionary<string, SortedDictionary<string, double>> weights;
     private RenderTexture canvas;
     private readonly Dictionary<int, RenderTexture> resident = new Dictionary<int, RenderTexture>();
     private readonly Dictionary<int, long> signatureOf = new Dictionary<int, long>();
@@ -51,8 +58,8 @@ public sealed class PNGroundView : MonoBehaviour
     private bool disposed;
     private static readonly int BakedId = Shader.PropertyToID("_Baked"), BakedOnId = Shader.PropertyToID("_BakedOn");
 
-    // Density of this device: PC 64 px/m, phone 16 px/m (the user's choice after GS4, 2026-12-07; a Settings level comes after GS).
-    public static float DeviceDensity => Application.isMobilePlatform ? PNGroundBaker.PhonePixelsPerMetre : PNGroundBaker.PcPixelsPerMetre;
+    // The density in force on this machine: the Settings choice, or the device's own while nothing was chosen.
+    public static float Density => PNSettingsService.GroundPixelsPerMetre;
     public static bool CanBake => SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
 
     // Adds the view to the host's root. `looks` maps a material id to its look (null = placeholder colour).
@@ -60,17 +67,39 @@ public sealed class PNGroundView : MonoBehaviour
     {
         if (host == null) throw new ArgumentNullException(nameof(host));
         if (looks == null) throw new ArgumentNullException(nameof(looks));
-        var data = host.Data;
-        float canvasMetres = (data.GroundPerChunk + 2 * PNGroundBaker.BorderCells) * data.CellSize * data.GroundFactor;
-        float density = Mathf.Min(pixelsPerMetre, Mathf.Floor(MaxCanvasPixels / canvasMetres));
         var view = host.gameObject.AddComponent<PNGroundView>();
-        view.Host = host; view.PixelsPerMetre = density;
-        view.baker = new PNGroundBaker(data, m => m < data.Palette.Count ? looks(data.Palette[m]) : null, density) { SurfaceWeights = surfaceWeights };
-        view.ChunkPixels = view.baker.ChunkPixels.width;
-        view.BytesPerChunk = (long)view.ChunkPixels * view.ChunkPixels * 4 * 4 / 3;
+        view.Host = host; view.lookByMaterial = looks; view.weights = surfaceWeights;
+        view.BuildBaker(pixelsPerMetre);
         view.MemoryBudget = Application.isMobilePlatform ? PhoneMemoryBudget : PcMemoryBudget;
         view.block = new MaterialPropertyBlock();
+        live.Add(view);
         return view;
+    }
+
+    private void BuildBaker(float pixelsPerMetre)
+    {
+        var data = Host.Data;
+        float canvasMetres = (data.GroundPerChunk + 2 * PNGroundBaker.BorderCells) * data.CellSize * data.GroundFactor;
+        PixelsPerMetre = Mathf.Min(pixelsPerMetre, Mathf.Floor(MaxCanvasPixels / canvasMetres));
+        var looks = lookByMaterial;
+        baker = new PNGroundBaker(data, m => m < data.Palette.Count ? looks(data.Palette[m]) : null, PixelsPerMetre) { SurfaceWeights = weights };
+        ChunkPixels = baker.ChunkPixels.width;
+        BytesPerChunk = (long)ChunkPixels * ChunkPixels * 4 * 4 / 3;
+    }
+
+    // A changed density: every picture and the baker go (the chunks draw the placeholder colours meanwhile), so the shared looks may be rebuilt at the new size. Resume builds the baker again; the view
+    // then bakes as usual (or Prepare bakes the ring at once).
+    public void Suspend()
+    {
+        if (disposed || baker == null) return;
+        foreach (var index in new List<int>(resident.Keys)) ReleaseChunk(index);
+        DropTextures();
+        baker.Dispose(); baker = null;
+    }
+    public void Resume(float pixelsPerMetre)
+    {
+        if (disposed || Host == null || Host.Data == null) return;
+        Suspend(); BuildBaker(pixelsPerMetre);
     }
 
     private bool KeepsAll => (long)Host.Data.ChunkCount * BytesPerChunk <= MemoryBudget;
@@ -78,10 +107,12 @@ public sealed class PNGroundView : MonoBehaviour
     // Under the loading cover: bakes the wanted ring around `focus` (or every chunk when the world fits the budget), up to `budgetMs` of submit time per frame. The world is ready when it ends.
     public IEnumerator Prepare(Vector3 focus, double budgetMs = 30)
     {
+        if (baker == null) yield break;
         ChooseWanted(focus, all: KeepsAll);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (var index in new List<int>(wanted))
         {
+            if (baker == null) yield break;                              // suspended or disposed while waiting
             if (!NeedsBake(index)) continue;
             BakeChunk(index);
             if (clock.Elapsed.TotalMilliseconds >= budgetMs) { yield return null; clock.Restart(); }
@@ -90,7 +121,7 @@ public sealed class PNGroundView : MonoBehaviour
 
     private void LateUpdate()
     {
-        if (disposed || Host == null || Host.Data == null) return;
+        if (disposed || baker == null || Host == null || Host.Data == null) return;
         frame++;
         var camera = CameraOverride != null ? CameraOverride : PNViewCamera.Current;
         if (camera == null) return;
@@ -122,7 +153,7 @@ public sealed class PNGroundView : MonoBehaviour
     {
         var data = Host.Data; float chunkMetres = PNGridWorldLimits.ChunkCells * data.CellSize;
         int fx = Mathf.Clamp(Mathf.FloorToInt(focus.x / chunkMetres), 0, data.ChunksX - 1), fz = Mathf.Clamp(Mathf.FloorToInt(focus.z / chunkMetres), 0, data.ChunksZ - 1);
-        FocusChunk = new Vector2Int(fx, fz);
+        FocusChunk = new Vector2Int(fx, fz); LastFocus = focus;
         wanted.Clear();
         int radius = all || KeepsAll ? Math.Max(data.ChunksX, data.ChunksZ) : ViewRadius;
         for (int z = Math.Max(0, fz - radius); z <= Math.Min(data.ChunksZ - 1, fz + radius); z++)
@@ -148,6 +179,7 @@ public sealed class PNGroundView : MonoBehaviour
     public void BakeChunk(int index)
     {
         if (disposed) throw new ObjectDisposedException(nameof(PNGroundView));
+        if (baker == null) return;
         var data = Host.Data; int cx = index % data.ChunksX, cz = index / data.ChunksX;
         var renderer = Host.ChunkRenderer(index); if (renderer == null) return;
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -206,11 +238,16 @@ public sealed class PNGroundView : MonoBehaviour
     public void Dispose()
     {
         if (disposed) return; disposed = true;
+        live.Remove(this);
+        DropTextures();
+        baker?.Dispose(); baker = null;
+    }
+    private void DropTextures()
+    {
         foreach (var rt in resident.Values) { rt.Release(); Kill(rt); }
         foreach (var rt in pool) { rt.Release(); Kill(rt); }
         resident.Clear(); pool.Clear(); signatureOf.Clear();
         if (canvas != null) { canvas.Release(); Kill(canvas); canvas = null; }
-        baker?.Dispose(); baker = null;
     }
     private void OnDestroy() => Dispose();
 }

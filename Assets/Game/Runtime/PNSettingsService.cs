@@ -15,6 +15,15 @@ public static class PNSettingsService
     public static event Action Changed;
     // Raised by Apply (the one Save) after it is stored, when the ink or shadow choice changed: the Hall re-builds its atlases under the cover (PNVisualLookApply).
     public static event Action VisualLookChanged;
+    // Raised by Apply after it is stored, when the ground's sharpness in force changed: grid worlds that are loaded bake their ground again (PNGroundDetailApply).
+    public static event Action GroundDetailChanged;
+    // Resolution / window mode are tried first and stored only when the player confirms (ConfirmDisplay); otherwise the window goes back.
+    public static bool DisplayPending { get; private set; }
+    public static bool DisplaySupported => !Application.isMobilePlatform;
+    private static PNUserSettings pendingDisplay;
+    private static int revertWidth, revertHeight;
+    private static FullScreenMode revertMode;
+    public static int GroundPixelsPerMetre { get { return PNGroundDetails.PixelsPerMetre(Current.GroundDetail, Application.isMobilePlatform); } }
     public static PNUserSettings Current { get { EnsureLoaded(); return current; } }
     public static string FilePath { get { EnsureLoaded(); return store.FilePath; } }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -40,7 +49,7 @@ public static class PNSettingsService
     public static void Shutdown()
     {
         if (ownsFramePolicy) { Application.targetFrameRate = previousFps; QualitySettings.vSyncCount = previousVSync; ownsFramePolicy = false; }
-        store = null; current = null; SaveError = null;
+        store = null; current = null; SaveError = null; DisplayPending = false; pendingDisplay = null;
     }
     public static void Load(PNSettingsStore source)
     {
@@ -50,7 +59,7 @@ public static class PNSettingsService
         // A phone starts with the lightest look: baked shadow (ink is baked by default everywhere). Only a missing/corrupt file gets this; a saved choice is kept.
         if (Application.isMobilePlatform && (result.Status == PNSettingsLoadStatus.Missing || result.Status == PNSettingsLoadStatus.Corrupt)) current = current.WithPaperShadow(PNPaperShadowMode.Baked);
         SaveError = result.Status == PNSettingsLoadStatus.Unsupported || result.Status == PNSettingsLoadStatus.Unavailable ? result.Diagnostic : null;
-        ApplyFramePolicy(); ApplyVisualPolicy();
+        ApplyFramePolicy(); ApplyVisualPolicy(); ApplyDisplayPolicy(current);
         if (result.Status == PNSettingsLoadStatus.Legacy) Persist();
     }
     public static void EnsureLoaded()
@@ -134,14 +143,57 @@ public static class PNSettingsService
     public static bool Apply(PNUserSettings draft)
     {
         EnsureLoaded();if(draft==null)throw new ArgumentNullException(nameof(draft));
-        if(!VisualLookChangeAllowed){draft=draft.WithInkMode(current.InkMode).WithPaperShadow(current.PaperShadow);}
+        if(!VisualLookChangeAllowed){draft=draft.WithInkMode(current.InkMode).WithPaperShadow(current.PaperShadow).WithGroundDetail(current.GroundDetail);}
+        bool ground=PNGroundDetails.PixelsPerMetre(draft.GroundDetail,Application.isMobilePlatform)!=GroundPixelsPerMetre;
+        // A new window size or mode is only tried here: the file keeps the old one until ConfirmDisplay.
+        if(DisplayPending)RevertDisplay();
+        var wanted=draft;bool display=DisplaySupported&&DisplayChangedBy(draft);
+        if(display)draft=draft.WithWindowMode(current.WindowMode).WithScreenSize(current.ScreenWidth,current.ScreenHeight);
         if(draft.Locale!=null)PNLocalization.Select(PNLocalizationCatalog.Code(draft.Locale),false);
         bool look=LookChangedBy(draft);bool changed=draft.ToJsonOrNull()!=current.ToJsonOrNull();current=draft;ApplyFramePolicy();ApplyVisualPolicy();
         if(current.Locale==null&&PNLocalization.IsReady)ResolveDefaultLocale(PNLocalization.Selected);
         bool saved=!changed&&SaveError==null&&File.Exists(store.FilePath)||Persist();
+        if(display)
+        {
+            revertWidth=Screen.width;revertHeight=Screen.height;revertMode=Screen.fullScreenMode;
+            pendingDisplay=wanted;DisplayPending=true;ApplyDisplayPolicy(wanted);
+        }
         Notify();
-        if(look&&VisualLookChanged!=null)foreach(Action listener in VisualLookChanged.GetInvocationList())try{listener();}catch(Exception e){Debug.LogException(e);}
+        if(look)Raise(VisualLookChanged);
+        if(ground)Raise(GroundDetailChanged);
         return saved;
+    }
+    private static void Raise(Action handlers)
+    { if(handlers==null)return;foreach(Action listener in handlers.GetInvocationList())try{listener();}catch(Exception e){Debug.LogException(e);} }
+    public static bool DisplayChangedBy(PNUserSettings draft) => draft.WindowMode != current.WindowMode || draft.ScreenWidth != current.ScreenWidth || draft.ScreenHeight != current.ScreenHeight;
+    // The player keeps the window they are looking at: now it is stored.
+    public static bool ConfirmDisplay()
+    {
+        EnsureLoaded();if(!DisplayPending)return SaveError==null;
+        current=current.WithWindowMode(pendingDisplay.WindowMode).WithScreenSize(pendingDisplay.ScreenWidth,pendingDisplay.ScreenHeight);
+        DisplayPending=false;pendingDisplay=null;bool saved=Persist();Notify();return saved;
+    }
+    // Not confirmed (button, Escape, timeout, the view went away): the window as it was before the Save. Nothing was stored.
+    public static void RevertDisplay()
+    {
+        if(!DisplayPending)return;
+        DisplayPending=false;pendingDisplay=null;
+        Screen.SetResolution(revertWidth,revertHeight,revertMode);Notify();
+    }
+    // Default / default leaves the window exactly as the system (or the command line) opened it.
+    private static void ApplyDisplayPolicy(PNUserSettings settings)
+    {
+        if(!DisplaySupported||settings.WindowMode==PNWindowMode.Default&&settings.ScreenWidth==0)return;
+        var mode=settings.WindowMode==PNWindowMode.Fullscreen?FullScreenMode.FullScreenWindow:settings.WindowMode==PNWindowMode.Windowed?FullScreenMode.Windowed:Screen.fullScreenMode;
+        int width=settings.ScreenWidth,height=settings.ScreenHeight;
+        if(width==0)
+        {
+            // Only the mode was chosen: fullscreen takes the screen's size; a window leaving fullscreen takes three quarters of it.
+            if(mode!=FullScreenMode.Windowed){width=Display.main.systemWidth;height=Display.main.systemHeight;}
+            else if(Screen.fullScreenMode!=FullScreenMode.Windowed){width=Display.main.systemWidth*3/4;height=Display.main.systemHeight*3/4;}
+            else{width=Screen.width;height=Screen.height;}
+        }
+        Screen.SetResolution(width,height,mode);
     }
     // The Visual look reads the player's overlap-shadow and ink choices from here (actors re-select their material on the next tick).
     private static void ApplyVisualPolicy() { PNVisualPaperSettings.Mode = current.PaperShadow; PNVisualPaperSettings.Ink = current.InkMode; }

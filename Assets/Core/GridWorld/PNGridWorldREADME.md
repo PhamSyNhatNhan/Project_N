@@ -86,7 +86,7 @@ and its rebuild, the lease, five Star enemy bodies (production `PNEnemyStat` + `
 - Checks: smoke `Tests/EveEngine/PNGridMapToolTests.cs`; Play Mode `Assets/Tests/Core/PNGridMapPlayReview.cs` (24 checks, `Begin(dir)`, results.txt).
 
 ## Terrains, locomotions and barriers (G12)
-- A ground names a TERRAIN (`terrains` registry: `project_n:land`, `void`, `rock`; a mod adds more). A body has a LOCOMOTION (`locomotions` registry: the terrains it stands on; `project_n:ground` = land, `project_n:air` = land + void + rock). `solid` is only "a cell with an obstacle"; the border of a map is a ring of void cells.
+- A ground names a TERRAIN (`terrains` registry: `project_n:land`, `void`, `rock`, `water` since GS9; a mod adds more, but only ONE barrier layer is left). A body has a LOCOMOTION (`locomotions` registry: the terrains it stands on; `project_n:ground` = land, `project_n:air` = land + void + rock + water). Water is a still material (`project_n:water`) on its own terrain: walking bodies cannot stand on it. `solid` is only "a cell with an obstacle"; the border of a map is a ring of void cells.
 - Where grounds of different terrain meet (GS3: along the polygon edges of the layers, `PNGroundBorders`), `PNGridWorldHost` builds a thin barrier on the border terrain's side, on a physics layer of its own (`PNTerrainLayers`: layers 14-17, one per terrain except land, by id order; more than 4 terrains is a content error). A body ignores (`Rigidbody.excludeLayers`) the layers of the terrains its locomotion stands on. The floor collider is continuous under void (void draws nothing).
 - `PNTraversal` (on every body the factory spawns) holds the locomotion in force: the body's own (`body.locomotion`, default ground) unless `Push(id)` puts another on it (highest priority wins) until `Pop(handle)`. The registered Action `project_n:locomotion_action` (`{locomotion, duration}`) does this for a skill. Nothing else changes it: a high jump is still ground.
 - Fall rule: a body on a point its locomotion cannot stand on (GS3: the terrain at the exact point, `TerrainAtPoint`; a push ended over a hole) goes back to the last cell its own locomotion stood on, no damage; it reads the ground data, never rays, and runs only where the body is moved (host or owner, not `RemoteOwnerHost`).
@@ -117,7 +117,7 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - An edit that no longer fits when its turn comes is counted in `RejectedEdits` / `LastRejection` and changes nothing.
 
 **Registries and JSON** (`extensions.project_n`)
-- `groundShapes` and `groundShapeRules`: data for a factory chosen by `factoryId` (`project_n:shape_polygon`, `project_n:shape_rules_table`). Factories are registered in code.
+- `groundShapes` and `groundShapeRules`: data for a factory chosen by `factoryId` (`project_n:shape_polygon`, `project_n:shape_rules_table`). Factories are registered in code; a mod's DLL adds its own (see "Mod ground").
 - `groundInks`.
 - `grounds`: `extends` up to 4 deep, `shapes` patterns, `rules`, `allowedBelow`, `indestructible`, `order`, `look` (mode `baked`, or `drawn` since GS6: see "Drawn ground look").
 - The base set is in `StreamingAssets/BaseContent/world/grounds.json`. Only the factories and the full square `project_n:shape.square` are in code.
@@ -144,7 +144,8 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - `PNGroundView` sits on the host root. Each chunk near the view focus gets its own baked RenderTexture (with mips), set on the chunk renderer through a MaterialPropertyBlock. The ground material is `PN/GroundSurface`, which falls back to the vertex placeholder colour while a chunk is not baked.
   - Wanted chunks: within `ViewRadius` (1) of where the view camera's forward ray meets the floor; a world that fits the budget keeps every chunk.
   - Memory budget PC 160 MB, phone 32 MB; the least recently wanted chunk is released first, a wanted one never. At most 1 bake per frame (4 ms budget). A chunk is rebaked when the summed version of its 3x3 neighbourhood changes.
-  - Density 64 px/m on PC, 16 on phone, lowered if the bake canvas would pass 4096 px. No graphics device: no bake.
+  - Density: the player's ground sharpness (Settings, 64 / 32 / 16 px/m; until chosen PC 64, phone 16), lowered if the bake canvas would pass 4096 px. No graphics device: no bake. A changed choice rebakes the
+    loaded worlds (`PNGroundDetailApply`: `PNGroundView.Suspend`, looks rebuilt at the new picture size, `Resume`); the memory budget stays the device's.
 - `PNGridWorldProvider` loads the looks and bakes the first ring around the entry point under the cover, then logs `Ground bake <map>: ...`.
 - Presentation only: every machine bakes from its own cells; nothing is sent.
 - Play review: `Assets/Tests/Core/PNGroundSurfacePlayReview.cs` (trigger `.utmp/GroundSurfaceTrigger.txt`; run it in an empty scene, PNHall reloads itself to the title screen).
@@ -155,7 +156,17 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - Frame keys (`PNGroundDrawnGeometry.RequiredKeys`): each allowed registered shape x variant x subset of the footprint sides that variant touches. Exposed sides and the outline are pure lattice geometry (`Exposed`, `Placements`, `OutlineOf`), the same on every machine.
 - `PNGroundBaker` draws frames (missing ones fall back to the `baked` steps for those cells) or strips and corner pictures, in `Hidden/PN/GroundBake` passes 4 and 5. `PNGroundLooks` warns once for a material with missing or out-of-atlas frames. A base material must have every frame (smoke `PNGroundDrawnTests`).
 - Picture conventions and the template sheet (`Tools/Project N/Ground Frame Sheets`, `PNGroundDrawnArt.Layout`) are in GroundSurfacePlan 10.6. Base drawn materials (exported 2026-12-07): `project_n:flagstone` (extends stone, terrain land, square + diag_*, `frames`, `world/ground/flagstone_atlas.png`) and `project_n:meadow` (extends grass, `strokes`, `world/ground/meadow_*.png`); their pictures come from `PNGroundPlaceholderTool.GenerateDrawn`. Edit Mode preview: `Assets/Tests/Core/PNGroundDrawnPreview.Run(dir)`.
-- Presentation only, nothing on the wire; a mod's pictures come from its own pack.
+- Presentation only, nothing on the wire; a mod's pictures come from its own pack (through `extends`, from the pack that wrote them).
+
+## Mod ground: shapes, rules and pictures (Docs/GroundSurfacePlan.md GS8; RulesVersion project_n:235)
+
+- A mod's DLL registers factories in `EveCodeMod.Register`: `PNGroundShapeFactoryDefinition` (an `IPNGroundShapeImplementation`) and `PNGroundShapeRulesFactoryDefinition` (an `IPNGroundShapeRules`, optionally `IPNGroundFillRules`). Its JSON declares the shapes, rules and materials that name them. Working example: `Tests/EveEngine/ModFixtures/SmokeCodeMod.cs` and `EveCodeModTests.cs`.
+- **Contract, for mod authors:** the code must be PURE: the same parameters, variant, neighbours, cell and seed give the same result on every machine. No clock, no random numbers besides the given seed, no outside or mutable state, no floating point that decides a lattice point. The game cannot detect code that is not pure; it shows up as machines disagreeing.
+- Shape code runs once, at content load, for every variant. A result outside the frame, self-crossing, over the limits, or an exception refuses the definition with an error.
+- Rules code runs only while a map is built or auto-shaped. The engine reads `Neighbours`, `Shapes` and `FillShapes` once (`PNGuardedGroundRules`); every fill shape is also in `Shapes`. An exception, or an answer outside the declared list, gives that cell the full square (a fill leaves the cell empty) and one warning per rules definition (`PNGroundModWarnings`).
+- Collision, navigation and the bake read only the canonical geometry, never mod code.
+- Pictures are paths inside a pack. A material reads them from the pack that wrote the `surfaces` / `drawn` block, so `extends` of a base material keeps the base pictures (`PNGroundDefinition.SurfacePack` / `DrawnPack`). A missing picture draws the material in its map colour with one warning.
+- Mobile loads no DLL mods. The map tool shows base content only.
 
 ## Map tool: ground layers and shapes (Docs/GroundSurfacePlan.md GS7 and 10.7; RulesVersion project_n:234)
 

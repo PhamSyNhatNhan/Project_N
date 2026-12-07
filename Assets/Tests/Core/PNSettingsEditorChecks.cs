@@ -60,6 +60,23 @@ public static class PNSettingsEditorChecks
             Check(PNLocalization.Selected=="vi"&&PNSettingsService.Current.Locale=="fr"&&new PNSettingsStore(dir).Load().Value.Locale=="fr","unload fallback preserves preference");
             using(var content=MakeContent()){PNLocalization.PublishContent(catalog,content);Check(PNLocalization.Selected=="fr","locale restored when catalog returns");}
             PNSettingsService.SetLocale("en");
+            // Ground sharpness: its own event, only when the pixels per metre in force change.
+            int grounds=0;Action onGround=()=>grounds++;PNSettingsService.GroundDetailChanged+=onGround;
+            Check(PNSettingsService.Apply(PNSettingsService.Current.WithGroundDetail(PNGroundDetail.High))&&grounds==0&&PNSettingsService.GroundPixelsPerMetre==64,"choosing the device's own level rebakes nothing");
+            Check(PNSettingsService.Apply(PNSettingsService.Current.WithGroundDetail(PNGroundDetail.Low))&&grounds==1&&PNSettingsService.GroundPixelsPerMetre==16&&new PNSettingsStore(dir).Load().Value.GroundDetail==PNGroundDetail.Low,"a lower level is stored and announced once");
+            PNSettingsService.GroundDetailChanged-=onGround;
+            // Window size and mode: tried first, stored only when confirmed.
+            Check(PNSettingsService.Apply(PNSettingsService.Current.WithScreenSize(1280,720).WithFrameRate(60))&&PNSettingsService.DisplayPending,"a new window size waits for confirmation");
+            var onDisk=new PNSettingsStore(dir).Load().Value;
+            Check(onDisk.ScreenWidth==0&&onDisk.TargetFrameRate==60&&PNSettingsService.Current.ScreenWidth==0,"the rest is stored, the size is not yet");
+            PNSettingsService.RevertDisplay();
+            Check(!PNSettingsService.DisplayPending&&new PNSettingsStore(dir).Load().Value.ScreenWidth==0,"revert stores nothing");
+            PNSettingsService.Apply(PNSettingsService.Current.WithScreenSize(1280,720).WithWindowMode(PNWindowMode.Windowed));
+            Check(PNSettingsService.ConfirmDisplay()&&!PNSettingsService.DisplayPending,"confirm ends the wait");
+            onDisk=new PNSettingsStore(dir).Load().Value;
+            Check(onDisk.ScreenWidth==1280&&onDisk.ScreenHeight==720&&onDisk.WindowMode==PNWindowMode.Windowed&&onDisk.GroundDetail==PNGroundDetail.Low,"a confirmed size and mode are stored");
+            PNSettingsService.Apply(PNSettingsService.Current.WithScreenSize(1600,900));PNSettingsService.Shutdown();PNSettingsService.Load(new PNSettingsStore(dir));
+            Check(!PNSettingsService.DisplayPending&&PNSettingsService.Current.ScreenWidth==1280,"quitting while unconfirmed keeps the stored size");
             string legacy=Path.Combine(dir,"legacy");Directory.CreateDirectory(legacy);PNLanguagePreferenceStore.Save(Path.Combine(legacy,"localization.json"),"en");
             PNSettingsService.Shutdown();PNSettingsService.Load(new PNSettingsStore(legacy));
             Check(File.Exists(Path.Combine(legacy,"settings.json"))&&File.Exists(Path.Combine(legacy,"localization.json")),"migration writes new and keeps legacy");

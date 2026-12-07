@@ -212,16 +212,100 @@ public sealed class PNGroundShapeRulesDefinition : EveIIdentified
     public string Description { get; }
     private readonly JObject parameters;
     public JObject Parameters => (JObject)parameters.DeepClone();
-    // Shared and immutable: rules are pure, so one instance serves every world.
+    // Shared and immutable: rules are pure, so one instance serves every world. Always the guarded view (PNGuardedGroundRules) of the factory's instance: the engine never calls mod rules directly.
     [JsonIgnore] public IPNGroundShapeRules Rules { get; }
     public PNGroundShapeRulesDefinition(EveId id, PNGroundShapeRulesFactoryDefinition factory, JObject parameters, string description = "")
     {
         if (!id.IsValid || id.ToString().Length > PNGroundDefinition.MaxText) throw new FormatException("Ground shape rules need a valid id.");
         if (factory == null) throw new ArgumentNullException(nameof(factory));
         Id = id; FactoryId = factory.Id; Description = description ?? ""; this.parameters = (JObject)(parameters ?? new JObject()).DeepClone();
-        try { Rules = factory.Create(this.parameters); }
+        try { Rules = PNGuardedGroundRules.Wrap(id, factory.Create(this.parameters)); }
         catch (FormatException error) { throw new FormatException("Rules " + id + ": " + error.Message); }
         catch (Exception error) when (!(error is OutOfMemoryException)) { throw new FormatException("Rules " + id + ": its implementation " + factory.Implementation + " failed: " + error.Message); }
+    }
+}
+
+// The engine's view of one rules instance (4.3). What the rules declare (Neighbours, Shapes, FillShapes) is read ONCE, here, and checked, so a faulty declaration refuses the definition at content load.
+// At run time (building a map, auto-shaping) an exception, or an answer outside what was declared, never leaves the guard: that cell takes the full square (a fill leaves the cell empty) and the rules
+// are reported once (PNGroundModWarnings). The guard cannot detect rules that are not pure: that stays the author's contract.
+public class PNGuardedGroundRules : IPNGroundShapeRules
+{
+    public const int MaxShapes = 1024;
+    protected readonly IPNGroundShapeRules inner;
+    public EveId Id { get; }
+    public int Neighbours { get; }
+    public IReadOnlyCollection<EveId> Shapes { get; }
+    private readonly HashSet<EveId> declared;
+    private bool warned;
+
+    protected PNGuardedGroundRules(EveId id, IPNGroundShapeRules rules)
+    {
+        Id = id; inner = rules; Neighbours = rules.Neighbours;
+        Shapes = Declared(rules.Shapes, "Shapes"); declared = new HashSet<EveId>(Shapes);
+    }
+    public static PNGuardedGroundRules Wrap(EveId id, IPNGroundShapeRules rules) => rules is IPNGroundFillRules ? new PNGuardedGroundFillRules(id, rules) : new PNGuardedGroundRules(id, rules);
+
+    protected EveId[] Declared(IReadOnlyCollection<EveId> shapes, string what)
+    {
+        if (shapes == null) throw new FormatException(what + " is missing.");
+        var list = shapes.ToArray();
+        if (list.Length > MaxShapes || list.Any(s => !s.IsValid)) throw new FormatException(what + " lists at most " + MaxShapes + " valid shape ids.");
+        return list.Distinct().ToArray();
+    }
+
+    public PNGroundRuleResult Evaluate(in PNGroundRuleInput input)
+    {
+        try
+        {
+            var answer = inner.Evaluate(input);
+            if (declared.Contains(answer.Shape)) return answer;
+            Fault("answered " + (answer.Shape.IsValid ? answer.Shape.ToString() : "no shape") + ", which it does not list in Shapes", input);
+        }
+        catch (Exception error) when (!(error is OutOfMemoryException)) { Fault("threw " + error.GetType().Name + ": " + error.Message, input); }
+        return new PNGroundRuleResult(PNGridIds.SquareShape);
+    }
+
+    protected void Fault(string what, in PNGroundRuleInput input)
+    {
+        if (warned) return;
+        warned = true;
+        PNGroundModWarnings.Warn("Ground rules " + Id + " (" + inner.GetType().FullName + ") " + what + " at ground cell (" + input.Gx + "," + input.Gz + ") layer " + input.Layer + ". Such cells take the full square.");
+    }
+}
+
+public sealed class PNGuardedGroundFillRules : PNGuardedGroundRules, IPNGroundFillRules
+{
+    public IReadOnlyCollection<EveId> FillShapes { get; }
+    internal PNGuardedGroundFillRules(EveId id, IPNGroundShapeRules rules) : base(id, rules)
+    {
+        FillShapes = Declared(((IPNGroundFillRules)rules).FillShapes, "FillShapes");
+        if (FillShapes.Any(s => !Shapes.Contains(s))) throw new FormatException("Every fill shape is also listed in Shapes.");
+    }
+    public bool TryFill(in PNGroundRuleInput input, out PNGroundRuleResult result)
+    {
+        try
+        {
+            if (!((IPNGroundFillRules)inner).TryFill(input, out result)) { result = default; return false; }
+            if (FillShapes.Contains(result.Shape)) return true;
+            Fault("filled with a shape it does not list in FillShapes", input);
+        }
+        catch (Exception error) when (!(error is OutOfMemoryException)) { Fault("threw " + error.GetType().Name + " while filling: " + error.Message, input); }
+        result = default; return false;
+    }
+}
+
+// Where a mod fault the engine absorbed is reported. The default writes to the Unity console (standard error outside Unity); a check may listen instead.
+public static class PNGroundModWarnings
+{
+    public static Action<string> Sink;
+    public static void Warn(string message)
+    {
+        if (Sink != null) { Sink(message); return; }
+#if UNITY_5_3_OR_NEWER
+        UnityEngine.Debug.LogWarning(message);
+#else
+        Console.Error.WriteLine(message);
+#endif
     }
 }
 

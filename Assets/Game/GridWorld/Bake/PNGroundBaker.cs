@@ -46,7 +46,8 @@ public sealed class PNGroundBaker : IDisposable
 
         // Builds a look from a definition with a `look` block, its ink (or null) and a loader of its surface pictures (all the same size, RGBA). `maxSize` (> 0) halves the pictures (box filter)
         // until they fit: the game asks for TileMetres x its density (1024 px on PC, 256 on a phone), so a picture never holds more detail than the bake can show. `keepReadable` false frees the CPU copy.
-        public static Look Create(PNGroundDefinition definition, PNGroundInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true)
+        // `drawnImage` (default: `image`) loads the drawn pictures, which `extends` may take from another pack than the surfaces.
+        public static Look Create(PNGroundDefinition definition, PNGroundInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true, Func<string, Texture2D> drawnImage = null)
         {
             if (definition?.Look == null) throw new ArgumentException("Ground " + definition?.Id + " has no look.");
             var surfaces = definition.Look.Surfaces;
@@ -68,7 +69,7 @@ public sealed class PNGroundBaker : IDisposable
             }
             array.Apply(true, !keepReadable);
             var look = new Look { Definition = definition, Surfaces = array, OwnsSurfaces = true, Seed = StableSeed(definition.Id.ToString()) };
-            try { LoadDrawn(look, definition.Look.Drawn, image, maxSize > 0 ? maxSize / TileMetres : 0, keepReadable); }
+            try { LoadDrawn(look, definition.Look.Drawn, drawnImage ?? image, maxSize > 0 ? maxSize / TileMetres : 0, keepReadable); }
             catch { look.Dispose(); throw; }
             if (ink != null)
             {

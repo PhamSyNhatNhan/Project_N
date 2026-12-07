@@ -34,5 +34,16 @@
   "project_n:settings.fps": "FPS",
   "project_n:settings.unlimited": "Unlimited",
   "project_n:settings.close": "Close menu",
-  "project_n:settings.save_failed": "Applied, but settings could not be saved."
+  "project_n:settings.save_failed": "Applied, but settings could not be saved.",
+  "project_n:settings.ground_detail": "Ground sharpness",
+  "project_n:settings.ground_detail.high": "High",
+  "project_n:settings.ground_detail.medium": "Medium",
+  "project_n:settings.ground_detail.low": "Low (lightest)",
+  "project_n:settings.resolution": "Resolution",
+  "project_n:settings.window_mode": "Window mode",
+  "project_n:settings.window_mode.fullscreen": "Fullscreen",
+  "project_n:settings.window_mode.windowed": "Windowed",
+  "project_n:settings.display_confirm": "Keep this display? Reverting in {0} s",
+  "project_n:settings.display_keep": "Keep",
+  "project_n:settings.display_revert": "Revert"
 }

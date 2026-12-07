@@ -109,12 +109,25 @@ public sealed partial class PNBuffContentBatch
             effective[id] = result;
             return result;
         }
+        // The pack whose folder holds the pictures of one `look` block: the nearest material of the extends chain that writes it (a registered parent already knows).
+        string PicturePack(EveId id, string block)
+        {
+            while (pendingGrounds.TryGetValue(id, out var pending))
+            {
+                if (pending.entry["look"] is JObject look && look[block] != null) return id.Namespace;
+                if (pending.entry["extends"] == null || pending.entry["extends"].Type == JTokenType.Null) return id.Namespace;
+                id = EveId.Parse(String(pending.entry, "extends"));
+            }
+            if (!hub.Grounds().TryGet(id, out var registered)) return id.Namespace;
+            return block == "surfaces" ? registered.SurfacePack : registered.DrawnPack;
+        }
         foreach (var pair in pendingGrounds)
         {
             var (json, depth) = Effective(pair.Key);
             var entry = pair.Value.entry; var document = pair.Value.document;
             var extends = entry["extends"] != null && entry["extends"].Type != JTokenType.Null ? EveId.Parse(String(entry, "extends")) : default;
             var definition = PNGroundDefinition.Parse(pair.Key, json, extends, depth);
+            definition.SurfacePack = PicturePack(pair.Key, "surfaces"); definition.DrawnPack = PicturePack(pair.Key, "drawn");
             Reference(definition.Terrain, document, hub.Terrains());
             if (definition.Rules.IsValid) Reference(definition.Rules, document, hub.GroundShapeRules());
             if (definition.Look != null && definition.Look.Ink.IsValid) Reference(definition.Look.Ink, document, hub.GroundInks());

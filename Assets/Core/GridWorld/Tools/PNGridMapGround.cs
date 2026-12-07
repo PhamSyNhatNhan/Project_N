@@ -250,7 +250,8 @@ public sealed partial class PNGridMapDoc
                 if (rules is IPNGroundFillRules filled && filled.FillShapes.Any(s => s.ToString() == ShapeAt(gx, gz, i))) continue;   // a filled inner corner stays
                 var answer = rules.Evaluate(Window(rules.Neighbours == 8 ? 3 : 5, gx, gz, i, own.Material, Filled(rules)));
                 var shape = c.Shape(answer.Shape.ToString());
-                if (shape == null || !definition.AllowsShape(answer.Shape.ToString()) || answer.Variant >= shape.Variants) { result.Skipped++; continue; }
+                // the full square is always allowed (it is also what a faulting mod rule gives, PNGuardedGroundRules)
+                if (shape == null || (answer.Shape != PNGridIds.SquareShape && !definition.AllowsShape(answer.Shape.ToString())) || answer.Variant >= shape.Variants) { result.Skipped++; continue; }
                 chosen.Add((gx, gz, i, answer.Shape.ToString(), answer.Variant, -1));
             }
             if (fill) Fills(chosen, ref result, gx, gz, count, layer, material);

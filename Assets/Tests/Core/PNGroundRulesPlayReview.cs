@@ -11,7 +11,7 @@ using UnityEngine;
 // river of stone (diagonal banks) and a round lake of stone made of four 2 x 2 arcs meeting at a chunk corner. Then: the barriers follow the polygons (rays stop on the diagonal and on the arc), real bodies driven into the
 // banks stop at the polygon edge plus their radius and slide along it, the fall rule reads the exact point (a body over stone in a land cell falls back, a body on land in a stone cell does not), a flyer crosses
 // the lake and falls back when its push ends, and a real enemy finds its way around the lake and along the river bank without ever standing on stone. Start it with `PNGroundRulesPlayReview.Begin(outputDirectory)`
-// in Play Mode (or the trigger file `.utmp/GroundRulesTrigger.txt`); read `results.txt`.
+// in Play Mode (or the trigger file `.utmp/GroundRulesTrigger.txt`: line 1 the output directory, line 2 optionally the ground of the river and lake, e.g. `project_n:water` (GS9)); read `results.txt`. Check texts say stone for whichever ground it is.
 public sealed class PNGroundRulesPlayReview : MonoBehaviour
 {
     public static event Action<bool, string> Finished;
@@ -31,6 +31,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
     private PNGridWorldData data;
     private Camera camera;
     private string output;
+    private string barrierGround = "project_n:stone"; private EveId barrier = PNTerrainIds.Rock;
     private int errors, checks;
     private float previousTimeScale; private int previousFrameRate, previousVSync; private bool previousBackground;
 
@@ -40,16 +41,16 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
     {
         var trigger = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".utmp", "GroundRulesTrigger.txt");
         if (!File.Exists(trigger)) return;
-        var directory = File.ReadAllText(trigger).Trim(); File.Delete(trigger);
-        Begin(directory);
+        var lines = File.ReadAllText(trigger).Trim().Split('\n'); File.Delete(trigger);
+        Begin(lines[0].Trim(), lines.Length > 1 ? lines[1].Trim() : null);
     }
 #endif
 
-    public static void Begin(string directory)
+    public static void Begin(string directory, string ground = null)
     {
         if (!Application.isPlaying) throw new InvalidOperationException("Start the ground rules review in Play Mode.");
         var root = new GameObject("Ground Rules Review"); DontDestroyOnLoad(root);
-        root.AddComponent<PNGroundRulesPlayReview>().Go(directory);
+        var review = root.AddComponent<PNGroundRulesPlayReview>(); if (!string.IsNullOrEmpty(ground)) review.barrierGround = ground; review.Go(directory);
     }
 
     private void Go(string directory)
@@ -94,6 +95,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         float deadline = Time.realtimeSinceStartup + 10;
         while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
         try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
+        PNGroundView.CameraOverride = null;
         Application.logMessageReceived -= Logged;
         Application.targetFrameRate = previousFrameRate; QualitySettings.vSyncCount = previousVSync; Application.runInBackground = previousBackground;
         bool pass = failure == null && errors == 0 && EveRegistrySession.State == EveSessionState.Stopped;
@@ -140,6 +142,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         runtime.BeginSession(EveSessionRole.Offline); session = EveRegistrySession.Context;
         scheduler = new EveEntityPreparationScheduler(session, PNGameBootstrap.Config.Preparation); worlds = new PNWorldRuntime(session, scheduler);
         gameObject.AddComponent<PNWorldPhysicsLoop>().Bind(session);
+        PNVisualPacks.Set("project_n", Path.Combine(Application.streamingAssetsPath, "BaseContent"));   // the review runtime publishes no packs: without this every ground is a placeholder colour
         world = worlds.Create(PNGridIds.SandboxTestFlat);
         float readyDeadline = Time.realtimeSinceStartup + 60;
         while (!world.CanExecute && world.State != EveWorldState.Failed && Time.realtimeSinceStartup < readyDeadline) yield return null;
@@ -149,8 +152,28 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Check(data.Width == 64 && data.Depth == 64 && data.ChunkCount == 4 && host != null && controller != null, "the flat world is 64 x 64 cells of 0.5 m in 4 chunks, with its host and edit gateway");
         Check(host.BarrierBoxCount == 0 && host.BarrierPrismCount == 0, "a world of land only has no barrier");
 
+        // ---- a changed ground sharpness bakes the loaded world again ----
+        var view = host.GetComponent<PNGroundView>();
+        Check(view != null && PNGroundView.Live.Contains(view), "the world has a live ground view");
+        PNGroundView.CameraOverride = camera;   // the review has no view camera: without this, edits would leave the pictures stale
+        var middle = new Vector3(16, 0, 16);
+        yield return view.Prepare(middle);
+        float fullDensity = view.PixelsPerMetre; int fullPixels = view.ChunkPixels;
+        Check(view.Resident > 0, "pictures are baked at " + fullDensity + " px/m (" + fullPixels + " px a chunk)");
+        view.Suspend();
+        Check(view.Suspended && view.Resident == 0, "suspending gives every picture back");
+        while (!PNGroundLooks.Prepare(session.Registry, PNGroundLooks.PictureSizeFor(16), 8)) yield return null;
+        view.Resume(16); yield return view.Prepare(middle);
+        Check(!view.Suspended && view.PixelsPerMetre == 16 && view.ChunkPixels == Mathf.RoundToInt(fullPixels * 16 / fullDensity) && view.PictureOf(0) != null && view.PictureOf(0).width == view.ChunkPixels,
+            "resumed at 16 px/m with smaller pictures (" + view.ChunkPixels + " px)");
+        Check(PNGroundDetailApply.Request(), "the apply step starts for a loaded grid world");
+        yield return Until(() => !PNGroundDetailApply.Busy && !view.Suspended && view.Resident > 0, 60, "the apply step finishes");
+        Note("after apply: " + view.PixelsPerMetre + " px/m, chunk " + view.ChunkPixels + ", picture " + (view.PictureOf(0) != null ? view.PictureOf(0).width : -1) + ", looks " + PNGroundLooks.Count + ", resident " + view.Resident + ", views " + PNGroundView.Live.Count);
+        Check(view.PixelsPerMetre == PNGroundView.Density && view.PictureOf(0).width == view.ChunkPixels && PNGroundLooks.Count > 0, "it ends at the density in force (" + PNGroundView.Density + " px/m)");
+
         // ---- the river and the lake, through the gateway ----
-        int stone = data.GroundIndexOf("project_n:stone");
+        int stone = data.GroundIndexOf(barrierGround); barrier = session.Registry.Grounds().Get(EveId.Parse(barrierGround)).Terrain;
+        Note("river and lake of " + barrierGround + ", terrain " + barrier);
         int neHalf = FindShape("project_n:shape.diag_", new[] { (L - 8, L - 8) }, new[] { (8, 8) });
         int swHalf = FindShape("project_n:shape.diag_", new[] { (8, 8) }, new[] { (L - 8, L - 8) });
         int c = 8, far = 2 * L - 8, mid = 343;   // 343 = 1.9 ground cells / sqrt 2: inside a convex quarter disc of radius 2 cells around the corner, outside a concave one
@@ -182,13 +205,13 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         // Every border here is slanted: the river's banks are diagonals and the lake is four arcs whose straight legs meet stone; the band ends at the world's edge, which is no border.
         Check(host.BarrierPrismCount > 0 && host.BarrierBoxCount == 0, "the slanted borders (diagonals, arcs) are prisms, and there is no axis-aligned border on this map");
         var lakeCentre = new Vector3(LakeCentre.x, 0, LakeCentre.y);
-        Check(host.TerrainAtPoint(16, 16) == PNTerrainIds.Rock && host.TerrainAtPoint(16, 12.05f) == PNTerrainIds.Rock && host.TerrainAtPoint(16, 11.95f) == PNTerrainIds.Land && host.TerrainAtPoint(20.05f, 16) == PNTerrainIds.Land && host.TerrainAtPoint(19.95f, 16) == PNTerrainIds.Rock, "the lake is round: stone up to 4 m from its centre");
-        Check(host.TerrainAtPoint(7.1f, 7.1f) == PNTerrainIds.Land && host.TerrainAtPoint(6.9f, 6.9f) == PNTerrainIds.Rock && host.TerrainAtPoint(4.1f, 4.1f) == PNTerrainIds.Rock && host.TerrainAtPoint(3.9f, 3.9f) == PNTerrainIds.Land, "the river is stone where x + z is 8 to 14 m");
+        Check(host.TerrainAtPoint(16, 16) == barrier && host.TerrainAtPoint(16, 12.05f) == barrier && host.TerrainAtPoint(16, 11.95f) == PNTerrainIds.Land && host.TerrainAtPoint(20.05f, 16) == PNTerrainIds.Land && host.TerrainAtPoint(19.95f, 16) == barrier, "the lake is round: stone up to 4 m from its centre");
+        Check(host.TerrainAtPoint(7.1f, 7.1f) == PNTerrainIds.Land && host.TerrainAtPoint(6.9f, 6.9f) == barrier && host.TerrainAtPoint(4.1f, 4.1f) == barrier && host.TerrainAtPoint(3.9f, 3.9f) == PNTerrainIds.Land, "the river is stone where x + z is 8 to 14 m");
         yield return null;
         Capture("river-and-lake");
 
         // ---- barriers on the polygons ----
-        int rockLayer = host.BarrierLayers[PNTerrainIds.Rock];
+        int rockLayer = host.BarrierLayers[barrier];
         var physics = world.PhysicsOwner.GetPhysicsScene();
         bool lakeHit = physics.Raycast(new Vector3(16, 1, 8), Vector3.forward, out var lakeRay, 10, 1 << rockLayer, QueryTriggerInteraction.Ignore);
         Check(lakeHit && Mathf.Abs(lakeRay.point.z - 12f) < .03f, "a ray along the floor towards the lake stops on the rock barrier at the arc (z " + (lakeHit ? lakeRay.point.z.ToString("F3") : "none") + ", edge 12.000)");
@@ -214,8 +237,8 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
             for (int k = 1; k < 8; k++) for (int j = 1; j < 8; j++)
             {
                 float px = (x + k / 8f) * data.CellSize, pz = (z + j / 8f) * data.CellSize; var at = host.TerrainAtPoint(px, pz);
-                if (!foundA && landCell && at == PNTerrainIds.Rock && Vector2.Distance(new Vector2(px, pz), LakeCentre) < LakeRadius - .02f) { stoneInLand = new Vector3(px, .02f, pz); foundA = true; }
-                if (!foundB && !landCell && host.TerrainAt(x, z) == PNTerrainIds.Rock && at == PNTerrainIds.Land && Vector2.Distance(new Vector2(px, pz), LakeCentre) > LakeRadius + .05f) { landInStone = new Vector3(px, .02f, pz); foundB = true; }
+                if (!foundA && landCell && at == barrier && Vector2.Distance(new Vector2(px, pz), LakeCentre) < LakeRadius - .02f) { stoneInLand = new Vector3(px, .02f, pz); foundA = true; }
+                if (!foundB && !landCell && host.TerrainAt(x, z) == barrier && at == PNTerrainIds.Land && Vector2.Distance(new Vector2(px, pz), LakeCentre) > LakeRadius + .05f) { landInStone = new Vector3(px, .02f, pz); foundB = true; }
             }
         }
         Check(foundA && foundB, "the lake's rim has points of stone in land cells and points of land in stone cells");
