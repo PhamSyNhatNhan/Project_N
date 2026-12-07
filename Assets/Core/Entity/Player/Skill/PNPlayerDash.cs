@@ -22,7 +22,7 @@ public sealed class PNPlayerDashSettings
 public partial class PNPlayerSkill
 {
     protected virtual EveId PlayerDashSkillId => EveId.Parse("base:player_dash");
-    public override IEnumerable<EveId> BuiltInSkillIds => new[]{PlayerDashSkillId};
+    public override IEnumerable<EveId> BuiltInSkillIds => new[]{PlayerDashSkillId,ItemUseSkillId};
     public override IEnumerable<Type> Dependencies => new[]{typeof(PNAbilityManager),typeof(PNStat),typeof(PNControlManager)};
     public PNPlayerDashSettings DashSettings { get; private set; }
     public PNAbilityCooldown DashRecovery { get; private set; }
@@ -156,6 +156,6 @@ public partial class PNPlayerSkill
     {
         if(!HasGameplayAuthority){if(IsPredictingDash)AdvancePlayerDash(playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime);AdvancePredictedBindings(playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime);return;}
         var delta = playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime;
-        AdvanceAuxiliaryEffects(delta); AdvancePlayerDash(delta); AdvanceBindings(delta);
+        AdvanceAuxiliaryEffects(delta); AdvancePlayerDash(delta); AdvanceItemUse(delta); AdvanceBindings(delta);
     }
 }

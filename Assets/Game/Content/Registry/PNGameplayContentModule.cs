@@ -90,7 +90,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         {
             var gridDescriptor=new PNGridWorldDescriptor(width,depth,.5f,mapId.ToString(),1);
             worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(worldId+"/v1/"+gridDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(gridDescriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature})));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature})));
         }
         // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>`, so ordinary content and the RulesVersion stay as they are.
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
@@ -123,6 +123,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNBuffGameplayContent.Register(hub);
         PNInstances.Create(hub);
         PNPlaceableContent.Register(hub);
+        PNItemPartContent.Register(hub);
         PNAreaGameplayContent.Register(hub);
         PNBlastGameplayContent.Register(hub);
         PNProjectileGameplayContent.Register(hub);
@@ -183,6 +184,9 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.MoveCommand,typeof(PNContainerMoveCommandHandler),()=>new PNContainerMoveCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.PickupCommand,typeof(PNDropPickupCommandHandler),()=>new PNDropPickupCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.ThrowCommand,typeof(PNDropThrowCommandHandler),()=>new PNDropThrowCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.UseCommand,typeof(PNItemUseCommandHandler),()=>new PNItemUseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.SortCommand,typeof(PNContainerSortCommandHandler),()=>new PNContainerSortCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.CloseCommand,typeof(PNContainerCloseCommandHandler),()=>new PNContainerCloseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif
         PNShaderWarmupContent.Register(hub);
@@ -227,6 +231,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
               'cooldown':5,'recovery':'PerStack','autoRecover':true,'clock':'Game'}]},
           'action': {'id':'base:motion_action','start':{},'perform':{'distance':1.5,'duration':0.16,'ignoreEntities':true,'permissionId':'base:motion_voluntary'},'exit':{},'cancel':{}}
         }")));
+        // The shared "use an item" cast of every player (ItemFoundationPlan IT4): no action and no category, so only SkillAll and its own id can lock it.
+        hub.GetOrCreate<EveSkillDefinition>().Register(new EveSkillDefinition(PNPlayerSkill.ItemUseSkillId, new JObject { ["categoryIds"] = new JArray(), ["affectedByAttackSpeed"] = false }));
         var operations = hub.GetOrCreate<PNSkillOperationDefinition>();
         operations.Register(new PNSkillOperationDefinition(EveId.Parse("project_n:apply_buff"), typeof(PNApplyBuffOperation), (data, content) => { PNApplyBuffOperation.Validate(data, content); }, PNSkillContextRequirements.Targets,
             (data, context) => context.Require<PNBuffDefinition>(PNBuffContentBatch.Object(data)["buffId"], "buffId"), sourceIndependent: true));

@@ -63,7 +63,7 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
     protected virtual void AwakeSetUp() { }
     protected virtual void StartSetUp() { }
     protected override void OnEnable() { if(GetComponent<EveEntityIdentity>()?.IsChangingWorld==true)return;base.OnEnable(); if (pc != null) RefreshInput(); }
-    protected override void OnDisable() { if(GetComponent<EveEntityIdentity>()?.IsChangingWorld==true)return;try { CancelPlayerDash(); DisableButtons(); } finally { base.OnDisable(); } }
+    protected override void OnDisable() { if(GetComponent<EveEntityIdentity>()?.IsChangingWorld==true)return;try { CancelPlayerDash(); CancelItemUse(); DisableButtons(); } finally { base.OnDisable(); } }
     protected override void OnDestroy()
     {
         try
@@ -99,6 +99,7 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
     {
         UnsubscribeGate();
         BindingChanged -= RefreshBindingInput;
+        CancelItemUse();
         UnloadPlayerDash();
         DisableButtons();
         base.Unload();

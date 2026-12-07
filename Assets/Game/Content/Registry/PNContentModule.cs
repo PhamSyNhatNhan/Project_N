@@ -183,6 +183,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         // Drops (Docs/ItemFoundationPlan.md IT3): a world that keeps items lying on its ground; that saves them with its grid save; whose players pick up only by asking.
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.Feature, "Worlds that keep items lying on the ground (drops); players there pick them up into their sandbox bag."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.SavedFeature, "Worlds whose drops are kept in their grid save."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.Feature, "Worlds whose players have a bag and equipment and may use and wear items."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.BuildFeature, "Worlds whose players may place things and ground layers from their bag."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.PressFeature, "Worlds whose drops are picked up only when a player asks (no automatic pickup)."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNGridSaveIds.Feature, "Grid worlds that save their ground, placed things and player places, and can be restored from that save."));
         // Terrains and locomotions (Docs/SandboxPlan.md G12): what a ground makes, and what a body can stand on. A mod registers more of both; at most PNTerrainLayers.LayerCount terrains besides land.

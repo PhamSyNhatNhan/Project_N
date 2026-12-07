@@ -22,6 +22,10 @@ public static class PNPlaceableContent
             new JObject { ["footprint"] = new JObject { ["width"] = 2, ["depth"] = 2 }, ["breakable"] = false, ["work"] = new JObject { ["types"] = new JArray(PNWorkIds.Pickaxe.ToString()), ["left"] = 60, ["minPower"] = 50 } }));
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Wall, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 40, ["work"] = new JObject { ["types"] = new JArray(PNWorkIds.Pickaxe.ToString(), PNWorkIds.Axe.ToString()), ["left"] = 20, ["enemy"] = true } }));
+        // The chest (Docs/ItemFoundationPlan.md IT5): a thing a player opens. Its interactable compiles in every build; opening it needs the live game.
+        instances.Register(new PNInteractableDefinition(PNItemUseIds.OpenChestInteraction, typeof(PNOpenChestHandler), () => new PNOpenChestHandler(),
+            new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = "project_n:interact.open_chest" }));
+        instances.RegisterBase<PNInteractableDefinition>(new EveId("base", PNItemUseIds.OpenChestInteraction.Path), PNItemUseIds.OpenChestInteraction, "project_n", compatible: (original, replacement) => true);
         foreach (var id in new[] { PNPlaceableIds.Vanish, PNPlaceableIds.Marker, PNPlaceableIds.Tree, PNPlaceableIds.Rock, PNPlaceableIds.Wall })
             instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", id.Path), id, "project_n", compatible: (original, replacement) => true);
     }

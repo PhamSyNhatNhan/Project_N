@@ -29,6 +29,9 @@ public sealed class PNUiRuntime : MonoBehaviour
     private PNRunHudView runHud;
     private PNInteractionListView interactionList;
     private PNRunEndView runEnd;
+    private PNBagView bagView;
+    internal PNBagView Bag => bagView;
+    internal bool BagOpen => bagView != null && bagView.IsOpen;
     private PNRogueOfferView rogueOffer;
     private PNRogueShopView rogueShop;
     private PNRogueHudView rogueHud;
@@ -181,6 +184,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         rogueOffer=new PNRogueOfferView(this,root);
         rogueShop=new PNRogueShopView(this,root);
         rogueHud=new PNRogueHudView(this,root);
+        bagView=new PNBagView(this,root);
         pause=new PNPauseMenu(this,root);
         modeMenu=new PNModeMenu(this,root,pause);
         menuFlow=new PNMenuFlow(this,root);
@@ -230,7 +234,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         if(PNViewCamera.Service==null) SyncCamera();
         if(!EveRegistrySession.IsReady)
         {
-            ClearWorlds(); entities.Clear(); HudPlayer=null; mobile?.Refresh(null); pcControls?.Refresh(null); runHud?.Refresh(null); interactionList?.Refresh(null); runEnd?.Refresh(); rogueOffer?.Refresh(); rogueShop?.Refresh(); rogueHud?.Refresh(null); UpdateHud(); UpdateSelection(); UpdateDetails(); return;
+            ClearWorlds(); entities.Clear(); HudPlayer=null; mobile?.Refresh(null); pcControls?.Refresh(null); runHud?.Refresh(null); interactionList?.Refresh(null); bagView?.Refresh(null); runEnd?.Refresh(); rogueOffer?.Refresh(); rogueShop?.Refresh(); rogueHud?.Refresh(null); UpdateHud(); UpdateSelection(); UpdateDetails(); return;
         }
         if(session!=EveRegistrySession.Context.SessionId)
         { ClearWorlds(); ClearPortraits(); selected=default; session=EveRegistrySession.Context.SessionId; images.Clear(); ClearGlows(); }
@@ -255,6 +259,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         pcControls?.Refresh(HudPlayer);
         runHud?.Refresh(HudPlayer);
         interactionList?.Refresh(HudPlayer);
+        bagView?.Refresh(HudPlayer);
         runEnd?.Refresh();
         rogueOffer?.Refresh();
         rogueShop?.Refresh();
@@ -396,6 +401,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         runHud?.Dispose(); runHud=null;
         interactionList?.Dispose(); interactionList=null;
         runEnd?.Dispose(); runEnd=null;
+        bagView?.Dispose(); bagView=null;
         rogueOffer?.Dispose(); rogueOffer=null; rogueShop?.Dispose(); rogueShop=null; rogueHud?.Dispose(); rogueHud=null;
         sparkleArtwork?.Dispose();sparkleArtwork=null;
         PNViewCamera.Updated-=SyncCamera;

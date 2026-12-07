@@ -163,7 +163,7 @@ internal sealed class PNInteractionListView : IDisposable
         if (disposed) return;
         game = PNGameBootstrap.Runtime != null ? PNGameBootstrap.Runtime.GetComponent<PNGameSession>() : null;
         var actor = EveRegistrySession.IsReady ? PNLocalWorldContext.Current?.Actor : null;
-        bool show = game != null && game.Sync != null && player != null && actor != null && !owner.MenuOpen && !owner.TestExpanded && Time.timeScale > 0f && Application.isFocused && PNLocalPlayerInput.Allows(actor);
+        bool show = game != null && game.Sync != null && player != null && actor != null && !owner.MenuOpen && !owner.BagOpen && !owner.TestExpanded && Time.timeScale > 0f && Application.isFocused && PNLocalPlayerInput.Allows(actor);
         if (show) scanner.Refresh(game, actor); else scanner.Clear();
         if (show)
         {

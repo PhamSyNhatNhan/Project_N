@@ -141,6 +141,29 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
         return c;
     }
     public void SetOpen(long owner, PNContainerKey key, bool open) { if (open ? opened.Add((owner, key)) : opened.Remove((owner, key))) Revision++; }
+    // The containers this machine's player has open (not their own bag and equipment): the host's list, or the copies a client was sent of containers only openers see.
+    public IEnumerable<PNContainer> Opened(long owner)
+    {
+        if (World != null) return opened.Where(x => x.Owner == owner).Select(x => World.TryGet(x.Key, out var c) ? c : null).Where(x => x != null);
+        return Replica.All.Where(x => x.Type.Visibility == PNContainerVisibility.Openers);
+    }
+    // Host: a container that is no more (a broken chest, after what it held went elsewhere).
+    public void Discard(PNContainerKey key)
+    {
+        if (World == null) return;
+        var text = key.ToString();
+        Touch(text);
+        opened.RemoveWhere(x => x.Key == key);
+        World.Forget(new[] { text }); homes.Remove(text);
+        Revision++;
+    }
+    // Host: sort for a sender who may see the container.
+    public bool Sort(long sender, PNContainerKey key, int from)
+    {
+        if (World == null || !World.TryGet(key, out var c)) return false;
+        if (!PNContainerAccess.MaySee(c.Type, Owns(PNPlayerDirectories.Current.PlayerIdOf(sender), key), opened.Contains((sender, key)))) return false;
+        return PNItemSort.Apply(World, key, from);
+    }
 
     // The test command (until the bag screen exists). Returns what happened, for a log.
     public string RunTest(long sender, JToken payload)
@@ -323,6 +346,37 @@ public sealed class PNContainerMoveCommandHandler : IPNSyncCommandHandler
         if (service == null) return;
         try { service.ApplyMoves(context.SenderOwnerId, context.Payload); }
         catch (FormatException) { }
+    }
+}
+
+// {type, owner[, from]}: names one container.
+internal static class PNContainerNames
+{
+    public static bool Read(JToken payload, out PNContainerKey key, out JObject body)
+    {
+        key = default; body = payload as JObject;
+        if (body == null || body["type"]?.Type != JTokenType.String || body["owner"]?.Type != JTokenType.String) return false;
+        if (!EveId.TryParse((string)body["type"], out var type) || !PNContainerKey.ValidOwner((string)body["owner"])) return false;
+        key = new PNContainerKey(type, (string)body["owner"]); return true;
+    }
+}
+public sealed class PNContainerSortCommandHandler : IPNSyncCommandHandler
+{
+    public void Execute(PNSyncCommandContext context)
+    {
+        var service = PNContainerService.Of(context.Session);
+        if (service == null || !PNContainerNames.Read(context.Payload, out var key, out var body)) return;
+        var from = body["from"];
+        long start = from != null && from.Type == JTokenType.Integer ? (long)from : 0;
+        if (start >= 0 && start < PNContainerLimits.MaxSlots) service.Sort(context.SenderOwnerId, key, (int)start);
+    }
+}
+public sealed class PNContainerCloseCommandHandler : IPNSyncCommandHandler
+{
+    public void Execute(PNSyncCommandContext context)
+    {
+        var service = PNContainerService.Of(context.Session);
+        if (service != null && PNContainerNames.Read(context.Payload, out var key, out _)) service.SetOpen(context.SenderOwnerId, key, false);
     }
 }
 

@@ -17,13 +17,15 @@ internal sealed class PNMenuLock
     private float previousTime;
     public bool Held { get; private set; }
 
-    public PNMenuLock(PNUiRuntime owner) { this.owner = owner; }
+    // `pausesTime` false: input only (the bag screen does not stop the world).
+    private readonly bool pausesTime;
+    public PNMenuLock(PNUiRuntime owner, bool pausesTime = true) { this.owner = owner; this.pausesTime = pausesTime; }
 
     public void Acquire()
     {
         if (Held) return;
         Held = true; owner.ResetMobileInput(); Grab();
-        if (EveRegistrySession.IsReady && EveRegistrySession.Context.Role == EveSessionRole.Offline)
+        if (pausesTime && EveRegistrySession.IsReady && EveRegistrySession.Context.Role == EveSessionRole.Offline)
         { previousTime = Time.timeScale; ownsTime = true; Time.timeScale = 0; }
     }
 

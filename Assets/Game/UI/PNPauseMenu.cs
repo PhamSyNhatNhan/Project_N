@@ -125,7 +125,8 @@ internal sealed class PNPauseMenu : IDisposable
             ()=>{settingsView=null;FinishClose();card.style.display=DisplayStyle.Flex;surface.style.visibility=Visibility.Visible;},
             ()=>{surface.style.visibility=Visibility.Hidden;},owner.ShowMobileControls);
     }
-    private void OnMenu(InputAction.CallbackContext _) => Toggle();
+    // Escape belongs to the bag screen while it is open.
+    private void OnMenu(InputAction.CallbackContext context) { if(owner.BagOpen&&context.control?.device is Keyboard)return; Toggle(); }
     private void Toggle() { if(IsOpen)Close();else Open(); }
     public void Open()
     {

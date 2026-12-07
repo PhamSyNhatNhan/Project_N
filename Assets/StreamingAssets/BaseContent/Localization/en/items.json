@@ -1,4 +1,11 @@
 {
+  "project_n:ui.bag.use": "Use",
+  "project_n:ui.bag.wear": "Wear",
+  "project_n:ui.bag.take_off": "Take off",
+  "project_n:ui.bag.take": "Take",
+  "project_n:ui.bag.split": "Split",
+  "project_n:ui.bag.drop": "Drop",
+  "project_n:interact.open_chest": "Open chest",
   "project_n:item.wood.name": "Wood",
   "project_n:item.wood.text": "A rough log.",
   "project_n:item.health_potion.name": "Health potion",
@@ -10,5 +17,7 @@
   "project_n:item.wooden_crate.name": "Wooden crate",
   "project_n:item.wooden_crate.text": "A crate that holds things.",
   "project_n:item.practice_blade.name": "Practice blade",
-  "project_n:item.practice_blade.text": "A wooden sword to train with."
+  "project_n:item.practice_blade.text": "A wooden sword to train with.",
+  "project_n:item.practice_charm.name": "Practice charm",
+  "project_n:item.practice_charm.text": "A small star charm; it makes the body sturdier."
 }

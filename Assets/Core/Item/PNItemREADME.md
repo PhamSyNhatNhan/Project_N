@@ -153,10 +153,28 @@ Sync commands (Session target): `project_n:drop_pickup` `{id}` (within 2.5 m) an
 Network (`Assets/Coop/PNDropTransport.cs`, NetworkVersion 53): one `PNDropSender` per connection and world the client's player stands in; interest radius 32 m (leave 36 m);
 differences only; the first packet of a world empties the client's copy (`PNDropReplica`). At most 32 entries and 8 KB per packet, 4 packets per frame, within the send budget.
 
-Not yet: pickup mode per item; container expiry does not drop items; no icons; no button for the pickup command (IT5).
+Not yet: pickup mode per item; container expiry does not drop items; no icons; press-to-pick-up worlds have no entry in the interaction list yet (no shipped world declares it).
+
+## Using, placing and wearing (IT4)
+
+Parts (`Assets/Game/Item/PNItemParts.cs`): `project_n:usable` `{time, cooldown, consume, operations}`, `project_n:place_object` `{placeable, time, cooldown, reach}`, `project_n:place_ground`
+`{ground, time, cooldown, reach}`, `project_n:equip` `{modifiers}`. A world with `project_n:item_use` gives each player a bag (40 slots, the first 10 are the quick bar) and an equipment
+container (`project_n:equipment`: one weapon, two accessories); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z]}` (Session target) does
+the one thing the item in that slot does; a use runs as the shared built-in skill `project_n:player_use_item` on the host, and a cut use costs nothing. Worn modifiers are a stat source
+applied by `PNItemUseService`. A placeable interactable `project_n:open_chest` opens that placement's chest for the one who asked; a broken chest spills its contents.
+
+## The bag screen and the quick bar (IT5)
+
+`Assets/Game/UI/Items/`: `PNBagView` (screen and bar), `PNItemHand` (input, aim cell, outline, use command), `PNItemIcon` (an item's `icon` from Resources, else a temporary drawing).
+It only sends commands: `project_n:container_move`, `project_n:container_sort` `{type, owner, from}`, `project_n:container_close` `{type, owner}`, `project_n:drop_throw`,
+`project_n:item_use_slot`. A held stack exists only on the screen. Controls: `Docs/ItemFoundationPlan.md` 5.1.
 
 ## Checks
 
 `Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
 (`--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-item-test`), runner `.utmp/Items/RunItemCoop.ps1`.
 Drops: `Assets/Tests/Coop/PNDropPlayChecks.cs` (`--pn-drop-coop=<folder> --pn-drop-role=<host|c1>`), runner `.utmp/Items/RunDropCoop.ps1`.
+Use, wear, place, chest: `Tests/EveEngine/PNItemUseTests.cs`; two processes `Assets/Tests/Coop/PNItemUsePlayChecks.cs` (`--pn-use-coop=<folder> --pn-use-role=<host|c1>`), runner
+`.utmp/Items/RunUseCoop.ps1`. The screen in a windowed Player with queued keyboard and mouse input, with screenshots: `Assets/Tests/Core/PNBagPlayReview.cs` (`--pn-bag-review=<folder>`),
+runner `.utmp/Items/RunBagReview.ps1`.
+To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.

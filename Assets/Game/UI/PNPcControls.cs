@@ -67,7 +67,7 @@ internal sealed class PNPcControls : IDisposable
         if(!ReferenceEquals(boundControls,skill?.PC)){Reset();boundControls=skill?.PC;}
         bool dead=PNVitals.TryRead(player,PNContentIds.Health,out _,out _,out var isDead)&&isDead;
         bool show=PNSettingsService.Current.ShowPcControls&&!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)&&!owner.ShowMobileControls&&
-            player!=null&&actions!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
+            player!=null&&actions!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.BagOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
         for(int i=0;i<slots.Length;i++)
         {
             InputAction action=actions==null?null:i==0?actions.Attack:i==1?actions.Skill:i==2?actions.Ulti:i==3?actions.Dash:actions.Burst;

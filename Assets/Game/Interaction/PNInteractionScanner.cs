@@ -103,8 +103,9 @@ internal sealed class PNInteractionControls : IDisposable
     public PNInteractionControls()
     {
         Interact.AddBinding("<Keyboard>/f"); Interact.AddBinding("<Gamepad>/rightStickPress");
-        Next.AddBinding("<Mouse>/scroll/down"); Next.AddBinding("<Gamepad>/dpad/down");
-        Previous.AddBinding("<Mouse>/scroll/up"); Previous.AddBinding("<Gamepad>/dpad/left");
+        // Ctrl + wheel in every mode (Docs/ItemFoundationPlan.md 5.1): the plain wheel picks the quick slot.
+        Next.AddCompositeBinding("OneModifier").With("Modifier", "<Keyboard>/ctrl").With("Binding", "<Mouse>/scroll/down"); Next.AddBinding("<Gamepad>/dpad/down");
+        Previous.AddCompositeBinding("OneModifier").With("Modifier", "<Keyboard>/ctrl").With("Binding", "<Mouse>/scroll/up"); Previous.AddBinding("<Gamepad>/dpad/left");
         Interact.Enable(); Next.Enable(); Previous.Enable();
     }
     // The label on the selected row names the key of the device in use: the keyboard's key until a pad is touched (a stick pushed or a button pressed), "R3" (the pressed right stick) after,

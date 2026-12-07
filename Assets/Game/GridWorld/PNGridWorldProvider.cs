@@ -151,6 +151,12 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             else if (drops != null) { var id = context.World.InstanceId; context.Own(() => drops.ForgetReplica(id)); }
             PNDropView.Attach(host.gameObject, context.World);
         }
+        // Using items (Docs/ItemFoundationPlan.md IT4): the host gives the world's players a bag and equipment.
+        if (!replica && context.Features.Has(PNItemUseIds.Feature) && PNItemUseService.Of(context.World.Session) is PNItemUseService itemUse)
+        {
+            itemUse.Enable(context.World, context.Features.Has(PNItemUseIds.BuildFeature));
+            var itemWorld = context.World; context.Own(() => itemUse.Disable(itemWorld));
+        }
         // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")

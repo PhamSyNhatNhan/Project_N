@@ -4,11 +4,16 @@
     "project_n": {
       "items": [
         { "id": "project_n:wood", "maxStack": 999, "tags": ["project_n:material"] },
-        { "id": "project_n:health_potion", "maxStack": 10, "tags": ["project_n:consumable"] },
-        { "id": "project_n:stone_block", "maxStack": 999, "tags": ["project_n:block"] },
-        { "id": "project_n:torch", "maxStack": 99, "tags": ["project_n:furniture"] },
-        { "id": "project_n:wooden_crate", "maxStack": 20, "tags": ["project_n:furniture"] },
-        { "id": "project_n:practice_blade", "tags": ["project_n:equipment", "project_n:weapon"] }
+        { "id": "project_n:health_potion", "maxStack": 10, "tags": ["project_n:consumable"], "parts": [ { "part": "project_n:usable", "data": { "time": 0.8, "cooldown": 3, "operations": [ { "id": "project_n:heal", "data": { "value": { "amount": 60 } } } ] } } ] },
+        { "id": "project_n:stone_block", "maxStack": 999, "tags": ["project_n:block"], "parts": [ { "part": "project_n:place_ground", "data": { "ground": "project_n:stone", "cooldown": 0.2 } } ] },
+        { "id": "project_n:torch", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_torch", "cooldown": 0.2 } } ] },
+        { "id": "project_n:wooden_crate", "maxStack": 20, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_chest", "cooldown": 0.2 } } ] },
+        { "id": "project_n:practice_blade", "tags": ["project_n:equipment", "project_n:weapon"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:attack_power", "value": 10 } ] } } ] },
+        { "id": "project_n:practice_charm", "tags": ["project_n:equipment", "project_n:accessory"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:health", "value": 50 } ] } } ] }
+      ],
+      "instances": [
+        { "id": "project_n:placeable_torch", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 5, "loot": "project_n:loot.torch" } },
+        { "id": "project_n:placeable_chest", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "interactable": "project_n:open_chest", "loot": "project_n:loot.chest" } }
       ]
     }
   }

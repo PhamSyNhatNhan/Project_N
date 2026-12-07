@@ -1,4 +1,11 @@
 {
+  "project_n:ui.bag.use": "Dùng",
+  "project_n:ui.bag.wear": "Mặc",
+  "project_n:ui.bag.take_off": "Cởi",
+  "project_n:ui.bag.take": "Lấy",
+  "project_n:ui.bag.split": "Chia đôi",
+  "project_n:ui.bag.drop": "Vứt",
+  "project_n:interact.open_chest": "Mở rương",
   "project_n:item.wood.name": "Gỗ",
   "project_n:item.wood.text": "Khúc gỗ thô.",
   "project_n:item.health_potion.name": "Bình máu",
@@ -10,5 +17,7 @@
   "project_n:item.wooden_crate.name": "Thùng gỗ",
   "project_n:item.wooden_crate.text": "Thùng gỗ đựng đồ.",
   "project_n:item.practice_blade.name": "Kiếm tập",
-  "project_n:item.practice_blade.text": "Thanh kiếm gỗ để luyện tập."
+  "project_n:item.practice_blade.text": "Thanh kiếm gỗ để luyện tập.",
+  "project_n:item.practice_charm.name": "Bùa tập",
+  "project_n:item.practice_charm.text": "Bùa hình sao nhỏ, giúp cơ thể trâu hơn."
 }

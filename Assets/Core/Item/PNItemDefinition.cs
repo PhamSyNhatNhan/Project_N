@@ -34,6 +34,7 @@ public static class PNItemTagIds
     public static readonly EveId Furniture = EveId.Parse("project_n:furniture");
     public static readonly EveId Equipment = EveId.Parse("project_n:equipment");
     public static readonly EveId Weapon = EveId.Parse("project_n:weapon");
+    public static readonly EveId Accessory = EveId.Parse("project_n:accessory");
 }
 
 // A classification: used to filter, sort and as a recipe input. It never decides behaviour.
@@ -160,5 +161,6 @@ public static class PNItemRegistries
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Furniture, "Placed as a thing in the world."));
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Equipment, "Worn or held for its effect."));
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Weapon, "A weapon."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Accessory, "Worn beside the weapon."));
     }
 }
