@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "items": [
+        { "id": "project_n:wood", "maxStack": 999, "tags": ["project_n:material"] },
+        { "id": "project_n:health_potion", "maxStack": 10, "tags": ["project_n:consumable"] },
+        { "id": "project_n:stone_block", "maxStack": 999, "tags": ["project_n:block"] },
+        { "id": "project_n:torch", "maxStack": 99, "tags": ["project_n:furniture"] },
+        { "id": "project_n:wooden_crate", "maxStack": 20, "tags": ["project_n:furniture"] },
+        { "id": "project_n:practice_blade", "tags": ["project_n:equipment", "project_n:weapon"] }
+      ]
+    }
+  }
+}

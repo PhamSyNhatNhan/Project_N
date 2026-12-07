@@ -2,12 +2,12 @@
 
 EN: `PNInstanceDefinition` is the shared immutable definition of something spawned into a world. Today the kinds are **area**
 (`PNAreaDefinition`, managed by `PNAreaManager`), **projectile** (`PNProjectileDefinition`, managed by `PNProjectileManager`) and **entity**
-(`PNEntityDefinition`, the role of a spawned character: player, enemy, NPC, summon, prop; see `Core/Entity/Shared/Spawn/PNEntitySpawnREADME.md`); Summon, items and
-kinds added by mods are further subclasses. All kinds live in **one registry named `instances`** (RulesVersion 97). The kind is the subclass; there is no
+(`PNEntityDefinition`, the role of a spawned character: player, enemy, NPC, summon, prop; see `Core/Entity/Shared/Spawn/PNEntitySpawnREADME.md`); Summon and
+kinds added by mods are further subclasses. Items are **not** a kind here: they have their own registry `items` (`Core/Item/PNItemREADME.md`). All kinds live in **one registry named `instances`** (RulesVersion 97). The kind is the subclass; there is no
 separate kind registry.
 
-VI: `PNInstanceDefinition` là định nghĩa bất biến dùng chung của thứ sinh vào world. Hiện có kind **area** và **projectile**; Summon, item và kind do mod
-thêm là các lớp con khác. Mọi kind nằm trong **một registry tên `instances`**. Kind là lớp con, không có registry kind riêng.
+VI: `PNInstanceDefinition` là định nghĩa bất biến dùng chung của thứ sinh vào world. Hiện có kind **area** và **projectile**; Summon và kind do mod
+thêm là các lớp con khác. Vật phẩm **không** là một kind ở đây: có registry `items` riêng (`Core/Item/PNItemREADME.md`). Mọi kind nằm trong **một registry tên `instances`**. Kind là lớp con, không có registry kind riêng.
 
 ## What it is not
 

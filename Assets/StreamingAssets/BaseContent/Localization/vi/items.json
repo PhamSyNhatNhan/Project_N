@@ -1,0 +1,14 @@
+{
+  "project_n:item.wood.name": "Gỗ",
+  "project_n:item.wood.text": "Khúc gỗ thô.",
+  "project_n:item.health_potion.name": "Bình máu",
+  "project_n:item.health_potion.text": "Bình thuốc hồi máu.",
+  "project_n:item.stone_block.name": "Khối đá",
+  "project_n:item.stone_block.text": "Khối đá để lót nền.",
+  "project_n:item.torch.name": "Đuốc",
+  "project_n:item.torch.text": "Cây đuốc cắm xuống đất.",
+  "project_n:item.wooden_crate.name": "Thùng gỗ",
+  "project_n:item.wooden_crate.text": "Thùng gỗ đựng đồ.",
+  "project_n:item.practice_blade.name": "Kiếm tập",
+  "project_n:item.practice_blade.text": "Thanh kiếm gỗ để luyện tập."
+}

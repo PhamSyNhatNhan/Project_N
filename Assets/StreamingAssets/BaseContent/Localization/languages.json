@@ -13,6 +13,7 @@
         "vi/buffs.json",
         "vi/areas.json",
         "vi/roguelite.json",
+        "vi/items.json",
         "vi/characters/eve.json",
         "vi/characters/eve_2.json",
         "vi/characters/gura.json"
@@ -29,6 +30,7 @@
         "en/buffs.json",
         "en/areas.json",
         "en/roguelite.json",
+        "en/items.json",
         "en/characters/eve.json",
         "en/characters/eve_2.json",
         "en/characters/gura.json"

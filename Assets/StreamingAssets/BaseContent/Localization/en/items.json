@@ -1,0 +1,14 @@
+{
+  "project_n:item.wood.name": "Wood",
+  "project_n:item.wood.text": "A rough log.",
+  "project_n:item.health_potion.name": "Health potion",
+  "project_n:item.health_potion.text": "A potion that restores health.",
+  "project_n:item.stone_block.name": "Stone block",
+  "project_n:item.stone_block.text": "A block of stone to lay as ground.",
+  "project_n:item.torch.name": "Torch",
+  "project_n:item.torch.text": "A torch to plant in the ground.",
+  "project_n:item.wooden_crate.name": "Wooden crate",
+  "project_n:item.wooden_crate.text": "A crate that holds things.",
+  "project_n:item.practice_blade.name": "Practice blade",
+  "project_n:item.practice_blade.text": "A wooden sword to train with."
+}

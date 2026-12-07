@@ -4,10 +4,11 @@ using EveEngine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-// EN: Shared immutable definition of something spawned into a world (area, projectile, later summon/item/mod kinds).
+// EN: Shared immutable definition of something spawned into a world (area, projectile, entity, interactable, placeable, mod kinds). Items are NOT a kind here: they have their own
+//     registry `items` (Core/Item), and an item part points at the definition it creates.
 //     One registry holds every kind and the kind is the subclass. Spawn rules (tables, waves, drops) are not part of it:
 //     whatever uses a definition owns its rules. Each kind's manager keeps its own request type and lifetime.
-// VI: Định nghĩa bất biến dùng chung của thứ sinh vào world (area, projectile, sau này summon/item/kind của mod).
+// VI: Định nghĩa bất biến dùng chung của thứ sinh vào world (area, projectile, entity, interactable, placeable, kind của mod). Vật phẩm KHÔNG là một kind: có registry `items` riêng.
 //     Một registry chứa mọi kind và kind là lớp con. Luật sinh (bảng, đợt, rơi đồ) không thuộc lớp này: bên dùng tự quyết.
 public abstract class PNInstanceDefinition : EveIIdentified
 {

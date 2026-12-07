@@ -207,6 +207,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNWorkTypeDefinition>(); hub.NameRegistry<PNWorkTypeDefinition>("work_types");
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Pickaxe, "Digs and breaks stone and ore."));
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Axe, "Chops wood."));
+        // Items (Docs/ItemFoundationPlan.md IT1): their registries and the base classification tags. Items are JSON (BaseContent/items); part types are registered by gameplay modules.
+        PNItemRegistries.Create(hub);
     }
 
     public virtual void FinalizeContent(EveRegistryHub hub) { }
@@ -220,6 +222,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         foreach (var display in hub.Displays().Snapshot().Values) display.Validate(hub);
         PNTerrainLayers.Validate(hub);
         PNGroundValidation.Validate(hub);
+        // Building the catalog checks every item: tags, part data, one part per action, no part twice.
+        PNItemCatalog.Of(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
         {
