@@ -39,6 +39,18 @@ public static class PNPlaceableContent
         instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", PNPlaceableIds.LeaveGround.Path), PNPlaceableIds.LeaveGround, "project_n", compatible: (original, replacement) => true);
     }
 
+    // Placeables that name a loot table (Docs/ItemFoundationPlan.md IT3): the base tables are JSON in BaseContent, so like the ground samples these are registered when the module finalizes and only when
+    // the table is registered.
+    public static void RegisterLootSamples(EveRegistryHub hub)
+    {
+        if (!PNLoot.LootTables(hub).TryGet(EveId.Parse("project_n:loot.crate"), out _)) return;
+        var instances = hub.Instances();
+        // A 1x1 crate that blocks the way, breaks after a few hits and drops its table where it stood.
+        instances.Register(new PNPlaceableDefinition(PNPlaceableIds.LootCrate, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
+            new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 10, ["loot"] = "project_n:loot.crate" }));
+        instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", PNPlaceableIds.LootCrate.Path), PNPlaceableIds.LootCrate, "project_n", compatible: (original, replacement) => true);
+    }
+
     // Placeables that carry an interactable (G9c). Registered after the interactable definitions, which exist only in the Unity build (the standalone smoke suite has no interactables).
     public static void RegisterInteractable(EveRegistryHub hub)
     {

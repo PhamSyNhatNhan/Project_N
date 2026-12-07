@@ -35,6 +35,8 @@ public sealed class PNPlaceableSettings
     [JsonIgnore] public PNPlaceableWork Work { get; }
     // The id of the registered interactable definition this thing carries (G9c), or null. A thing with one gets a world object (key) and a PNInteractable when it is placed.
     [JsonIgnore] public string Interactable { get; }
+    // IT3: the registered loot table rolled when the thing is broken (not when it is taken away), or null. The grid world only carries the id; the game's drop service reads it.
+    [JsonIgnore] public string Loot { get; }
     [JsonIgnore] public JToken Params { get; }
 
     public PNPlaceableSettings(JToken data)
@@ -61,10 +63,15 @@ public sealed class PNPlaceableSettings
             if (obj["interactable"].Type != JTokenType.String || !EveId.TryParse((string)obj["interactable"], out var interactableId)) throw new FormatException("placeable interactable must be a registered interactable definition id.");
             Interactable = interactableId.ToString();
         }
+        if (obj["loot"] != null)
+        {
+            if (obj["loot"].Type != JTokenType.String || !EveId.TryParse((string)obj["loot"], out var lootId)) throw new FormatException("placeable loot must be a registered loot table id.");
+            Loot = lootId.ToString();
+        }
         if (obj["params"] != null && !(obj["params"] is JObject)) throw new FormatException("placeable params must be an object.");
         Params = obj["params"]?.DeepClone();
     }
-    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "params" };
+    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "params" };
     private static int Int(JObject obj, string field, string name)
         => obj[field]?.Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable " + name + " must be an integer.");
     private static bool Bool(JObject obj, string field, bool fallback)
@@ -157,6 +164,8 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
             if (work != null) new PNPlaceableWork(work).ValidateReferences(context);
             var interactable = (data as JObject)?["interactable"];
             if (interactable != null) context.Require<PNInteractableDefinition>(interactable, "placeable interactable");
+            var loot = (data as JObject)?["loot"];
+            if (loot != null) context.Require<PNLootTableDefinition>(loot, "placeable loot");
         };
     private static PNPlaceableSettings Check(JToken data, Action<JToken> validateParams)
     {
@@ -189,6 +198,8 @@ public static class PNPlaceableIds
     public static readonly EveId Rock = EveId.Parse("project_n:placeable_rock");
     public static readonly EveId Wall = EveId.Parse("project_n:placeable_wall");
     public static readonly EveId Fountain = EveId.Parse("project_n:placeable_fountain");
+    // A crate that drops the loot table `project_n:loot.crate` when broken (Docs/ItemFoundationPlan.md IT3).
+    public static readonly EveId LootCrate = EveId.Parse("project_n:placeable_loot_crate");
     // The interactables of a roguelite room (G10a): the start switch, a gate (three cells wide), the two shop stands.
     public static readonly EveId RoomStart = EveId.Parse("project_n:placeable_room_start");
     public static readonly EveId RoomExit = EveId.Parse("project_n:placeable_room_exit");
@@ -236,6 +247,8 @@ public sealed class PNGridPlacements
     public const string GeneratedKeyPrefix = "placed_";
     public event Action<PNPlacedObject> Added;
     public event Action<PNPlacedObject> Removed;
+    // A thing was broken (health or work ran out, or Break was called), after its logic ran; not raised when it is only taken away. The drop service listens for loot.
+    public event Action<PNPlacedObject> Broke;
     // G9c part 2: counts every change a client would have to be told about (a thing added, removed, or its health changed). The removal log keeps the last RemovalLogSize removals with the revision they happened at,
     // so a sender that was behind can tell a client which things are gone even if it never sent them (the client built them from the map).
     public const int RemovalLogSize = 4096;
@@ -423,6 +436,7 @@ public sealed class PNGridPlacements
     {
         if (!byId.TryGetValue(id, out var placed) || !Detach(placed)) return false;
         placed.Definition.Logic.Broken(new PNPlaceableBreakContext(data, editor, placed, placed.Definition.Settings.Params));
+        Broke?.Invoke(placed);
         return true;
     }
 

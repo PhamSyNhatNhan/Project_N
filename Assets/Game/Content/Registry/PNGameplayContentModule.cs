@@ -90,7 +90,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         {
             var gridDescriptor=new PNGridWorldDescriptor(width,depth,.5f,mapId.ToString(),1);
             worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(worldId+"/v1/"+gridDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(gridDescriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature})));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature})));
         }
         // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>`, so ordinary content and the RulesVersion stay as they are.
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
@@ -181,6 +181,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNGridCommands.Break,typeof(PNGridBreakCommandHandler),()=>new PNGridBreakCommandHandler(),PNGridCommands.CommandBytes,PNSyncTargets.WorldObject));
         // Containers (Docs/ItemFoundationPlan.md IT2b): a client's moves, with the versions it saw; and the test command (Editor, Development build or --pn-item-test only) until the bag screen exists.
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.MoveCommand,typeof(PNContainerMoveCommandHandler),()=>new PNContainerMoveCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.PickupCommand,typeof(PNDropPickupCommandHandler),()=>new PNDropPickupCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.ThrowCommand,typeof(PNDropThrowCommandHandler),()=>new PNDropThrowCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif
         PNShaderWarmupContent.Register(hub);
@@ -258,6 +260,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNSummonGameplayContent.RegisterBindings(hub);
         PNGuraContent.RegisterBindings(hub);
         PNPlaceableContent.RegisterGroundSamples(hub);
+        PNPlaceableContent.RegisterLootSamples(hub);
         foreach(var behavior in hub.Get<PNSkillBehaviorDefinition>().Snapshot().Values.Where(x=>x.Id.Namespace=="project_n"))
             hub.Get<PNSkillBehaviorDefinition>().RegisterBase(new EveId("base",behavior.Id.Path),behavior.Id,"project_n",compatible:(original,replacement)=>true);
         foreach(var profile in hub.Get<PNSkillBindingProfile>().Snapshot().Values.Where(x=>x.Id.Namespace=="project_n"))

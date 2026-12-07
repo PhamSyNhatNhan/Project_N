@@ -139,6 +139,18 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             // The spawner (step G9) for worlds that have the feature; it stays idle until a mode configures it.
             if (context.Features.Has(PNSpawnerIds.Feature)) context.Own(PNSpawnerService.Create(context.World, context.PhysicsScene, controller, definitions.Select(x => x.Walkable).ToArray(), descriptor.Seed).Dispose);
         }
+        // Drops (Docs/ItemFoundationPlan.md IT3): the host keeps the world's list (after the save service, which hands over what the save kept); every machine draws them.
+        if (context.Features.Has(PNDropIds.Feature))
+        {
+            var drops = PNDropService.Of(context.World.Session);
+            if (!replica && drops != null)
+            {
+                drops.Enable(context.World, controller.Placements, context.Features.Has(PNDropIds.SavedFeature), context.Features.Has(PNDropIds.PressFeature), (ulong)descriptor.Seed);
+                var world = context.World; context.Own(() => drops.Disable(world));
+            }
+            else if (drops != null) { var id = context.World.InstanceId; context.Own(() => drops.ForgetReplica(id)); }
+            PNDropView.Attach(host.gameObject, context.World);
+        }
         // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")

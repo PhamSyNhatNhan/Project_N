@@ -1,9 +1,9 @@
 # Items / Vật phẩm
 
-EN: The item foundation (`Docs/ItemFoundationPlan.md`, stages IT1 and IT2a). Definitions, parts, per-item state, stacks, content loading, and containers with their gate, handoff, saved form and channel data. Unity-free.
-**Not here yet:** game wiring of containers, the Mirror message and test commands (IT2b), drops (IT3), any concrete part (IT4), UI (IT5), recipes (IT7).
+EN: The item foundation (`Docs/ItemFoundationPlan.md`, stages IT1, IT2a and IT3 core). Definitions, parts, per-item state, stacks, content loading, containers with their gate, handoff, saved form and channel data, loot tables and the drop list. Unity-free; the game wiring of containers (IT2b) and drops (IT3) is described below.
+**Not here yet:** any concrete part (IT4), UI (IT5), recipes (IT7).
 
-VI: Nền vật phẩm, giai đoạn IT1 và IT2a: định nghĩa, bộ phận, trạng thái từng món, chồng, đọc nội dung; nơi chứa, cổng giao dịch, bàn giao hai bước, dạng lưu, dữ liệu kênh. Chưa nối vào trò chơi và Mirror (IT2b), chưa có đồ rơi, bộ phận cụ thể, giao diện, công thức.
+VI: Nền vật phẩm, giai đoạn IT1, IT2a và lõi IT3: định nghĩa, bộ phận, trạng thái từng món, chồng, đọc nội dung; nơi chứa, cổng giao dịch, bàn giao hai bước, dạng lưu, dữ liệu kênh; bảng rơi và danh sách đồ rơi. Phần nối vào trò chơi (IT2b, IT3) ghi bên dưới. Chưa có bộ phận cụ thể, giao diện, công thức.
 
 ## Registries
 
@@ -17,8 +17,9 @@ VI: Nền vật phẩm, giai đoạn IT1 và IT2a: định nghĩa, bộ phận, 
 
 | `containerScopes` | `PNContainerScopeDefinition` | code only (8 base scopes in `PNContainerScopeIds`) |
 | `containerTypes` | `PNContainerTypeDefinition` | JSON or code |
+| `lootTables` | `PNLootTableDefinition` | JSON or code |
 
-All seven are part of the compatibility hash. Items are **not** a kind of `instances`: an item answers "what can be kept in a container"; a part points at what the item creates.
+All eight are part of the compatibility hash. Items are **not** a kind of `instances`: an item answers "what can be kept in a container"; a part points at what the item creates.
 
 ## An item
 
@@ -130,7 +131,32 @@ the outbox and are tried each second once they are back; a repeated delivery is 
 
 Not yet: the run bag is not in the run save (decision 0.16, smoke only); no screen (IT5); a chest is opened only by the test command.
 
+## Drops (IT3)
+
+Loot tables (`PNLoot.cs`, JSON `lootTables`): `{id, rolls: n | [min,max] (0..16), entries: [{item | table, weight 1..1000, count: n | [min,max], chance (0,1]}] (1..32), share: shared | each,
+ownerSeconds 0..60, description}`. Each roll picks one entry by weight, then its chance decides whether it gives anything. Tables nest at most 4 deep, without cycles; references are
+checked when content loads. `PNLoot.Roll(hub, id, next)` takes the random stream (`next(n)` in [0,n)); the game rolls from the world's own stream. Base tables: `BaseContent/items/loot.json`.
+
+Who names a table: an enemy body (`body.loot`, checked at load; the entity module `project_n:loot_enemy` adds `PNLootSource` in a world with `project_n:loot`), a placeable
+(`loot` field; sample `project_n:placeable_loot_crate`, registered when the module finalizes and only if `project_n:loot.crate` exists).
+
+The drop list (`PNDrops.cs`, `PNDropList`): per world on the host. Equal stacks within 1 m merge; at most 512 per world (the oldest goes); lifetime 300 s; pickup delay 0.6 s
+(thrown: 1.5 s); an owner window (`OwnerUntil`) keeps a drop for one person for a while; a `Private` drop is seen and taken by its person only. `PickUp` goes through the container
+gate: what does not fit stays on the ground. Saved form `{schema 1, drops: [...]}`; drops of unknown items are kept unseen and written back.
+
+Game (`Assets/Game/Item/PNDropService.cs`, `PNGameSession.Drops`): a world keeps drops only if it declares `project_n:item_drops`; `project_n:item_drops_saved` also keeps them in the
+grid save section `project_n:drops`; `project_n:item_drops_press` turns off automatic pickup (1.2 m into the player's sandbox bag). A roguelite room has `project_n:loot` but not
+`project_n:item_drops`, so nothing drops there. Share `each` makes one private drop per person in the world; a kill gives the owner window to the player who dealt the last hit.
+Sync commands (Session target): `project_n:drop_pickup` `{id}` (within 2.5 m) and `project_n:drop_throw` `{slot, count}` (from the sandbox bag, 1.5 m in front). Test ops in
+`project_n:container_test`: `loot` `{table, dx, dz}` and `drop` `{item, count, dx, dz, mine, private}`. `PNDropView` draws either side the same way (placeholder disc tinted per item).
+
+Network (`Assets/Coop/PNDropTransport.cs`, NetworkVersion 53): one `PNDropSender` per connection and world the client's player stands in; interest radius 32 m (leave 36 m);
+differences only; the first packet of a world empties the client's copy (`PNDropReplica`). At most 32 entries and 8 KB per packet, 4 packets per frame, within the send budget.
+
+Not yet: pickup mode per item; container expiry does not drop items; no icons; no button for the pickup command (IT5).
+
 ## Checks
 
-`Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
+`Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
 (`--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-item-test`), runner `.utmp/Items/RunItemCoop.ps1`.
+Drops: `Assets/Tests/Coop/PNDropPlayChecks.cs` (`--pn-drop-coop=<folder> --pn-drop-role=<host|c1>`), runner `.utmp/Items/RunDropCoop.ps1`.

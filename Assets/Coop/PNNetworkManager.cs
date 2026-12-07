@@ -43,7 +43,7 @@ namespace ProjectN.Coop
             InitializeMove();
             InitializeWorldReplication();
             InitializeSync();
-            InitializeObjectSync();InitializeCombatEvents();InitializeContainers();
+            InitializeObjectSync();InitializeCombatEvents();InitializeContainers();InitializeDrops();
             InitializeActions();
             if(Transfers==null)throw new InvalidOperationException("World transfer service is not attached.");
             Transfers.Transport=this;
@@ -60,7 +60,7 @@ namespace ProjectN.Coop
             }
             // Keep adapter services reachable if binding cleanup needs a retry.
             if(errors.Count!=0)throw new AggregateException("Binding cleanup failed.",errors);
-            DisposeActions();DisposeObjectSync();DisposeCombatEvents();DisposeContainers();DisposeSync();DisposeWorldReplication();DisposeBuff();DisposeMove();
+            DisposeActions();DisposeObjectSync();DisposeCombatEvents();DisposeContainers();DisposeDrops();DisposeSync();DisposeWorldReplication();DisposeBuff();DisposeMove();
             foreach(var value in initialStates)if(inbox.Contains(value.Key,value.Value.Token))inbox.Release(value.Key,value.Value.Token);
             initialStates.Clear();peerFences.Clear();clientFence.Clear();stateAdapters.Clear();subscribedSession=null;
         }
@@ -100,7 +100,7 @@ namespace ProjectN.Coop
         {
             if(stopping||!IsPlaying)return;
             if(fatalSerialization){StopSession();return;}
-            try{PumpMove();PumpBuff();PumpActions();MeasureActionPresentation();PumpSync();PumpObjectSync();PumpCombatEvents();PumpContainers();}catch(Exception error){ProtocolFailure(error,NetworkServer.active);return;}
+            try{PumpMove();PumpBuff();PumpActions();MeasureActionPresentation();PumpSync();PumpObjectSync();PumpCombatEvents();PumpContainers();PumpDrops();}catch(Exception error){ProtocolFailure(error,NetworkServer.active);return;}
             if(!NetworkServer.active)return;
             try
             {
@@ -233,6 +233,7 @@ namespace ProjectN.Coop
             NetworkClient.RegisterHandler<PNCombatPacket>(ReceiveCombatPacket);
             NetworkClient.RegisterHandler<PNContainerPacketMessage>(ReceiveContainerPacket);
             NetworkClient.RegisterHandler<PNContainerHandoffMessage>(ReceiveContainerHandoff);
+            NetworkClient.RegisterHandler<PNDropPacketMessage>(ReceiveDropPacket);
             RegisterLobbyClient();
         }
         public static GameObject CreateShell<T>(string name) where T:NetworkBehaviour
@@ -335,7 +336,7 @@ namespace ProjectN.Coop
         public override void OnServerDisconnect(NetworkConnectionToClient conn)
         {
             foreach(var entry in worldPeers.Values.Where(x=>x.Connection==conn).ToArray())UnsubscribeWorld(conn,entry.World.InstanceId);
-            ForgetContainerPeer(conn);
+            ForgetContainerPeer(conn);ForgetDropPeer(conn);
             peerFences.Remove(conn.connectionId);
             if(conn.authenticationData is PNPeer peer && peer.Owner>0)
             {

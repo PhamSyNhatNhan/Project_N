@@ -10,19 +10,21 @@ using Newtonsoft.Json.Linq;
 //     "items":           [ { "id", "maxStack" (default 1), "tags", "icon", "parts": [ { "part", "data" } ] } ]
 //     "itemAttachments": [ { "id", "items", "tags", "part", "data" } ]
 //     "containerTypes":  [ { "id", "scope", "slots", "maxSlots", "quickSlots", "view", "lifetime", "onExpire", "moveTo", "visibility", "filter", "slotRules", "description" } ]  (IT2; scopes are code)
+//     "lootTables":      [ { "id", "rolls": n | [min,max], "entries": [ { "item" | "table", "weight", "count": n | [min,max], "chance" } ], "share": "shared" | "each", "ownerSeconds", "description" } ]  (IT3)
 //     Part types are registered in code. Parsed into pending dictionaries without touching the hub, checked with the batch, committed atomically; ids belong to the pack.
 //     Part data and the rules across registries (one part per action, no part twice) are checked after sealing by PNItemCatalog.
 // VI: JSON vật phẩm. Loại bộ phận đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments", "containerTypes" };
+    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments", "containerTypes", "lootTables" };
     private readonly Dictionary<EveId, PNItemTagDefinition> itemTags = new Dictionary<EveId, PNItemTagDefinition>();
     private readonly Dictionary<EveId, PNItemStateDefinition> itemStates = new Dictionary<EveId, PNItemStateDefinition>();
     private readonly Dictionary<EveId, PNItemDefinition> items = new Dictionary<EveId, PNItemDefinition>();
     private readonly Dictionary<EveId, PNItemAttachmentDefinition> itemAttachments = new Dictionary<EveId, PNItemAttachmentDefinition>();
     private readonly Dictionary<EveId, PNContainerTypeDefinition> containerTypes = new Dictionary<EveId, PNContainerTypeDefinition>();
+    private readonly Dictionary<EveId, PNLootTableDefinition> lootTables = new Dictionary<EveId, PNLootTableDefinition>();
 
-    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values).Concat(containerTypes.Values);
+    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values).Concat(containerTypes.Values).Concat(lootTables.Values);
 
     private void CommitItems()
     {
@@ -31,6 +33,7 @@ public sealed partial class PNBuffContentBatch
         foreach (var x in items.Values) hub.Items().Register(x);
         foreach (var x in itemAttachments.Values) hub.ItemAttachments().Register(x);
         foreach (var x in containerTypes.Values) hub.ContainerTypes().Register(x);
+        foreach (var x in lootTables.Values) hub.LootTables().Register(x);
     }
 
     private void ParseItems(JObject root, EveContentExtensionDocument document, IReadOnlyList<EveIIdentified> initial)
@@ -120,6 +123,41 @@ public sealed partial class PNBuffContentBatch
                 }
             });
         }
+        foreach (var token in Array(root["lootTables"]))
+        {
+            var obj = Object(token); Fields(obj, "id", "rolls", "entries", "share", "ownerSeconds", "description");
+            var id = Owned(String(obj, "id"), document);
+            if (lootTables.ContainsKey(id) || hub.LootTables().TryGet(id, out _)) throw new FormatException("Duplicate loot table " + id);
+            var (rollsMin, rollsMax) = obj["rolls"] == null ? (1, 1) : Range(obj["rolls"], "rolls");
+            var entries = new List<PNLootEntry>();
+            foreach (var value in Array(obj["entries"]))
+            {
+                var e = Object(value); Fields(e, "item", "table", "weight", "count", "chance");
+                EveId? item = e["item"] == null ? (EveId?)null : EveId.Parse(String(e, "item"));
+                EveId? table = e["table"] == null ? (EveId?)null : EveId.Parse(String(e, "table"));
+                var (min, max) = e["count"] == null ? (1, 1) : Range(e["count"], "count");
+                double chance = e["chance"] == null ? 1 : Number(e, "chance");
+                entries.Add(ItemChecked(id, () => new PNLootEntry(item, table, e["weight"] == null ? 1 : Integer(e, "weight"), min, max, chance)));
+            }
+            var share = Choice(obj, "share", PNLootShare.Shared);
+            lootTables.Add(id, ItemChecked(id, () => new PNLootTableDefinition(id, rollsMin, rollsMax, entries, share, obj["ownerSeconds"] == null ? 0 : Integer(obj, "ownerSeconds"), OptionalString(obj, "description"))));
+            checks.Add(() =>
+            {
+                foreach (var e in entries)
+                {
+                    if (e.Item.HasValue) { Reference(e.Item.Value, document, hub.Items()); if (!items.ContainsKey(e.Item.Value) && !hub.Items().TryGet(e.Item.Value, out _)) throw new FormatException("Loot table " + id + " names unknown item " + e.Item); }
+                    if (e.Table.HasValue) { Reference(e.Table.Value, document, hub.LootTables()); if (!lootTables.ContainsKey(e.Table.Value) && !hub.LootTables().TryGet(e.Table.Value, out _)) throw new FormatException("Loot table " + id + " names unknown table " + e.Table); }
+                }
+            });
+        }
+    }
+
+    // A whole number or [min, max].
+    private static (int, int) Range(JToken token, string field)
+    {
+        if (token.Type == JTokenType.Integer) { int n = checked((int)token.Value<long>()); return (n, n); }
+        if (token is JArray pair && pair.Count == 2 && pair[0].Type == JTokenType.Integer && pair[1].Type == JTokenType.Integer) return (checked((int)pair[0].Value<long>()), checked((int)pair[1].Value<long>()));
+        throw new FormatException(field + " is a whole number or [min, max].");
     }
 
     private static PNItemFilter ItemFilter(JToken token, EveId owner)

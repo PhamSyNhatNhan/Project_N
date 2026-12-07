@@ -183,6 +183,29 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
                 var r = SendToStorage(person, bag, (int)(long)p["slot"], (int)(long)p["count"]);
                 return r.Ok ? "sent" : r.Refusal;
             }
+            case "loot":
+            case "drop":
+            {
+                // IT3: roll a table, or put a stack on the ground, at the sender's player plus (dx, dz). "drop" may reserve it for the sender ("mine": seconds) or make it private ("private": true).
+                var drops = PNDropService.Of(Session);
+                var body = Session.Entities.Snapshot(world).FirstOrDefault(x => x != null && x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == sender);
+                if (drops == null || drops.ListOf(world) == null || body == null) return "this world keeps no drops";
+                float dx = p["dx"] == null ? 0 : (float)(double)p["dx"], dz = p["dz"] == null ? 0 : (float)(double)p["dz"];
+                if (Math.Abs(dx) > 50 || Math.Abs(dz) > 50) return "dx and dz are -50 to 50";
+                var at = body.transform.position + new Vector3(dx, 0, dz);
+                if ((string)p["op"] == "loot")
+                {
+                    if (p["table"]?.Type != JTokenType.String || !EveId.TryParse((string)p["table"], out var table)) return "loot needs a table";
+                    return "rolled " + drops.Roll(world, table, at, person) + " stacks";
+                }
+                if (p["item"]?.Type != JTokenType.String || p["count"]?.Type != JTokenType.Integer || !EveId.TryParse((string)p["item"], out var dropItem) || !PNItemCatalog.Of(Session.Registry).TryGet(dropItem, out var dropEntry)) return "drop needs item and count";
+                long dropCount = (long)p["count"]; if (dropCount < 1 || dropCount > dropEntry.MaxStack) return "count is 1 to the stack size";
+                double mine = p["mine"]?.Type == JTokenType.Integer || p["mine"]?.Type == JTokenType.Float ? (double)p["mine"] : 0;
+                bool hidden = p["private"]?.Type == JTokenType.Boolean && (bool)p["private"];
+                var list = drops.ListOf(world);
+                var made = list.Add(PNItems.Create(Session.Registry, dropEntry.Identity, (int)dropCount), at.x, at.y, at.z, drops.Now, mine > 0 || hidden ? person : null, Math.Min(mine, PNLootLimits.MaxOwnerSeconds), hidden);
+                return "dropped " + made.Id;
+            }
             default: return "unknown op";
         }
     }

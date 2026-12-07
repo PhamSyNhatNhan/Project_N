@@ -12,7 +12,8 @@
           "prefab": "starkeeper",
           "visual": "project_n:starkeeper",
           "build": "normal",
-          "vision": 6
+          "vision": 6,
+          "loot": "project_n:loot.starkeeper"
         }
       },
       "stats": [

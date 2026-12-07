@@ -180,6 +180,10 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDespawnIds.Feature, "Worlds that remove enemies far from every living player."));
         // Worlds that bring monsters to the players on their own (Docs/SandboxPlan.md G9); the service stays idle until a mode configures it.
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNSpawnerIds.Feature, "Worlds whose monsters are brought to the players by the spawner."));
+        // Drops (Docs/ItemFoundationPlan.md IT3): a world that keeps items lying on its ground; that saves them with its grid save; whose players pick up only by asking.
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.Feature, "Worlds that keep items lying on the ground (drops); players there pick them up into their sandbox bag."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.SavedFeature, "Worlds whose drops are kept in their grid save."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.PressFeature, "Worlds whose drops are picked up only when a player asks (no automatic pickup)."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNGridSaveIds.Feature, "Grid worlds that save their ground, placed things and player places, and can be restored from that save."));
         // Terrains and locomotions (Docs/SandboxPlan.md G12): what a ground makes, and what a body can stand on. A mod registers more of both; at most PNTerrainLayers.LayerCount terrains besides land.
         hub.GetOrCreate<PNTerrainDefinition>(); hub.NameRegistry<PNTerrainDefinition>("terrains");
@@ -211,6 +215,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNItemRegistries.Create(hub);
         // Containers (IT2): the base scopes in code; container types are JSON (BaseContent/items/containers.json).
         PNContainerRegistries.Create(hub);
+        // Loot tables (IT3): JSON `lootTables` (BaseContent/items/loot.json).
+        PNLoot.Create(hub);
     }
 
     public virtual void FinalizeContent(EveRegistryHub hub) { }
@@ -227,6 +233,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         // Building the catalog checks every item: tags, part data, one part per action, no part twice.
         PNItemCatalog.Of(hub);
         PNContainerRegistries.Validate(hub);
+        PNLoot.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
         {
@@ -238,6 +245,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             PNCombatSettings.Parse(character.Data);
             var body = PNBodySettings.Read(character);
             if (!hub.Get<PNLocomotionDefinition>().TryGet(body.Locomotion, out _)) throw new System.FormatException("Character " + character.Id + ": body locomotion " + body.Locomotion + " is not registered.");
+            // IT3: `body.loot` names a registered loot table.
+            if (body.Loot.HasValue && !hub.LootTables().TryGet(body.Loot.Value, out _)) throw new System.FormatException("Character " + character.Id + ": body loot " + body.Loot + " is not a registered loot table.");
             // Entrance / exit (Docs/EnemyEntranceExitPlan.md): the id is registered and the overrides fit its numbers.
             if (body.Entrance != null)
             {

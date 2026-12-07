@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "lootTables": [
+        { "id": "project_n:loot.starkeeper", "rolls": [1, 2], "entries": [ { "item": "project_n:wood", "weight": 3, "count": [2, 5] }, { "item": "project_n:health_potion", "weight": 1, "chance": 0.5 } ], "ownerSeconds": 5, "description": "Sample: what a Starkeeper drops in a world that keeps drops (sandbox test worlds)." },
+        { "id": "project_n:loot.crate", "rolls": 1, "entries": [ { "item": "project_n:wood", "weight": 3, "count": [3, 6] }, { "table": "project_n:loot.crate_extra", "chance": 0.5 } ], "description": "Sample: a broken wooden crate; mostly wood, sometimes something else, now and then nothing." },
+        { "id": "project_n:loot.crate_extra", "rolls": 1, "entries": [ { "item": "project_n:torch", "weight": 2, "count": [1, 2] }, { "item": "project_n:health_potion" } ], "description": "Nested sample table." },
+        { "id": "project_n:loot.test_each", "rolls": 1, "entries": [ { "item": "project_n:stone_block", "count": 3 } ], "share": "each", "description": "Test: every player present gets their own share." }
+      ]
+    }
+  }
+}
