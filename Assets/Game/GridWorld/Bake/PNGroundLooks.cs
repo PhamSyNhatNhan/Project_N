@@ -67,7 +67,13 @@ public static class PNGroundLooks
                 if (!texture.LoadImage(PNVisualPacks.Read(definition.Id.Namespace, image), false)) throw new InvalidDataException("not a readable PNG: " + image);
                 return texture;
             }
-            return PNGroundBaker.Look.Create(definition, ink, Picture, size, keepReadable: false);
+            var look = PNGroundBaker.Look.Create(definition, ink, Picture, size, keepReadable: false);
+            // A `frames` material without a frame for some keys draws those cells baked (GS6); said once per material. The base content has every frame (smoke).
+            var missing = PNGroundDrawnGeometry.MissingFrames(definition, PNGroundValidation.RegisteredShapes(registry));
+            if (missing.Count > 0 || look.UnusableFrames > 0)
+                Debug.LogWarning("Ground " + definition.Id + ": " + missing.Count + " frame keys have no frame (first " + string.Join("; ", missing.Take(3).Select(k => k.shape + " [" + PNGroundSides.Format(k.exposed) + "] v" + k.variant)) +
+                    ")" + (look.UnusableFrames > 0 ? ", " + look.UnusableFrames + " frames lie outside the atlas" : "") + "; those cells are drawn baked.");
+            return look;
         }
         finally { foreach (var t in loaded) UnityEngine.Object.DestroyImmediate(t); }
     }

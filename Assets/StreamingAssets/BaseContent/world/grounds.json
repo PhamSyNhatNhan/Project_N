@@ -744,6 +744,22 @@
       "neighbours": 24,
       "table": [
        {
+        "mask": "?????/?10??/?1x0?/??11?/?????",
+        "shape": "project_n:shape.diag_sw"
+       },
+       {
+        "mask": "?????/??01?/?0x1?/?11??/?????",
+        "shape": "project_n:shape.diag_se"
+       },
+       {
+        "mask": "?????/??11?/?1x0?/?10??/?????",
+        "shape": "project_n:shape.diag_nw"
+       },
+       {
+        "mask": "?????/?11??/?0x1?/??01?/?????",
+        "shape": "project_n:shape.diag_ne"
+       },
+       {
         "mask": "??00?/?1110/?1x10/??11?/?????",
         "shape": "project_n:shape.arc2_ne"
        },
@@ -775,9 +791,43 @@
         "mask": "?????/??1??/?0x1?/??0??/?????",
         "shape": "project_n:shape.arc_sw"
        }
+      ],
+      "fill": [
+       {
+        "mask": "?100?/?1000/?1x00/?1111/?????",
+        "shape": "project_n:shape.arc2_in_ne"
+       },
+       {
+        "mask": "??001/?0001/?0x01/?1111/?????",
+        "shape": "project_n:shape.arc2_in_nw"
+       },
+       {
+        "mask": "?1111/?1000/?1x00/?100?/?????",
+        "shape": "project_n:shape.arc2_in_se"
+       },
+       {
+        "mask": "?1111/?0001/?0x01/??001/?????",
+        "shape": "project_n:shape.arc2_in_sw"
+       },
+       {
+        "mask": "?????/?10??/?1x0?/??11?/?????",
+        "shape": "project_n:shape.arc_in_ne"
+       },
+       {
+        "mask": "?????/??01?/?0x1?/?11??/?????",
+        "shape": "project_n:shape.arc_in_nw"
+       },
+       {
+        "mask": "?????/??11?/?1x0?/?10??/?????",
+        "shape": "project_n:shape.arc_in_se"
+       },
+       {
+        "mask": "?????/?11??/?0x1?/??01?/?????",
+        "shape": "project_n:shape.arc_in_sw"
+       }
       ]
      },
-     "description": "Rounds outer corners: a 2 x 2 arc where the corner is wide, a 1 x 1 arc otherwise."
+     "description": "Rounds outer corners (a 2 x 2 arc where the corner is wide, a 1 x 1 arc otherwise), cuts 45 degree stairs to diagonals, and with fill rounds inner corners (2 x 2 or 1 x 1 fillets)."
     },
     {
      "id": "project_n:rules.diagonal",
@@ -1125,6 +1175,78 @@
       ]
      },
      "description": "Withered grass: grass with other surface weights (a material that extends another)."
+    },
+    {
+     "id": "project_n:flagstone",
+     "extends": "project_n:stone",
+     "terrain": "project_n:land",
+     "mapColor": "#9a968c",
+     "shapes": [
+      "project_n:shape.square",
+      "project_n:shape.diag_*"
+     ],
+     "look": {
+      "mode": "drawn",
+      "drawn": {
+       "kind": "frames",
+       "atlas": "world/ground/flagstone_atlas.png",
+       "frames": [
+        {"shape": "project_n:shape.diag_ne", "exposed": "", "variant": 0, "rect": [6, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_ne", "exposed": "n", "variant": 0, "rect": [140, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_ne", "exposed": "e", "variant": 0, "rect": [274, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_ne", "exposed": "n,e", "variant": 0, "rect": [408, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_nw", "exposed": "", "variant": 0, "rect": [542, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_nw", "exposed": "n", "variant": 0, "rect": [676, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_nw", "exposed": "w", "variant": 0, "rect": [810, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_nw", "exposed": "n,w", "variant": 0, "rect": [944, 20, 128, 128]},
+        {"shape": "project_n:shape.diag_se", "exposed": "", "variant": 0, "rect": [6, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_se", "exposed": "e", "variant": 0, "rect": [140, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_se", "exposed": "s", "variant": 0, "rect": [274, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_se", "exposed": "e,s", "variant": 0, "rect": [408, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_sw", "exposed": "", "variant": 0, "rect": [542, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_sw", "exposed": "s", "variant": 0, "rect": [676, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_sw", "exposed": "w", "variant": 0, "rect": [810, 168, 128, 128]},
+        {"shape": "project_n:shape.diag_sw", "exposed": "s,w", "variant": 0, "rect": [944, 168, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "", "variant": 0, "rect": [6, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "", "variant": 0, "rect": [140, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "", "variant": 0, "rect": [274, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n", "variant": 0, "rect": [408, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "e", "variant": 0, "rect": [542, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,e", "variant": 0, "rect": [676, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "s", "variant": 0, "rect": [810, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,s", "variant": 0, "rect": [944, 316, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "e,s", "variant": 0, "rect": [6, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,e,s", "variant": 0, "rect": [140, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "w", "variant": 0, "rect": [274, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,w", "variant": 0, "rect": [408, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "e,w", "variant": 0, "rect": [542, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,e,w", "variant": 0, "rect": [676, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "s,w", "variant": 0, "rect": [810, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,s,w", "variant": 0, "rect": [944, 464, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "e,s,w", "variant": 0, "rect": [6, 612, 128, 128]},
+        {"shape": "project_n:shape.square", "exposed": "n,e,s,w", "variant": 0, "rect": [140, 612, 128, 128]}
+       ]
+      }
+     },
+     "description": "Flagstones: a walkable stone floor drawn with hand-drawn frames (look mode drawn, kind frames; GS6). Frames come from Tools/Project N/Ground Frame Sheets."
+    },
+    {
+     "id": "project_n:meadow",
+     "extends": "project_n:grass",
+     "mapColor": "#64a85a",
+     "look": {
+      "mode": "drawn",
+      "drawn": {
+       "kind": "strokes",
+       "strokes": {
+        "straight": "world/ground/meadow_straight.png",
+        "convex": "world/ground/meadow_convex.png",
+        "concave": "world/ground/meadow_concave.png",
+        "width": 0.5
+       }
+      }
+     },
+     "description": "Meadow: grass with a hand-drawn edge stroke along its outline (look mode drawn, kind strokes; GS6)."
     },
     {
      "id": "project_n:void",

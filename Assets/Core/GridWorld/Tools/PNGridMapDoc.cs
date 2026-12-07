@@ -18,7 +18,7 @@ public sealed class PNMapIssue
     public override string ToString() => (Level == PNMapIssueLevel.Error ? "error " : "warning ") + Code + ": " + Message + (X >= 0 ? " at (" + X + "," + Z + ")" : "");
 }
 
-public sealed class PNGridMapDoc
+public sealed partial class PNGridMapDoc
 {
     public const int MaxUndo = 256, MaxCellsPerSlice = 60000;
     private sealed class Step { public string Name; public Action Undo, Redo; }
@@ -53,17 +53,18 @@ public sealed class PNGridMapDoc
     }
 
     // Opens a map file (or a saved world): cells, placed things and the map block.
-    public static PNGridMapDoc FromSnapshot(PNGridWorldSnapshot snapshot, bool[] walkable, Func<string, PNPlaceableDefinition> resolve)
+    public static PNGridMapDoc FromSnapshot(PNGridWorldSnapshot snapshot, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
     {
         if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
         var doc = new PNGridMapDoc(snapshot.Descriptor, snapshot.Palette, walkable, resolve);
-        snapshot.ApplyAll(doc.Data);
+        snapshot.ApplyAll(doc.Data, content == null ? (Func<string, PNGroundShape>)null : content.Shape);
         foreach (var item in snapshot.Placed)
         {
             var definition = resolve(item.Definition) ?? throw new FormatException("The map places " + item.Definition + ", which this game does not register.");
             doc.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key);
         }
         if (snapshot.Meta != null) doc.Meta = snapshot.Meta.Clone();
+        doc.Content = content;
         doc.Dirty = false;
         return doc;
     }
@@ -75,6 +76,7 @@ public sealed class PNGridMapDoc
     }
 
     public void MarkSaved() { Dirty = false; }
+    public void MarkUnsaved() { Dirty = true; }   // a copy reopened in place of the file it came from (the map tool after a script reload)
 
     // ---- steps and undo ----
     private void Do(string name, Action redoAction, Action undoAction)
@@ -154,7 +156,7 @@ public sealed class PNGridMapDoc
 
     private void Change(string name, IEnumerable<PNGridEdit> wanted)
     {
-        var forward = new List<PNGridEdit>(); var backward = new List<PNGridEdit>(); var seenGround = new HashSet<long>();
+        var forward = new List<PNGridEdit>(); var backward = new List<PNGridEdit>(); var ground = new List<PNGridEdit>(); var seenGround = new HashSet<long>();
         foreach (var e in wanted)
         {
             switch (e.Kind)
@@ -165,25 +167,27 @@ public sealed class PNGridMapDoc
                 case PNGridEditKind.Ground:
                 case PNGridEditKind.GroundStack:
                 {
-                    // A ground cell takes the first edit that names it; undo puts its whole stack back (Docs/GroundSurfacePlan.md GS1).
+                    // A ground cell takes the first edit that names it. Multi-cell shapes under it split (GS7); undo puts every touched stack back.
                     int gx = e.X / Data.GroundFactor, gz = e.Z / Data.GroundFactor;
                     var target = e.Kind == PNGridEditKind.GroundStack ? e.Layers.ToArray() : e.Value == Data.VoidIndex ? new PNGroundLayer[0] : new[] { PNGroundLayer.Square((ushort)e.Value) };
                     var current = Data.Stack(gx, gz);
                     if (current.SequenceEqual(target) || !seenGround.Add(((long)gz << 32) | (uint)gx)) continue;
-                    if (current.Any(l => l.InCluster || Data.Shapes[l.Shape].IsMultiCell)) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") is part of a multi-cell shape; the map tool edits those from GS7 on.");
-                    forward.Add(PNGridEdit.GroundStack(gx * Data.GroundFactor, gz * Data.GroundFactor, target));
-                    backward.Add(PNGridEdit.GroundStack(gx * Data.GroundFactor, gz * Data.GroundFactor, current)); break;
+                    ground.Add(PNGridEdit.GroundStack(gx * Data.GroundFactor, gz * Data.GroundFactor, target)); break;
                 }
                 case PNGridEditKind.GroundLayer:
                 case PNGridEditKind.GroundShape:
-                    throw new NotSupportedException("Layer and shape edits in the map tool arrive with Docs/GroundSurfacePlan.md GS7.");
+                    ground.Add(e); break;
                 default:
                     if (Data.HeightRaw(e.X, e.Z) == e.Value) continue;
                     forward.Add(e); backward.Add(new PNGridEdit(PNGridEditKind.Height, e.X, e.Z, Data.HeightRaw(e.X, e.Z))); break;
             }
         }
-        if (forward.Count == 0) return;
-        Do(name, () => Apply(forward), () => Apply(backward));
+        if (forward.Count == 0 && ground.Count == 0) return;
+        Compound(name, () =>
+        {
+            if (forward.Count > 0) Do(name, () => Apply(forward), () => Apply(backward));
+            if (ground.Count > 0) GroundEdits(name, ground);
+        });
     }
 
     private PNGridRegion Clip(PNGridRegion region)
@@ -319,7 +323,6 @@ public sealed class PNGridMapDoc
         if (x % Data.GroundFactor != 0 || z % Data.GroundFactor != 0) throw new InvalidOperationException("A stamp goes on a multiple of the ground cell (" + Data.GroundFactor + " cells).");
         if (stamp.GroundFactor != Data.GroundFactor) throw new InvalidOperationException("The stamp's ground cell (" + stamp.GroundFactor + " cells) is not this world's (" + Data.GroundFactor + ").");
         var map = stamp.PaletteMap(Data.Palette); var shapeMap = stamp.ShapeMap(Data.Shapes);
-        if (stamp.HasClusters(Data.Shapes, shapeMap)) throw new NotSupportedException("The stamp holds multi-cell ground shapes; the map tool pastes those from Docs/GroundSurfacePlan.md GS7 on.");
         Compound("paste stamp", () =>
         {
             foreach (var thing in Placements.InRegion(target).ToList()) RemoveAt(thing.X, thing.Z);
@@ -329,10 +332,24 @@ public sealed class PNGridMapDoc
                 edits.Add(new PNGridEdit(PNGridEditKind.Solid, x + cx, z + cz, stamp.SolidAt(cx, cz) ? 1 : 0));
                 edits.Add(new PNGridEdit(PNGridEditKind.Height, x + cx, z + cz, stamp.HeightAt(cx, cz)));
             }
+            // The stacks go down first with every multi-cell shape as squares, then each such shape is placed on its anchor (the copy never cuts one).
+            var shaped = new List<PNGridEdit>();
             for (int gz = 0; gz < stamp.Depth / Data.GroundFactor; gz++) for (int gx = 0; gx < stamp.Width / Data.GroundFactor; gx++)
-                edits.Add(PNGridEdit.GroundStack(x + gx * Data.GroundFactor, z + gz * Data.GroundFactor, stamp.MappedStack(gx, gz, map, shapeMap)));
+            {
+                var stack = stamp.MappedStack(gx, gz, map, shapeMap); int cx = x + gx * Data.GroundFactor, cz = z + gz * Data.GroundFactor;
+                for (int k = 0; k < stack.Length; k++)
+                {
+                    var layer = stack[k];
+                    if (layer.InCluster) { stack[k] = layer.Detached(); continue; }
+                    if (!Data.Shapes[layer.Shape].IsMultiCell) continue;
+                    shaped.Add(PNGridEdit.Shape(cx, cz, k, layer.Shape, layer.Variant, layer.Pinned, layer.Surface));
+                    stack[k] = layer.Detached();
+                }
+                edits.Add(PNGridEdit.GroundStack(cx, cz, stack));
+            }
             // the solid flags of a stamp already include the footprints of its blocking things
             Change("stamp cells", edits);
+            if (shaped.Count > 0) GroundEdits("stamp shapes", shaped);
             foreach (var thing in stamp.Things) PlaceStamped(thing, x, z);
         });
     }
@@ -361,6 +378,7 @@ public sealed class PNGridMapDoc
         void Add(PNMapIssueLevel level, string code, string message, int x = -1, int z = -1)
         { if (issues.Count < MaxIssues) issues.Add(new PNMapIssue { Level = level, Code = code, Message = message, X = x, Z = z }); }
         var nav = new PNGridNavigationSource(Data, walkable, PNNavigationProfile.GroundSmall);
+        ValidateGround(Add);
         var players = Meta.Spawns.Where(s => s.Kind == PNGridMapMeta.PlayerKind).ToList();
         if (players.Count == 0) Add(PNMapIssueLevel.Error, "no-player-spawn", "The map has no player spawn point.");
         if (!Data.IsFlat()) Add(PNMapIssueLevel.Error, "height", "The grid navigation supports a flat floor only; set every height back to 0.");

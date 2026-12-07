@@ -92,7 +92,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
         {
             const string largeMap="check:large_noise";
-            if(!PNGridMaps.Has(largeMap)) PNGridMaps.RegisterGenerated(largeMap,JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5}]"),null,null);
+            if(!PNGridMaps.Has(largeMap)) PNGridMaps.RegisterGenerated(largeMap,JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5}]"),null,null);
             var largeDescriptor=new PNGridWorldDescriptor(1024,1024,.5f,largeMap,7);
             var largeId=EveId.Parse("project_n:check_large_grid");
             worlds.Register(new PNWorldDefinition(largeId,PNWorldDefinition.HashContent("project_n:check_large_grid/v1"),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(largeDescriptor),

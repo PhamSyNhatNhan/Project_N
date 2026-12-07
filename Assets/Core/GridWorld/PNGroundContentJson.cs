@@ -147,8 +147,30 @@ public static class PNGroundValidation
             if (ground.Look != null && ground.Look.Ink.IsValid && !inks.TryGet(ground.Look.Ink, out _)) throw new FormatException(what + " uses unregistered ink " + ground.Look.Ink + ".");
             foreach (var below in ground.AllowedBelow) if (!grounds.TryGet(below, out _)) throw new FormatException(what + " allows unregistered ground " + below + " below it.");
             foreach (var pattern in ground.Shapes) if (!shapeIds.Any(id => PNGroundDefinition.Matches(pattern, id))) throw new FormatException(what + ": shape pattern " + pattern + " matches no registered shape.");
+            ValidateDrawn(ground, shapes, what);
         }
     }
+
+    // A `frames` material (GS6): every frame names a registered shape the material allows, a variant it has, sides that variant touches and a surface the material lists. Missing frames are not an
+    // error here (a mod's material falls back to `baked` for those cells); the base content is held to a full set by the smoke tests (MissingFrames).
+    public static void ValidateDrawn(PNGroundDefinition ground, EveRegistry<PNGroundShapeDefinition> shapes, string what)
+    {
+        var drawn = ground.Look?.Drawn;
+        if (drawn == null || drawn.Kind != PNGroundDrawn.Frames) return;
+        foreach (var frame in drawn.FrameList)
+        {
+            string at = what + " frame " + frame.Shape + " [" + PNGroundSides.Format(frame.Exposed) + "] v" + frame.Variant;
+            if (!EveId.TryParse(frame.Shape, out var id) || !shapes.TryGet(id, out var shape)) throw new FormatException(at + ": the shape is not registered.");
+            if (!ground.AllowsShape(frame.Shape)) throw new FormatException(at + ": the material does not allow this shape.");
+            if (frame.Variant >= shape.Geometry.Variants) throw new FormatException(at + ": the shape has " + shape.Geometry.Variants + " variants.");
+            int touched = PNGroundDrawnGeometry.TouchedSides(shape.Geometry, frame.Variant);
+            if ((frame.Exposed & ~touched) != 0) throw new FormatException(at + ": the shape does not touch side(s) " + PNGroundSides.Format(frame.Exposed & ~touched) + ", so the frame is never used.");
+            if (frame.Surface > ground.Look.Surfaces.Count) throw new FormatException(at + ": surface " + frame.Surface + " is not listed (the material has " + ground.Look.Surfaces.Count + ").");
+        }
+    }
+
+    // The registered shapes, for PNGroundDrawnGeometry.RequiredKeys / MissingFrames.
+    public static IEnumerable<(string id, PNGroundShape shape)> RegisteredShapes(EveRegistryHub hub) => hub.GroundShapes().Snapshot().Select(x => (x.Key.ToString(), x.Value.Geometry));
 
     // The shapes a world can use, for a palette: the registered shape geometry by id (null when unknown).
     public static PNGroundShape Shape(EveRegistryHub hub, string id) => EveId.TryParse(id, out var parsed) && hub.GroundShapes().TryGet(parsed, out var definition) ? definition.Geometry : null;

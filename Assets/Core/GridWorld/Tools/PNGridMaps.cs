@@ -22,10 +22,10 @@ public sealed class PNGridMapEntry
     internal PNGridMapEntry(string id, JArray chain, Func<string, PNGridStamp> stamps, PNGridMapMeta meta) { Id = id; this.chain = chain; this.stamps = stamps; Meta = meta; }
 
     // The cells of the map for a world of this shape. A generated map is made now (same seed, same cells).
-    public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve)
+    public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
     {
         if (snapshot != null) return snapshot;
-        var doc = new PNGridMapDoc(descriptor, palette, walkable, resolve);
+        var doc = new PNGridMapDoc(descriptor, palette, walkable, resolve) { Content = content };
         PNGridMapGen.Run(doc, chain, descriptor.Seed, stamps);
         if (Meta != null)
         {

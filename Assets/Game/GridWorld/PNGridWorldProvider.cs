@@ -60,11 +60,12 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var groundRules = new PNGroundRules(definitions);
         // A map made with the map tool (a file or a generated one, step G9) fills the world like a restored save does; the built-in test maps are still filled by code.
         var mapEntry = PNGridMaps.Get(descriptor.Map);
+        var mapContent = mapEntry == null ? null : PNGridMapContent.From(registry);
         if (!replica && restored == null && mapEntry != null)
         {
             var known = context.World.Session.Registry.Instances();
             restored = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(),
-                id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null);
+                id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent);
         }
         var meta = replica ? mapEntry?.Meta : restored?.Meta ?? mapEntry?.Meta;
         // GS2: the map's surface weights name registered materials and their surfaces (Docs/GroundSurfacePlan.md 4.6).
@@ -105,7 +106,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             // A client builds the interactables of a generated map by itself: the map makes the same things with the same keys on every machine (G10a), so the world objects the host addresses are there. Only things
             // that keep the way open are taken, because the client's cells arrive later from the host.
             var known = context.World.Session.Registry.Instances();
-            var copy = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(), id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null);
+            var copy = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(), id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent);
             foreach (var item in copy.Placed)
             {
                 var definition = known.GetEffectiveKind<PNPlaceableDefinition>(EveId.Parse(item.Definition));

@@ -147,10 +147,11 @@ public sealed class PNGroundDefinition : EveIIdentified
     }
 }
 
-// How a material is drawn (4.4, 5.3). GS1 parses and checks it; the bake that uses it arrives in GS4/GS5. Mode `drawn` arrives in GS6 and is refused until then.
+// How a material is drawn (4.4, 5.3, 5.4). Mode `baked` (GS4/GS5) or `drawn` (GS6: block `drawn`, PNGroundDrawn). A `drawn` material still lists its surfaces: the `strokes` kind fills its inside
+// from them and a cell a `frames` material has no frame for is drawn `baked`.
 public sealed class PNGroundLook
 {
-    public static readonly string[] Fields = { "mode", "ink", "edge", "surfaces", "surfacePatch", "surfaceBlend", "tint" };
+    public static readonly string[] Fields = { "mode", "ink", "edge", "surfaces", "surfacePatch", "surfaceBlend", "tint", "drawn" };
     public static readonly string[] EdgeFields = { "soften", "noise", "noiseScale", "overlap", "shadow" };
     public const double MaxNoise = .1, MaxSoften = .5, MaxOverlap = .5, MaxNoiseScale = 16, MaxPatch = 64, MaxWeight = 1000;
     public const int MaxImagePath = 128;
@@ -166,9 +167,11 @@ public sealed class PNGroundLook
     public double SurfacePatch { get; }
     public double SurfaceBlend { get; }
     public string Tint { get; }
+    // Mode `drawn` only (GS6).
+    public PNGroundDrawn Drawn { get; }
 
-    private PNGroundLook(string mode, EveId ink, double[] edge, PNGroundSurface[] surfaces, double patch, double blend, string tint)
-    { Mode = mode; Ink = ink; Soften = edge[0]; Noise = edge[1]; NoiseScale = edge[2]; Overlap = edge[3]; Shadow = edge[4]; Surfaces = surfaces; SurfacePatch = patch; SurfaceBlend = blend; Tint = tint; }
+    private PNGroundLook(string mode, EveId ink, double[] edge, PNGroundSurface[] surfaces, double patch, double blend, string tint, PNGroundDrawn drawn)
+    { Mode = mode; Ink = ink; Soften = edge[0]; Noise = edge[1]; NoiseScale = edge[2]; Overlap = edge[3]; Shadow = edge[4]; Surfaces = surfaces; SurfacePatch = patch; SurfaceBlend = blend; Tint = tint; Drawn = drawn; }
 
     public static PNGroundLook Parse(JObject json, string what)
     {
@@ -176,8 +179,10 @@ public sealed class PNGroundLook
         foreach (var p in json.Properties()) if (!Fields.Contains(p.Name)) throw new FormatException(what + ": unknown field " + p.Name + ".");
         if (json["mode"]?.Type != JTokenType.String) throw new FormatException(what + " needs mode.");
         string mode = (string)json["mode"];
-        if (mode == "drawn") throw new FormatException(what + ": mode drawn arrives with Docs/GroundSurfacePlan.md GS6.");
-        if (mode != "baked") throw new FormatException(what + ": mode is baked or drawn.");
+        if (mode != "baked" && mode != "drawn") throw new FormatException(what + ": mode is baked or drawn.");
+        PNGroundDrawn drawn = null;
+        if (mode == "drawn") drawn = PNGroundDrawn.Parse(json["drawn"] as JObject ?? throw new FormatException(what + ": mode drawn needs a drawn block."), what);
+        else if (json["drawn"] != null && json["drawn"].Type != JTokenType.Null) throw new FormatException(what + ": a drawn block needs mode drawn.");
         EveId ink = default;
         if (json["ink"] != null && json["ink"].Type != JTokenType.Null)
         {
@@ -219,7 +224,7 @@ public sealed class PNGroundLook
         if (blend < 0 || blend > 1) throw new FormatException(what + ": surfaceBlend is 0 to 1.");
         string tint = json["tint"] == null ? "#ffffff" : json["tint"].Type == JTokenType.String ? (string)json["tint"] : throw new FormatException(what + ": tint is a colour.");
         PNGroundColor.Parse(tint, "tint");
-        return new PNGroundLook(mode, ink, edge, surfaces.ToArray(), patch, blend, tint);
+        return new PNGroundLook(mode, ink, edge, surfaces.ToArray(), patch, blend, tint, drawn);
     }
 
     // A path inside the pack: relative, forward slashes, no `..`, a .png file.
@@ -243,6 +248,7 @@ public sealed class PNGroundLook
             ["edge"] = new JObject { ["soften"] = Soften, ["noise"] = Noise, ["noiseScale"] = NoiseScale, ["overlap"] = Overlap, ["shadow"] = Shadow },
             ["surfaces"] = new JArray(Surfaces.Select(s => new JObject { ["image"] = s.Image, ["weight"] = s.Weight })), ["surfacePatch"] = SurfacePatch, ["surfaceBlend"] = SurfaceBlend, ["tint"] = Tint
         };
+        if (Drawn != null) json["drawn"] = Drawn.ToJson();
         return json;
     }
 }

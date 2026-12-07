@@ -86,7 +86,7 @@ public sealed class PNGridStamp
     }
     public short HeightAt(int x, int z) => height[z * Width + x];
     public bool SolidAt(int x, int z) => solid[z * Width + x] != 0;
-    // True when a layer of the stamp is a multi-cell shape or a member of one (the map tool pastes those from GS7 on).
+    // True when a layer of the stamp is a multi-cell shape or a member of one (Paste places those on their anchors).
     public bool HasClusters(IReadOnlyList<PNGroundShape> worldShapes, int[] shapeMap) => stacks.Any(s => s.Any(l => l.InCluster || worldShapes[shapeMap[l.Shape]].IsMultiCell));
 
     // Index of each of this stamp's ground names in `palette` (the world's); a name the world does not have is refused.

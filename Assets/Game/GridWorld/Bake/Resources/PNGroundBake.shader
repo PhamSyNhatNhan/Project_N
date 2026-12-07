@@ -5,6 +5,8 @@
 //   2 Layer      the edge from the blurred mask (an approximate signed distance: sigma * inverse normal CDF of the blur), moved by overlap and world noise, softened; the surface blend
 //                (exponential race of world noise fields by weight, softmax by surfaceBlend, pins), surfaces tiled in world space, slow colour variation, tint. Straight colour + coverage.
 //   3 Composite  the paper shadow of the layer (offset, blurred alpha) darkens what is under it, then the layer goes over (straight alpha).
+//   4 Drawn      (GS6) hand-drawn art from _Art on quads in canvas space (frames, edge strips, corners), times the vertex alpha, premultiplied over what is in the target.
+//   5 Over       (GS6) the premultiplied drawn art (_Drawn) over a straight layer (_MainTex), straight result.
 Shader "Hidden/PN/GroundBake"
 {
     Properties
@@ -181,6 +183,47 @@ Shader "Hidden/PN/GroundBake"
                 under.rgb *= 1 - _ShadowStrength * shadow * (1 - layer.a);
                 float a = layer.a + under.a * (1 - layer.a);
                 float3 rgb = a > 1e-5 ? (layer.rgb * layer.a + under.rgb * under.a * (1 - layer.a)) / a : 0;
+                return float4(rgb, a);
+            }
+            ENDCG
+        }
+
+        // 4 Drawn (premultiplied over)
+        Pass
+        {
+            Blend One OneMinusSrcAlpha
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            sampler2D _Art;
+            struct appdata { float4 vertex : POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; };
+            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; };
+            v2f vert(appdata v) { v2f o; o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.uv; o.color = v.color; return o; }
+            float4 frag(v2f i) : SV_Target
+            {
+                float4 c = tex2D(_Art, i.uv);
+                float a = c.a * i.color.a;
+                return float4(c.rgb * a, a);
+            }
+            ENDCG
+        }
+
+        // 5 Over (premultiplied drawn over a straight layer, straight result)
+        Pass
+        {
+            Blend Off
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            sampler2D _MainTex; sampler2D _Drawn;
+            float4 frag(v2f_img i) : SV_Target
+            {
+                float4 l = tex2Dlod(_MainTex, float4(i.uv, 0, 0));
+                float4 d = tex2Dlod(_Drawn, float4(i.uv, 0, 0));
+                float a = d.a + l.a * (1 - d.a);
+                float3 rgb = a > 1e-5 ? (d.rgb + l.rgb * l.a * (1 - d.a)) / a : 0;
                 return float4(rgb, a);
             }
             ENDCG

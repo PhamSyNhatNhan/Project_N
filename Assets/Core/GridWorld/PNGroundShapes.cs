@@ -174,6 +174,15 @@ public interface IPNGroundShapeRules
     PNGroundRuleResult Evaluate(in PNGroundRuleInput input);
 }
 
+// Optional (GS7 follow-up): rules that can also put their material INTO an empty cell, to round the inner corners of a region. The input is read with the material as "same" and the cell itself
+// empty; off-world cells read as another material, so nothing grows at the world's edge. The shapes it can give are in `Shapes` too (checked when content loads).
+public interface IPNGroundFillRules
+{
+    // The shapes a fill can give. Auto-shaping leaves a cell of the material that already holds one of them as it is (a filled corner reads like an outer corner to the other rules).
+    IReadOnlyCollection<EveId> FillShapes { get; }
+    bool TryFill(in PNGroundRuleInput input, out PNGroundRuleResult result);
+}
+
 public sealed class PNGroundShapeRulesFactoryDefinition : EveIIdentified
 {
     private readonly Func<JObject, IPNGroundShapeRules> create;
@@ -217,26 +226,47 @@ public sealed class PNGroundShapeRulesDefinition : EveIIdentified
 }
 
 // The built-in rules (`project_n:shape_rules_table`): rows of neighbour masks, the first matching row wins; no row matches -> `default` (absent: the square).
-//   params: { "neighbours": 8 | 24, "table": [ { "mask": "...", "shape": id, "variant": n (optional) } ], "default": id (optional) }
+//   params: { "neighbours": 8 | 24, "table": [ { "mask": "...", "shape": id, "variant": n (optional) } ], "default": id (optional), "fill": [ rows like table's ] (optional) }
+//   `fill` rows are read at an EMPTY cell next to the material (IPNGroundFillRules): the first match puts the material there with that shape (the inner corners); no match leaves the cell empty.
 //   A mask has one character per window cell, north row first, west to east (`/` and spaces are ignored): `x` the cell itself (the middle), `?` anything, `1` the same material, `0` not the same
 //   (another material or empty), `e` empty, `o` another material.
-public sealed class PNGroundRulesTable : IPNGroundShapeRules
+public sealed class PNGroundRulesTable : IPNGroundShapeRules, IPNGroundFillRules
 {
     public static readonly EveId FactoryId = EveId.Parse("project_n:shape_rules_table");
     public const int MaxRows = 256;
     private readonly int window;
-    private readonly (string mask, EveId shape, int variant)[] rows;
+    private readonly (string mask, EveId shape, int variant)[] rows, fills;
     private readonly EveId fallback;
     public int Neighbours { get; }
     public IReadOnlyCollection<EveId> Shapes { get; }
+    public IReadOnlyCollection<EveId> FillShapes { get; private set; }
 
     public PNGroundRulesTable(JObject parameters)
     {
-        foreach (var p in parameters.Properties()) if (p.Name != "neighbours" && p.Name != "table" && p.Name != "default") throw new FormatException("Unknown rules table field " + p.Name + ".");
+        foreach (var p in parameters.Properties()) if (p.Name != "neighbours" && p.Name != "table" && p.Name != "default" && p.Name != "fill") throw new FormatException("Unknown rules table field " + p.Name + ".");
         if (parameters["neighbours"]?.Type != JTokenType.Integer || ((int)parameters["neighbours"] != 8 && (int)parameters["neighbours"] != 24)) throw new FormatException("neighbours is 8 or 24.");
         Neighbours = (int)parameters["neighbours"]; window = Neighbours == 8 ? 3 : 5;
         var table = parameters["table"] as JArray ?? throw new FormatException("table is an array of rows.");
         if (table.Count < 1 || table.Count > MaxRows) throw new FormatException("A table has 1 to " + MaxRows + " rows.");
+        rows = Rows(table);
+        if (parameters["fill"] != null)
+        {
+            var fill = parameters["fill"] as JArray ?? throw new FormatException("fill is an array of rows.");
+            if (fill.Count > MaxRows) throw new FormatException("fill has at most " + MaxRows + " rows.");
+            fills = Rows(fill);
+        }
+        else fills = new (string, EveId, int)[0];
+        FillShapes = fills.Select(r => r.shape).Distinct().ToArray();
+        if (parameters["default"] != null)
+        {
+            if (parameters["default"].Type != JTokenType.String || !EveId.TryParse((string)parameters["default"], out fallback)) throw new FormatException("default names a shape id.");
+        }
+        else fallback = EveId.Parse(PNGroundShape.SquareId);
+        Shapes = rows.Concat(fills).Select(r => r.shape).Append(fallback).Distinct().ToArray();
+    }
+
+    private (string mask, EveId shape, int variant)[] Rows(JArray table)
+    {
         var list = new List<(string, EveId, int)>();
         foreach (var token in table)
         {
@@ -256,19 +286,17 @@ public sealed class PNGroundRulesTable : IPNGroundShapeRules
             }
             list.Add((mask, shape, variant));
         }
-        rows = list.ToArray();
-        if (parameters["default"] != null)
-        {
-            if (parameters["default"].Type != JTokenType.String || !EveId.TryParse((string)parameters["default"], out fallback)) throw new FormatException("default names a shape id.");
-        }
-        else fallback = EveId.Parse(PNGroundShape.SquareId);
-        Shapes = rows.Select(r => r.shape).Append(fallback).Distinct().ToArray();
+        return list.ToArray();
     }
 
-    public PNGroundRuleResult Evaluate(in PNGroundRuleInput input)
+    public PNGroundRuleResult Evaluate(in PNGroundRuleInput input) => Match(rows, input, out var found) ? found : new PNGroundRuleResult(fallback);
+
+    public bool TryFill(in PNGroundRuleInput input, out PNGroundRuleResult result) => Match(fills, input, out result);
+
+    private bool Match((string mask, EveId shape, int variant)[] list, in PNGroundRuleInput input, out PNGroundRuleResult result)
     {
         if (input.Window != window) throw new ArgumentException("These rules read a " + window + " x " + window + " window.");
-        foreach (var row in rows)
+        foreach (var row in list)
         {
             bool match = true;
             for (int i = 0; i < row.mask.Length && match; i++)
@@ -282,9 +310,9 @@ public sealed class PNGroundRulesTable : IPNGroundShapeRules
                     case 'o': match = code == PNGroundRuleInput.Other; break;
                 }
             }
-            if (match) return new PNGroundRuleResult(row.shape, row.variant);
+            if (match) { result = new PNGroundRuleResult(row.shape, row.variant); return true; }
         }
-        return new PNGroundRuleResult(fallback);
+        result = default; return false;
     }
 }
 

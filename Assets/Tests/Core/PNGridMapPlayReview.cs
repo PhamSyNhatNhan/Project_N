@@ -28,12 +28,13 @@ public sealed class PNGridMapReviewWorlds : EveIContentModule
     public static readonly EveId World = EveId.Parse("project_n:review_g9_map");
     public void Register(EveRegistryHub hub)
     {
+        // Grass over everything first: a new world is bedrock (not walkable) since the ground materials were exported (GS4), and the spawner needs ground to stand on.
         if (!PNGridMaps.Has(MapId))
         {
             var meta = new PNGridMapMeta();
             meta.Spawns.Add(new PNMapSpawn { Name = "start", Kind = PNGridMapMeta.PlayerKind, X = 64, Z = 64 });
             meta.Zones.Add(new PNMapZone { Name = "safe", Region = new PNGridRegion(100, 60, 127, 68), SpawnBlock = true });
-            PNGridMaps.RegisterGenerated(MapId, JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":12,\"threshold\":0.5}]"), null, meta);
+            PNGridMaps.RegisterGenerated(MapId, JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":12,\"threshold\":0.5}]"), null, meta);
         }
         var descriptor = new PNGridWorldDescriptor(128, 128, .5f, MapId, 11);
         hub.GetOrCreate<PNWorldDefinition>().Register(new PNWorldDefinition(World, PNWorldDefinition.HashContent("review/g9map"), typeof(PNGridWorldProvider), () => new PNGridWorldProvider(descriptor),

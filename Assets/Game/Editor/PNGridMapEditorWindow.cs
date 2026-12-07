@@ -17,21 +17,23 @@ using UnityEngine.UIElements;
 //     by IMGUI containers underneath the overlays. Tools are a data table (`Tools`): id, label, glyph, key. Hotkeys follow that table. Menu: Tools/Project N/Grid Map Editor.
 // VI: Mặt Editor của công cụ dựng map (G9), viết bằng UI Toolkit. Chỉ là khung nhìn và các nút trên `PNGridMapDoc`, mọi thao tác qua cùng cổng với world chạy và là một bước hoàn tác được; không đặt gì vào scene.
 //     Bố cục nổi trên canvas như Blender: thanh menu mỏng, dải icon công cụ bo góc bên trái, thanh tuỳ chọn công cụ ở trên, panel phải thu gọn được có tab icon (kéo mép trái để đổi rộng), thanh trạng thái nhỏ ở dưới.
-public sealed class PNGridMapEditorWindow : EditorWindow
+public sealed partial class PNGridMapEditorWindow : EditorWindow
 {
-    public enum Tool { Inspect, Ground, Solid, Eraser, Place, RemoveThing, PlayerSpawn, MonsterSpawn, Gate, Zone, Group, Copy, Paste, Fill, Picker }
+    public enum Tool { Inspect, Ground, Solid, Eraser, Place, RemoveThing, PlayerSpawn, MonsterSpawn, Gate, Zone, Group, Copy, Paste, Fill, Picker, Hammer, Shape, AutoShape }
     private enum ViewMode { Flat, Solid, Split }
-    private enum Tab { Palette, Selection, Layers, Map }
 
     // The tool table: the strip, the tooltips and the hotkeys all come from here. `RemoveThing` is kept as a value for old scripts and is not shown (the eraser does it).
     private static readonly (Tool tool, string label, string glyph, KeyCode key, string tip)[] Tools =
     {
-        (Tool.Inspect, "Select", "select", KeyCode.V, "Select a spawn, gate, zone, group or thing and edit it in the Selection tab"),
+        (Tool.Inspect, "Select", "select", KeyCode.V, "Select a cell, spawn, gate, zone, group or thing; the card at the top right edits it"),
         (Tool.Ground, "Brush", "brush", KeyCode.B, "Paint the chosen ground"),
         (Tool.Solid, "Solid", "wall", KeyCode.W, "Draw solid cells (the grid keeps them as walls; things that block the way make them too)"),
         (Tool.Eraser, "Eraser", "erase", KeyCode.E, "Erase what is under the brush (the chips in the options bar choose what)"),
         (Tool.Fill, "Fill", "fill", KeyCode.G, "Fill the connected ground of the same kind with the chosen ground"),
         (Tool.Picker, "Picker", "picker", KeyCode.I, "Pick the ground or thing under the cursor"),
+        (Tool.Hammer, "Hammer", "hammer", KeyCode.K, "Turn the shape of the cell's layer, like a hammer in a block game (Shift: the other way)"),
+        (Tool.Shape, "Shape", "shape", KeyCode.P, "Put the chosen ground shape on the cell's layer (a large shape starts at this cell, its lower left)"),
+        (Tool.AutoShape, "Auto shape", "auto", KeyCode.A, "Drag a rectangle: the materials' shaping rules round it"),
         (Tool.Place, "Thing", "cube", KeyCode.T, "Place the chosen thing (R rotates)"),
         (Tool.PlayerSpawn, "Player spawn", "player", KeyCode.None, "Put a player spawn point"),
         (Tool.MonsterSpawn, "Monster spawn", "monster", KeyCode.None, "Put a monster spawn point"),
@@ -90,13 +92,11 @@ public sealed class PNGridMapEditorWindow : EditorWindow
 
     // ---- UI Toolkit ----
     private IMGUIContainer flatBox, solidBox;
-    private VisualElement canvasHost, toolStrip, optionsBar, rightPanel, tabStrip, tabBody, statusPill, hint, panelResize;
+    private VisualElement canvasHost, toolStrip, optionsBar, statusBar, hint;
     private Label statusLabel, cellLabel, fileLabel;
     private Glyph undoGlyph, redoGlyph;
     private readonly Dictionary<Tool, Button> toolButtons = new Dictionary<Tool, Button>();
     private readonly Dictionary<ViewMode, Button> viewButtons = new Dictionary<ViewMode, Button>();
-    private readonly Dictionary<Tab, Button> tabButtons = new Dictionary<Tab, Button>();
-    private Tab tab = Tab.Palette; private bool panelOpen = true; private float panelWidth = 300f;
     private string optionsKey = "", bodyKey = "";
 
     // 0 = 2D, 1 = 3D, 2 = both side by side (also for scripted checks).
@@ -118,13 +118,24 @@ public sealed class PNGridMapEditorWindow : EditorWindow
     {
         try
         {
-            hub = new EveRegistryHub();
-            new EveBuiltInContentModule().Register(hub); new PNContentModule().Register(hub); new PNGameplayContentModule().Register(hub);
+            // The code content and the base pack's documents (the ground materials, inks and rules are JSON); mods are not loaded in the tool.
+            var documents = new PNGameContentSource(BaseContentFolder(), Path.Combine(Application.persistentDataPath, "NoProbeMods"), Array.Empty<string>()).ReadDocuments().ToArray();
+            hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+            groundContent = PNGridMapContent.From(hub);
+            FreeGroundPreview();
             grounds = hub.Grounds().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
             walkable = grounds.Select(x => x.Walkable).ToArray();
             groundNames = grounds.Select(x => x.Id.ToString()).ToArray();
+            FreeThumbs();
+            // The brush starts on a walkable ground (the new map's starting ground), never on the first id (bedrock).
+            if (GroundIndex <= 0 || GroundIndex >= grounds.Length || !grounds[GroundIndex].Walkable)
+            {
+                int start = Array.IndexOf(groundNames, NewGround);
+                GroundIndex = start >= 0 ? start : Math.Max(0, Array.FindIndex(grounds, g => g.Visible && g.Walkable));
+            }
             things = hub.Instances().Snapshot().Values.OfType<PNPlaceableDefinition>().OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
             thingNames = things.Select(x => x.Id.ToString()).ToArray();
+            bodyKey = "";   // the dock's cards and palette are built again with the new content
             return true;
         }
         catch (Exception error) { Status = "Content failed to load: " + error.Message; Debug.LogException(error); return false; }
@@ -141,7 +152,9 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         if (hub == null && !LoadContent()) return false;
         try
         {
-            Doc = new PNGridMapDoc(new PNGridWorldDescriptor(width, depth, cell, "project_n:flat", seed), groundNames, walkable, Resolve);
+            Doc = new PNGridMapDoc(new PNGridWorldDescriptor(width, depth, cell, "project_n:flat", seed), groundNames, walkable, Resolve) { Content = groundContent };
+            int start = string.IsNullOrEmpty(NewGround) ? -1 : Doc.Data.GroundIndexOf(NewGround);
+            if (start >= 0) Doc.LayStartingGround(start);
             FilePath = null; Issues.Clear(); Dirty(); fitPending = true; ClearSelection(); Status = "New map " + width + " x " + depth + " cells."; return true;
         }
         catch (Exception error) { Status = error.Message; return false; }
@@ -153,8 +166,8 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         try
         {
             var snapshot = PNGridMaps.ReadFile(path);
-            Doc = PNGridMapDoc.FromSnapshot(snapshot, walkable, Resolve);
-            FilePath = path; Issues.Clear(); Dirty(); fitPending = true; ClearSelection(); Status = "Opened " + Path.GetFileName(path); return true;
+            Doc = PNGridMapDoc.FromSnapshot(snapshot, walkable, Resolve, groundContent);
+            FilePath = path; Issues.Clear(); Dirty(); fitPending = true; ClearSelection(); bodyKey = ""; Status = "Opened " + Path.GetFileName(path); return true;
         }
         catch (Exception error) { Status = "Could not open: " + error.Message; return false; }
     }
@@ -192,16 +205,13 @@ public sealed class PNGridMapEditorWindow : EditorWindow
 
     private void Commit()
     {
+        if (Current == Tool.Ground) { stroke.Clear(); CommitGround(); return; }
         if (Doc == null || stroke.Count == 0) { stroke.Clear(); return; }
         var cells = stroke.Select(k => ((int)(k & 0xffffffff), (int)(k >> 32))).ToList(); stroke.Clear();
         if (Current == Tool.Eraser) { Try(() => Doc.Compound("erase", () => Erase(cells))); return; }
         var edits = new List<PNGridEdit>();
-        foreach (var (x, z) in cells)
-        {
-            if (Current == Tool.Ground) edits.Add(new PNGridEdit(PNGridEditKind.Ground, x, z, GroundIndex));
-            else if (Doc.Placements.At(x, z) == null) edits.Add(new PNGridEdit(PNGridEditKind.Solid, x, z, 1));
-        }
-        Try(() => Doc.Edit(Current == Tool.Ground ? "paint ground" : "draw solid", edits));
+        foreach (var (x, z) in cells) if (Doc.Placements.At(x, z) == null) edits.Add(new PNGridEdit(PNGridEditKind.Solid, x, z, 1));
+        Try(() => Doc.Edit("draw solid", edits));
     }
 
     // The eraser: what the chips ask for, under the cells of the stroke, as one undoable step.
@@ -222,14 +232,15 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         foreach (var (x, z) in cells)
         {
             if (EraseSolid && Doc.Data.IsSolid(x, z) && Doc.Placements.At(x, z) == null) edits.Add(new PNGridEdit(PNGridEditKind.Solid, x, z, 0));
-            if (EraseGround) edits.Add(new PNGridEdit(PNGridEditKind.Ground, x, z, VoidIndex));
         }
         if (edits.Count > 0) Doc.Edit("erase", edits);
+        if (EraseGround) EraseGroundLayers(cells);
     }
 
     // Fills the connected ground cells of the kind under (x, z) with the chosen ground (a ground cell is GroundFactor x GroundFactor map cells).
     private void FloodFill(int x, int z)
     {
+        if (EditLayer >= 0 || PaintMode != PNGroundPaintMode.Cell) { FloodFillBrush(x, z); return; }
         var d = Doc.Data; int f = d.GroundFactor, gx0 = x / f, gz0 = z / f, columns = (d.Width + f - 1) / f, rows = (d.Depth + f - 1) / f;
         int from = d.GroundAt(x, z); if (from == GroundIndex) { Status = "That ground is already there."; return; }
         var seen = new HashSet<int> { gz0 * columns + gx0 }; var queue = new Queue<int>(); queue.Enqueue(gz0 * columns + gx0); var edits = new List<PNGridEdit>();
@@ -265,15 +276,22 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         switch (Current)
         {
             case Tool.Inspect: Select(x1, z1); break;
-            case Tool.Ground: case Tool.Solid: case Tool.Eraser: AddStroke(x1, z1); Commit(); break;
+            case Tool.Ground:
+                if (Form == StrokeForm.Free) { AddStroke(x1, z1); Commit(); }
+                else Try(() => PaintStroke(FormCells(x0, z0, x1, z1)));
+                break;
+            case Tool.Solid: case Tool.Eraser: AddStroke(x1, z1); Commit(); break;
             case Tool.Place: if (things.Length > 0) Try(() => Doc.Place(thingNames[ThingIndex], x1, z1, ThingDirection)); break;
             case Tool.RemoveThing: Try(() => { if (!Doc.RemoveAt(x1, z1)) Status = "Nothing to remove there."; }); break;
             case Tool.Fill: Try(() => FloodFill(x1, z1)); break;
+            case Tool.Hammer: Try(() => Hammer(x1, z1)); break;
+            case Tool.Shape: Try(() => PlaceShape(x1, z1)); break;
+            case Tool.AutoShape: Try(() => AutoShapeRegion(region)); break;
             case Tool.Picker:
                 {
                     var thing = Doc.Placements.At(x1, z1);
                     if (thing != null) { int at = Array.IndexOf(thingNames, thing.Definition.Id.ToString()); if (at >= 0) { ThingIndex = at; Current = Tool.Place; Status = "Picked " + thingNames[at] + "."; } }
-                    else { GroundIndex = Mathf.Clamp(Doc.Data.GroundAt(x1, z1), 0, Math.Max(0, groundNames.Length - 1)); Current = Tool.Ground; Status = "Picked " + groundNames[GroundIndex] + "."; }
+                    else Try(() => PickGround(x1, z1));
                     break;
                 }
             case Tool.PlayerSpawn: Try(() => Doc.SetSpawn(SpawnName, PNGridMapMeta.PlayerKind, x1, z1)); break;
@@ -306,18 +324,18 @@ public sealed class PNGridMapEditorWindow : EditorWindow
     {
         ClearSelection();
         if (!Doc.Data.InBounds(x, z)) return;
-        selCellX = x; selCellZ = z; ShowTab(Tab.Selection);
+        selCellX = x; selCellZ = z; cardKey = "";
         var meta = Doc.Meta;
         var spawn = meta.Spawns.FirstOrDefault(s => Math.Abs(s.X - x) <= 1 && Math.Abs(s.Z - z) <= 1);
-        if (spawn != null) { selKind = "spawn"; selName = spawn.Name; selA = spawn.X; selB = spawn.Z; selSpawnKind = spawn.Kind; ShowTab(Tab.Selection); return; }
+        if (spawn != null) { selKind = "spawn"; selName = spawn.Name; selA = spawn.X; selB = spawn.Z; selSpawnKind = spawn.Kind; cardKey = ""; return; }
         var group = meta.Groups.FirstOrDefault(g => Math.Abs(g.X - x) <= 1 && Math.Abs(g.Z - z) <= 1);
-        if (group != null) { selKind = "group"; selName = group.Name; selA = group.X; selB = group.Z; selText = string.Join(", ", group.Entries.Select(e => e.Entity + "*" + e.Count)); selRate = group.Radius; ShowTab(Tab.Selection); return; }
+        if (group != null) { selKind = "group"; selName = group.Name; selA = group.X; selB = group.Z; selText = string.Join(", ", group.Entries.Select(e => e.Entity + "*" + e.Count)); selRate = group.Radius; cardKey = ""; return; }
         var thing = Doc.Placements.At(x, z);
-        if (thing != null) { selKind = "thing"; selName = thing.Definition.Id.ToString(); selA = thing.X; selB = thing.Z; selC = thing.Direction; selD = thing.Health; selText = thing.Key ?? ""; ShowTab(Tab.Selection); return; }
+        if (thing != null) { selKind = "thing"; selName = thing.Definition.Id.ToString(); selA = thing.X; selB = thing.Z; selC = thing.Direction; selD = thing.Health; selText = thing.Key ?? ""; cardKey = ""; return; }
         var gate = meta.Gates.FirstOrDefault(g => g.Region.Contains(x, z));
-        if (gate != null) { selKind = "gate"; selName = gate.Name; selA = gate.Region.X0; selB = gate.Region.Z0; selC = gate.Region.X1; selD = gate.Region.Z1; selTo = gate.To ?? ""; ShowTab(Tab.Selection); return; }
+        if (gate != null) { selKind = "gate"; selName = gate.Name; selA = gate.Region.X0; selB = gate.Region.Z0; selC = gate.Region.X1; selD = gate.Region.Z1; selTo = gate.To ?? ""; cardKey = ""; return; }
         var zone = meta.Zones.FirstOrDefault(zn => zn.Region.Contains(x, z));
-        if (zone != null) { selKind = "zone"; selName = zone.Name; selA = zone.Region.X0; selB = zone.Region.Z0; selC = zone.Region.X1; selD = zone.Region.Z1; selBlock = zone.SpawnBlock; selRate = zone.RateScale; ShowTab(Tab.Selection); }
+        if (zone != null) { selKind = "zone"; selName = zone.Name; selA = zone.Region.X0; selB = zone.Region.Z0; selC = zone.Region.X1; selD = zone.Region.Z1; selBlock = zone.SpawnBlock; selRate = zone.RateScale; cardKey = ""; }
     }
 
     private IEnumerable<string> CellLines(int x, int z)
@@ -328,6 +346,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         yield return "Solid: " + (d.IsSolid(x, z) ? (thing != null ? "yes (part of " + thing.Definition.Id + ")" : "yes") : "no");
         yield return "Height: " + d.Height(x, z).ToString("0.##") + " m   Clearance: " + d.Clearance(x, z) + " cells";
         if (thing != null) yield return "Thing: " + thing.Definition.Id + " at (" + thing.X + ", " + thing.Z + ") direction " + thing.Direction;
+        foreach (var line in StackLines(x / d.GroundFactor, z / d.GroundFactor)) yield return line;
         foreach (var zone in Doc.Meta.Zones) if (zone.Region.Contains(x, z)) yield return "In zone " + zone.Name + (zone.SpawnBlock ? " (spawn block)" : " (rate x" + zone.RateScale + ")");
         foreach (var gate in Doc.Meta.Gates) if (gate.Region.Contains(x, z)) yield return "In gate " + gate.Name;
     }
@@ -366,6 +385,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         var d = Doc.Data; var thing = Doc.Placements.At(x, z);
         var text = "(" + x + "," + z + ")  " + d.GroundId(x, z) + (d.IsSolid(x, z) ? "  solid" : "") + "  h " + d.Height(x, z).ToString("0.##") + "  clearance " + d.Clearance(x, z);
         if (thing != null) text += "  " + thing.Definition.Id + " dir " + thing.Direction;
+        text += "  layers " + StackSummary(x / d.GroundFactor, z / d.GroundFactor);
         foreach (var zone in Doc.Meta.Zones) if (zone.Region.Contains(x, z)) text += "  zone " + zone.Name;
         inspect = text;
     }
@@ -382,23 +402,28 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         }
         var colors = new Color32[d.Width * d.Depth];
         var palette = grounds.Select(g => new Color32(g.Red, g.Green, g.Blue, 255)).ToArray();
+        var over = new Color32[d.Width * d.Depth];
+        bool dimFlat = false;   // the tint (UpdateTint) dims the other layers over both views
         for (int z = 0; z < d.Depth; z++) for (int x = 0; x < d.Width; x++)
         {
-            int gi = Math.Min(d.GroundAt(x, z), palette.Length - 1);
+            int gi = Math.Min(VisibleGroundAt(x, z), palette.Length - 1);
             Color32 c = palette[gi];
             if (!IsVisibleGround(gi)) c = (((x / d.GroundFactor) + (z / d.GroundFactor)) & 1) == 0 ? new Color32(26, 27, 33, 255) : new Color32(19, 20, 25, 255);   // nothing: a very dark chequer
             int h = d.HeightRaw(x, z);
             if (h != 0) { int shift = Mathf.Clamp(h * 6, -60, 60); c = new Color32((byte)Mathf.Clamp(c.r + shift, 0, 255), (byte)Mathf.Clamp(c.g + shift, 0, 255), (byte)Mathf.Clamp(c.b + shift, 0, 255), 255); }
-            if (d.IsSolid(x, z)) c = new Color32(104, 104, 112, 255);   // the wall grey of the game
+            if (d.IsSolid(x, z)) { c = new Color32(104, 104, 112, 255); over[z * d.Width + x] = c; }   // the wall grey of the game
+            if (dimFlat && VisibleLayerAt(x, z) != EditLayer) c = new Color32((byte)(c.r / 2), (byte)(c.g / 2), (byte)(c.b / 2), 255);
             colors[z * d.Width + x] = c;
         }
         if (ShowThings)
             foreach (var thing in Doc.Placements.All)
             {
                 var c = thing.Definition.Settings.BlocksPath ? new Color32(214, 120, 40, 255) : new Color32(240, 210, 60, 255);
-                for (int z = thing.Z; z < thing.Z + thing.CellsZ; z++) for (int x = thing.X; x < thing.X + thing.CellsX; x++) colors[z * d.Width + x] = c;
+                for (int z = thing.Z; z < thing.Z + thing.CellsZ; z++) for (int x = thing.X; x < thing.X + thing.CellsX; x++) colors[z * d.Width + x] = over[z * d.Width + x] = c;
             }
         texture.SetPixels32(colors); texture.Apply(false);
+        UpdateOverlay(over, d.Width, d.Depth);
+        UpdateTint();
         viewDirty = false;
         return texture;
     }
@@ -415,8 +440,11 @@ public sealed class PNGridMapEditorWindow : EditorWindow
     public void FitView(Vector2 area)
     {
         if (Doc == null) return;
-        zoom = Mathf.Clamp(Mathf.Floor(Mathf.Min((area.x - 160) / Doc.Data.Width, (area.y - 100) / Doc.Data.Depth) * 4f) / 4f, .25f, 48f);
-        pan = new Vector2((area.x - Doc.Data.Width * zoom) * .5f, (area.y - Doc.Data.Depth * zoom) * .5f);
+        // The free part of the canvas: right of the tool strip, under the options bar, left of the side panel (when open), above the status pill.
+        float left = 16, right = 16, top = 16, bottom = 16;   // the panels are docked around the canvas, nothing covers it
+        float w = Mathf.Max(100, area.x - left - right), h = Mathf.Max(100, area.y - top - bottom);
+        zoom = Mathf.Clamp(Mathf.Floor(Mathf.Min(w / Doc.Data.Width, h / Doc.Data.Depth) * 4f) / 4f, .25f, 48f);
+        pan = new Vector2(left + (w - Doc.Data.Width * zoom) * .5f, top + (h - Doc.Data.Depth * zoom) * .5f);
     }
 
     private void Focus(int x, int z) { pan = new Vector2(canvas.width, canvas.height) * .5f - new Vector2(x * zoom, (Doc.Data.Depth - z) * zoom); target = new Vector3(x * Doc.Data.CellSize, 0, z * Doc.Data.CellSize); Redraw(); }
@@ -427,8 +455,43 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         Directory.CreateDirectory(folder); return folder;
     }
 
-    private void OnDisable() { FreePreview(); }
-    private void OnDestroy() { if (texture != null) DestroyImmediate(texture); FreePreview(); }
+    // A script change reloads the editor's code and would drop the open map: it is kept over the reload (the file, or a copy in Library when it has unsaved edits; the undo history is lost).
+    [SerializeField] private string reloadFile, reloadCopy;
+    private static string ReloadCopyPath() => Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Library", "PNGridMapEditor", "unsaved.json");
+
+    private void OnEnable()
+    {
+        AssemblyReloadEvents.beforeAssemblyReload += KeepForReload;
+        if (Doc == null && (!string.IsNullOrEmpty(reloadFile) || !string.IsNullOrEmpty(reloadCopy))) EditorApplication.delayCall += RestoreAfterReload;
+    }
+
+    private void KeepForReload()
+    {
+        reloadFile = null; reloadCopy = null;
+        if (Doc == null) return;
+        reloadFile = FilePath;
+        if (Doc.Dirty || FilePath == null)
+        {
+            try { var path = ReloadCopyPath(); Directory.CreateDirectory(Path.GetDirectoryName(path)); PNGridMaps.WriteFile(path, Doc.ToSnapshot()); reloadCopy = path; }
+            catch (Exception error) { Debug.LogWarning("Grid Map Editor: could not keep the unsaved map over the reload: " + error.Message); }
+        }
+    }
+
+    private void RestoreAfterReload()
+    {
+        string file = reloadFile, copy = reloadCopy; reloadFile = null; reloadCopy = null;
+        if (this == null || Doc != null) return;
+        if (!string.IsNullOrEmpty(copy) && File.Exists(copy))
+        {
+            if (OpenFile(copy)) { FilePath = string.IsNullOrEmpty(file) ? null : file; Doc.MarkUnsaved(); Status = "Map kept over the script reload (unsaved edits kept; undo history starts again)."; }
+            try { File.Delete(copy); } catch (IOException) { }
+        }
+        else if (!string.IsNullOrEmpty(file) && File.Exists(file) && OpenFile(file)) Status = "Map reopened after the script reload (undo history starts again).";
+        RefreshUi();
+    }
+
+    private void OnDisable() { AssemblyReloadEvents.beforeAssemblyReload -= KeepForReload; FreePreview(); FreeGroundPreview(); FreeThumbs(); }
+    private void OnDestroy() { if (texture != null) DestroyImmediate(texture); FreePreview(); FreeGroundPreview(); FreeThumbs(); }
 
     // =================================================================================================================
     // UI Toolkit
@@ -465,7 +528,16 @@ public sealed class PNGridMapEditorWindow : EditorWindow
                 case "palette": Poly(true, 3, 3, 9, 3, 9, 9, 3, 9); Poly(false, 11, 3, 17, 3, 17, 9, 11, 9); Poly(false, 3, 11, 9, 11, 9, 17, 3, 17); Poly(true, 11, 11, 17, 11, 17, 17, 11, 17); break;
                 case "layers": Poly(false, 10, 3, 17, 7, 10, 11, 3, 7); Line(3, 10.5f, 10, 14.5f, 17, 10.5f); Line(3, 14, 10, 18, 17, 14); break;
                 case "map": Disc(10, 10, 7, false); Line(3, 10, 17, 10); Line(10, 3, 10, 17); p.BeginPath(); p.Arc(P(10, 10), 3.2f * s, 0f, 360f); p.Stroke(); break;
+                case "hammer": Poly(true, 9, 3, 16, 10, 13.5f, 12.5f, 6.5f, 5.5f); p.lineWidth = 2.6f * s; Line(10, 9, 4, 16); break;
+                case "shape": Poly(true, 3, 17, 3, 4, 17, 17); Poly(false, 10, 3, 17, 3, 17, 10); break;
+                case "auto": Line(3, 17, 3, 10); p.BeginPath(); p.Arc(P(10, 10), 7 * s, 180f, 270f); p.Stroke(); Line(10, 3, 17, 3); Disc(13, 12, 1.6f, true); Disc(16, 16, 1.1f, true); break;
                 case "info": Disc(10, 10, 7, false); Disc(10, 6.5f, .9f, true); Line(10, 9, 10, 14); break;
+                case "eye": case "eyeoff":
+                    p.BeginPath(); p.MoveTo(P(2, 10)); p.BezierCurveTo(P(6, 4), P(14, 4), P(18, 10)); p.BezierCurveTo(P(14, 16), P(6, 16), P(2, 10)); p.Stroke();
+                    if (Id == "eye") Disc(10, 10, 2.6f, true); else Line(4, 16, 16, 4); break;
+                case "lock": case "unlock":
+                    Poly(true, 5, 9, 15, 9, 15, 17, 5, 17);
+                    p.BeginPath(); p.Arc(P(10, 8), 3.6f * s, 180f, 360f); p.Stroke(); Line(6.4f, 8, 6.4f, 9); if (Id == "lock") Line(13.6f, 8, 13.6f, 9); break;
                 default: Disc(10, 10, 5, false); break;
             }
         }
@@ -474,14 +546,6 @@ public sealed class PNGridMapEditorWindow : EditorWindow
     private static void Pad(IStyle s, float v) { s.paddingLeft = v; s.paddingRight = v; s.paddingTop = v; s.paddingBottom = v; }
     private static void Radius(IStyle s, float v) { s.borderTopLeftRadius = v; s.borderTopRightRadius = v; s.borderBottomLeftRadius = v; s.borderBottomRightRadius = v; }
     private static void Border(IStyle s, float w, Color c) { s.borderTopWidth = w; s.borderBottomWidth = w; s.borderLeftWidth = w; s.borderRightWidth = w; s.borderTopColor = c; s.borderBottomColor = c; s.borderLeftColor = c; s.borderRightColor = c; }
-
-    private VisualElement Floating(float? left = null, float? right = null, float? top = null, float? bottom = null)
-    {
-        var e = new VisualElement(); var s = e.style; s.position = Position.Absolute;
-        if (left.HasValue) s.left = left.Value; if (right.HasValue) s.right = right.Value; if (top.HasValue) s.top = top.Value; if (bottom.HasValue) s.bottom = bottom.Value;
-        s.backgroundColor = PanelColor; Radius(s, 8); Border(s, 1, EdgeColor);
-        return e;
-    }
 
     private Label Text(string text, bool dim = false, bool bold = false)
     {
@@ -502,39 +566,14 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         field.Query(className: "unity-base-field__input").ForEach(t => { t.style.backgroundColor = FieldColor; Radius(t.style, 4); Border(t.style, 0, Color.clear); });
     }
 
-    private void BuildUi()
-    {
-        var root = rootVisualElement; root.Clear(); root.style.backgroundColor = new Color(.1f, .11f, .13f);
-        root.focusable = true;
-        root.RegisterCallback<KeyDownEvent>(OnKeyDown, TrickleDown.TrickleDown);
-        root.RegisterCallback<KeyUpEvent>(e => { if (e.keyCode == KeyCode.Space) spaceHeld = false; }, TrickleDown.TrickleDown);
-
-        // canvases (IMGUI) under everything
-        canvasHost = new VisualElement(); var ch = canvasHost.style; ch.position = Position.Absolute; ch.left = 0; ch.right = 0; ch.top = 24; ch.bottom = 0; ch.flexDirection = FlexDirection.Row; ch.backgroundColor = new Color(.13f, .14f, .16f);
-        flatBox = new IMGUIContainer(DrawFlat) { focusable = true };
-        solidBox = new IMGUIContainer(DrawSolid) { focusable = true };
-        foreach (var box in new[] { flatBox, solidBox }) { box.style.flexGrow = 1; box.style.flexBasis = 0; box.style.height = Length.Percent(100); }
-        flatBox.RegisterCallback<PointerMoveEvent>(OnPointerMoved);
-        flatBox.RegisterCallback<PointerDownEvent>(e => rootVisualElement.Focus());
-        canvasHost.Add(flatBox); canvasHost.Add(solidBox);
-        root.Add(canvasHost);
-
-        hint = new Label("File > New to start a map, or File > Open"); hint.style.position = Position.Absolute; hint.style.left = 0; hint.style.right = 0; hint.style.top = Length.Percent(45); hint.style.unityTextAlign = TextAnchor.MiddleCenter; hint.style.color = DimColor; hint.style.fontSize = 14; hint.pickingMode = PickingMode.Ignore;
-        root.Add(hint);
-
-        BuildMenuBar(root); BuildToolStrip(root); BuildOptionsBar(root); BuildRightPanel(root); BuildStatus(root);
-        ApplyView(); root.schedule.Execute(RefreshUi).Every(120);
-        RefreshUi();
-    }
-
     private void BuildMenuBar(VisualElement root)
     {
-        var bar = new VisualElement(); var s = bar.style; s.position = Position.Absolute; s.left = 0; s.right = 0; s.top = 0; s.height = 24; s.backgroundColor = new Color(.11f, .12f, .14f, 1f); s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center; s.paddingLeft = 6; s.paddingRight = 8;
+        var bar = new VisualElement(); var s = bar.style; s.height = 24; s.flexShrink = 0; s.backgroundColor = new Color(.11f, .12f, .14f, 1f); s.flexDirection = FlexDirection.Row; s.alignItems = Align.Center; s.paddingLeft = 6; s.paddingRight = 8;
         s.borderBottomWidth = 1; s.borderBottomColor = EdgeColor;
         ToolbarMenu Menu(string title, Action<ToolbarMenu> fill) { var m = new ToolbarMenu { text = title }; m.style.color = TextColor; m.style.marginRight = 2; fill(m); return m; }
         bar.Add(Menu("File", m =>
         {
-            m.menu.AppendAction("New map", a => { ShowTab(Tab.Map); NewMap(NewWidth, NewDepth, NewCell, Seed); });
+            m.menu.AppendAction("New map...", a => OpenMapDialog(true));
             m.menu.AppendAction("Open...", a => { var p = EditorUtility.OpenFilePanel("Open map", MapFolder(), "json"); if (!string.IsNullOrEmpty(p)) OpenFile(p); });
             m.menu.AppendSeparator();
             m.menu.AppendAction("Save", a => { if (Doc != null) { var p = FilePath ?? EditorUtility.SaveFilePanel("Save map", MapFolder(), "map", "json"); if (!string.IsNullOrEmpty(p)) SaveFile(p); } }, a => Doc != null ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
@@ -557,11 +596,29 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             m.menu.AppendSeparator();
             m.menu.AppendAction("Grid\tH", a => { ShowGrid = !ShowGrid; Redraw(); }, a => ShowGrid ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
             m.menu.AppendAction("Minimap", a => { ShowMini = !ShowMini; Redraw(); }, a => ShowMini ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            void Check(string label, Func<bool> get, Action<bool> set) => m.menu.AppendAction(label, a => { set(!get()); viewDirty = true; Redraw(); RefreshUi(); }, a => get() ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            Check("Placed things", () => ShowThings, v => ShowThings = v);
+            Check("Safety radius of things", () => ShowSafety, v => ShowSafety = v);
+            Check("Zones", () => ShowZones, v => ShowZones = v);
+            Check("Gates", () => ShowGates, v => ShowGates = v);
+            Check("Spawn points", () => ShowSpawns, v => ShowSpawns = v);
+            Check("Monster groups", () => ShowGroups, v => ShowGroups = v);
+            m.menu.AppendSeparator();
+            Check("Shape outlines", () => ShowOutlines, v => ShowOutlines = v);
+            Check("What the game sees", () => ShowWalk, v => { ShowWalk = v; if (v) Status = WalkLegend; });
+            m.menu.AppendAction("Fold the layers	L", a => { LayersCollapsed = !LayersCollapsed; RefreshUi(); }, a => LayersCollapsed ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            m.menu.AppendSeparator();
+            m.menu.AppendAction("Baked ground (game look)\tJ", a => ToggleBaked(), a => BakedGround ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            m.menu.AppendAction("Ink on the baked ground", a => { BakedInk = !BakedInk; Redraw(); }, a => BakedInk ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
         }));
         bar.Add(Menu("Map", m =>
         {
-            m.menu.AppendAction("Validate", a => { Validate(); ShowTab(Tab.Map); });
+            m.menu.AppendAction("Map settings, generator and check...", a => OpenMapDialog(false));
+            m.menu.AppendAction("Validate", a => { Validate(); OpenMapDialog(false); });
             m.menu.AppendAction("Run generator", a => RunGenerator());
+            m.menu.AppendSeparator();
+            m.menu.AppendAction("Auto shape the whole map", a => { if (Doc != null) Try(() => AutoShapeRegion(new PNGridRegion(0, 0, Doc.Data.Width - 1, Doc.Data.Depth - 1))); });
+            m.menu.AppendAction("Export ground frame sheets...", a => PNGroundFrameSheetTool.Menu());
         }));
         var spacer = new VisualElement(); spacer.style.flexGrow = 1; bar.Add(spacer);
         fileLabel = Text("No map", true); fileLabel.style.marginRight = 10; bar.Add(fileLabel);
@@ -582,26 +639,6 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         root.Add(bar);
     }
 
-    private void BuildToolStrip(VisualElement root)
-    {
-        toolStrip = Floating(left: 8, top: 34); toolStrip.style.width = 40; Pad(toolStrip.style, 3); toolStrip.style.alignItems = Align.Center;
-        foreach (var (tool, label, glyph, key, tip) in Tools)
-        {
-            var captured = tool; var b = new Button(() => SetTool(captured)) { tooltip = label + (key == KeyCode.None ? "" : " (" + key + ")") + "\n" + tip };
-            b.Add(new Glyph(glyph, 20)); var bs = b.style; bs.width = 32; bs.height = 30; bs.marginLeft = 0; bs.marginRight = 0; bs.marginTop = 1; bs.marginBottom = 1; Pad(bs, 0); Radius(bs, 6); Border(bs, 0, Color.clear); bs.alignItems = Align.Center; bs.justifyContent = Justify.Center; bs.backgroundColor = Color.clear;
-            toolButtons[tool] = b; toolStrip.Add(b);
-            if (tool == Tool.Picker || tool == Tool.Place || tool == Tool.Group) { var line = new VisualElement(); line.style.height = 1; line.style.width = 24; line.style.backgroundColor = EdgeColor; line.style.marginTop = 3; line.style.marginBottom = 3; toolStrip.Add(line); }
-        }
-        root.Add(toolStrip);
-    }
-
-    private void SetTool(Tool tool) { Current = tool; RefreshUi(); Redraw(); }
-
-    private void BuildOptionsBar(VisualElement root)
-    {
-        optionsBar = Floating(left: 56, top: 34); optionsBar.style.flexDirection = FlexDirection.Row; optionsBar.style.alignItems = Align.Center; optionsBar.style.paddingLeft = 8; optionsBar.style.paddingRight = 6; optionsBar.style.height = 32; optionsBar.style.maxWidth = Length.Percent(60);
-        root.Add(optionsBar);
-    }
 
     private void RebuildOptions()
     {
@@ -614,24 +651,21 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             optionsBar.Add(Text("Size", true)); var sl = new SliderInt(1, 16) { value = Brush }; sl.style.width = 110; sl.style.marginLeft = 6; sl.style.marginRight = 4; optionsBar.Add(sl);
             var n = Text(Brush.ToString()); n.style.width = 18; optionsBar.Add(n); sl.RegisterValueChangedCallback(e => { Brush = e.newValue; n.text = e.newValue.ToString(); Redraw(); });
         }
-        void GroundSwatch()
-        {
-            if (grounds.Length == 0) return; var g = grounds[Mathf.Clamp(GroundIndex, 0, grounds.Length - 1)];
-            var sw = new VisualElement(); sw.style.width = 18; sw.style.height = 18; sw.style.backgroundColor = (Color)new Color32(g.Red, g.Green, g.Blue, 255); Radius(sw.style, 4); Border(sw.style, 1, EdgeColor); sw.style.marginRight = 6; optionsBar.Add(sw); optionsBar.Add(Text(groundNames[Mathf.Clamp(GroundIndex, 0, groundNames.Length - 1)], true));
-        }
         void Field(string label, string value, Action<string> set, float width = 90)
         {
             optionsBar.Add(Text(label, true)); var f = new TextField { value = value }; f.style.width = width; f.style.marginLeft = 6; f.style.marginRight = 8; Skin(f); f.RegisterValueChangedCallback(e => set(e.newValue)); optionsBar.Add(f);
         }
         switch (Current)
         {
-            case Tool.Ground: BrushSlider(); Gap(); GroundSwatch(); break;
+            case Tool.Ground: GroundBrushOptions(Gap); break;
             case Tool.Solid: BrushSlider(); break;
             case Tool.Eraser:
                 BrushSlider(); Gap();
                 Chip2("Solid", () => EraseSolid, v => EraseSolid = v); Chip2("Things", () => EraseThings, v => EraseThings = v); Chip2("Markers", () => EraseMarkers, v => EraseMarkers = v); Chip2("Ground", () => EraseGround, v => EraseGround = v);
+                Gap(); PaintModeChoice();
                 break;
-            case Tool.Fill: GroundSwatch(); break;
+            case Tool.Fill: PaintModeChoice(); Gap(); BrushSummary(); break;
+            case Tool.Hammer: case Tool.Shape: case Tool.AutoShape: GroundOptions(Gap); break;
             case Tool.Place:
                 if (things.Length > 0) optionsBar.Add(Text(thingNames[Mathf.Clamp(ThingIndex, 0, things.Length - 1)], true));
                 Gap(); optionsBar.Add(Text("Direction", true)); for (int d = 0; d < 4; d++) { int dir = d; var c = Chip(dir.ToString(), () => { ThingDirection = dir; optionsKey = ""; RefreshUi(); }, ThingDirection == dir); c.style.marginLeft = 4; optionsBar.Add(c); }
@@ -653,65 +687,12 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         b.style.backgroundColor = get() ? Accent : FieldColor; optionsBar.Add(b);
     }
 
-    private void BuildRightPanel(VisualElement root)
-    {
-        rightPanel = Floating(right: 8, top: 34, bottom: 34); rightPanel.style.flexDirection = FlexDirection.Row; rightPanel.style.overflow = Overflow.Hidden;
-        // the resize edge
-        panelResize = new VisualElement(); panelResize.style.width = 6; panelResize.style.flexShrink = 0; panelResize.style.backgroundColor = Color.clear;
-        panelResize.RegisterCallback<PointerEnterEvent>(e => panelResize.style.backgroundColor = Accent); panelResize.RegisterCallback<PointerLeaveEvent>(e => { if (!panelResize.HasPointerCapture(0)) panelResize.style.backgroundColor = Color.clear; });
-        panelResize.RegisterCallback<PointerDownEvent>(e => { panelResize.CapturePointer(e.pointerId); e.StopPropagation(); });
-        panelResize.RegisterCallback<PointerMoveEvent>(e => { if (!panelResize.HasPointerCapture(e.pointerId)) return; panelWidth = Mathf.Clamp(panelWidth - e.deltaPosition.x, 240, Mathf.Max(240, Mathf.Min(620, rootVisualElement.layout.width - 300))); ApplyPanelWidth(); e.StopPropagation(); });
-        panelResize.RegisterCallback<PointerUpEvent>(e => { panelResize.ReleasePointer(e.pointerId); panelResize.style.backgroundColor = Color.clear; });
-        panelResize.RegisterCallback<PointerCaptureOutEvent>(e => panelResize.style.backgroundColor = Color.clear);
-        tabBody = new VisualElement(); tabBody.style.flexGrow = 1; tabBody.style.flexShrink = 1; tabBody.style.minWidth = 0;
-        tabStrip = new VisualElement(); tabStrip.style.width = 38; tabStrip.style.flexShrink = 0; tabStrip.style.alignItems = Align.Center; tabStrip.style.paddingTop = 4; tabStrip.style.borderLeftWidth = 1; tabStrip.style.borderLeftColor = EdgeColor;
-        foreach (var (t, glyph, tip) in new[] { (Tab.Palette, "palette", "Palette: grounds and things"), (Tab.Selection, "select", "Selection: edit the selected item"), (Tab.Layers, "layers", "Layers: what the canvas shows"), (Tab.Map, "map", "Map: block, generator, stamps, check, new map") })
-        {
-            var captured = t; var b = new Button(() => ClickTab(captured)) { tooltip = tip }; b.Add(new Glyph(glyph, 20)); var bs = b.style; bs.width = 32; bs.height = 32; Pad(bs, 0); Radius(bs, 6); Border(bs, 0, Color.clear); bs.marginLeft = 0; bs.marginRight = 0; bs.marginTop = 1; bs.marginBottom = 1; bs.alignItems = Align.Center; bs.justifyContent = Justify.Center; bs.backgroundColor = Color.clear;
-            tabButtons[t] = b; tabStrip.Add(b);
-        }
-        rightPanel.Add(panelResize); rightPanel.Add(tabBody); rightPanel.Add(tabStrip);
-        root.Add(rightPanel); ApplyPanelWidth();
-    }
-
-    private void ApplyPanelWidth() { rightPanel.style.width = panelOpen ? panelWidth + 44 : 40; panelResize.style.display = panelOpen ? DisplayStyle.Flex : DisplayStyle.None; tabBody.style.display = panelOpen ? DisplayStyle.Flex : DisplayStyle.None; }
-    private void ClickTab(Tab t) { if (t == tab && panelOpen) panelOpen = false; else { tab = t; panelOpen = true; } ApplyPanelWidth(); bodyKey = ""; RefreshUi(); }
-    private void ShowTab(Tab t) { tab = t; panelOpen = true; if (rightPanel != null) ApplyPanelWidth(); bodyKey = ""; }
-
-    private void BuildStatus(VisualElement root)
-    {
-        statusPill = Floating(left: 8, bottom: 6); statusPill.style.flexDirection = FlexDirection.Row; statusPill.style.alignItems = Align.Center; statusPill.style.height = 22; statusPill.style.paddingLeft = 10; statusPill.style.paddingRight = 10; Radius(statusPill.style, 11); statusPill.style.maxWidth = Length.Percent(70);
-        statusLabel = Text(""); statusLabel.style.whiteSpace = WhiteSpace.NoWrap; statusLabel.style.overflow = Overflow.Hidden; statusLabel.style.marginRight = 14;
-        cellLabel = Text("", true); cellLabel.style.whiteSpace = WhiteSpace.NoWrap;
-        statusPill.Add(statusLabel); statusPill.Add(cellLabel); root.Add(statusPill);
-    }
-
     private void ApplyView()
     {
         if (flatBox == null) return;
         flatBox.style.display = view == ViewMode.Solid ? DisplayStyle.None : DisplayStyle.Flex;
         solidBox.style.display = view == ViewMode.Flat ? DisplayStyle.None : DisplayStyle.Flex;
         fitPending = true; Redraw(); RefreshUi();
-    }
-
-    // Brings the widgets in line with the state; every 120 ms and after an action.
-    private void RefreshUi()
-    {
-        if (rootVisualElement == null || toolStrip == null) return;
-        foreach (var pair in toolButtons) pair.Value.style.backgroundColor = pair.Key == Current ? Accent : Color.clear;
-        foreach (var pair in viewButtons) pair.Value.style.backgroundColor = pair.Key == view ? Accent : FieldColor;
-        gameButton.style.backgroundColor = GameLook ? Accent : FieldColor;
-        foreach (var pair in tabButtons) pair.Value.style.backgroundColor = panelOpen && pair.Key == tab ? Accent : Color.clear;
-        undoGlyph.Tint = Doc != null && Doc.UndoCount > 0 ? TextColor : new Color(.4f, .41f, .45f); undoGlyph.MarkDirtyRepaint();
-        redoGlyph.Tint = Doc != null && Doc.RedoCount > 0 ? TextColor : new Color(.4f, .41f, .45f); redoGlyph.MarkDirtyRepaint();
-        hint.style.display = Doc == null ? DisplayStyle.Flex : DisplayStyle.None;
-        fileLabel.text = Doc == null ? "No map" : (FilePath == null ? "(unsaved)" : Path.GetFileName(FilePath)) + (Doc.Dirty ? " *" : "") + "   " + Doc.Data.Width + " x " + Doc.Data.Depth + " cells of " + Doc.Data.CellSize + " m";
-        statusLabel.text = Status; cellLabel.text = inspect + (Doc != null ? "   zoom " + zoom.ToString("0.##") + "x" : "");
-        statusPill.style.display = string.IsNullOrEmpty(Status) && string.IsNullOrEmpty(inspect) && Doc == null ? DisplayStyle.None : DisplayStyle.Flex;
-        string okey = Current + "|" + (Current == Tool.Ground || Current == Tool.Fill ? GroundIndex : 0) + "|" + (Current == Tool.Place ? ThingIndex + "," + ThingDirection : "") + "|" + (hub == null ? 0 : grounds.Length);
-        if (okey != optionsKey) { optionsKey = okey; RebuildOptions(); }
-        string key = tab + "|" + panelOpen + "|" + (Doc == null ? "none" : Doc.GetHashCode().ToString()) + "|" + GroundIndex + "," + ThingIndex + "|" + selKind + selName + selA + selB + selC + selD + "," + selCellX + "," + selCellZ + "|" + (Doc == null ? "" : Doc.Meta.Spawns.Count + "," + Doc.Meta.Gates.Count + "," + Doc.Meta.Zones.Count + "," + Doc.Meta.Groups.Count) + "|" + Issues.Count + "|" + Stamps.ContainsKey("clip");
-        if (key != bodyKey) { bodyKey = key; if (panelOpen) RebuildBody(); }
     }
 
     // The colour of a thing in the palette and the one-line summary under it.
@@ -729,49 +710,6 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         return text;
     }
 
-    // ---- panel bodies ----
-    private void RebuildBody()
-    {
-        tabBody.Clear();
-        var scroll = new ScrollView(ScrollViewMode.Vertical); scroll.style.flexGrow = 1; Pad(scroll.style, 10); scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
-        tabBody.Add(scroll); var c = scroll.contentContainer;
-        void H(string t) { var l = Text(t, bold: true); l.style.marginTop = 8; l.style.marginBottom = 4; l.style.fontSize = 13; c.Add(l); }
-        if (hub == null) LoadContent();
-        switch (tab)
-        {
-            case Tab.Palette:
-                H("Ground"); var wrap = new VisualElement(); wrap.style.flexDirection = FlexDirection.Row; wrap.style.flexWrap = Wrap.Wrap; c.Add(wrap);
-                for (int i = 0; i < grounds.Length; i++)
-                {
-                    int at = i; var g = grounds[i]; var sw = new Button(() => { GroundIndex = at; if (Current != Tool.Fill) Current = Tool.Ground; RefreshUi(); }) { tooltip = groundNames[i] + (g.Visible ? "" : " (nothing: no floor)") + (g.Walkable ? "" : " (blocks)") };
-                    var s = sw.style; s.width = 34; s.height = 34; s.marginRight = 5; s.marginBottom = 5; s.marginLeft = 0; s.marginTop = 0; Pad(s, 0); s.backgroundColor = (Color)new Color32(g.Red, g.Green, g.Blue, 255); Radius(s, 6); Border(s, i == GroundIndex ? 2 : 1, i == GroundIndex ? Color.white : EdgeColor); wrap.Add(sw);
-                }
-                if (grounds.Length > 0) c.Add(Text(groundNames[Mathf.Clamp(GroundIndex, 0, grounds.Length - 1)], true));
-                H("Things"); var tiles = new VisualElement(); tiles.style.flexDirection = FlexDirection.Row; tiles.style.flexWrap = Wrap.Wrap; c.Add(tiles);
-                for (int i = 0; i < things.Length; i++)
-                {
-                    int at = i; var def = things[i]; var tile = new Button(() => { ThingIndex = at; Current = Tool.Place; RefreshUi(); }) { tooltip = ThingTip(def) };
-                    var ts = tile.style; ts.width = 44; ts.height = 44; ts.marginRight = 5; ts.marginBottom = 5; ts.marginLeft = 0; ts.marginTop = 0; Pad(ts, 0); ts.backgroundColor = FieldColor; Radius(ts, 7); Border(ts, i == ThingIndex ? 2 : 1, i == ThingIndex ? Color.white : EdgeColor);
-                    ts.alignItems = Align.Center; ts.justifyContent = Justify.Center;
-                    // The preview is the footprint to scale (the biggest registered thing fills the tile), coloured by what the thing is: work type, blocks the way or not.
-                    int side = Mathf.Max(1, things.Max(x => Mathf.Max(x.Settings.Width, x.Settings.Depth))); var shape = new VisualElement(); shape.style.width = 30f * def.Settings.Width / side; shape.style.height = 30f * def.Settings.Depth / side; Radius(shape.style, 4); shape.style.backgroundColor = ThingColor(def); shape.pickingMode = PickingMode.Ignore;
-                    if (!def.Settings.BlocksPath) { shape.style.borderTopWidth = shape.style.borderBottomWidth = shape.style.borderLeftWidth = shape.style.borderRightWidth = 2; var dash = new Color(1f, 1f, 1f, .7f); shape.style.borderTopColor = shape.style.borderBottomColor = shape.style.borderLeftColor = shape.style.borderRightColor = dash; }
-                    tile.Add(shape); tiles.Add(tile);
-                }
-                if (things.Length > 0) { var pick = things[Mathf.Clamp(ThingIndex, 0, things.Length - 1)]; c.Add(Text(thingNames[Mathf.Clamp(ThingIndex, 0, things.Length - 1)], true)); c.Add(Text(ThingTip(pick), true)); }
-                if (things.Length == 0) c.Add(Text("No placeable things are registered.", true));
-                break;
-            case Tab.Selection: SelectionBody(c, H); break;
-            case Tab.Layers:
-                H("Show on the canvas");
-                void Toggle(string label, Func<bool> get, Action<bool> set) { var t = new Toggle(label) { value = get() }; t.style.marginTop = 3; t.Query<Label>().ForEach(l => l.style.color = TextColor); t.RegisterValueChangedCallback(e => { set(e.newValue); viewDirty = true; Redraw(); }); c.Add(t); }
-                Toggle("Grid (H)", () => ShowGrid, v => ShowGrid = v); Toggle("Placed things", () => ShowThings, v => ShowThings = v); Toggle("Safety radius of things", () => ShowSafety, v => ShowSafety = v);
-                Toggle("Zones", () => ShowZones, v => ShowZones = v); Toggle("Gates", () => ShowGates, v => ShowGates = v); Toggle("Spawn points", () => ShowSpawns, v => ShowSpawns = v); Toggle("Monster groups", () => ShowGroups, v => ShowGroups = v); Toggle("Minimap", () => ShowMini, v => ShowMini = v);
-                break;
-            case Tab.Map: MapBody(c, H); break;
-        }
-    }
-
     private void SelectionBody(VisualElement c, Action<string> H)
     {
         if (selKind == "" && selCellX < 0) { c.Add(Text("Nothing selected.\nUse Select (V) and click any cell, spawn point, gate, zone, group or thing.", true)); return; }
@@ -783,6 +721,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             if (d.IsSolid(cx, cz) && Doc.Placements.At(cx, cz) == null) crow.Add(Chip("Remove solid", () => Try(() => Doc.Edit("remove solid", new[] { new PNGridEdit(PNGridEditKind.Solid, cx, cz, 0) }))));
             else if (!d.IsSolid(cx, cz)) crow.Add(Chip("Make solid", () => Try(() => Doc.Edit("draw solid", new[] { new PNGridEdit(PNGridEditKind.Solid, cx, cz, 1) }))));
             crow.Add(Chip("Set ground to nothing", () => Try(() => Doc.Edit("erase ground", new[] { new PNGridEdit(PNGridEditKind.Ground, cx, cz, VoidIndex) }))));
+            StackEditor(c, H, cx / d.GroundFactor, cz / d.GroundFactor);
             if (selKind == "") return;
         }
         H(selKind + " " + selName);
@@ -830,6 +769,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             foreach (var g in meta.Gates) Row("gate " + g.Name + " -> " + g.To, g.Region.X0, g.Region.Z0);
             foreach (var z in meta.Zones) Row("zone " + z.Name + (z.SpawnBlock ? " (block)" : " x" + z.RateScale), z.Region.X0, z.Region.Z0);
             foreach (var g in meta.Groups) Row("group " + g.Name + " " + g.Entries.Sum(e => e.Count) + " monsters", g.X, g.Z);
+            SurfaceWeightBody(c, H);
             H("Generator");
             var seed = new LongField("Seed") { value = Seed }; Skin(seed); seed.RegisterValueChangedCallback(e => Seed = e.newValue); c.Add(seed);
             var chain = new TextField { multiline = true, value = Chain }; chain.style.minHeight = 90; Skin(chain); chain.RegisterValueChangedCallback(e => Chain = e.newValue); c.Add(chain);
@@ -841,7 +781,8 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             H("Check"); c.Add(Chip("Validate", Validate));
             foreach (var issue in Issues)
             {
-                var iss = issue; var b = new Button(() => { if (iss.X >= 0) Focus(iss.X, iss.Z); }) { text = (iss.Level == PNMapIssueLevel.Error ? "[error] " : "[warn] ") + iss.Message }; var s = b.style; s.whiteSpace = WhiteSpace.Normal; s.unityTextAlign = TextAnchor.MiddleLeft; s.backgroundColor = Color.clear; s.color = iss.Level == PNMapIssueLevel.Error ? new Color(1f, .5f, .5f) : TextColor; Border(s, 0, Color.clear); s.fontSize = 11; s.marginLeft = 0; s.marginRight = 0; c.Add(b);
+                var iss = issue; var b = new Button(() => JumpTo(iss.X, iss.Z)) { tooltip = iss.X >= 0 ? "Go to cell (" + iss.X + ", " + iss.Z + ")" : "" };
+                b.text = (iss.Level == PNMapIssueLevel.Error ? "[error] " : "[warn] ") + iss.Message + (iss.X >= 0 ? "  >" : ""); var s = b.style; s.whiteSpace = WhiteSpace.Normal; s.unityTextAlign = TextAnchor.MiddleLeft; s.backgroundColor = Color.clear; s.color = iss.Level == PNMapIssueLevel.Error ? new Color(1f, .5f, .5f) : TextColor; Border(s, 0, Color.clear); s.fontSize = 11; s.marginLeft = 0; s.marginRight = 0; c.Add(b);
             }
         }
         H("New map");
@@ -849,20 +790,25 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         var d = new IntegerField("Depth") { value = NewDepth }; Skin(d); d.RegisterValueChangedCallback(e => NewDepth = e.newValue); c.Add(d);
         var cell = new FloatField("Cell (m)") { value = NewCell }; Skin(cell); cell.RegisterValueChangedCallback(e => NewCell = e.newValue); c.Add(cell);
         var sd = new LongField("Seed") { value = Seed }; Skin(sd); sd.RegisterValueChangedCallback(e => Seed = e.newValue); c.Add(sd);
-        var create = Chip("Create", () => NewMap(NewWidth, NewDepth, NewCell, Seed)); create.style.marginTop = 4; c.Add(create);
+        StartingGroundField(c);
+        var create = Chip("Create", () => { if (NewMap(NewWidth, NewDepth, NewCell, Seed)) CloseMapDialog(); }); create.style.marginTop = 4; c.Add(create);
     }
 
     // ---- hotkeys ----
     private void OnKeyDown(KeyDownEvent e)
     {
+        if (dialogOpen && e.keyCode == KeyCode.Escape) { CloseMapDialog(); e.StopPropagation(); return; }
         if (Doc == null || e.target is TextElement || e.target is TextField) return;
         bool ctrl = e.ctrlKey || e.commandKey;
         if (ctrl && e.keyCode == KeyCode.Z) { Doc.Undo(); Dirty(); e.StopPropagation(); }
         else if (ctrl && e.keyCode == KeyCode.Y) { Doc.Redo(); Dirty(); e.StopPropagation(); }
         else if (ctrl) return;
         else if (e.keyCode == KeyCode.Space) { spaceHeld = true; e.StopPropagation(); }
-        else if (e.keyCode == KeyCode.LeftBracket) { Brush = Mathf.Max(1, Brush - 1); optionsKey = ""; e.StopPropagation(); }
-        else if (e.keyCode == KeyCode.RightBracket) { Brush = Mathf.Min(16, Brush + 1); optionsKey = ""; e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.LeftBracket) { if (Current == Tool.Ground) GroundSize = Mathf.Max(1, GroundSize - 1); else Brush = Mathf.Max(1, Brush - 1); optionsKey = ""; e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.RightBracket) { if (Current == Tool.Ground) GroundSize = Mathf.Min(8, GroundSize + 1); else Brush = Mathf.Min(16, Brush + 1); optionsKey = ""; e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.J) { ToggleBaked(); e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.L) { LayersCollapsed = !LayersCollapsed; e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.X) { SwapRecent(); e.StopPropagation(); }
         else if (e.keyCode == KeyCode.H) { ShowGrid = !ShowGrid; Redraw(); e.StopPropagation(); }
         else if (e.keyCode == KeyCode.F) { fitPending = true; Redraw(); e.StopPropagation(); }
         else if (e.keyCode == KeyCode.R) { ThingDirection = (ThingDirection + 1) & 3; optionsKey = ""; e.StopPropagation(); }
@@ -906,7 +852,11 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         GUI.BeginGroup(area);
         var d = Doc.Data;
         GUI.DrawTexture(new Rect(pan.x, pan.y, d.Width * zoom, d.Depth * zoom), texture, ScaleMode.StretchToFill, false);
+        DrawBakedGround(area.size);
+        DrawTint();
         if (ShowGrid && zoom >= 8) DrawGrid(area.size);
+        DrawOutlines(area.size);
+        DrawBorders(area.size);
         UnityEditor.Handles.DrawSolidRectangleWithOutline(new Rect(pan.x, pan.y, d.Width * zoom, d.Depth * zoom), Color.clear, new Color(1, 1, 1, .5f));
         if (ShowZones) foreach (var zone in Doc.Meta.Zones) { var r = RegionRect(zone.Region); EditorGUI.DrawRect(r, zone.SpawnBlock ? new Color(.9f, .2f, .2f, .22f) : new Color(.2f, .6f, .9f, .22f)); if (zoom >= 3) GUI.Label(r, zone.Name, EditorStyles.whiteMiniLabel); }
         if (ShowGates) foreach (var gate in Doc.Meta.Gates) { var r = RegionRect(gate.Region); EditorGUI.DrawRect(r, new Color(.3f, .5f, 1f, .6f)); if (zoom >= 3) GUI.Label(r, gate.Name, EditorStyles.whiteMiniLabel); }
@@ -922,9 +872,11 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             }
         if (selKind != "" || selCellX >= 0) DrawSelection();
         foreach (var cell in stroke) { int x = (int)(cell & 0xffffffff), z = (int)(cell >> 32); EditorGUI.DrawRect(RegionRect(new PNGridRegion(x, z, x, z)), new Color(1, 1, 1, .35f)); }
-        if (dragging && (Current == Tool.Gate || Current == Tool.Zone || Current == Tool.Copy) && hoverX >= 0)
+        if (dragging && IsRectTool(Current) && hoverX >= 0)
             EditorGUI.DrawRect(RegionRect(new PNGridRegion(Math.Min(dragX, hoverX), Math.Min(dragZ, hoverZ), Math.Max(dragX, hoverX), Math.Max(dragZ, hoverZ))), new Color(1, 1, 1, .25f));
-        if (Current != Tool.Inspect && hoverX >= 0 && !dragging) EditorGUI.DrawRect(RegionRect(BrushRegion(hoverX, hoverZ)), new Color(1, 1, 1, .2f));
+        if (Current == Tool.Ground || Current == Tool.Fill) DrawGroundGhost();
+        else if (Current != Tool.Inspect && hoverX >= 0 && !dragging) EditorGUI.DrawRect(RegionRect(BrushRegion(hoverX, hoverZ)), new Color(1, 1, 1, .2f));
+        DrawToast();
         if (ShowMini) Minimap(area.size);
         Handle(area);
         GUI.EndGroup();
@@ -952,11 +904,11 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         for (int z = z0; z <= z1; z++) { float sy = pan.y + (d.Depth - z) * zoom; UnityEditor.Handles.DrawLine(new Vector3(Mathf.Max(0, pan.x), sy, 0), new Vector3(Mathf.Min(size.x, pan.x + d.Width * zoom), sy, 0)); }
     }
 
-    // The minimap sits at the bottom, right of the tool strip and above the status pill.
+    // The minimap sits in the bottom right corner of the canvas.
     private void Minimap(Vector2 size)
     {
         var d = Doc.Data; float scale = Mathf.Min(MiniSize / d.Width, MiniSize / d.Depth);
-        var box = new Rect(58, size.y - d.Depth * scale - 40, d.Width * scale, d.Depth * scale);
+        var box = new Rect(size.x - d.Width * scale - 12, size.y - d.Depth * scale - 12, d.Width * scale, d.Depth * scale);
         if (box.width < 40) return;
         EditorGUI.DrawRect(new Rect(box.x - 2, box.y - 2, box.width + 4, box.height + 4), new Color(0, 0, 0, .6f));
         GUI.DrawTexture(box, texture, ScaleMode.StretchToFill, false);
@@ -977,6 +929,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
     // The cells the brush will change under the cursor. Ground is kept on coarser cells, so a ground brush shows the whole ground cells it will paint.
     private PNGridRegion BrushRegion(int x, int z)
     {
+        if (Current == Tool.Hammer || Current == Tool.Shape || Current == Tool.Fill || Current == Tool.AutoShape) return GroundRect(x, z);
         if (!IsBrushTool(Current)) return new PNGridRegion(x, z, x, z);
         var r = Square(x, z);
         if (Current == Tool.Ground || (Current == Tool.Eraser && EraseGround))
@@ -997,14 +950,26 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             float before = zoom; zoom = Mathf.Clamp(zoom * (e.delta.y > 0 ? .8f : 1.25f), .25f, 48f);
             pan = m - (m - pan) * (zoom / before); e.Use(); Redraw(); return;
         }
+        // Alt + click (without dragging) with a ground tool: the eyedropper. Alt + drag still pans.
+        if (e.alt && e.button == 0 && inside)
+        {
+            if (e.type == EventType.MouseDown) { altClick = true; altAt = m; }
+            else if (e.type == EventType.MouseDrag && (m - altAt).sqrMagnitude > 16) altClick = false;
+            else if (e.type == EventType.MouseUp && altClick)
+            {
+                altClick = false;
+                if (IsGroundTool(Current) && ToCell(m, out int px, out int pz)) { Try(() => PickGround(px, pz)); RefreshUi(); e.Use(); Redraw(); return; }
+            }
+        }
         if (e.type == EventType.MouseDrag && (e.button == 1 || e.button == 2 || e.alt || (spaceHeld && e.button == 0))) { pan += e.delta; e.Use(); Redraw(); return; }
         bool has = ToCell(m, out int x, out int z);
         if (e.type == EventType.MouseDrag) { hoverX = has ? x : -1; hoverZ = has ? z : -1; if (has) DescribeCell(x, z); Redraw(); }
         if (!inside || e.button != 0 || e.alt || spaceHeld) return;
-        bool brush = IsBrushTool(Current), rect = Current == Tool.Gate || Current == Tool.Zone || Current == Tool.Copy;
+        bool form = Current == Tool.Ground && Form != StrokeForm.Free;
+        bool brush = IsBrushTool(Current) && !form, rect = IsRectTool(Current) || form;
         if (e.type == EventType.MouseDown && has)
         {
-            dragging = true; dragX = x; dragZ = z; hoverX = x; hoverZ = z;
+            dragging = true; dragX = x; dragZ = z; hoverX = x; hoverZ = z; hammerBack = e.shift;
             if (brush) AddStroke(x, z);
             e.Use();
         }
@@ -1019,6 +984,7 @@ public sealed class PNGridMapEditorWindow : EditorWindow
 
     private void AddStroke(int x, int z)
     {
+        if (Current == Tool.Ground) { AddGroundStroke(x, z); return; }
         var r = Square(x, z);
         for (int cz = r.Z0; cz <= r.Z1; cz++) for (int cx = r.X0; cx <= r.X1; cx++) stroke.Add(((long)cz << 32) | (uint)cx);
     }
@@ -1032,6 +998,9 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         if (mesh != null) { DestroyImmediate(mesh); mesh = null; }
         if (material != null) { DestroyImmediate(material); material = null; }
         if (gameMaterial != null) { DestroyImmediate(gameMaterial); gameMaterial = null; }
+        if (groundFlat != null) { DestroyImmediate(groundFlat); groundFlat = null; }
+        if (groundTex != null) { DestroyImmediate(groundTex); groundTex = null; }
+        if (groundMaterial != null) { DestroyImmediate(groundMaterial); groundMaterial = null; }
         builtVersion = -1;
     }
 
@@ -1070,7 +1039,9 @@ public sealed class PNGridMapEditorWindow : EditorWindow
             var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
             if (shader != null) gameMaterial = new Material(shader) { name = "PN Grid World (game look)", hideFlags = HideFlags.HideAndDontSave };
         }
-        preview.DrawMesh(mesh, Matrix4x4.identity, GameLook && gameMaterial != null ? gameMaterial : material, 0);
+        var plain = GameLook && gameMaterial != null ? gameMaterial : material;
+        DrawGround3D(plain);
+        preview.DrawMesh(mesh, Matrix4x4.identity, plain, 0);
         cam.Render();
         GUI.DrawTexture(area, preview.EndPreview(), ScaleMode.StretchToFill, false);
         GUI.Label(new Rect(area.x + 60, area.yMax - 60, area.width - 120, 18), "3D (view only)   right-drag: orbit   middle-drag: pan   wheel: zoom", EditorStyles.whiteMiniLabel);
@@ -1102,11 +1073,10 @@ public sealed class PNGridMapEditorWindow : EditorWindow
         }
         for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++)
         {
-            var c = palette[Math.Min(d.GroundAt(x, z), palette.Length - 1)];
             float h = d.Height(x, z);
             if (d.IsSolid(x, z)) Box(x * cell, z * cell, cell, cell, h, h + PNGridWorldLimits.WallHeight, GameLook ? new Color32(104, 104, 112, 255) : new Color32(78, 82, 96, 255));
-            else if (IsVisibleGround(Math.Min(d.GroundAt(x, z), palette.Length - 1))) Quad(new Vector3(x * cell, h, z * cell), new Vector3(x * cell, h, (z + 1) * cell), new Vector3((x + 1) * cell, h, (z + 1) * cell), new Vector3((x + 1) * cell, h, z * cell), c);
         }
+        BuildGround3D(x0, z0, x1, z1, palette);
         foreach (var thing in Doc.Placements.All)
         {
             if (thing.X + thing.CellsX < x0 || thing.X >= x1 || thing.Z + thing.CellsZ < z0 || thing.Z >= z1) continue;

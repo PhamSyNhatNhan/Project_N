@@ -1,12 +1,15 @@
 #if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 // EN: The ground bake (Docs/GroundSurfacePlan.md 5.1-5.5; GS4 draft, Edit Mode only until the look is approved; GS5 puts it in the game). Builds the picture of one chunk on a canvas that reaches
 //     `BorderCells` ground cells into the neighbours (edges that spill over, the paper shadow, clusters across the boundary), GPU to GPU with Hidden/PN/GroundBake:
 //     layers bottom up; within one layer index the materials by `order`, then id; for each (index, material): (1) mask from the canonical polygons (PNGroundTriangles), (2) blur, (3) edge + surfaces
 //     (pass 2), (4) ink of the material (PNInkBake.BakeInto), (5) paper shadow onto what is under it and (6) composite (pass 3). Same seed, same picture.
+//     Mode `drawn` (GS6, PNGroundDrawn): `frames` draws each shape's frame from the material's atlas over its footprint (cells with no frame go through the baked steps (1)-(3)); `strokes` fills the
+//     inside from the surfaces with a hard edge and lays the edge strips along the region's outline (PNGroundDrawnGeometry.OutlineOf); both then get (4)-(6) like `baked`.
 //     A custom shader, not VFX: All In 1 cannot compose per-chunk polygon masks.
 // VI: Bộ nướng ảnh nền một chunk (bản nháp GS4): từng lớp từ dưới lên, mỗi (lớp, vật liệu): mặt nạ đa giác, làm mềm, mép + bề mặt, mực, bóng giấy, ghép. Toàn bộ trên GPU.
 public sealed class PNGroundBaker : IDisposable
@@ -26,7 +29,20 @@ public sealed class PNGroundBaker : IDisposable
         public float InkScale = 1;
         public int Seed;
         public bool OwnsSurfaces;
-        public void Dispose() { if (OwnsSurfaces && Surfaces != null) Kill(Surfaces); Surfaces = null; }
+        // Mode drawn (GS6). Frames: the atlas, each frame's uv rectangle (in FrameList order; zero = outside the atlas, unusable) and the frames by key. Strokes: the three pictures and how many metres
+        // of edge one straight picture covers (its width/height times the strokes width).
+        public Texture2D Atlas, StrokeStraight, StrokeConvex, StrokeConcave;
+        public Rect[] FrameUv;
+        public Dictionary<(string, int, int), List<int>> FrameIndex;
+        public float StrokeTile;
+        public int UnusableFrames;
+        public bool IsFrames => Atlas != null && FrameIndex != null;
+        public bool IsStrokes => StrokeStraight != null;
+        public void Dispose()
+        {
+            if (OwnsSurfaces && Surfaces != null) Kill(Surfaces); Surfaces = null;
+            Kill(Atlas); Kill(StrokeStraight); Kill(StrokeConvex); Kill(StrokeConcave); Atlas = StrokeStraight = StrokeConvex = StrokeConcave = null;
+        }
 
         // Builds a look from a definition with a `look` block, its ink (or null) and a loader of its surface pictures (all the same size, RGBA). `maxSize` (> 0) halves the pictures (box filter)
         // until they fit: the game asks for TileMetres x its density (1024 px on PC, 256 on a phone), so a picture never holds more detail than the bake can show. `keepReadable` false frees the CPU copy.
@@ -52,6 +68,8 @@ public sealed class PNGroundBaker : IDisposable
             }
             array.Apply(true, !keepReadable);
             var look = new Look { Definition = definition, Surfaces = array, OwnsSurfaces = true, Seed = StableSeed(definition.Id.ToString()) };
+            try { LoadDrawn(look, definition.Look.Drawn, image, maxSize > 0 ? maxSize / TileMetres : 0, keepReadable); }
+            catch { look.Dispose(); throw; }
             if (ink != null)
             {
                 double V(string n) => ink.Value(n);
@@ -64,6 +82,53 @@ public sealed class PNGroundBaker : IDisposable
                 };
             }
             return look;
+        }
+
+        // The drawn pictures (GS6), halved while they hold more than twice the detail the bake shows (`density` px/m; 0 = keep).
+        private static void LoadDrawn(Look look, PNGroundDrawn drawn, Func<string, Texture2D> image, float density, bool keepReadable)
+        {
+            if (drawn == null) return;
+            if (drawn.Kind == PNGroundDrawn.Frames)
+            {
+                var source = image(drawn.Atlas) ?? throw new InvalidOperationException("Ground " + look.Definition.Id + ": atlas " + drawn.Atlas + " has no picture.");
+                int width = source.width, height = source.height;
+                // The atlas density from its smallest frame (a one-cell frame spans 2 m plus the margin on both sides).
+                double artDensity = drawn.FrameList.Min(f => f.Width) / (PNGridWorldLimits.GroundMeters + 2 * drawn.Margin);
+                look.Atlas = Copy(source, Halvings(artDensity, density, width, height), keepReadable, TextureWrapMode.Clamp, TextureWrapMode.Clamp);
+                look.FrameUv = new Rect[drawn.FrameList.Count]; look.FrameIndex = new Dictionary<(string, int, int), List<int>>();
+                for (int i = 0; i < drawn.FrameList.Count; i++)
+                {
+                    var f = drawn.FrameList[i];
+                    if (f.X + f.Width > width || f.Y + f.Height > height) { look.UnusableFrames++; continue; }
+                    look.FrameUv[i] = new Rect((float)f.X / width, 1f - (float)(f.Y + f.Height) / height, (float)f.Width / width, (float)f.Height / height);
+                    if (!look.FrameIndex.TryGetValue(f.Key, out var list)) look.FrameIndex[f.Key] = list = new List<int>();
+                    list.Add(i);
+                }
+            }
+            else
+            {
+                Texture2D Load(string path) => image(path) ?? throw new InvalidOperationException("Ground " + look.Definition.Id + ": stroke " + path + " has no picture.");
+                var straight = Load(drawn.Straight); var convex = Load(drawn.Convex); var concave = Load(drawn.Concave);
+                double artDensity = straight.height / drawn.Width;
+                look.StrokeStraight = Copy(straight, Halvings(artDensity, density, straight.width, straight.height), keepReadable, TextureWrapMode.Repeat, TextureWrapMode.Clamp);
+                look.StrokeConvex = Copy(convex, Halvings(convex.height / drawn.Width, density, convex.width, convex.height), keepReadable, TextureWrapMode.Clamp, TextureWrapMode.Clamp);
+                look.StrokeConcave = Copy(concave, Halvings(concave.height / drawn.Width, density, concave.width, concave.height), keepReadable, TextureWrapMode.Clamp, TextureWrapMode.Clamp);
+                look.StrokeTile = (float)(drawn.Width * straight.width / straight.height);
+            }
+        }
+        private static int Halvings(double artDensity, float density, int width, int height)
+        {
+            int n = 0;
+            while (density > 0 && artDensity / 2 >= density && width % 2 == 0 && height % 2 == 0 && width > 2 && height > 2) { artDensity /= 2; width /= 2; height /= 2; n++; }
+            return n;
+        }
+        private static Texture2D Copy(Texture2D source, int halvings, bool keepReadable, TextureWrapMode u, TextureWrapMode v)
+        {
+            var pixels = source.GetPixels32(); int w = source.width, h = source.height;
+            for (int k = 0; k < halvings; k++) { pixels = Half(pixels, w, h); w /= 2; h /= 2; }
+            var texture = new Texture2D(w, h, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, wrapModeU = u, wrapModeV = v, filterMode = FilterMode.Bilinear };
+            texture.SetPixels32(pixels); texture.Apply(false, !keepReadable);
+            return texture;
         }
 
         // A 2 x 2 box filter (deterministic, same on every machine).
@@ -89,6 +154,8 @@ public sealed class PNGroundBaker : IDisposable
     public float ShadowOffsetMetres = .09f, ShadowBlurMetres = .05f, ShadowStrength = .45f;
     public float ColourVariation = .10f;
     public float HatchMultiplier = 1f;        // draft comparison: scales the ink's hatching
+    // The map tool's layer and material hiding: null = draw everything (the game); false for (layer index, material) leaves that layer of that material out of the picture.
+    public Func<int, ushort, bool> Draws;
 
     public PNGridWorldData Data { get; }
     public float PixelsPerMetre { get; }
@@ -100,8 +167,15 @@ public sealed class PNGroundBaker : IDisposable
     private readonly Func<ushort, Look> lookOf;
     private readonly float groundMetres;
     private Material material;
-    private Mesh mesh;
+    private Mesh mesh, drawnMesh;
     private Texture2D pins;
+    private readonly List<Vector2> uvs = new List<Vector2>();
+    private readonly List<Color> colours = new List<Color>();
+    // Drawn statistics of the last Bake (GS6): frames drawn, cells that fell back to baked, edge strips and corners.
+    public int LastFrames { get; private set; }
+    public int LastFallbackCells { get; private set; }
+    public int LastStrips { get; private set; }
+    public int LastCorners { get; private set; }
     private readonly List<Vector3> vertices = new List<Vector3>();
     private readonly List<int> triangles = new List<int>();
     private readonly List<int> scratch = new List<int>();
@@ -120,6 +194,7 @@ public sealed class PNGroundBaker : IDisposable
         if (shader == null || !shader.isSupported) throw new InvalidOperationException("Shader Hidden/PN/GroundBake is missing or unsupported.");
         material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
         mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, name = "ground bake mask", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        drawnMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, name = "ground bake drawn", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         int pinCells = data.GroundPerChunk + 2 * BorderCells;
         pins = new Texture2D(pinCells, pinCells, TextureFormat.RGBA32, false, true) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
     }
@@ -142,8 +217,10 @@ public sealed class PNGroundBaker : IDisposable
         var accumA = RenderTexture.GetTemporary(colour); var accumB = RenderTexture.GetTemporary(colour);
         var layer = RenderTexture.GetTemporary(colour); var inked = RenderTexture.GetTemporary(colour);
         var mask = RenderTexture.GetTemporary(maskDescriptor); var blurA = RenderTexture.GetTemporary(plain); var blurB = RenderTexture.GetTemporary(plain);
-        foreach (var rt in new[] { accumA, accumB, layer, inked, blurA, blurB }) { rt.wrapMode = TextureWrapMode.Clamp; rt.filterMode = FilterMode.Bilinear; }
+        var drawnRt = RenderTexture.GetTemporary(colour); var merged = RenderTexture.GetTemporary(colour);
+        foreach (var rt in new[] { accumA, accumB, layer, inked, blurA, blurB, drawnRt, merged }) { rt.wrapMode = TextureWrapMode.Clamp; rt.filterMode = FilterMode.Bilinear; }
         var previous = RenderTexture.active; int groups = 0;
+        LastFrames = LastFallbackCells = LastStrips = LastCorners = 0;
         try
         {
             Clear(accumA, Color.clear);
@@ -156,33 +233,48 @@ public sealed class PNGroundBaker : IDisposable
                         if (Data.LayerCount(gx, gz) > index) present.Add(Data.Layer(gx, gz, index).Material);
                 if (present.Count == 0) break;
                 var order = new List<(ushort material, Look look)>();
-                foreach (var m in present) { var look = lookOf(m); if (look != null) order.Add((m, look)); }
+                foreach (var m in present) { if (Draws != null && !Draws(index, m)) continue; var look = lookOf(m); if (look != null) order.Add((m, look)); }
                 order.Sort((a, b) => a.look.Definition.Order != b.look.Definition.Order ? a.look.Definition.Order.CompareTo(b.look.Definition.Order) : string.CompareOrdinal(a.look.Definition.Id.ToString(), b.look.Definition.Id.ToString()));
                 foreach (var (m, look) in order)
                 {
-                    if (!BuildMask(index, m, g0x, g0z, span, origin)) continue;
-                    groups++;
                     var l = look.Definition.Look;
-                    // (1) mask
-                    RenderTexture.active = mask; GL.Clear(false, true, Color.clear);
-                    material.SetPass(0); GL.PushMatrix(); GL.LoadOrtho(); Graphics.DrawMeshNow(mesh, Matrix4x4.identity); GL.PopMatrix();
-                    // (2) blur: wide enough that the signed distance reaches overlap + noise + soften
-                    float sigma = Mathf.Max((float)(l.Overlap + l.Noise + l.Soften) / 3f * PixelsPerMetre, 1f);
-                    material.SetFloat("_Sigma", sigma);
-                    material.SetVector("_Direction", new Vector2(1, 0)); Graphics.Blit(mask, blurA, material, 1);
-                    material.SetVector("_Direction", new Vector2(0, 1)); Graphics.Blit(blurA, blurB, material, 1);
-                    // (3) edge + surfaces
-                    FillPins(index, m, g0x, g0z, span);
-                    material.SetTexture("_Surfaces", look.Surfaces); material.SetTexture("_Pins", pins);
-                    material.SetFloat("_Px", PixelsPerMetre); material.SetFloat("_Overlap", (float)l.Overlap); material.SetFloat("_Noise", (float)l.Noise); material.SetFloat("_NoiseScale", (float)l.NoiseScale);
-                    material.SetFloat("_Soften", (float)l.Soften); material.SetFloat("_Patch", (float)l.SurfacePatch); material.SetFloat("_Blend", (float)l.SurfaceBlend); material.SetFloat("_Seed", look.Seed % 9973 + Data.Seed % 997);
-                    material.SetFloat("_SurfaceCount", l.Surfaces.Count); material.SetFloat("_Tile", TileMetres); material.SetFloat("_Variation", ColourVariation);
-                    material.SetVector("_Canvas", new Vector4(origin.x, origin.y, CanvasMetres, CanvasMetres));
-                    material.SetVector("_PinsCanvas", new Vector4(origin.x, origin.y, groundMetres, 0));
-                    var w = Weights(look);
-                    material.SetFloatArray("_Weights", w);
-                    var tint = PNGroundColor.Parse(l.Tint, "tint"); material.SetColor("_Tint", new Color(tint[0] / 255f, tint[1] / 255f, tint[2] / 255f, 1));
-                    Graphics.Blit(blurB, layer, material, 2);
+                    if (look.IsFrames)
+                    {
+                        // Frames: each shape gets the frame of its key (a pinned surface's frame first); shapes without one go through the baked steps underneath.
+                        var placements = PNGroundDrawnGeometry.Placements(Data, index, m, g0x, g0z, g0x + span, g0z + span);
+                        if (placements.Count == 0) continue;
+                        var fallback = new HashSet<(int, int)>(); var chosen = new List<(PNGroundDrawnGeometry.Placement place, int frame)>();
+                        foreach (var place in placements)
+                        {
+                            int frame = PickFrame(look, place, index);
+                            if (frame < 0) fallback.Add((place.Ax, place.Az)); else chosen.Add((place, frame));
+                        }
+                        groups++;
+                        if (fallback.Count > 0 && BuildMask(index, m, g0x, g0z, span, origin, fallback)) { BakedLayer(look, index, m, g0x, g0z, span, origin, layer, false, mask, blurA, blurB); LastFallbackCells += fallback.Count; }
+                        else Clear(layer, Color.clear);
+                        if (chosen.Count > 0)
+                        {
+                            FrameMesh(look, chosen, origin);
+                            DrawOver(layer, merged, drawnRt, look.Atlas); (layer, merged) = (merged, layer);
+                            LastFrames += chosen.Count;
+                        }
+                    }
+                    else
+                    {
+                        if (!BuildMask(index, m, g0x, g0z, span, origin, null)) continue;
+                        groups++;
+                        BakedLayer(look, index, m, g0x, g0z, span, origin, layer, look.IsStrokes, mask, blurA, blurB);
+                        if (look.IsStrokes)
+                        {
+                            // Strokes: the edge strips along the outline, the corners over them. The outline is taken two cells wider than the canvas so a strip near the border is whole.
+                            var outline = PNGroundDrawnGeometry.OutlineOf(Data, index, m, g0x - 2, g0z - 2, g0x + span + 2, g0z + span + 2);
+                            Clear(drawnRt, Color.clear);
+                            if (StripMesh(look, outline, origin)) DrawInto(drawnRt, look.StrokeStraight);
+                            if (CornerMesh(look, outline, origin, true)) DrawInto(drawnRt, look.StrokeConvex);
+                            if (CornerMesh(look, outline, origin, false)) DrawInto(drawnRt, look.StrokeConcave);
+                            Over(layer, drawnRt, merged); (layer, merged) = (merged, layer);
+                        }
+                    }
                     // (4) ink
                     var over = layer;
                     if (InkEnabled && look.HasInk)
@@ -205,9 +297,163 @@ public sealed class PNGroundBaker : IDisposable
         finally
         {
             RenderTexture.active = previous;
-            foreach (var rt in new[] { accumA, accumB, layer, inked, mask, blurA, blurB }) RenderTexture.ReleaseTemporary(rt);
+            foreach (var rt in new[] { accumA, accumB, layer, inked, mask, blurA, blurB, drawnRt, merged }) RenderTexture.ReleaseTemporary(rt);
         }
         LastGroups = groups; LastMilliseconds = clock.Elapsed.TotalMilliseconds;
+    }
+
+    // Steps (1)-(3) of a material into `target`: mask (already built in `mesh`), blur, edge + surfaces. `hardEdge` (strokes): no blur, overlap or noise, the edge stays on the polygons.
+    private void BakedLayer(Look look, int index, ushort m, int g0x, int g0z, int span, Vector2 origin, RenderTexture target, bool hardEdge, RenderTexture mask, RenderTexture blurA, RenderTexture blurB)
+    {
+        var l = look.Definition.Look;
+        {
+            // (1) mask
+            RenderTexture.active = mask; GL.Clear(false, true, Color.clear);
+            material.SetPass(0); GL.PushMatrix(); GL.LoadOrtho(); Graphics.DrawMeshNow(mesh, Matrix4x4.identity); GL.PopMatrix();
+            // (2) blur: wide enough that the signed distance reaches overlap + noise + soften (none for a hard edge: the pass copies)
+            float sigma = hardEdge ? 0f : Mathf.Max((float)(l.Overlap + l.Noise + l.Soften) / 3f * PixelsPerMetre, 1f);
+            material.SetFloat("_Sigma", sigma);
+            material.SetVector("_Direction", new Vector2(1, 0)); Graphics.Blit(mask, blurA, material, 1);
+            material.SetVector("_Direction", new Vector2(0, 1)); Graphics.Blit(blurA, blurB, material, 1);
+            // (3) edge + surfaces
+            FillPins(index, m, g0x, g0z, span);
+            material.SetTexture("_Surfaces", look.Surfaces); material.SetTexture("_Pins", pins);
+            material.SetFloat("_Px", PixelsPerMetre); material.SetFloat("_Overlap", hardEdge ? 0 : (float)l.Overlap); material.SetFloat("_Noise", hardEdge ? 0 : (float)l.Noise); material.SetFloat("_NoiseScale", (float)l.NoiseScale);
+            material.SetFloat("_Soften", hardEdge ? 0 : (float)l.Soften); material.SetFloat("_Patch", (float)l.SurfacePatch); material.SetFloat("_Blend", (float)l.SurfaceBlend); material.SetFloat("_Seed", look.Seed % 9973 + Data.Seed % 997);
+            material.SetFloat("_SurfaceCount", l.Surfaces.Count); material.SetFloat("_Tile", TileMetres); material.SetFloat("_Variation", ColourVariation);
+            material.SetVector("_Canvas", new Vector4(origin.x, origin.y, CanvasMetres, CanvasMetres));
+            material.SetVector("_PinsCanvas", new Vector4(origin.x, origin.y, groundMetres, 0));
+            material.SetFloatArray("_Weights", Weights(look));
+            var tint = PNGroundColor.Parse(l.Tint, "tint"); material.SetColor("_Tint", new Color(tint[0] / 255f, tint[1] / 255f, tint[2] / 255f, 1));
+            Graphics.Blit(blurB, target, material, 2);
+        }
+    }
+
+    // The frame of a placement: frames of its pinned surface first, else surface 0; several with the same key are picked by the cell seed. -1 = none (the cell falls back to baked).
+    private int PickFrame(Look look, PNGroundDrawnGeometry.Placement place, int index)
+    {
+        if (!look.FrameIndex.TryGetValue((place.Shape.Id, place.Exposed, place.Variant), out var list)) return -1;
+        var frames = look.Definition.Look.Drawn.FrameList;
+        int count = 0, any = 0;
+        foreach (var i in list) { if (place.Surface != 0 && frames[i].Surface == place.Surface) count++; if (frames[i].Surface == 0) any++; }
+        int want = count > 0 ? place.Surface : 0, n = count > 0 ? count : any;
+        if (n == 0) return -1;
+        int pick = (int)(PNGroundSeed.Hash(Data.Seed, place.Ax, place.Az, index) % (uint)n);
+        foreach (var i in list) if (frames[i].Surface == want && pick-- == 0) return i;
+        return -1;
+    }
+
+    // One quad per chosen frame over its footprint plus the margin, in canvas coordinates 0..1.
+    private void FrameMesh(Look look, List<(PNGroundDrawnGeometry.Placement place, int frame)> chosen, Vector2 origin)
+    {
+        vertices.Clear(); triangles.Clear(); uvs.Clear(); colours.Clear();
+        float margin = (float)look.Definition.Look.Drawn.Margin;
+        foreach (var (place, frame) in chosen)
+        {
+            var uv = look.FrameUv[frame];
+            float x0 = place.Ax * groundMetres - margin, z0 = place.Az * groundMetres - margin, x1 = (place.Ax + place.Shape.SizeX) * groundMetres + margin, z1 = (place.Az + place.Shape.SizeZ) * groundMetres + margin;
+            Quad(new Vector2(x0, z0), new Vector2(x1, z0), new Vector2(x1, z1), new Vector2(x0, z1), origin, uv.xMin, uv.yMin, uv.xMax, uv.yMax, 1, 1);
+        }
+        drawnMesh.Clear(); drawnMesh.SetVertices(vertices); drawnMesh.SetUVs(0, uvs); drawnMesh.SetColors(colours); drawnMesh.SetTriangles(triangles, 0, false);
+    }
+
+    // The edge strips: one quad per straight run of the outline, `width` across (centred on the edge, v = 0 outside, 1 inside), u anchored in the world along the run's direction so chunks join.
+    // A run that follows a gentle turn (arcs) continues the u of the run before it; a run long enough to anchor itself fades in over one width where it meets a run it does not continue, drawn over it.
+    // Runs stop at a sharp corner; the corner stroke (a square centred on it) draws the turn.
+    private bool StripMesh(Look look, PNGroundDrawnGeometry.Outline outline, Vector2 origin)
+    {
+        vertices.Clear(); triangles.Clear(); uvs.Clear(); colours.Clear();
+        var drawn = look.Definition.Look.Drawn; float width = (float)drawn.Width, tile = look.StrokeTile, unit = groundMetres / PNGroundLimits.Lattice;
+        float anchorLength = .75f;
+        for (int c = 0; c < outline.Chains.Count; c++)
+        {
+            var points = outline.Chains[c]; bool closed = outline.Closed[c]; int n = points.Count, runs = closed ? n : n - 1;
+            float carriedU = 0; bool carry = false;
+            for (int r = 0; r < runs; r++)
+            {
+                var a = new Vector2((float)points[r].x, (float)points[r].z) * unit; var b = new Vector2((float)points[(r + 1) % n].x, (float)points[(r + 1) % n].z) * unit;
+                var d = b - a; float length = d.magnitude; if (length <= 1e-5f) continue;
+                var t = d / length;
+                // The turn into this run (from the previous one) and out of it.
+                float turnIn = 0, turnOut = 0;
+                if (closed || r > 0) { var p = new Vector2((float)points[(r - 1 + n) % n].x, (float)points[(r - 1 + n) % n].z) * unit; turnIn = Vector2.SignedAngle(a - p, d); }
+                if (closed || r < runs - 1) { var q = new Vector2((float)points[(r + 2) % n].x, (float)points[(r + 2) % n].z) * unit; turnOut = Vector2.SignedAngle(d, q - b); }
+                bool sharpIn = Mathf.Abs(turnIn) > PNGroundDrawnGeometry.CornerDegrees, sharpOut = Mathf.Abs(turnOut) > PNGroundDrawnGeometry.CornerDegrees;
+                bool anchored = length >= anchorLength || !carry || sharpIn;
+                float u0 = anchored ? Vector2.Dot(a, t) : carriedU;
+                bool fadeIn = anchored && carry && !sharpIn;     // meets a run whose u it does not continue
+                // A run stops at a sharp corner (its line would cross the next run's band there); the corner stroke draws the turn.
+                float start = fadeIn ? -width / 2 : 0, end = length;
+                var left = new Vector2(-t.y, t.x);
+                // Columns along the run: start, (fade end), end. Alpha 0 -> 1 over the fade.
+                var columns = new List<(float s, float alpha)> { (start, fadeIn ? 0f : 1f) };
+                if (fadeIn) columns.Add((Mathf.Min(width / 2, end), 1f));
+                columns.Add((end, 1f));
+                for (int k = 0; k + 1 < columns.Count; k++)
+                {
+                    var (s0, a0) = columns[k]; var (s1, a1) = columns[k + 1];
+                    if (s1 <= s0) continue;
+                    var p0 = a + t * s0; var p1 = a + t * s1;
+                    Quad(p0 - left * width / 2, p1 - left * width / 2, p1 + left * width / 2, p0 + left * width / 2, origin, (u0 + s0) / tile, 0, (u0 + s1) / tile, 1, a0, a1);
+                }
+                LastStrips++;
+                carriedU = u0 + length; carry = !sharpOut;
+            }
+        }
+        if (triangles.Count == 0) return false;
+        drawnMesh.Clear(); drawnMesh.SetVertices(vertices); drawnMesh.SetUVs(0, uvs); drawnMesh.SetColors(colours); drawnMesh.SetTriangles(triangles, 0, false);
+        return true;
+    }
+
+    // The corner strokes (convex or concave): a square of the strokes width centred on the corner. Picture convention: the edge comes in from the left along the middle (v = .5) heading +u; a convex
+    // corner turns it up (+v; the region is the upper-left quarter), a concave one down (-v; the region is all but the lower-left quarter). A turn other than 90 degrees rotates the square by half the
+    // difference.
+    public const double CornerSpriteDegrees = 60;
+    private bool CornerMesh(Look look, PNGroundDrawnGeometry.Outline outline, Vector2 origin, bool convex)
+    {
+        vertices.Clear(); triangles.Clear(); uvs.Clear(); colours.Clear();
+        float width = (float)look.Definition.Look.Drawn.Width, unit = groundMetres / PNGroundLimits.Lattice;
+        foreach (var corner in outline.Corners)
+        {
+            if (corner.Convex != convex || Math.Abs(corner.Degrees) < CornerSpriteDegrees) continue;   // a gentler corner (a 45 degree diagonal): the two strips meet at it, no picture
+            var at = new Vector2((float)corner.X, (float)corner.Z) * unit;
+            float rotate = ((float)corner.Degrees - (convex ? 90f : -90f)) / 2f;
+            var e1 = (Vector2)(Quaternion.Euler(0, 0, rotate) * new Vector3((float)corner.InX, (float)corner.InZ, 0)); var e2 = new Vector2(-e1.y, e1.x);
+            var h1 = e1 * width / 2; var h2 = e2 * width / 2;
+            Quad(at - h1 - h2, at + h1 - h2, at + h1 + h2, at - h1 + h2, origin, 0, 0, 1, 1, 1, 1);
+            LastCorners++;
+        }
+        if (triangles.Count == 0) return false;
+        drawnMesh.Clear(); drawnMesh.SetVertices(vertices); drawnMesh.SetUVs(0, uvs); drawnMesh.SetColors(colours); drawnMesh.SetTriangles(triangles, 0, false);
+        return true;
+    }
+
+    // A quad (world metres, counter-clockwise from (u0, v0)) into the drawn mesh; alpha a0 on the u0 side, a1 on the u1 side.
+    private void Quad(Vector2 p00, Vector2 p10, Vector2 p11, Vector2 p01, Vector2 origin, float u0, float v0, float u1, float v1, float a0, float a1)
+    {
+        int start = vertices.Count;
+        foreach (var p in new[] { p00, p10, p11, p01 }) vertices.Add(new Vector3((p.x - origin.x) / CanvasMetres, (p.y - origin.y) / CanvasMetres, 0));
+        uvs.Add(new Vector2(u0, v0)); uvs.Add(new Vector2(u1, v0)); uvs.Add(new Vector2(u1, v1)); uvs.Add(new Vector2(u0, v1));
+        colours.Add(new Color(1, 1, 1, a0)); colours.Add(new Color(1, 1, 1, a1)); colours.Add(new Color(1, 1, 1, a1)); colours.Add(new Color(1, 1, 1, a0));
+        triangles.Add(start); triangles.Add(start + 2); triangles.Add(start + 1); triangles.Add(start); triangles.Add(start + 3); triangles.Add(start + 2);
+    }
+
+    // Draws the drawn mesh with `texture` into `target` (premultiplied, over what is there): pass 4.
+    private void DrawInto(RenderTexture target, Texture texture)
+    {
+        RenderTexture.active = target;
+        material.SetTexture("_Art", texture);
+        material.SetPass(4); GL.PushMatrix(); GL.LoadOrtho(); Graphics.DrawMeshNow(drawnMesh, Matrix4x4.identity); GL.PopMatrix();
+    }
+    // `drawn` (premultiplied) over `layer` (straight) into `result` (straight): pass 5.
+    private void Over(RenderTexture layer, RenderTexture drawn, RenderTexture result)
+    {
+        material.SetTexture("_Drawn", drawn);
+        Graphics.Blit(layer, result, material, 5);
+    }
+    private void DrawOver(RenderTexture layer, RenderTexture result, RenderTexture scratch, Texture texture)
+    {
+        Clear(scratch, Color.clear); DrawInto(scratch, texture); Over(layer, scratch, result);
     }
 
     // The normalised surface weights of a material, with the map's overrides (SurfaceWeights).
@@ -230,7 +476,8 @@ public sealed class PNGroundBaker : IDisposable
     private static void Clear(RenderTexture rt, Color c) { var previous = RenderTexture.active; RenderTexture.active = rt; GL.Clear(false, true, c); RenderTexture.active = previous; }
 
     // The triangles of every polygon of material `m` on layer `index` that can reach the canvas (multi-cell shapes drawn once, from their anchor), in canvas coordinates 0..1.
-    private bool BuildMask(int index, ushort m, int g0x, int g0z, int span, Vector2 origin)
+    // `only` (frames fallback): only the shapes anchored at these cells.
+    private bool BuildMask(int index, ushort m, int g0x, int g0z, int span, Vector2 origin, HashSet<(int, int)> only)
     {
         vertices.Clear(); triangles.Clear();
         var anchors = new HashSet<(int, int)>();
@@ -248,6 +495,7 @@ public sealed class PNGroundBaker : IDisposable
                 }
                 else shape = Data.Shapes[layer.Shape];
                 if (shape.IsMultiCell && !anchors.Add((ax, az))) continue;
+                if (only != null && !only.Contains((ax, az))) continue;
                 int variant = shape == PNGroundShape.Square ? 0 : Data.EffectiveVariant(ax, az, index);
                 var polygons = shape.Polygons(variant);
                 for (int p = 0; p < polygons.Count; p++)
@@ -291,6 +539,6 @@ public sealed class PNGroundBaker : IDisposable
     }
 
     private static void Kill(UnityEngine.Object o) { if (o == null) return; if (Application.isPlaying) UnityEngine.Object.Destroy(o); else UnityEngine.Object.DestroyImmediate(o); }
-    public void Dispose() { Kill(material); Kill(mesh); Kill(pins); material = null; mesh = null; pins = null; triangleCache.Clear(); }
+    public void Dispose() { Kill(material); Kill(mesh); Kill(drawnMesh); Kill(pins); material = null; mesh = null; drawnMesh = null; pins = null; triangleCache.Clear(); }
 }
 #endif

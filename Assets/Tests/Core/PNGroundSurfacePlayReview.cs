@@ -176,7 +176,10 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
 
         // ---- the world comes up baked ----
         Check(view != null && host.GroundMaterial.shader.name == "PN/GroundSurface", "the grid world draws its ground with PN/GroundSurface and has a ground view");
-        Check(PNGroundLooks.Count == 9 && PNGroundLooks.Get("project_n:grass") != null && PNGroundLooks.Get("project_n:void") == null, "the nine visible base materials have looks (the void has none)");
+        Check(PNGroundLooks.Count == 11 && PNGroundLooks.Get("project_n:grass") != null && PNGroundLooks.Get("project_n:void") == null, "the eleven visible base materials have looks (the void has none)");
+        var flagstoneLook = PNGroundLooks.Get("project_n:flagstone"); var meadowLook = PNGroundLooks.Get("project_n:meadow");
+        Check(flagstoneLook != null && flagstoneLook.IsFrames && flagstoneLook.UnusableFrames == 0 && meadowLook != null && meadowLook.StrokeStraight != null && meadowLook.StrokeConvex != null && meadowLook.StrokeConcave != null,
+            "the drawn base materials (GS6) load their atlas and stroke pictures from the pack");
         Check(Mathf.Approximately(view.PixelsPerMetre, PNGroundBaker.PcPixelsPerMetre) && view.ChunkPixels == 1024, "PC density 64 px/m: a chunk picture is 1024 px");
         Check(Enumerable.Range(0, data.ChunkCount).All(i => view.HasPicture(i) && BakedOn(i) > .5f), "every chunk was baked under the loading cover and shows its picture (" + view.Bakes + " bakes, max " + view.MaxBakeMs.ToString("F1") + " ms CPU)");
         var grassBefore = Mean(0, 14f / 16, 14f / 16);
@@ -211,6 +214,23 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         Note("bake CPU submit: last " + view.LastBakeMs.ToString("F1") + " ms, max " + view.MaxBakeMs.ToString("F1") + " ms, mean " + (view.TotalBakeMs / Math.Max(1, view.Bakes)).ToString("F1") + " ms over " + view.Bakes + " bakes");
         yield return null;
         Capture("game_after"); SavePicture(0, "chunk0_after"); SavePicture(3, "chunk3_after");
+
+        // ---- the drawn materials (GS6) are baked in the game ----
+        var drawn = new PNGridEditBatch(); int flagstone = data.GroundIndexOf("project_n:flagstone"), meadow = data.GroundIndexOf("project_n:meadow");
+        for (int gz = 1; gz < 4; gz++) for (int gx = 1; gx < 4; gx++) drawn.Add(PNGridEdit.GroundStack(gx * f, gz * f, new[] { data.Layer(gx, gz, 0), PNGroundLayer.Square((ushort)flagstone) }));
+        for (int gz = 1; gz < 4; gz++) for (int gx = 9; gx < 12; gx++) drawn.Add(PNGridEdit.GroundStack(gx * f, gz * f, new[] { data.Layer(gx, gz, 0), PNGroundLayer.Square((ushort)meadow) }));
+        int bakesBeforeDrawn = view.Bakes;
+        Check(flagstone > 0 && meadow > 0 && controller.Editor.Submit(drawn).Accepted, "a flagstone patch (chunk 0) and a meadow patch (chunk 1) are accepted");
+        controller.Pump(); controller.Pump();
+        yield return Until(() => host.PendingChunks == 0 && controller.Editor.QueuedCells == 0, 5, "the drawn patches' chunks are rebuilt");
+        yield return Until(() => view.PendingWanted == 0 && view.Bakes >= bakesBeforeDrawn + 2, 10, "the chunks under the drawn patches are baked again (" + (view.Bakes - bakesBeforeDrawn) + " bakes)");
+        for (int k = 0; k < 3; k++) yield return null;
+        var paved = Mean(0, 5f / 16, 5f / 16);
+        Check(paved.a > 250 && Math.Abs(paved.r - paved.g) < 30 && Math.Abs(paved.g - paved.b) < 30, "the picture is grey flagstone in its patch " + Text(paved));
+        SavePicture(0, "chunk0_flagstone"); SavePicture(1, "chunk1_meadow");
+        Aim(new Vector3(5, 0, 4)); yield return null; yield return null; Capture("game_flagstone");
+        Aim(new Vector3(21, 0, 4)); yield return null; yield return null; Capture("game_meadow");
+        Aim(new Vector3(16, 0, 14));
 
         // ---- the LRU ----
         previousBudget = view.MemoryBudget;
