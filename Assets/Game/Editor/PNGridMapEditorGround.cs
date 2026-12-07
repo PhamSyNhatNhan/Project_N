@@ -29,7 +29,7 @@ public sealed partial class PNGridMapEditorWindow
     private bool hammerBack;
 
     private static string BaseContentFolder() => Path.Combine(Application.streamingAssetsPath, "BaseContent");
-    private static bool IsRectTool(Tool t) => t == Tool.Gate || t == Tool.Zone || t == Tool.Copy || t == Tool.AutoShape;
+    private static bool IsRectTool(Tool t) => t == Tool.Inspect || t == Tool.Gate || t == Tool.Zone || t == Tool.AutoShape;
 
     private PNGridRegion GroundRect(int x, int z)
     {

@@ -32,6 +32,8 @@ public sealed partial class PNGridMapEditorWindow
         var root = rootVisualElement; root.Clear(); root.style.backgroundColor = new Color(.1f, .11f, .13f); root.style.flexDirection = FlexDirection.Column;
         root.focusable = true;
         root.RegisterCallback<KeyDownEvent>(OnKeyDown, TrickleDown.TrickleDown);
+        // A card that is rebuilt after a click takes the clicked button with it and nothing holds the keyboard any more: no key reaches the window. Give it back to the window.
+        root.schedule.Execute(() => { if (root.panel != null && root.panel.focusController.focusedElement == null) root.Focus(); }).Every(100);
         root.RegisterCallback<KeyUpEvent>(e => { if (e.keyCode == KeyCode.Space) spaceHeld = false; }, TrickleDown.TrickleDown);
 
         BuildMenuBar(root);
@@ -82,7 +84,7 @@ public sealed partial class PNGridMapEditorWindow
         parent.Add(toolStrip);
     }
 
-    private void SetTool(Tool tool) { Current = tool; RefreshUi(); Redraw(); }
+    private void SetTool(Tool tool) { if (tool != Tool.Inspect) StopPaste(); Current = tool; RefreshUi(); Redraw(); }
 
     private void BuildStatus(VisualElement root)
     {
@@ -176,7 +178,7 @@ public sealed partial class PNGridMapEditorWindow
         if (hub == null) LoadContent();
         void H(string t) { var l = Text(t, bold: true); l.style.marginTop = 6; l.style.marginBottom = 4; cardHost.Add(l); }
         var info = Tools.FirstOrDefault(t => t.tool == Current);
-        if (selection) SelectionBody(cardHost, H);
+        if (selection) { if (Doc != null && (selArea.HasValue || groundClip != null || Stamps.ContainsKey("clip"))) AreaCard(cardHost); SelectionBody(cardHost, H); }
         else if (Current == Tool.Place) ThingCard(cardHost);
         else if (IsGroundTool(Current) && Current != Tool.Eraser || Current == Tool.Picker) BrushCard(cardHost);
         else { cardHost.Add(Text(info.label ?? Current.ToString(), bold: true)); var tip = Text(info.tip ?? "", true); tip.style.marginTop = 2; cardHost.Add(tip); }

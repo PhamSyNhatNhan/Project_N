@@ -19,7 +19,7 @@ using UnityEngine.UIElements;
 //     Bố cục nổi trên canvas như Blender: thanh menu mỏng, dải icon công cụ bo góc bên trái, thanh tuỳ chọn công cụ ở trên, panel phải thu gọn được có tab icon (kéo mép trái để đổi rộng), thanh trạng thái nhỏ ở dưới.
 public sealed partial class PNGridMapEditorWindow : EditorWindow
 {
-    public enum Tool { Inspect, Ground, Solid, Eraser, Place, RemoveThing, PlayerSpawn, MonsterSpawn, Gate, Zone, Group, Copy, Paste, Fill, Picker, Hammer, Shape, AutoShape }
+    public enum Tool { Inspect, Ground, Solid, Eraser, Place, RemoveThing, PlayerSpawn, MonsterSpawn, Gate, Zone, Group, Fill, Picker, Hammer, Shape, AutoShape }
     private enum ViewMode { Flat, Solid, Split }
 
     // The tool table: the strip, the tooltips and the hotkeys all come from here. `RemoveThing` is kept as a value for old scripts and is not shown (the eraser does it).
@@ -40,8 +40,6 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         (Tool.Gate, "Gate", "gate", KeyCode.None, "Drag a rectangle for a gate"),
         (Tool.Zone, "Zone", "zone", KeyCode.None, "Drag a rectangle for a zone"),
         (Tool.Group, "Monster group", "group", KeyCode.None, "Put a fixed group of monsters"),
-        (Tool.Copy, "Copy region", "copy", KeyCode.M, "Drag a rectangle to copy it as the stamp"),
-        (Tool.Paste, "Paste stamp", "paste", KeyCode.None, "Paste the stamp at the cursor"),
     };
 
     private static readonly Color PanelColor = new Color(.13f, .14f, .17f, .94f), EdgeColor = new Color(1, 1, 1, .09f), Accent = new Color(.25f, .5f, .92f), TextColor = new Color(.87f, .88f, .91f), DimColor = new Color(.6f, .62f, .67f), FieldColor = new Color(.2f, .21f, .25f, 1f);
@@ -275,7 +273,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         var region = new PNGridRegion(Math.Min(x0, x1), Math.Min(z0, z1), Math.Max(x0, x1), Math.Max(z0, z1));
         switch (Current)
         {
-            case Tool.Inspect: Select(x1, z1); break;
+            case Tool.Inspect: if (x0 != x1 || z0 != z1) SetArea(region); else { if (selArea.HasValue) { selArea = null; cardKey = ""; } Select(x1, z1); } break;
             case Tool.Ground:
                 if (Form == StrokeForm.Free) { AddStroke(x1, z1); Commit(); }
                 else Try(() => PaintStroke(FormCells(x0, z0, x1, z1)));
@@ -299,17 +297,6 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             case Tool.Gate: Try(() => Doc.SetGate(GateName, region, GateTo)); break;
             case Tool.Zone: Try(() => Doc.SetZone(ZoneName, region, ZoneSpawnBlock, ZoneRate)); break;
             case Tool.Group: Try(() => Doc.SetGroup(GroupName, x1, z1, ParseGroup(GroupEntries).ToList())); break;
-            case Tool.Copy:
-                Try(() =>
-                {
-                    int f = Doc.Data.GroundFactor;
-                    var snapped = new PNGridRegion(region.X0 / f * f, region.Z0 / f * f, (region.X1 / f + 1) * f - 1, (region.Z1 / f + 1) * f - 1);
-                    Stamps["clip"] = Doc.Copy(snapped); Status = "Copied " + snapped.Width + " x " + snapped.Depth + " cells as the stamp \"clip\".";
-                }); break;
-            case Tool.Paste:
-                if (Stamps.TryGetValue("clip", out var clip)) { int f = Doc.Data.GroundFactor; Try(() => Doc.Paste(clip, x1 / f * f, z1 / f * f)); }
-                else Status = "Copy a region first.";
-                break;
         }
     }
 
@@ -462,13 +449,22 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
     private void OnEnable()
     {
         AssemblyReloadEvents.beforeAssemblyReload += KeepForReload;
-        if (Doc == null && (!string.IsNullOrEmpty(reloadFile) || !string.IsNullOrEmpty(reloadCopy))) EditorApplication.delayCall += RestoreAfterReload;
+        RestorePending();
     }
+
+    // Called from OnEnable and, for a window Unity did not enable after the reload (editor minimised), from the static hook below.
+    public void RestorePending()
+    {
+        if (restoreQueued || Doc != null || (string.IsNullOrEmpty(reloadFile) && string.IsNullOrEmpty(reloadCopy))) return;
+        restoreQueued = true; EditorApplication.delayCall += RestoreAfterReload;
+    }
+    [NonSerialized] private bool restoreQueued;
+    [InitializeOnLoadMethod] private static void RestoreWindowsAfterReload() => EditorApplication.delayCall += () => { foreach (var w in Resources.FindObjectsOfTypeAll<PNGridMapEditorWindow>()) w.RestorePending(); };
 
     private void KeepForReload()
     {
+        if (Doc == null) return;   // a restore still waiting keeps its names for the next domain
         reloadFile = null; reloadCopy = null;
-        if (Doc == null) return;
         reloadFile = FilePath;
         if (Doc.Dirty || FilePath == null)
         {
@@ -479,7 +475,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
 
     private void RestoreAfterReload()
     {
-        string file = reloadFile, copy = reloadCopy; reloadFile = null; reloadCopy = null;
+        restoreQueued = false; string file = reloadFile, copy = reloadCopy; reloadFile = null; reloadCopy = null;
         if (this == null || Doc != null) return;
         if (!string.IsNullOrEmpty(copy) && File.Exists(copy))
         {
@@ -585,6 +581,10 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             m.menu.AppendAction("Redo\tCtrl+Y", a => { Doc?.Redo(); Dirty(); }, a => Doc != null && Doc.RedoCount > 0 ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             m.menu.AppendSeparator();
             m.menu.AppendAction("Delete selection\tDel", a => DeleteSelection(), a => selKind != "" ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            m.menu.AppendSeparator();
+            m.menu.AppendAction("Copy the area's ground	Ctrl+C", a => { CopyArea(); RefreshUi(); }, a => selArea.HasValue ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            m.menu.AppendAction("Copy the whole area	Ctrl+Shift+C", a => { CopyWholeArea(); RefreshUi(); }, a => selArea.HasValue ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            m.menu.AppendAction("Paste the last copy	Ctrl+V", a => { StartPaste(); RefreshUi(); }, a => HasCopy && Doc != null ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
         }));
         bar.Add(Menu("View", m =>
         {
@@ -616,6 +616,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             m.menu.AppendAction("Map settings, generator and check...", a => OpenMapDialog(false));
             m.menu.AppendAction("Validate", a => { Validate(); OpenMapDialog(false); });
             m.menu.AppendAction("Run generator", a => RunGenerator());
+            m.menu.AppendAction("Play test", a => StartPlaytest(-1, -1), a => Doc != null && !EditorApplication.isPlayingOrWillChangePlaymode ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             m.menu.AppendSeparator();
             m.menu.AppendAction("Auto shape the whole map", a => { if (Doc != null) Try(() => AutoShapeRegion(new PNGridRegion(0, 0, Doc.Data.Width - 1, Doc.Data.Depth - 1))); });
             m.menu.AppendAction("Export ground frame sheets...", a => PNGroundFrameSheetTool.Menu());
@@ -636,6 +637,9 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         gameButton = new Button(() => { GameLook = !GameLook; meshVersion++; Redraw(); RefreshUi(); }) { text = "Game look", tooltip = "3D view with the game's own shader and wall colours (the material PNGridWorldHost uses)" };
         var gs = gameButton.style; gs.height = 18; gs.fontSize = 11; Radius(gs, 4); Border(gs, 0, Color.clear); gs.marginLeft = 6; gs.marginRight = 1; gs.paddingLeft = 6; gs.paddingRight = 6; gs.color = TextColor;
         bar.Add(gameButton);
+        playButton = new Button(() => StartPlaytest(-1, -1)) { text = "▶ Play test", tooltip = "Play this map in the game now (saved or not; the file is not touched). Right click a cell: Play from here." };
+        var ps = playButton.style; ps.height = 18; ps.fontSize = 11; Radius(ps, 4); Border(ps, 0, Color.clear); ps.marginLeft = 6; ps.marginRight = 1; ps.paddingLeft = 8; ps.paddingRight = 8; ps.color = Color.white; ps.backgroundColor = new Color(.2f, .55f, .3f);
+        bar.Add(playButton);
         root.Add(bar);
     }
 
@@ -777,7 +781,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             H("Stamps");
             var sr = new VisualElement(); sr.style.flexDirection = FlexDirection.Row; c.Add(sr);
             var save = Chip("Save stamp", () => { var p = EditorUtility.SaveFilePanel("Save stamp", MapFolder(), "stamp", "json"); if (!string.IsNullOrEmpty(p)) File.WriteAllText(p, Stamps["clip"].ToJson().ToString()); }); save.SetEnabled(Stamps.ContainsKey("clip")); sr.Add(save);
-            sr.Add(Chip("Load stamp", () => { var p = EditorUtility.OpenFilePanel("Load stamp", MapFolder(), "json"); if (!string.IsNullOrEmpty(p)) Try(() => { Stamps["clip"] = PNGridStamp.Parse(JObject.Parse(File.ReadAllText(p))); Status = "Stamp loaded as \"clip\"."; }); }));
+            sr.Add(Chip("Load stamp", () => { var p = EditorUtility.OpenFilePanel("Load stamp", MapFolder(), "json"); if (!string.IsNullOrEmpty(p)) Try(() => { Stamps["clip"] = PNGridStamp.Parse(JObject.Parse(File.ReadAllText(p))); wholeCopied = true; Status = "Stamp loaded as \"clip\"."; }); }));
             H("Check"); c.Add(Chip("Validate", Validate));
             foreach (var issue in Issues)
             {
@@ -795,14 +799,27 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
     }
 
     // ---- hotkeys ----
+    // True only inside a text or number field. A button or a label is a TextElement too: testing for that silenced every hotkey once a button had been clicked.
+    private static bool TypingIn(VisualElement target)
+    {
+        for (var v = target; v != null; v = v.parent) if (v.ClassListContains("unity-base-text-field")) return true;
+        return false;
+    }
+
     private void OnKeyDown(KeyDownEvent e)
     {
         if (dialogOpen && e.keyCode == KeyCode.Escape) { CloseMapDialog(); e.StopPropagation(); return; }
-        if (Doc == null || e.target is TextElement || e.target is TextField) return;
+        if (Doc == null || TypingIn(e.target as VisualElement)) return;
         bool ctrl = e.ctrlKey || e.commandKey;
         if (ctrl && e.keyCode == KeyCode.Z) { Doc.Undo(); Dirty(); e.StopPropagation(); }
         else if (ctrl && e.keyCode == KeyCode.Y) { Doc.Redo(); Dirty(); e.StopPropagation(); }
+        else if (ctrl && e.keyCode == KeyCode.C) { if (e.shiftKey) CopyWholeArea(); else CopyArea(); RefreshUi(); e.StopPropagation(); }
+        else if (ctrl && e.keyCode == KeyCode.V) { StartPaste(); e.StopPropagation(); }
         else if (ctrl) return;
+        else if (Pasting && e.keyCode == KeyCode.Escape) { StopPaste(); e.StopPropagation(); }
+        else if (Pasting && e.keyCode == KeyCode.R) { TurnPaste(false); e.StopPropagation(); }
+        else if (Pasting && e.keyCode == KeyCode.F) { TurnPaste(true); e.StopPropagation(); }
+        else if (e.keyCode == KeyCode.Escape && selArea.HasValue) { selArea = null; cardKey = ""; Redraw(); e.StopPropagation(); }
         else if (e.keyCode == KeyCode.Space) { spaceHeld = true; e.StopPropagation(); }
         else if (e.keyCode == KeyCode.LeftBracket) { if (Current == Tool.Ground) GroundSize = Mathf.Max(1, GroundSize - 1); else Brush = Mathf.Max(1, Brush - 1); optionsKey = ""; e.StopPropagation(); }
         else if (e.keyCode == KeyCode.RightBracket) { if (Current == Tool.Ground) GroundSize = Mathf.Min(8, GroundSize + 1); else Brush = Mathf.Min(16, Brush + 1); optionsKey = ""; e.StopPropagation(); }
@@ -874,9 +891,10 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         foreach (var cell in stroke) { int x = (int)(cell & 0xffffffff), z = (int)(cell >> 32); EditorGUI.DrawRect(RegionRect(new PNGridRegion(x, z, x, z)), new Color(1, 1, 1, .35f)); }
         if (dragging && IsRectTool(Current) && hoverX >= 0)
             EditorGUI.DrawRect(RegionRect(new PNGridRegion(Math.Min(dragX, hoverX), Math.Min(dragZ, hoverZ), Math.Max(dragX, hoverX), Math.Max(dragZ, hoverZ))), new Color(1, 1, 1, .25f));
-        if (Current == Tool.Ground || Current == Tool.Fill) DrawGroundGhost();
+        if (Pasting) { }
+        else if (Current == Tool.Ground || Current == Tool.Fill) DrawGroundGhost();
         else if (Current != Tool.Inspect && hoverX >= 0 && !dragging) EditorGUI.DrawRect(RegionRect(BrushRegion(hoverX, hoverZ)), new Color(1, 1, 1, .2f));
-        DrawToast();
+        DrawAreaAndPaste(); DrawToast(); DrawFlash();
         if (ShowMini) Minimap(area.size);
         Handle(area);
         GUI.EndGroup();
@@ -961,10 +979,18 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
                 if (IsGroundTool(Current) && ToCell(m, out int px, out int pz)) { Try(() => PickGround(px, pz)); RefreshUi(); e.Use(); Redraw(); return; }
             }
         }
+        // Right click (without dragging): the cell menu (play from here, paste here). Right drag still pans.
+        if (e.button == 1 && inside)
+        {
+            if (e.type == EventType.MouseDown) { rightClick = true; rightAt = m; }
+            else if (e.type == EventType.MouseDrag && (m - rightAt).sqrMagnitude > 16) rightClick = false;
+            else if (e.type == EventType.MouseUp && rightClick) { rightClick = false; if (ToCell(m, out int mx, out int mz)) { CellMenu(mx, mz); e.Use(); return; } }
+        }
         if (e.type == EventType.MouseDrag && (e.button == 1 || e.button == 2 || e.alt || (spaceHeld && e.button == 0))) { pan += e.delta; e.Use(); Redraw(); return; }
         bool has = ToCell(m, out int x, out int z);
         if (e.type == EventType.MouseDrag) { hoverX = has ? x : -1; hoverZ = has ? z : -1; if (has) DescribeCell(x, z); Redraw(); }
         if (!inside || e.button != 0 || e.alt || spaceHeld) return;
+        if (Pasting) { if (e.type == EventType.MouseDown && has) { PasteAt(x, z, e.shift); e.Use(); } return; }
         bool form = Current == Tool.Ground && Form != StrokeForm.Free;
         bool brush = IsBrushTool(Current) && !form, rect = IsRectTool(Current) || form;
         if (e.type == EventType.MouseDown && has)
@@ -998,7 +1024,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         if (mesh != null) { DestroyImmediate(mesh); mesh = null; }
         if (material != null) { DestroyImmediate(material); material = null; }
         if (gameMaterial != null) { DestroyImmediate(gameMaterial); gameMaterial = null; }
-        if (groundFlat != null) { DestroyImmediate(groundFlat); groundFlat = null; }
+        if (groundFlat != null) { DestroyImmediate(groundFlat); groundFlat = null; } if (groundSides != null) { DestroyImmediate(groundSides); groundSides = null; }
         if (groundTex != null) { DestroyImmediate(groundTex); groundTex = null; }
         if (groundMaterial != null) { DestroyImmediate(groundMaterial); groundMaterial = null; }
         builtVersion = -1;
@@ -1045,6 +1071,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         cam.Render();
         GUI.DrawTexture(area, preview.EndPreview(), ScaleMode.StretchToFill, false);
         GUI.Label(new Rect(area.x + 60, area.yMax - 60, area.width - 120, 18), "3D (view only)   right-drag: orbit   middle-drag: pan   wheel: zoom", EditorStyles.whiteMiniLabel);
+        if (groundBake3D != "") GUI.Label(new Rect(area.x + 60, area.yMax - 78, area.width - 120, 18), groundBake3D, EditorStyles.whiteMiniLabel);
     }
 
     private void BuildMesh(int centerX, int centerZ)

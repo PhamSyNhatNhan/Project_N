@@ -100,6 +100,10 @@ public sealed class PNGameSession : MonoBehaviour
         var marker=UnityEngine.Object.FindObjectsByType<PNEntrySceneMarker>(FindObjectsInactive.Include,FindObjectsSortMode.None).FirstOrDefault();
         if(marker==null||string.IsNullOrWhiteSpace(marker.WorldDefinition)){Debug.LogError("The entry scene has no PNEntrySceneMarker naming its world definition: no world is made.");return;}
         var definition=EveId.Parse(marker.WorldDefinition);
+#if UNITY_EDITOR
+        // The map tool's play test starts its own world in this shell (PNMapPlaytest).
+        if(PNMapPlaytest.WorldOverride!=null)definition=EveId.Parse(PNMapPlaytest.WorldOverride);
+#endif
         // The shell scene holds the camera (and the rest of the presentation) of the entry world; no world owns that scene, so it is handed to the default world when it is ready, as an adopted scene would be.
         var shell=marker.gameObject.scene;
         Action<EveWorldContext> stage=null;

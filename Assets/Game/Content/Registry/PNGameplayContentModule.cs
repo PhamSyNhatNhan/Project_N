@@ -61,6 +61,10 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:test_arena"),PNWorldDefinition.HashContent("project_n:test_arena/v1/"+arenaDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(arenaDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature}),ShellView));
         worlds.RegisterBase(EveId.Parse("base:test_arena"),EveId.Parse("project_n:test_arena"),"project_n",compatible:(a,b)=>true);
+#if UNITY_EDITOR
+        // The map tool's play test (editor only, while one is asked for): the open map as the world project_n:map_playtest.
+        PNMapPlaytest.Register(worlds,ShellView);
+#endif
         // A roguelite room map: one scene, a world of its own for every room played. Policy Continue (not Discard): a new room world is empty when it becomes ready and the team is only
         // transferred in afterwards, so an empty-world discard would remove it first; the run director unloads the room the team has left.
         // G10a: the room is grid data (PNRoomMaps), no longer a scene; the old scene PNRoomStarTest01 and the Recast path were removed in G14. The world has only the grid feature: a room world is not saved,

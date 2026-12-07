@@ -527,6 +527,14 @@ public sealed partial class PNGridMapEditorWindow
             var title = Text("Layer " + i, bold: current); title.pickingMode = PickingMode.Ignore; title.style.width = 52; title.style.whiteSpace = WhiteSpace.NoWrap; row.Add(title);
             var main = i < use.Count && use[i].Count > 0 ? Pretty(use[i].OrderByDescending(x => x.Value).First().Key) + (use[i].Count > 1 ? " +" + (use[i].Count - 1) : "") : "empty";
             var info = Text(main, true); info.style.flexGrow = 1; info.style.flexShrink = 1; info.style.whiteSpace = WhiteSpace.NoWrap; info.style.overflow = Overflow.Hidden; info.style.textOverflow = TextOverflow.Ellipsis; info.pickingMode = PickingMode.Ignore; row.Add(info);
+            Button Arrow(string text, bool enabled, string tip, Action click)
+            {
+                var b = new Button(click) { text = text, tooltip = tip }; var s = b.style; s.width = 18; s.height = 20; Pad(s, 0); s.marginLeft = 0; s.marginRight = 0; s.fontSize = 9; Radius(s, 3); Border(s, 0, Color.clear);
+                s.backgroundColor = Color.clear; s.color = enabled ? TextColor : new Color(.35f, .36f, .4f); b.SetEnabled(enabled); return b;
+            }
+            bool hasThis = i < use.Count && use[i].Count > 0;
+            row.Add(Arrow("▲", hasThis && i + 1 < PNGroundLimits.MaxLayers && i + 1 < use.Count, "Move this layer up: swap it with layer " + (i + 1) + " in every cell that has both (one undo step)", () => MoveLayerClick(layer, true)));
+            row.Add(Arrow("▼", hasThis && i > 0, "Move this layer down: swap it with layer " + (i - 1) + " in every cell that has both (one undo step)", () => MoveLayerClick(layer, false)));
             c.Add(row);
         }
 
@@ -544,6 +552,8 @@ public sealed partial class PNGridMapEditorWindow
             var chip = Chip(Pretty(id), () => { if (!HiddenMaterials.Remove(m)) HiddenMaterials.Add(m); viewDirty = true; bodyKey = ""; RefreshUi(); Redraw(); }, shown);
             chip.tooltip = shown ? "Shown; click to hide this ground in both views" : "Hidden; click to show it"; chip.style.fontSize = 11; chip.style.paddingLeft = 6; chip.style.paddingRight = 6;
             if (!shown) chip.style.color = DimColor;
+            chip.AddManipulator(new ContextualMenuManipulator(e => GroundChipMenu(e, m)));
+            chip.tooltip += "\nRight click: replace this ground with the one chosen in the palette.";
             wrap.Add(chip);
         }
     }
