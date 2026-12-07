@@ -21,7 +21,7 @@ public static class PNGridSaveIds
 
 public static class PNGridSaveLimits
 {
-    public const int Format = 2, LegacyFormat = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16;
+    public const int Format = 2, LegacyFormat = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16, MaxDataSections = 16;
 }
 
 // A thing placed in the world, as the save keeps it.
@@ -215,10 +215,21 @@ public sealed class PNGridWorldSnapshot
     public IReadOnlyList<PNGridSavedPlayer> Players { get; }
     // The map block (spawn points, gates, zones, groups; Docs/SandboxPlan.md G9). Null in an ordinary save of a running world.
     public PNGridMapMeta Meta { get; }
+    // What other systems keep with the world (Docs/ItemFoundationPlan.md IT2b: the containers of the world), by a section name of theirs ("<namespace>:<name>"). The grid does not read it.
+    public IReadOnlyDictionary<string, JObject> Data { get; }
     public int ChunkCount { get; }
 
-    public PNGridWorldSnapshot(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, IReadOnlyList<byte[]> blobs, IReadOnlyList<PNGridSavedPlacement> placed, IReadOnlyList<PNGridSavedPlayer> players, PNGridMapMeta meta = null, IReadOnlyList<string> shapes = null)
+    public PNGridWorldSnapshot(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, IReadOnlyList<byte[]> blobs, IReadOnlyList<PNGridSavedPlacement> placed, IReadOnlyList<PNGridSavedPlayer> players, PNGridMapMeta meta = null, IReadOnlyList<string> shapes = null,
+        IReadOnlyDictionary<string, JObject> data = null)
     {
+        var sections = new SortedDictionary<string, JObject>(StringComparer.Ordinal);
+        foreach (var pair in data ?? new Dictionary<string, JObject>())
+        {
+            if (pair.Value == null || !EveId.TryParse(pair.Key, out var section) || section.ToString() != pair.Key) throw new FormatException("A saved data section is named <namespace>:<name> and holds an object.");
+            sections[pair.Key] = (JObject)pair.Value.DeepClone();
+        }
+        if (sections.Count > PNGridSaveLimits.MaxDataSections) throw new FormatException("A save holds at most " + PNGridSaveLimits.MaxDataSections + " data sections.");
+        Data = sections;
         shapes = shapes ?? new[] { PNGroundShape.SquareId };
         if (shapes.Count == 0 || shapes.Count > PNGroundLimits.MaxShapePalette || shapes[0] != PNGroundShape.SquareId || shapes.Any(x => string.IsNullOrEmpty(x) || x.Length > PNGridWorldLimits.MaxMapIdLength) || shapes.Distinct(StringComparer.Ordinal).Count() != shapes.Count)
             throw new FormatException("A save names 1 to " + PNGroundLimits.MaxShapePalette + " distinct shapes, the full square first.");
@@ -262,6 +273,7 @@ public sealed class PNGridWorldSnapshot
     {
         var json = ToJsonCore();
         if (Meta != null) json["map"] = Meta.ToJson();
+        if (Data.Count > 0) json["data"] = new JObject(Data.Select(x => new JProperty(x.Key, x.Value.DeepClone())));
         return json;
     }
 
@@ -303,7 +315,7 @@ public sealed class PNGridWorldSnapshot
     public static PNGridWorldSnapshot Parse(JToken token, PNGridWorldDescriptor descriptor)
     {
         if (!(token is JObject obj)) throw new FormatException("A grid save is a JSON object.");
-        foreach (var property in obj.Properties()) if (property.Name != "format" && property.Name != "palette" && property.Name != "shapes" && property.Name != "chunks" && property.Name != "placed" && property.Name != "players" && property.Name != "map") throw new FormatException("Unknown grid save field: " + property.Name);
+        foreach (var property in obj.Properties()) if (property.Name != "format" && property.Name != "palette" && property.Name != "shapes" && property.Name != "chunks" && property.Name != "placed" && property.Name != "players" && property.Name != "map" && property.Name != "data") throw new FormatException("Unknown grid save field: " + property.Name);
         if (obj["format"]?.Type != JTokenType.Integer || (int)obj["format"] != PNGridSaveLimits.Format && (int)obj["format"] != PNGridSaveLimits.LegacyFormat) throw new FormatException("Unknown grid save format.");
         int format = (int)obj["format"];
         // Format 1 knows no shapes (every layer is a square); format 2 names them.
@@ -338,7 +350,13 @@ public sealed class PNGridWorldSnapshot
             players.Add(new PNGridSavedPlayer { Key = (string)o["key"], X = (float)pos[0], Y = (float)pos[1], Z = (float)pos[2] });
         }
         PNGridMapMeta meta = obj["map"] == null ? null : PNGridMapMeta.Parse(obj["map"], descriptor.Width, descriptor.Depth);
-        var snapshot = new PNGridWorldSnapshot(descriptor, palette, blobs, placed, players, meta, shapes);
+        Dictionary<string, JObject> data = null;
+        if (obj["data"] != null)
+        {
+            if (!(obj["data"] is JObject sections)) throw new FormatException("Grid save field data must be an object.");
+            data = sections.Properties().ToDictionary(p => p.Name, p => p.Value as JObject ?? throw new FormatException("A saved data section is an object."));
+        }
+        var snapshot = new PNGridWorldSnapshot(descriptor, palette, blobs, placed, players, meta, shapes, data);
         // A format 1 save holds format 1 chunks only; a format 2 save holds format 2 chunks only.
         byte chunkFormat = format == PNGridSaveLimits.LegacyFormat ? PNGridChunkCopy.LegacyFormat : PNGridChunkCopy.Format;
         if (snapshot.Blobs.Any(x => x[0] != chunkFormat)) throw new FormatException("A format " + format + " grid save holds a chunk of another format.");

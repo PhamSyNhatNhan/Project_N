@@ -90,7 +90,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         public PNGridChunkCopy[] Copies; public PNGridSavedPlacement[] Placed; public PNGridSavedPlayer[] Players; public double Time;
         public PNGridWorldDescriptor Descriptor; public IReadOnlyList<string> Palette, Shapes; public byte[][] Blobs; public PNGridMapMeta Meta;
         public PNWorldFileStore Store; public string Key; public Guid SaveId; public string DefinitionId, ContentHash; public EveContentCompatibility Compatibility;
-        public long Revision; public int Bytes; public int PlacedSignature, PlayersSignature;
+        public long Revision; public int Bytes; public int PlacedSignature, PlayersSignature; public Dictionary<string, JObject> Data; public long DataSignature;
     }
 
     private static readonly Dictionary<EveWorldContext, PNGridWorldSaveService> services = new Dictionary<EveWorldContext, PNGridWorldSaveService>();
@@ -101,6 +101,9 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     private Phase phase; private int cursor, rounds; private float sinceSave; private bool disposed;
     private Task<Job> task; private Job job;
     private int savedPlacedSignature, savedPlayersSignature;
+    // Sections of other systems (PNGridSaveSections): what was read and is not (or no longer) written by a section of this play, kept as it was; and the signature last saved.
+    private readonly Dictionary<string, JObject> keptData = new Dictionary<string, JObject>(StringComparer.Ordinal);
+    private long savedDataSignature;
 
     public EveWorldContext World { get; private set; }
     public PNGridWorldController Controller { get; private set; }
@@ -151,6 +154,14 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
             for (int i = 0; i < count; i++) { service.savedVersion[i] = reuse ? controller.Data.ChunkVersionAt(i) : -1; service.blobs[i] = reuse ? restoredFrom.Blobs[i] : null; }
             foreach (var player in restoredFrom.Players) service.players[player.Key] = new Vector3(player.X, player.Y, player.Z);
             service.savedPlacedSignature = service.PlacedSignature(); service.savedPlayersSignature = service.PlayersSignature();
+            foreach (var pair in restoredFrom.Data)
+            {
+                var section = PNGridSaveSections.Of(world.Session).FirstOrDefault(x => x.Name == pair.Key);
+                if (section == null) { service.keptData[pair.Key] = pair.Value; continue; }
+                try { section.Read(world, pair.Value); }
+                catch (Exception error) { service.keptData[pair.Key] = pair.Value; UnityEngine.Debug.LogWarning("Grid save section " + pair.Key + " could not be read and is kept as it was: " + error.Message); }
+            }
+            service.savedDataSignature = service.DataSignature();
         }
         else for (int i = 0; i < count; i++) service.savedVersion[i] = -1;
         services[world] = service; root.SetActive(true);
@@ -179,7 +190,23 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     public bool IsDirty()
     {
         for (int i = 0; i < savedVersion.Length; i++) if (Data.ChunkVersionAt(i) != savedVersion[i] || blobs[i] == null) return true;
-        return PlacedSignature() != savedPlacedSignature || PlayersSignature() != savedPlayersSignature;
+        return PlacedSignature() != savedPlacedSignature || PlayersSignature() != savedPlayersSignature || DataSignature() != savedDataSignature;
+    }
+
+    private long DataSignature()
+    {
+        unchecked { long hash = 41; foreach (var section in PNGridSaveSections.Of(World.Session)) hash = hash * 31 + section.Name.GetHashCode() * 7 + section.Signature(World); return hash; }
+    }
+
+    private Dictionary<string, JObject> CaptureData()
+    {
+        var data = new Dictionary<string, JObject>(keptData, StringComparer.Ordinal);
+        foreach (var section in PNGridSaveSections.Of(World.Session))
+        {
+            var part = section.Write(World);
+            if (part != null) data[section.Name] = part; else data.Remove(section.Name);
+        }
+        return data;
     }
 
     // Starts a save. False when saving is not configured, one is already running, or nothing changed.
@@ -230,7 +257,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         {
             Copies = copies.ToArray(), Placed = placed, Players = kept, Time = Math.Max(0, World.GameplayTime), Descriptor = Descriptor, Palette = Data.Palette.ToArray(), Shapes = Data.Shapes.Select(x => x.Id).ToArray(), Blobs = blobs, Meta = Controller.Meta,
             Store = Store, Key = Key, SaveId = SaveWorldId, DefinitionId = World.DefinitionId.ToString(), ContentHash = definition.ContentHash, Compatibility = World.Session.Compatibility,
-            PlacedSignature = PlacedSignature(), PlayersSignature = PlayersSignature()
+            PlacedSignature = PlacedSignature(), PlayersSignature = PlayersSignature(), DataSignature = DataSignature(), Data = CaptureData()
         };
     }
 
@@ -245,7 +272,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     private static Job Write(Job work)
     {
         foreach (var copy in work.Copies) { work.Blobs[copy.Index] = copy.Encode(); copy.Release(); }
-        var snapshot = new PNGridWorldSnapshot(work.Descriptor, work.Palette, work.Blobs, work.Placed, work.Players, work.Meta, work.Shapes);
+        var snapshot = new PNGridWorldSnapshot(work.Descriptor, work.Palette, work.Blobs, work.Placed, work.Players, work.Meta, work.Shapes, work.Data);
         var envelope = PNWorldSaveEnvelope.Create(work.SaveId, work.DefinitionId, work.ContentHash, work.Compatibility, work.Descriptor.ToJson(), new JObject(), snapshot.ToState(work.Time));
         work.Revision = work.Store.Write(work.Key, envelope); work.Bytes = envelope.Bytes;
         return work;
@@ -261,7 +288,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         }
         CollectionsDuringSave = GC.CollectionCount(0) - collectionsAtStart;
         foreach (var copy in finished.Copies) savedVersion[copy.Index] = copy.Version;
-        savedPlacedSignature = finished.PlacedSignature; savedPlayersSignature = finished.PlayersSignature;
+        savedPlacedSignature = finished.PlacedSignature; savedPlayersSignature = finished.PlayersSignature; savedDataSignature = finished.DataSignature;
         Saves++; LastRevision = finished.Revision; LastBytes = finished.Bytes;
         Saved?.Invoke(this);
     }

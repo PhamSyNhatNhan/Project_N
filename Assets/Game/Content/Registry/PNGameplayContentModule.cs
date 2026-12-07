@@ -179,6 +179,9 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // Placing and breaking things in a grid world (Docs/SandboxPlan.md G3): both commands go to the world's grid object and the host decides.
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNGridCommands.Place,typeof(PNGridPlaceCommandHandler),()=>new PNGridPlaceCommandHandler(),PNGridCommands.CommandBytes,PNSyncTargets.WorldObject));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNGridCommands.Break,typeof(PNGridBreakCommandHandler),()=>new PNGridBreakCommandHandler(),PNGridCommands.CommandBytes,PNSyncTargets.WorldObject));
+        // Containers (Docs/ItemFoundationPlan.md IT2b): a client's moves, with the versions it saw; and the test command (Editor, Development build or --pn-item-test only) until the bag screen exists.
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.MoveCommand,typeof(PNContainerMoveCommandHandler),()=>new PNContainerMoveCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif
         PNShaderWarmupContent.Register(hub);
         PNPrewarmContent.Register(hub);

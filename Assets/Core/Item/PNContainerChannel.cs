@@ -49,6 +49,31 @@ public sealed class PNContainerPacket
     }
 }
 
+// What the room (Assets/Coop) reaches of the game's containers (Game: PNContainerService). Core types only, so the room never sees the game layer.
+public interface IPNContainerEndpoint
+{
+    // The host's containers (null on a client) and a client's copies (null on the host).
+    PNContainerStore HostStore { get; }
+    PNContainerReplica Replica { get; }
+    // Rises whenever a host container or who may see it changes.
+    long Revision { get; }
+    // Host: the containers the person behind `owner` may see now.
+    void VisibleTo(long owner, string playerId, List<PNContainerKey> into);
+    // Host: the room's way to the other machines, for handoffs to a person's storage.
+    IPNContainerLink Link { get; set; }
+    // Host: that person's machine answered a handoff (only the person it was for may answer), or their connection went away.
+    void HandoffAnswered(string id, bool accepted, string playerId);
+    void PersonLeft(string playerId);
+    // Client: items for this person's storage; true once they are written to the file (or were already taken).
+    bool ReceiveHandoff(string id, PNItemStack stack);
+}
+
+public interface IPNContainerLink
+{
+    // Hands the items to the machine of `playerId`. False when that person is not reachable now (the handoff waits and is tried again). The answer comes back through HandoffAnswered.
+    bool Deliver(string playerId, PNItemHandoff handoff);
+}
+
 // Who may see and change a container of this type. `owner`: the asking person owns it; `opened`: they have it open (a chest they stand at). The game decides both.
 public static class PNContainerAccess
 {
@@ -175,7 +200,10 @@ public sealed class PNContainerReplica
         }
         if (!hub.ContainerTypes().TryGet(key.Type, out var type)) throw new FormatException("Unknown container type " + key.Type + ".");
         if (packet.Slots < 1 || packet.Slots > type.MaxSlots) throw new FormatException("Container " + key + " has 1 to " + type.MaxSlots + " slots.");
-        if (packet.Version == 0 || packet.Base >= packet.Version) throw new FormatException("A container change moves its version forward.");
+        // A change moves the version forward; the only exception is the full image of a container nothing has touched yet (version 0, empty).
+        bool untouched = packet.Base == 0 && packet.Version == 0;
+        if (!untouched && packet.Base >= packet.Version) throw new FormatException("A container change moves its version forward.");
+        if (untouched && packet.Entries.Count > 0) throw new FormatException("A container at version 0 is empty.");
         if (packet.Entries.Count > PNContainerChannelLimits.MaxEntriesPerPacket || packet.Bytes > PNContainerChannelLimits.MaxPacketBytes) throw new FormatException("A container packet is too large.");
         if (!parts.TryGetValue(key, out var buffer))
             parts[key] = buffer = (packet, new Dictionary<int, string>());
@@ -204,7 +232,7 @@ public sealed class PNContainerReplica
     }
     public void Clear() { containers.Clear(); parts.Clear(); }
 
-    internal static PNItemStack ParseStack(string text)
+    public static PNItemStack ParseStack(string text)
     {
         if (Encoding.UTF8.GetByteCount(text) > PNItemLimits.MaxStackBytes) throw new FormatException("A stack is at most " + PNItemLimits.MaxStackBytes + " bytes.");
         using (var reader = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None, MaxDepth = 32 })
@@ -236,6 +264,14 @@ public static class PNContainerCommand
         if (Encoding.UTF8.GetByteCount(text) > PNSyncLimits.CommandBytes) throw new ArgumentException("The container command is over " + PNSyncLimits.CommandBytes + " bytes.");
         return text;
     }
+
+    // The same, as the payload of the sync command.
+    public static PNItemTransaction Decode(JToken payload, out IReadOnlyList<PNContainerKey> keys)
+    {
+        if (!(payload is JObject)) throw new FormatException("A container command is an object.");
+        return Decode(payload.ToString(Formatting.None), out keys);
+    }
+    public static JObject Payload(IReadOnlyList<PNItemOp> ops, Func<PNContainerKey, ulong> seen) => JObject.Parse(Encode(ops, seen));
 
     // Reads a client's command. Anything but well-formed moves is a FormatException. The host still checks access to every key (Keys) before applying.
     public static PNItemTransaction Decode(string text, out IReadOnlyList<PNContainerKey> keys)

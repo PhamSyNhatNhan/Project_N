@@ -118,7 +118,7 @@ public sealed class PNItemResult
     public IReadOnlyList<PNContainerKey> Changed { get; internal set; } = Array.Empty<PNContainerKey>();
     // A handoff id that was already received: nothing was added again (the sender may confirm).
     public bool Duplicate { get; internal set; }
-    internal static PNItemResult Refuse(string why) => new PNItemResult { Refusal = why };
+    public static PNItemResult Refuse(string why) => new PNItemResult { Refusal = why ?? "refused" };
 }
 
 // An item on its way to another deciding machine: out of its container, not yet confirmed by the receiver. Kept and saved with the source until confirmed or returned.
@@ -189,6 +189,21 @@ public sealed class PNContainerStore
         containers[key] = container;
     }
     internal void KeepDormant(string key, JObject raw) => dormant[key] = (JObject)raw.DeepClone();
+    // Forgets what a world kept (its containers, live or dormant, by "type|owner") once the world is gone and saved; the handoffs stay until confirmed.
+    public void Forget(IEnumerable<string> keys)
+    {
+        foreach (var key in keys.ToList())
+        {
+            dormant.Remove(key);
+            var live = containers.Keys.FirstOrDefault(x => x.ToString() == key);
+            if (live.IsValid) Close(live);
+        }
+    }
+    internal void MergeHandoffs(IEnumerable<PNItemHandoff> handoffs, IEnumerable<string> ids)
+    {
+        foreach (var h in handoffs) if (outbox.All(x => x.Id != h.Id)) outbox.Add(h);
+        foreach (var id in ids) Remember(id);
+    }
     internal void RestoreHandoffs(IEnumerable<PNItemHandoff> handoffs, IEnumerable<string> ids)
     {
         outbox.Clear(); outbox.AddRange(handoffs);

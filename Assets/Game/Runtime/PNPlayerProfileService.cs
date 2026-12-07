@@ -32,6 +32,9 @@ public static class PNPlayerProfileService
             Debug.LogWarning("Player profile: " + result.Status + " (" + store.FilePath + ")");
     }
 
+    // The folder of the profile file: the person's other files (the item storage) live beside it.
+    public static string Folder { get { EnsureLoaded(); return Path.GetDirectoryName(store.FilePath); } }
+
     public static void ResetStatics() { store = null; current = null; LoadStatus = PNProfileLoadStatus.Missing; }
 
     public static PNCharacterState State(string id, PNPlayableSettings playable) => Current.Effective(id, playable, AllowForbidden);

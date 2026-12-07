@@ -94,7 +94,9 @@ public sealed class PNItemCatalog
     public IEnumerable<PNItemEntry> WithTag(EveId tag) => entries.Values.Where(x => x.HasTag(tag));
 }
 
-public enum PNItemStatus { Ok, UnknownItem, UnknownState, InvalidState, OverStack }
+// UnknownContainer: an inner container names no registered container type that lives inside an item. InvalidContents: an inner slot is beyond that type's slots, or holds an item
+// the type (or its slot rule) does not take, or more than the slot takes.
+public enum PNItemStatus { Ok, UnknownItem, UnknownState, InvalidState, OverStack, UnknownContainer, InvalidContents }
 
 public static class PNItems
 {
@@ -124,11 +126,17 @@ public static class PNItems
         }
         if (stack.Count > entry.MaxStack) return PNItemStatus.OverStack;
         foreach (var inner in stack.Contents)
+        {
+            if (!hub.ContainerTypes().TryGet(inner.Container, out var type) || !hub.ContainerScopes().TryGet(type.Scope, out var scope) || scope.Authority != PNContainerAuthority.Inherit)
+                return PNItemStatus.UnknownContainer;
             foreach (var slot in inner.Slots)
             {
                 var status = Check(hub, slot.Value);
                 if (status != PNItemStatus.Ok) return status;
+                var held = PNItemCatalog.Of(hub).Get(slot.Value.Item);
+                if (slot.Key >= type.MaxSlots || !type.Accepts(slot.Key, held) || slot.Value.Count > type.StackLimit(slot.Key, held)) return PNItemStatus.InvalidContents;
             }
+        }
         return PNItemStatus.Ok;
     }
 

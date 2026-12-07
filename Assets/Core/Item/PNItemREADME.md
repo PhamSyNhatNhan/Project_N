@@ -103,7 +103,34 @@ Base types (`BaseContent/items/containers.json`): `storage` (profile, 200 up to 
   changed slots; split at 8192 bytes / 64 slots, applied only at the part marked final; closing packets. Client commands: `PNContainerCommand` (moves only, the versions seen,
   512 bytes). Who may see: `PNContainerAccess.MaySee` over the type's visibility; the game says who owns and who has it open. A client never changes its copy itself.
 - Measured (smoke): a full 1000-slot storage with long states = 19 packets, about 148 KB, largest 8038 bytes; a full 40-slot bag 1781 bytes; one move 146 bytes.
+- An untouched container (version 0, empty: a chest just opened) is sent as an empty full image at version 0; any other packet must move the version forward.
+- `PNItemCatalog.Check` also checks the containers inside an item: a registered type with scope `Inherit`, slots below its most, each stack accepted by the type and within its limit
+  (`UnknownContainer`, `InvalidContents`).
+
+## Containers in the game (IT2b)
+
+`Assets/Game/Item/PNContainerService.cs`, one per play session (`PNGameSession.Containers`, `PNContainerService.Of(session)`). Three stores, chosen by the scope's authority:
+
+- `Profile`: this person's storage (`project_n:storage`, owner = `PlayerId`), read from and written to `containers.json` beside the profile (debounced 1 s, and on dispose).
+- `World` (host or offline): bags and chests. Owner text `<playerId>@<worldDefinitionId>` for a sandbox bag, `<name>@<worldDefinitionId>` for a chest (`BagOf`, `ChestOf`).
+  Each container is tied to the world whose save keeps it; once that world is gone it is forgotten (its save already took it).
+- `Replica` (client): read-only copies the host sends.
+
+Sync commands (Session target, registered in `PNGameplayContentModule`): `project_n:container_move` (payload = `PNContainerCommand`; the host refuses any container the
+sender may not see: own = owner equals its `PlayerId` or starts with `PlayerId@`, opened chests, everyone types) and `project_n:container_test` (`give`, `chest`, `close`,
+`send`; only in the Editor, a Development build, or with `--pn-item-test`; replaced by the bag screen in IT5).
+
+Grid save: a grid world save may hold named `data` sections (`<ns>:<name>` objects, at most 16; `PNGridSaveSections.Add`, `IPNGridSaveSection`). The containers are the section
+`project_n:containers`: the world's containers and the outbox entries whose source is in it. A section nobody reads (a removed mod) is kept and written back. Format stays 2.
+
+Network (`Assets/Coop/PNContainerTransport.cs`, NetworkVersion 52): Coop reaches the game through `IPNContainerEndpoint` / `IPNContainerLink` (Core), set by the composition.
+The host keeps one `PNContainerSender` per client; what it watches is worked out again when `Revision` rises; packets obey the send budget. Handoffs to a person's storage:
+`PNContainerHandoffMessage` -> the person's machine writes its file **before** answering `PNContainerHandoffReply` -> `Confirm` / `Return`. An absent person's handoffs wait in
+the outbox and are tried each second once they are back; a repeated delivery is answered accepted without taking twice. The host's own storage goes through the same two steps locally.
+
+Not yet: the run bag is not in the run save (decision 0.16, smoke only); no screen (IT5); a chest is opened only by the test command.
 
 ## Checks
 
-`Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs` (smoke suite).
+`Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
+(`--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-item-test`), runner `.utmp/Items/RunItemCoop.ps1`.

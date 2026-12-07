@@ -24,6 +24,8 @@ public sealed class PNGameSession : MonoBehaviour
     public PNLocalWorldContext Local {get;private set;}
     public PNWorldLifetimeController Lifetimes {get;private set;}
     public PNWorldSaveService Saves {get;private set;}
+    // Item containers of this play (Docs/ItemFoundationPlan.md IT2b): the person's storage, the host's containers, a client's copies.
+    public PNContainerService Containers {get;private set;}
     public PNWorldBundleService WorldAssets {get;private set;}
     public PNWorldPresentation Presentation {get;private set;}
     public PNCameraDirector CameraDirector {get;private set;}
@@ -85,6 +87,7 @@ public sealed class PNGameSession : MonoBehaviour
         service.RunView=new PNRunStateSync(service.Sync,service.Runs);session.RegisterCleanup(service.RunView.Dispose);
         service.RogueView=new PNRogueStateSync(service.Sync,service.Runs);session.RegisterCleanup(service.RogueView.Dispose);
         service.Lifetimes=new PNWorldLifetimeController(session,service.Worlds,(PNEntityFactory)service.Factory,service.Scheduler);
+        service.Containers=new PNContainerService(session,PNPlayerProfileService.Folder);session.RegisterCleanup(service.Containers.Dispose);
         service.Saves=new PNWorldSaveService(session,service.Worlds,service.Lifetimes,System.IO.Path.Combine(Application.persistentDataPath,"WorldSaves"));
         if(!PNCameraDirector.LegacyRequested)service.Transitions=PNTransitionController.Attach(runtime.gameObject,session,service.Local,service.Transfers,service.CameraDirector);
         // A scene authored with its own player spawn point was adopted as a world until G14; every world is now made from a definition (a shell scene only holds the runtime, the marker and the camera).
@@ -146,8 +149,13 @@ public sealed class PNGameSession : MonoBehaviour
     private void Update()
     {
         if(Session==null || Scheduler==null)return;
-        if(Session.IsActive){Saves.Tick();Lifetimes.Tick();Runs?.Tick(Time.deltaTime);FlushSync();}
+        if(Session.IsActive){Saves.Tick();Lifetimes.Tick();Runs?.Tick(Time.deltaTime);TickContainers();FlushSync();}
         if(Session.IsActive || EveRegistrySession.State==EveSessionState.Stopping)Scheduler.AdvanceFrame();
+    }
+    private void TickContainers()
+    {
+        try{Containers?.Tick(Time.unscaledDeltaTime);}
+        catch(Exception error){Debug.LogException(error,this);}
     }
     private void FlushSync()
     {

@@ -15,23 +15,27 @@ public static class PNContainerSave
 {
     public const int Schema = 1;
 
-    public static JObject ToJson(PNContainerStore store)
+    public static JObject ToJson(PNContainerStore store) => ToJson(store, null, null, true);
+
+    // Part of a store (a world keeps only its own containers): `keep` is asked with "type|owner" of every live and dormant container, `send` with every handoff of the outbox.
+    public static JObject ToJson(PNContainerStore store, Func<string, bool> keep, Func<PNItemHandoff, bool> send, bool received)
     {
         var containers = new List<(string Sort, JObject Json)>();
         foreach (var c in store.All)
         {
+            if (keep != null && !keep(c.Key.ToString())) continue;
             var items = new JArray(c.Filled().Select(x => new JObject { ["slot"] = x.Key, ["stack"] = x.Value.ToJson() }));
             var json = c.Key.ToJson();
             json["version"] = c.Version; json["slots"] = c.Count; json["items"] = items;
             containers.Add((c.Key.ToString(), json));
         }
-        foreach (var d in store.Dormant) containers.Add((d.Key, (JObject)d.Value.DeepClone()));
+        foreach (var d in store.Dormant) if (keep == null || keep(d.Key)) containers.Add((d.Key, (JObject)d.Value.DeepClone()));
         return new JObject
         {
             ["schema"] = Schema,
             ["containers"] = new JArray(containers.OrderBy(x => x.Sort, StringComparer.Ordinal).Select(x => x.Json)),
-            ["outbox"] = new JArray(store.Outbox.Select(h => new JObject { ["id"] = h.Id, ["from"] = h.From.ToJson(), ["fromSlot"] = h.FromSlot, ["target"] = h.Target, ["stack"] = h.Stack.ToJson(), ["stuck"] = h.Stuck })),
-            ["received"] = new JArray(store.ReceivedIds),
+            ["outbox"] = new JArray(store.Outbox.Where(h => send == null || send(h)).Select(h => new JObject { ["id"] = h.Id, ["from"] = h.From.ToJson(), ["fromSlot"] = h.FromSlot, ["target"] = h.Target, ["stack"] = h.Stack.ToJson(), ["stuck"] = h.Stuck })),
+            ["received"] = new JArray(received ? store.ReceivedIds : Enumerable.Empty<string>()),
         };
     }
 
@@ -42,6 +46,20 @@ public static class PNContainerSave
     public static List<string> Load(PNContainerStore store, JObject json)
     {
         if (store.All.Any() || store.Dormant.Count > 0 || store.Outbox.Count > 0) throw new InvalidOperationException("A container store is loaded once, while empty.");
+        return Read(store, json, false);
+    }
+
+    // Adds a part saved with a world to a store that already holds others: its containers replace any of the same key, its handoffs join the outbox (an id already there is kept as is),
+    // its received ids join the list. All or nothing, like Load. Returns every container it brought ("type|owner"), dormant ones included.
+    public static List<string> Merge(PNContainerStore store, JObject json, out List<string> dormant)
+    {
+        var all = new List<string>();
+        dormant = Read(store, json, true, all);
+        return all;
+    }
+
+    private static List<string> Read(PNContainerStore store, JObject json, bool merge, List<string> all = null)
+    {
         if (json == null || json["schema"]?.Type != JTokenType.Integer) throw new FormatException("A container save has a schema.");
         long schema = json["schema"].Value<long>();
         if (schema > Schema) throw new FormatException("A container save from a newer version (schema " + schema + ").");
@@ -80,9 +98,11 @@ public static class PNContainerSave
         if (handoffs.Count > PNContainerLimits.MaxOutbox || handoffs.Select(x => x.Id).Distinct().Count() != handoffs.Count) throw new FormatException("At most " + PNContainerLimits.MaxOutbox + " distinct handoffs.");
         var ids = Array(json, "received").Select(x => x.Type == JTokenType.String && PNItemHandoff.ValidId((string)x) ? (string)x : throw new FormatException("A received id is a handoff id.")).ToList();
         if (ids.Count > PNContainerLimits.MaxReceivedIds) throw new FormatException("At most " + PNContainerLimits.MaxReceivedIds + " received ids.");
+        if (merge && store.Outbox.Count + handoffs.Count(h => store.Outbox.All(x => x.Id != h.Id)) > PNContainerLimits.MaxOutbox) throw new FormatException("Too many items on their way.");
         foreach (var r in restored) store.Restore(r.Key, r.Slots, r.Version);
         foreach (var d in dormant) store.KeepDormant(d.Key, d.Raw);
-        store.RestoreHandoffs(handoffs, ids);
+        if (merge) store.MergeHandoffs(handoffs, ids); else store.RestoreHandoffs(handoffs, ids);
+        all?.AddRange(restored.Select(x => x.Key.ToString()).Concat(dormant.Select(x => x.Key)));
         return dormant.Select(x => x.Key).ToList();
     }
 
