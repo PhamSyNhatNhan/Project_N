@@ -68,10 +68,14 @@ internal sealed class PNPcControls : IDisposable
         bool dead=PNVitals.TryRead(player,PNContentIds.Health,out _,out _,out var isDead)&&isDead;
         bool show=PNSettingsService.Current.ShowPcControls&&!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)&&!owner.ShowMobileControls&&
             player!=null&&actions!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.BagOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
+        bool labels=PNSettingsService.Current.ShowPcBindingLabels;
         for(int i=0;i<slots.Length;i++)
         {
+            // A control layout hides the slots it takes away; a slot that became a command button shows that button's key.
+            var slotId=PNSkillSlots.Player[i];bool shown=owner.Controls==null||owner.Controls.Shows(slotId);
+            slots[i].Button.style.display=shown?DisplayStyle.Flex:DisplayStyle.None;slots[i].Key.style.display=shown&&labels?DisplayStyle.Flex:DisplayStyle.None;
             InputAction action=actions==null?null:i==0?actions.Attack:i==1?actions.Skill:i==2?actions.Ulti:i==3?actions.Dash:actions.Burst;
-            slots[i].Binding.Bind(action);
+            slots[i].Binding.Bind(owner.Controls?.ActionFor(slotId)??action);
         }
         root.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
         if(!show){Reset();return;}

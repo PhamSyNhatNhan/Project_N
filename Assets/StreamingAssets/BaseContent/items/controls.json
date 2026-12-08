@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "controlLayouts": [
+        { "id": "project_n:layout_sandbox", "priority": 10, "when": { "condition": "project_n:world_feature", "data": { "feature": "project_n:sandbox_controls" } },
+          "items": true,
+          "description": "Sandbox controls (plan 0.19): the character's own five skills and its dash are gone; the mouse uses what is held." },
+        { "id": "project_n:layout_sandbox_held", "priority": 20,
+          "when": { "condition": "project_n:all", "data": { "conditions": [
+            { "condition": "project_n:world_feature", "data": { "feature": "project_n:sandbox_controls" } },
+            { "condition": "project_n:held_grants", "data": { "slot": "project_n:slot_attack" } } ] } },
+          "keep": ["project_n:slot_attack"], "keys": { "project_n:slot_attack": "<Mouse>/leftButton" }, "items": true,
+          "description": "Sandbox, holding a weapon (plan 0.21): the left mouse button swings what is held; nothing else of the character." }
+      ]
+    }
+  }
+}

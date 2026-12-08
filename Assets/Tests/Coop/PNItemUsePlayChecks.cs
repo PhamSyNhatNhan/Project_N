@@ -11,7 +11,7 @@ using UnityEngine;
 namespace ProjectN.Coop.Tests
 {
     // EN: Two real Player processes for using items (Docs/ItemFoundationPlan.md IT4). Active only with `--pn-use-coop=<folder> --pn-use-role=<host|c1> --pn-auto-start=hall`.
-    //     Both players are moved into the sandbox test world. The client asks the host with `project_n:item_use_slot`: drinks a potion (cooldown), wears a weapon and a charm, takes the weapon off,
+    //     Both players are moved into the sandbox test world. The client asks the host with `project_n:item_use_slot`: drinks a potion (cooldown), wears a charm (the practice sword is held, not worn: plan 0.21), takes the charm off,
     //     places a stone layer and a torch (and is refused out of reach or on the same cell, keeping the item). The host does the same for its own player, and cuts one use.
     // VI: Hai Player thật cho việc dùng vật phẩm (IT4).
     public sealed class PNItemUsePlayChecks : MonoBehaviour
@@ -90,6 +90,8 @@ namespace ProjectN.Coop.Tests
         // ------------------------------------------------------------------------------------------------ both
         private static PNItemUseService ItemUse => EveRegistrySession.IsReady ? PNItemUseService.Of(EveRegistrySession.Context) : null;
         private static readonly EveId Blade = EveId.Parse("project_n:practice_blade"), Charm = EveId.Parse("project_n:practice_charm");
+        // Equipment (plan 0.21): 0 head, 1 body, 2 legs, 3-8 accessories; a charm goes to the first free accessory slot.
+        private const int AccessorySlot = 3;
         private static void Use(int slot, int? x = null, int? z = null)
         {
             var payload = new JObject { ["slot"] = slot };
@@ -154,9 +156,14 @@ namespace ProjectN.Coop.Tests
             var entry = build.Slots[0].Roots[0].GetComponentsInChildren<PNPlayerSpawnPoint>(true).Single(x => x.SpawnEntry == PNGridWorldProvider.PlayerSpawnEntry);
             entry.Character = body.LoadContext.Identity.CharacterId.IsValid ? body.LoadContext.Identity.CharacterId.ToString() : body.GetComponent<PNStat>().CharacterId.ToString(); entry.Prefab = body.GetComponent<PNFactoryEntity>()?.Prototype;
             PNWorldTransferReceipt receipt = null;
-            try { receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body, own }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry)); }
-            catch (Exception error) { Verdict("both players are transferred into the world", false, error.Message); yield break; }
-            yield return Wait("transfer finished", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+            // The sandbox test worlds give bodies skill sync (plan 0.21), so bodies from the lobby are replaced there.
+            foreach (var template in new[] { null, PNRunDirector.PlayerRole })
+            {
+                try { receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body, own }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry, template)); }
+                catch (Exception error) { Verdict("both players are transferred into the world", false, error.Message); yield break; }
+                yield return Wait("transfer finished", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+                if (receipt.State == PNWorldTransferState.Completed || receipt.Error == null || !receipt.Error.ToString().Contains("explicit replacement")) break;
+            }
             Verdict("both players are transferred into the world", receipt.State == PNWorldTransferState.Completed, receipt.State + " " + receipt.Error);
             if (receipt.State != PNWorldTransferState.Completed) yield break;
             body = BodyIn(grid, ownerId); own = BodyIn(grid, 0);
@@ -192,11 +199,12 @@ namespace ProjectN.Coop.Tests
 
             double attack = Attack(body), max = MaxHealth(body);
             Mark("B", N(attack) + " " + N(max));
-            bool wore = false; yield return Wait("B worn", () => wore = Get(wornKey)[0] != null && Get(wornKey)[1] != null && Math.Abs(Attack(body) - attack - 10) < .01 && Math.Abs(MaxHealth(body) - max - 50) < .01, 20);
-            Verdict("B: what the client wears changes its attack and health on the host", wore, N(attack) + " -> " + N(Attack(body)) + ", " + N(max) + " -> " + N(MaxHealth(body)) + " " + Describe(Get(wornKey)));
+            bool wore = false; yield return Wait("B worn", () => wore = Get(wornKey)[AccessorySlot] != null && Math.Abs(MaxHealth(body) - max - 50) < .01, 20);
+            Verdict("B: the charm the client wears (first accessory slot) raises its health on the host", wore, N(max) + " -> " + N(MaxHealth(body)) + " " + Describe(Get(wornKey)));
+            Verdict("B: the sword is not worn: it stays in the bag and adds no attack (plan 0.21: no weapon slot)", Get(bagKey)[3] != null && Math.Abs(Attack(body) - attack) < .01 && Enumerable.Range(0, Get(wornKey).Count).All(i => i == AccessorySlot || Get(wornKey)[i] == null), N(attack) + " -> " + N(Attack(body)) + " " + Describe(Get(wornKey)));
             yield return Wait("c1 B", () => Has("c1-B"), 60);
-            bool off = false; yield return Wait("C off", () => off = Get(wornKey)[0] == null && Math.Abs(Attack(body) - attack) < .01, 20);
-            Verdict("C: taking the weapon off removes its modifier", off && Math.Abs(MaxHealth(body) - max - 50) < .01, N(Attack(body)) + " " + Describe(Get(wornKey)));
+            bool off = false; yield return Wait("C off", () => off = Get(wornKey)[AccessorySlot] == null && Math.Abs(MaxHealth(body) - max) < .01, 20);
+            Verdict("C: taking the charm off removes its modifier", off, N(MaxHealth(body)) + " " + Describe(Get(wornKey)));
 
             // D / E: placing
             var at = body.transform.position;
@@ -234,10 +242,10 @@ namespace ProjectN.Coop.Tests
             Use(0);
             bool ownDrank = false; yield return Wait("F drank", () => ownDrank = CountOf(Get(ownBagKey), Potion) == 2, 10);
             Verdict("F: the host's potion takes effect", ownDrank && Health(own) > ownBefore, N(ownBefore) + " -> " + N(Health(own)) + " last=" + use.LastRefusal);
-            double ownAttack = Attack(own);
-            Use(3);
-            bool ownWore = false; yield return Wait("F wore", () => ownWore = Get(ownWornKey)[0] != null && Math.Abs(Attack(own) - ownAttack - 10) < .01, 10);
-            Verdict("F: the host's weapon raises its attack", ownWore, N(ownAttack) + " -> " + N(Attack(own)));
+            double ownMax = MaxHealth(own);
+            Use(4);
+            bool ownWore = false; yield return Wait("F wore", () => ownWore = Get(ownWornKey)[AccessorySlot] != null && Math.Abs(MaxHealth(own) - ownMax - 50) < .01, 10);
+            Verdict("F: the host's charm raises its health", ownWore, N(ownMax) + " -> " + N(MaxHealth(own)));
             bool ownCell = FindCell(controller, own.transform.position, 5, StoneGround, out int hx, out int hz);
             if (ownCell)
             {
@@ -350,15 +358,16 @@ namespace ProjectN.Coop.Tests
             yield return Wait("B", () => Has("B"), 60);
             var b = Read("B").Trim().Split(' '); double attack = double.Parse(b[0], Inv), max = double.Parse(b[1], Inv);
             Use(3); yield return new WaitForSeconds(.5f); Use(4);
-            bool wore = false; yield return Wait("B worn", () => wore = Get(wornKey)[0] != null && Get(wornKey)[1] != null && Get(bagKey)[3] == null && Math.Abs(MaxHealth(mine) - max - 50) < .01, 20);
-            Verdict("c1: B: it sees what it wears and its larger health", wore, N(max) + " -> " + N(MaxHealth(mine)) + " " + Describe(Get(wornKey)));
+            bool wore = false; yield return Wait("B worn", () => wore = Get(wornKey)[AccessorySlot] != null && Get(bagKey)[4] == null && Math.Abs(MaxHealth(mine) - max - 50) < .01, 20);
+            Verdict("c1: B: it sees the charm it wears and its larger health", wore, N(max) + " -> " + N(MaxHealth(mine)) + " " + Describe(Get(wornKey)));
+            Verdict("c1: B: using the sword wears nothing: it stays in the bag", Get(bagKey)[3] != null, Describe(Get(bagKey)));
             yield return new WaitForSeconds(1.5f);
             Mark("c1-B");
             // C: off with a plain container move
             Game.Sync.Send(PNSyncTarget.Session, PNContainerService.MoveCommand,
-                PNContainerCommand.Payload(new PNItemOp[] { new PNItemMove(wornKey, 0, bagKey, 3, 1) }, k => Get(k).Version));
-            yield return Wait("C off", () => Get(wornKey)[0] == null && Get(bagKey)[3] != null, 20);
-            Verdict("c1: C: the weapon is back in its bag", Get(bagKey)[3] != null, Describe(Get(bagKey)));
+                PNContainerCommand.Payload(new PNItemOp[] { new PNItemMove(wornKey, AccessorySlot, bagKey, 4, 1) }, k => Get(k).Version));
+            yield return Wait("C off", () => Get(wornKey)[AccessorySlot] == null && Get(bagKey)[4] != null, 20);
+            Verdict("c1: C: the charm is back in its bag", Get(bagKey)[4] != null, Describe(Get(bagKey)));
 
             var controller = PNGridWorldController.Find(world);
             yield return Wait("D", () => Has("D"), 60);

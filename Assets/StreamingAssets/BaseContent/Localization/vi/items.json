@@ -19,5 +19,12 @@
   "project_n:item.practice_blade.name": "Kiếm tập",
   "project_n:item.practice_blade.text": "Thanh kiếm gỗ để luyện tập.",
   "project_n:item.practice_charm.name": "Bùa tập",
-  "project_n:item.practice_charm.text": "Bùa hình sao nhỏ, giúp cơ thể trâu hơn."
+  "project_n:item.practice_charm.text": "Bùa hình sao nhỏ, giúp cơ thể trâu hơn.",
+  "project_n:interact.pick_up_part": "Nhặt linh kiện",
+  "project_n:interact.install_part": "Lắp linh kiện",
+  "project_n:interact.remove_part": "Tháo linh kiện",
+  "project_n:item.machine_gear.name": "Bánh răng",
+  "project_n:item.machine_gear.text": "Linh kiện nặng, cầm bằng hai tay. Lắp vào máy thì máy chạy.",
+  "project_n:item.machine_frame.name": "Khung máy",
+  "project_n:item.machine_frame.text": "Máy chờ lắp bánh răng; có bánh răng thì cho ra gỗ."
 }

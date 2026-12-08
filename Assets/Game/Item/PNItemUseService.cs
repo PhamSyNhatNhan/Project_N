@@ -125,7 +125,7 @@ public sealed class PNItemUseService : IDisposable
             if (!containers.IsOpen(pair.Key.Owner, pair.Key.Key)) { chests.Remove(pair.Key); continue; }
             if (!worlds.TryGetValue(pair.Value.World, out var w)) { CloseChest(pair.Key); continue; }
             var body = Players(w.World).FirstOrDefault(x => x.LoadContext.Identity.OwnerId == pair.Key.Owner);
-            if (body == null || new Vector2(body.transform.position.x - pair.Value.At.x, body.transform.position.z - pair.Value.At.z).magnitude > ChestKeepRadius) CloseChest(pair.Key);
+            if (body == null || PNControlLayoutService.Of(Session)?.AllowsItems(body) == false || new Vector2(body.transform.position.x - pair.Value.At.x, body.transform.position.z - pair.Value.At.z).magnitude > ChestKeepRadius) CloseChest(pair.Key);
         }
     }
     public bool IsEnabled(EveWorldContext world) => world != null && worlds.ContainsKey(world.InstanceId);
@@ -201,6 +201,7 @@ public sealed class PNItemUseService : IDisposable
         var body = Players(world).FirstOrDefault(b => b.LoadContext.Identity.OwnerId == owner);
         var stat = body == null ? null : body.GetComponent<PNStat>(); var skill = body == null ? null : body.GetComponent<PNPlayerSkill>();
         if (stat == null || stat.IsDead || skill == null) return "no living player";
+        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return "the hands are busy";
         var bag = PNContainerService.BagOf(person, world);
         if (!containers.World.TryGet(bag, out var c) || slot < 0 || slot >= c.Count || c[slot] == null) return "the slot is empty";
         if (!PNItemCatalog.Of(Session.Registry).TryGet(c[slot].Item, out var entry)) return "unknown item";

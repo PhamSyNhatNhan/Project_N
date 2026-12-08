@@ -107,6 +107,29 @@ public sealed class PNEquipItemPart : PNTimedItemPart
     }
 }
 
+// Held, not worn (plan 0.20): while this item is the selected quick slot it binds `profile` to `slot` (never dash) and its modifiers count. PNHeldItemService applies it on the host.
+public sealed class PNHeldItemPart : IPNItemPart
+{
+    public EveId Slot { get; }
+    public EveId Profile { get; }
+    public IReadOnlyList<PNEquipItemPart.Modifier> Modifiers { get; }
+    public PNHeldItemPart(JObject data)
+    {
+        PNTimedItemPartFields.Check(data, "slot", "profile", "modifiers");
+        if (data["slot"]?.Type != JTokenType.String || data["profile"]?.Type != JTokenType.String) throw new FormatException("held takes {slot, profile[, modifiers]}.");
+        Slot = EveId.Parse((string)data["slot"]); Profile = EveId.Parse((string)data["profile"]);
+        if (!PNSkillSlots.Player.Contains(Slot) || Slot == PNSkillSlots.Dash) throw new FormatException("held binds one of the player slots other than dash.");
+        Modifiers = data["modifiers"] is JArray list && list.Count == 0 || data["modifiers"] == null
+            ? (IReadOnlyList<PNEquipItemPart.Modifier>)Array.Empty<PNEquipItemPart.Modifier>()
+            : new PNEquipItemPart(new JObject { ["modifiers"] = data["modifiers"] }).Modifiers;
+    }
+}
+internal static class PNTimedItemPartFields
+{
+    public static void Check(JObject data, params string[] allowed)
+    { foreach (var p in data.Properties()) if (!allowed.Contains(p.Name)) throw new FormatException("Unknown field " + p.Name + "."); }
+}
+
 // Registered by the gameplay content module.
 public static class PNItemPartContent
 {
@@ -128,5 +151,13 @@ public static class PNItemPartContent
             validateReferences: (data, context) => context.Require<PNGroundDefinition>(new PNPlaceGroundItemPart((JObject)data).Ground, "ground")));
         parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.Equip, typeof(PNEquipItemPart), data => new PNEquipItemPart(data), new[] { PNItemPartIds.EquipAction },
             validate: (data, content) => { foreach (var m in new PNEquipItemPart((JObject)data).Modifiers) content.Stats.Get(m.Stat); }));
+        // Held in the hand (plan 0.21): a skill on a slot and stat modifiers while selected.
+        parts.Register(new PNItemPartFactoryDefinition(PNHeldItemIds.Part, typeof(PNHeldItemPart), data => new PNHeldItemPart(data), new[] { PNItemActions.Hold },
+            validate: (data, content) => { var part = new PNHeldItemPart((JObject)data); content.Get<PNSkillBindingProfile>().GetEffective(part.Profile); foreach (var m in part.Modifiers) content.Stats.Get(m.Stat); },
+            validateReferences: (data, context) => context.Require<PNSkillBindingProfile>(new PNHeldItemPart((JObject)data).Profile, "profile")));
+        // A part of a machine (IT6): what it does while it stays installed.
+        parts.Register(new PNItemPartFactoryDefinition(PNCarryIds.MachinePart, typeof(PNMachinePartItemPart), data => new PNMachinePartItemPart(data), new[] { PNCarryIds.InstallAction },
+            validate: (data, content) => content.Items().Get(new PNMachinePartItemPart((JObject)data).Produces),
+            validateReferences: (data, context) => context.Require<PNItemDefinition>(new PNMachinePartItemPart((JObject)data).Produces, "produces")));
     }
 }

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "itemTags": [
+        { "id": "project_n:carried_part", "description": "Carried by hand: it fits the hands container." }
+      ],
+      "containerTypes": [
+        { "id": "project_n:carry", "scope": "project_n:scope_player", "slots": 1, "filter": { "tags": ["project_n:carried_part"] }, "description": "What a player carries by hand. While it holds something the carrying controls apply." },
+        { "id": "project_n:machine_slot", "scope": "project_n:scope_placed", "slots": 1, "visibility": "everyone", "filter": { "parts": ["project_n:machine_part"] }, "description": "The slot of a machine: what is installed works while it stays." }
+      ],
+      "items": [
+        { "id": "project_n:machine_gear", "tags": ["project_n:carried_part"], "parts": [
+          { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_gear", "cooldown": 0.2 } },
+          { "part": "project_n:machine_part", "data": { "produces": "project_n:wood", "every": 5 } } ] },
+        { "id": "project_n:machine_frame", "maxStack": 5, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_machine", "cooldown": 0.2 } } ] }
+      ],
+      "instances": [
+        { "id": "project_n:placeable_gear", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 10, "interactable": "project_n:carry_pick_up", "loot": "project_n:loot.machine_gear" } },
+        { "id": "project_n:placeable_machine", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 2 }, "blocksPath": false, "health": 20, "interactable": "project_n:machine", "loot": "project_n:loot.machine_frame" } }
+      ],
+      "lootTables": [
+        { "id": "project_n:loot.machine_gear", "entries": [ { "item": "project_n:machine_gear" } ] },
+        { "id": "project_n:loot.machine_frame", "entries": [ { "item": "project_n:machine_frame" } ] }
+      ],
+      "controlLayouts": [
+        { "id": "project_n:layout_carrying", "priority": 100, "when": { "condition": "project_n:holding", "data": { "container": "project_n:carry" } },
+          "buttons": [ { "slot": "project_n:slot_attack", "command": "project_n:carry_put_down", "key": "<Mouse>/leftButton" } ],
+          "description": "Carrying by hand (plan 0.19): the left mouse button puts it down; only moving stays." }
+      ]
+    }
+  }
+}

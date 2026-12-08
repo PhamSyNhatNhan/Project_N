@@ -90,7 +90,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         {
             var gridDescriptor=new PNGridWorldDescriptor(width,depth,.5f,mapId.ToString(),1);
             worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(worldId+"/v1/"+gridDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(gridDescriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature})));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature,PNCarryIds.Feature,PNHeldItemIds.SandboxControls,PNRunFeatures.SkillSync})));
         }
         // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>`, so ordinary content and the RulesVersion stay as they are.
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
@@ -137,6 +137,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         exits.RegisterBase(EveId.Parse("base:exit.star_dust"), PNPresenceIds.StarDust, "project_n", compatible: (a, b) => true);
         PNSummonGameplayContent.Register(hub);
         PNGuraContent.Register(hub);
+        PNHeldItemContent.Register(hub);
         PNEnemyGameplayContent.Register(hub);
         PNStarweaverCombatContent.Register(hub);
         PNStarkeeperCombatContent.Register(hub);
@@ -185,8 +186,10 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.PickupCommand,typeof(PNDropPickupCommandHandler),()=>new PNDropPickupCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.ThrowCommand,typeof(PNDropThrowCommandHandler),()=>new PNDropThrowCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.UseCommand,typeof(PNItemUseCommandHandler),()=>new PNItemUseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNHeldItemIds.SelectCommand,typeof(PNHeldItemSelectHandler),()=>new PNHeldItemSelectHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.SortCommand,typeof(PNContainerSortCommandHandler),()=>new PNContainerSortCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.CloseCommand,typeof(PNContainerCloseCommandHandler),()=>new PNContainerCloseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNCarryIds.PutDownCommand,typeof(PNCarryPutDownCommandHandler),()=>new PNCarryPutDownCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif
         PNShaderWarmupContent.Register(hub);
@@ -320,6 +323,10 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNRogueValidation.Validate(hub);
         PNEntityModuleValidation.Validate(hub);
 #if UNITY_5_3_OR_NEWER
+        // A control layout's button sends a registered command to the session (IT6).
+        foreach(var layout in hub.ControlLayouts().Snapshot().Values)
+            foreach(var button in layout.Buttons)
+                if(!hub.SyncCommands().TryGet(button.Command,out var sent)||(sent.Targets&PNSyncTargets.Session)==0)throw new FormatException("Control layout "+layout.Id+" sends "+button.Command+", which is not a session command.");
         PNEntityPrefabReferences.Validate(hub, PNEntityPrefabs.Source);
         foreach(var world in hub.Get<PNWorldDefinition>().Snapshot().Values)
         {

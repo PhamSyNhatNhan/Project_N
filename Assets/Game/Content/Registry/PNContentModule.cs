@@ -185,6 +185,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.SavedFeature, "Worlds whose drops are kept in their grid save."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.Feature, "Worlds whose players have a bag and equipment and may use and wear items."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.BuildFeature, "Worlds whose players may place things and ground layers from their bag."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNHeldItemIds.SandboxControls, "Worlds played with the sandbox controls: the character's own skills are gone and what is held gives the attack (control layouts in BaseContent/items/controls.json)."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNCarryIds.Feature, "Worlds whose players may carry a thing by hand and install it."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.PressFeature, "Worlds whose drops are picked up only when a player asks (no automatic pickup)."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNGridSaveIds.Feature, "Grid worlds that save their ground, placed things and player places, and can be restored from that save."));
         // Terrains and locomotions (Docs/SandboxPlan.md G12): what a ground makes, and what a body can stand on. A mod registers more of both; at most PNTerrainLayers.LayerCount terrains besides land.
@@ -219,6 +221,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNContainerRegistries.Create(hub);
         // Loot tables (IT3): JSON `lootTables` (BaseContent/items/loot.json).
         PNLoot.Create(hub);
+        // Control layouts (IT6): which controls a player has while a mechanism holds them. Condition kinds are code, layouts are JSON.
+        PNControlLayoutRegistries.Create(hub);
     }
 
     public virtual void FinalizeContent(EveRegistryHub hub) { }
@@ -236,6 +240,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNItemCatalog.Of(hub);
         PNContainerRegistries.Validate(hub);
         PNLoot.Validate(hub);
+        PNControlLayoutRegistries.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
         {

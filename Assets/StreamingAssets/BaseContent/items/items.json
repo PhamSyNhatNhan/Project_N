@@ -8,7 +8,7 @@
         { "id": "project_n:stone_block", "maxStack": 999, "tags": ["project_n:block"], "parts": [ { "part": "project_n:place_ground", "data": { "ground": "project_n:stone", "cooldown": 0.2 } } ] },
         { "id": "project_n:torch", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_torch", "cooldown": 0.2 } } ] },
         { "id": "project_n:wooden_crate", "maxStack": 20, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_chest", "cooldown": 0.2 } } ] },
-        { "id": "project_n:practice_blade", "tags": ["project_n:equipment", "project_n:weapon"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:attack_power", "value": 10 } ] } } ] },
+        { "id": "project_n:practice_blade", "tags": ["project_n:weapon"], "parts": [ { "part": "project_n:held", "data": { "slot": "project_n:slot_attack", "profile": "project_n:binding_practice_slash", "modifiers": [ { "statId": "project_n:attack_power", "value": 10 } ] } } ] },
         { "id": "project_n:practice_charm", "tags": ["project_n:equipment", "project_n:accessory"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:health", "value": 50 } ] } } ] }
       ],
       "instances": [

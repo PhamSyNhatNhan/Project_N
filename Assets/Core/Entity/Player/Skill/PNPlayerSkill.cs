@@ -102,6 +102,7 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
         CancelItemUse();
         UnloadPlayerDash();
         DisableButtons();
+        closedSlots.Clear(); slotKeys.Clear(); AimPoint = null;
         base.Unload();
     }
 
@@ -126,6 +127,10 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
             var binding = action.bindings[i];
             if (binding.isPartOfComposite) continue;
             binding.overrideInteractions = interactions;
+#if UNITY_5_3_OR_NEWER
+            // A control layout's key (plan 0.21); null puts the project's own key back.
+            binding.overridePath = KeyOverride(action, i);
+#endif
             action.ApplyBindingOverride(i, binding);
         }
         if (InputArmed && config.HasInteraction) action.Enable();
@@ -145,7 +150,7 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
         => ctx.interaction is HoldInteraction ? 1 : ctx.interaction is SlowTapInteraction ? 2 : ctx.interaction is PNRepeatInteraction ? 3 : 0;
     private bool AcceptStarted(int slot, InputAction.CallbackContext ctx)
     {
-        bool ok = CanInput && isActiveAndEnabled;
+        bool ok = CanInput && isActiveAndEnabled && IsSlotOpen(PNSkillSlots.Player[slot]);
         acceptedStart[slot * 4 + InteractionKind(ctx)] = ok;
         return ok;
     }

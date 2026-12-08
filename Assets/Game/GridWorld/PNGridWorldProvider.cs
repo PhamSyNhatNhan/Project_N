@@ -157,6 +157,12 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             itemUse.Enable(context.World, context.Features.Has(PNItemUseIds.BuildFeature));
             var itemWorld = context.World; context.Own(() => itemUse.Disable(itemWorld));
         }
+        // Carrying and installing (IT6): the host gives the world's players hands and its machines a slot.
+        if (!replica && context.Features.Has(PNCarryIds.Feature) && PNCarryService.Of(context.World.Session) is PNCarryService carry)
+        {
+            carry.Enable(context.World);
+            var carryWorld = context.World; context.Own(() => carry.Disable(carryWorld));
+        }
         // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")

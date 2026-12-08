@@ -126,9 +126,14 @@ namespace ProjectN.Coop.Tests
             var entry = build.Slots[0].Roots[0].GetComponentsInChildren<PNPlayerSpawnPoint>(true).Single(x => x.SpawnEntry == PNGridWorldProvider.PlayerSpawnEntry);
             entry.Character = body.LoadContext.Identity.CharacterId.IsValid ? body.LoadContext.Identity.CharacterId.ToString() : body.GetComponent<PNStat>().CharacterId.ToString(); entry.Prefab = body.GetComponent<PNFactoryEntity>()?.Prototype;
             PNWorldTransferReceipt receipt = null;
-            try { receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry)); }
-            catch (Exception error) { Verdict("c1's player is transferred into the world", false, error.Message); yield break; }
-            yield return Wait("transfer finished", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+            // The sandbox test worlds give bodies skill sync (plan 0.21), so bodies from the lobby are replaced there.
+            foreach (var template in new[] { null, PNRunDirector.PlayerRole })
+            {
+                try { receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry, template)); }
+                catch (Exception error) { Verdict("c1's player is transferred into the world", false, error.Message); yield break; }
+                yield return Wait("transfer finished", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+                if (receipt.State == PNWorldTransferState.Completed || receipt.Error == null || !receipt.Error.ToString().Contains("explicit replacement")) break;
+            }
             Verdict("c1's player is transferred into the world", receipt.State == PNWorldTransferState.Completed, receipt.State + " " + receipt.Error);
             if (receipt.State != PNWorldTransferState.Completed) yield break;
             body = EveRegistrySession.Context.Entities.Snapshot(grid).FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == ownerId);

@@ -131,11 +131,15 @@ internal sealed class PNBagView : IDisposable
             bag = game.Containers.Find(bagKey); worn = game.Containers.Find(wornKey);
         }
         bool dead = player != null && PNVitals.TryRead(player, PNContentIds.Health, out _, out _, out var isDead) && isDead;
-        bool usable = bag != null && worn != null && !dead && !owner.MenuOpen && !owner.TestExpanded;
+        // A control layout may take the bag away (carrying something, IT6).
+        bool taken = owner.Controls != null && owner.Controls.Layout != null && !owner.Controls.Layout.Items;
+        bool usable = bag != null && worn != null && !dead && !taken && !owner.MenuOpen && !owner.TestExpanded;
         phone = PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen) || owner.ShowMobileControls;
+        var skill = actor != null ? actor.GetComponent<PNPlayerSkill>() : null;
         if (!usable)
         {
             if (IsOpen) Close();
+            if (skill != null) skill.AimPoint = null;
             root.style.display = DisplayStyle.None; hand.Show(null, null, null); padLock.Tick(); return;
         }
         root.style.display = DisplayStyle.Flex;
@@ -144,6 +148,9 @@ internal sealed class PNBagView : IDisposable
         else if (!chestKey.Equals(chest.Key)) { chestKey = chest.Key; if (!IsOpen) Open(); signature = ""; }
         hand.Track(actor);
         ReadInput();
+        // What is held follows the selected quick slot (plan 0.21): the host is told once per change or world.
+        game.HeldItems?.SelectLocal(Selected, world, game.Sync);
+        if (skill != null) skill.AimPoint = IsOpen ? null : aimPoint;
         Redraw();
         padLock.Tick();
     }
@@ -177,12 +184,22 @@ internal sealed class PNBagView : IDisposable
         padLock.Release();
         var entry = EntryAt(Where.Bag, Selected);
         Vector2? mouse = !phone && !pad && Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2?)null;
+        aimPoint = mouse.HasValue ? GroundPoint(mouse.Value) : null;
         bool aimed = hand.Aim(actor, entry, mouse, out int x, out int z);
         hand.Show(actor, entry, aimed ? (x, z) : ((int, int)?)null);
         if (!InputAllowed) return;
         bool clicked = mouse.HasValue && input.Click.WasPressedThisFrame() && !OverUi(mouse.Value);
         if (clicked || input.PadUse.WasPressedThisFrame()) UseSelected();
         if (input.PadDrop.WasPressedThisFrame()) Throw(Selected, 1);
+    }
+
+    // Where the mouse points on the ground plane through the player's feet (the aim of what is held), or null.
+    private Vector3? aimPoint;
+    private Vector3? GroundPoint(Vector2 screen)
+    {
+        var camera = PNViewCamera.Current != null ? PNViewCamera.Current : Camera.main; if (camera == null || actor == null) return null;
+        var ray = camera.ScreenPointToRay(screen);
+        return new Plane(Vector3.up, actor.transform.position).Raycast(ray, out float distance) ? ray.GetPoint(distance) : (Vector3?)null;
     }
 
     private bool OverUi(Vector2 screenPosition)
@@ -246,6 +263,8 @@ internal sealed class PNBagView : IDisposable
     internal void UseSelected()
     {
         var entry = EntryAt(Where.Bag, Selected); if (entry == null) return;
+        // A held weapon is swung by its skill slot (the left button through the control layout), not used.
+        if (entry.PartsOf<PNHeldItemPart>().Any() && entry.Claiming(PNItemActions.Use) == null && !entry.PartsOf<PNEquipItemPart>().Any() && PNItemHand.PlacePart(entry) == null) return;
         if (PNItemHand.PlacePart(entry) == null) { PNItemHand.Use(game, Selected, null); return; }
         if (!hand.Aimed.HasValue || !hand.AimedAllowed) { refused = Time.unscaledTime; return; }
         PNItemHand.Use(game, Selected, hand.Aimed);

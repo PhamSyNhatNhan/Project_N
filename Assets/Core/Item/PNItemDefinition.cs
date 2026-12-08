@@ -35,6 +35,9 @@ public static class PNItemTagIds
     public static readonly EveId Equipment = EveId.Parse("project_n:equipment");
     public static readonly EveId Weapon = EveId.Parse("project_n:weapon");
     public static readonly EveId Accessory = EveId.Parse("project_n:accessory");
+    public static readonly EveId ArmorHead = EveId.Parse("project_n:armor_head");
+    public static readonly EveId ArmorBody = EveId.Parse("project_n:armor_body");
+    public static readonly EveId ArmorLegs = EveId.Parse("project_n:armor_legs");
 }
 
 // A classification: used to filter, sort and as a recipe input. It never decides behaviour.
@@ -159,8 +162,11 @@ public static class PNItemRegistries
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Block, "Placed as a ground layer."));
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Consumable, "Used up when used."));
         hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Furniture, "Placed as a thing in the world."));
-        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Equipment, "Worn or held for its effect."));
-        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Weapon, "A weapon."));
-        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Accessory, "Worn beside the weapon."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Equipment, "Worn for its effect (armor and accessories)."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Weapon, "A weapon: held in the hand, never worn."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.Accessory, "Worn in one of the accessory slots."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.ArmorHead, "Worn on the head."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.ArmorBody, "Worn on the body."));
+        hub.ItemTags().Register(new PNItemTagDefinition(PNItemTagIds.ArmorLegs, "Worn on the legs."));
     }
 }

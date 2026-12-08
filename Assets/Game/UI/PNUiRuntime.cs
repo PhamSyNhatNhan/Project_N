@@ -26,6 +26,9 @@ public sealed class PNUiRuntime : MonoBehaviour
     public bool ShowMobileControls { get=>showMobileControls; set=>showMobileControls=value; }
     private PNMobileControls mobile;
     private PNPcControls pcControls;
+    // The control layout of the local player and the input of its command buttons (Docs/ItemFoundationPlan.md IT6).
+    private PNControlButtons controlButtons;
+    internal PNControlButtons Controls => controlButtons;
     private PNRunHudView runHud;
     private PNInteractionListView interactionList;
     private PNRunEndView runEnd;
@@ -176,6 +179,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         details=root.Q<Label>("test-details");
         statsDetails=root.Q<Label>("test-stats"); abilityDetails=root.Q<Label>("test-abilities");
         SetTestExpanded(false);
+        controlButtons=new PNControlButtons(this);
         mobile=new PNMobileControls(this,root);
         pcControls=new PNPcControls(this,root);
         runHud=new PNRunHudView(this,root);
@@ -234,7 +238,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         if(PNViewCamera.Service==null) SyncCamera();
         if(!EveRegistrySession.IsReady)
         {
-            ClearWorlds(); entities.Clear(); HudPlayer=null; mobile?.Refresh(null); pcControls?.Refresh(null); runHud?.Refresh(null); interactionList?.Refresh(null); bagView?.Refresh(null); runEnd?.Refresh(); rogueOffer?.Refresh(); rogueShop?.Refresh(); rogueHud?.Refresh(null); UpdateHud(); UpdateSelection(); UpdateDetails(); return;
+            ClearWorlds(); entities.Clear(); HudPlayer=null; controlButtons?.Refresh(null); mobile?.Refresh(null); pcControls?.Refresh(null); runHud?.Refresh(null); interactionList?.Refresh(null); bagView?.Refresh(null); runEnd?.Refresh(); rogueOffer?.Refresh(); rogueShop?.Refresh(); rogueHud?.Refresh(null); UpdateHud(); UpdateSelection(); UpdateDetails(); return;
         }
         if(session!=EveRegistrySession.Context.SessionId)
         { ClearWorlds(); ClearPortraits(); selected=default; session=EveRegistrySession.Context.SessionId; images.Clear(); ClearGlows(); }
@@ -255,6 +259,7 @@ public sealed class PNUiRuntime : MonoBehaviour
             s.gameObject.activeInHierarchy && s.GetComponent<EveEntityIdentity>().OwnerId==LocalOwnerId &&
             (!LocalPlayerId.IsValid || s.EntityId==LocalPlayerId));
         foreach(var view in worlds.Values) view.Refresh(camera);
+        controlButtons?.Refresh(HudPlayer);
         mobile?.Refresh(HudPlayer);
         pcControls?.Refresh(HudPlayer);
         runHud?.Refresh(HudPlayer);
@@ -398,6 +403,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         pause?.Dispose(); pause=null;
         mobile?.Dispose(); mobile=null;
         pcControls?.Dispose(); pcControls=null;
+        controlButtons?.Dispose(); controlButtons=null;
         runHud?.Dispose(); runHud=null;
         interactionList?.Dispose(); interactionList=null;
         runEnd?.Dispose(); runEnd=null;

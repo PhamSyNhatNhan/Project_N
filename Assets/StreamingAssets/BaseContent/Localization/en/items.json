@@ -19,5 +19,12 @@
   "project_n:item.practice_blade.name": "Practice blade",
   "project_n:item.practice_blade.text": "A wooden sword to train with.",
   "project_n:item.practice_charm.name": "Practice charm",
-  "project_n:item.practice_charm.text": "A small star charm; it makes the body sturdier."
+  "project_n:item.practice_charm.text": "A small star charm; it makes the body sturdier.",
+  "project_n:interact.pick_up_part": "Pick up part",
+  "project_n:interact.install_part": "Install part",
+  "project_n:interact.remove_part": "Take part out",
+  "project_n:item.machine_gear.name": "Gear",
+  "project_n:item.machine_gear.text": "A heavy part, carried in both hands. A machine runs with it.",
+  "project_n:item.machine_frame.name": "Machine frame",
+  "project_n:item.machine_frame.text": "A machine waiting for a gear; with one it turns out wood."
 }

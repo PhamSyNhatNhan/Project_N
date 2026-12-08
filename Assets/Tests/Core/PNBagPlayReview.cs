@@ -147,8 +147,14 @@ public sealed class PNBagPlayReview : MonoBehaviour
         var entry = manager.Worlds.Get(grid).Slots[0].Roots[0].GetComponentsInChildren<PNPlayerSpawnPoint>(true).Single(x => x.SpawnEntry == PNGridWorldProvider.PlayerSpawnEntry);
         entry.Character = body.LoadContext.Identity.CharacterId.IsValid ? body.LoadContext.Identity.CharacterId.ToString() : body.GetComponent<PNStat>().CharacterId.ToString();
         entry.Prefab = body.GetComponent<PNFactoryEntity>()?.Prototype;
-        var receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry));
-        yield return Wait("transfer", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+        // The sandbox test worlds give bodies skill sync (plan 0.21), so bodies from the lobby are replaced there.
+        PNWorldTransferReceipt receipt = null;
+        foreach (var template in new[] { null, PNRunDirector.PlayerRole })
+        {
+            receipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { body }, grid, "main", PNGridWorldProvider.PlayerSpawnEntry, template));
+            yield return Wait("transfer", () => receipt.IsTerminal && !receipt.CleanupPending, 120);
+            if (receipt.State == PNWorldTransferState.Completed || receipt.Error == null || !receipt.Error.ToString().Contains("explicit replacement")) break;
+        }
         yield return Wait("body", () => Body(grid) != null, 30);
         body = Body(grid);
         Verdict("the player is in the sandbox test world", body != null, receipt.State + " " + receipt.Error);
@@ -165,6 +171,8 @@ public sealed class PNBagPlayReview : MonoBehaviour
             new PNItemAdd(bagKey, Make("wooden_crate", 2), 3), new PNItemAdd(bagKey, Make("practice_blade", 1), 4), new PNItemAdd(bagKey, Make("practice_charm", 1), 5), new PNItemAdd(bagKey, Make("wood", 31), 6),
             new PNItemAdd(bagKey, Make("wood", 12), 23), new PNItemAdd(bagKey, Make("torch", 4), 37)));
         Verdict("the bag is stocked", given.Ok, given.Refusal);
+        // Trying by hand also gets the carrying sample (IT6): place the frame and the gear, pick the gear up, install it. The scripted review keeps its own bag layout.
+        if (Play) Verdict("the carrying sample is in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("machine_frame", 2), 7), new PNItemAdd(bagKey, Make("machine_gear", 1), 8))).Ok);
         yield return Wait("quick bar", () => ui.Bag.Available, 20);
         yield return new WaitForSeconds(3f);
         Verdict("the quick bar shows in the sandbox", ui.Bag.Available);
@@ -228,14 +236,20 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Click(new Vector2(Screen.width * .12f, Screen.height * .5f), MouseButton.Right);
         yield return new WaitForSeconds(.5f);
         Verdict("a right click outside drops what is held", CountOf(Get(bagKey), "wood") < wood && drops.ListOf(grid).All.Any(d => d.Stack.Item == Id("wood")), Describe(Get(bagKey)));
-        yield return Click(At("quick-4"), MouseButton.Left, Key.LeftShift);
+        // Plan 0.21: equipment is 0 head, 1 body, 2 legs, 3-8 accessories; the practice sword (quick 4) is held, never worn.
+        yield return Click(At("quick-5"), MouseButton.Left, Key.LeftShift);
         yield return new WaitForSeconds(.5f);
-        Verdict("Shift + click wears equipment", Get(wornKey)[0] != null && Get(bagKey)[4] == null, Describe(Get(wornKey)));
-        yield return Move(At("quick-5"));
+        Verdict("Shift + click wears the charm into the first accessory slot", Get(wornKey)[3] != null && Get(bagKey)[5] == null, Describe(Get(wornKey)));
+        yield return Click(At("worn-3"), MouseButton.Left, Key.LeftShift);
+        yield return new WaitForSeconds(.5f);
+        int charmAt = Enumerable.Range(0, Get(bagKey).Count).FirstOrDefault(i => Get(bagKey)[i]?.Item == Id("practice_charm"));
+        Verdict("Shift + click on the worn charm takes it off", Get(wornKey)[3] == null && Get(bagKey)[charmAt]?.Item == Id("practice_charm"), Describe(Get(wornKey)) + " " + Describe(Get(bagKey)));
+        yield return Move(At((charmAt < 10 ? "quick-" : "bag-") + charmAt));
         yield return Click(At("bag-use"));
         yield return new WaitForSeconds(.5f);
-        Verdict("the button under the details wears the charm", Get(wornKey)[1] != null && Get(bagKey)[5] == null, Describe(Get(wornKey)) + " " + Describe(Get(bagKey)));
-        yield return Move(At("worn-0"));
+        Verdict("the button under the details wears the charm", Get(wornKey)[3] != null && Get(bagKey)[charmAt] == null, Describe(Get(wornKey)) + " " + Describe(Get(bagKey)));
+        Verdict("the sword stays in the bag: there is no weapon slot", Get(bagKey)[4]?.Item == Id("practice_blade") && Get(wornKey)[0] == null && Get(wornKey)[1] == null && Get(wornKey)[2] == null, Describe(Get(wornKey)));
+        yield return Move(At("worn-3"));
         yield return Shot("pc_05_worn");
         yield return Press(Key.Escape);
         Verdict("Escape closes the bag and does not open the pause menu", !ui.Bag.IsOpen && !ui.MenuOpen);

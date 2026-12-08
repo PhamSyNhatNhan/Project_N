@@ -30,7 +30,8 @@ public sealed class PNInteractCommandHandler : IPNSyncCommandHandler
         var request = new PNInteractionContext(context.Session, world, actor, context.SenderOwnerId, item.Definition, context.Target, worldObject, true);
         if (!item.Definition.Handler.CanUse(request).Usable) return;
         item.Definition.Handler.Interact(request);
-        item.Consume();
+        // The handler may remove the very object it acted on (a part that is picked up): there is then no use left to spend.
+        if (item != null && item.IsBound) item.Consume();
     }
 }
 #endif

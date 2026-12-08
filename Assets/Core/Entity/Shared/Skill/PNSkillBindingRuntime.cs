@@ -57,6 +57,11 @@ public partial class PNSkill
     protected virtual bool CanBeginBindingExecution=>CurrentInvocation==null;
     protected virtual bool UsesCharacterBindings=>false;
     protected virtual bool AllowsBindingInput=>isActiveAndEnabled;
+    // A slot may be closed from outside (a control layout, IT6): its presses are refused on every machine that runs input for the entity; releases still pass.
+    protected virtual bool AllowsSlot(EveId slot)=>true;
+    // Lets go of what the slot is doing now: its held gesture and the cast it started.
+    protected void ReleaseSlot(EveId slot)
+    {if(bindingsDisposed||inputBehavior!=null)return;CancelGesture(slot,true);if(executingBehavior!=null&&executingSlot==slot)CancelBindingExecution();}
     protected virtual bool LegacyBindingBusy=>false;
     protected virtual void BeforeBindingTick() { }
     protected virtual void CancelLegacyBindingExecution()=>TryInterrupt(EveId.Parse("project_n:binding_changed"));
@@ -192,6 +197,7 @@ public partial class PNSkill
     }
     public bool RequestSlot(EveId slot,PNSkillInputEvent input)
     {
+        if(input.Phase!=PNSkillInputPhase.Canceled&&!AllowsSlot(slot))return false;
         if(!HasGameplayAuthority)
         {
             // The held state is set before the guess runs (it reads it) and is only kept when the input really went out.

@@ -159,7 +159,7 @@ Not yet: pickup mode per item; container expiry does not drop items; no icons; p
 
 Parts (`Assets/Game/Item/PNItemParts.cs`): `project_n:usable` `{time, cooldown, consume, operations}`, `project_n:place_object` `{placeable, time, cooldown, reach}`, `project_n:place_ground`
 `{ground, time, cooldown, reach}`, `project_n:equip` `{modifiers}`. A world with `project_n:item_use` gives each player a bag (40 slots, the first 10 are the quick bar) and an equipment
-container (`project_n:equipment`: one weapon, two accessories); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z]}` (Session target) does
+container (`project_n:equipment`, plan 0.21: slot 0 head, 1 body, 2 legs by the tags `project_n:armor_head/body/legs`, slots 3-8 accessories; no weapon slot); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z]}` (Session target) does
 the one thing the item in that slot does; a use runs as the shared built-in skill `project_n:player_use_item` on the host, and a cut use costs nothing. Worn modifiers are a stat source
 applied by `PNItemUseService`. A placeable interactable `project_n:open_chest` opens that placement's chest for the one who asked; a broken chest spills its contents.
 
@@ -169,6 +169,33 @@ applied by `PNItemUseService`. A placeable interactable `project_n:open_chest` o
 It only sends commands: `project_n:container_move`, `project_n:container_sort` `{type, owner, from}`, `project_n:container_close` `{type, owner}`, `project_n:drop_throw`,
 `project_n:item_use_slot`. A held stack exists only on the screen. Controls: `Docs/ItemFoundationPlan.md` 5.1.
 
+## Carrying, installing and control layouts (IT6)
+
+Control layouts (`Assets/Core/ControlLayout/`): registries `controlConditions` (code; shipped: `project_n:holding` `{container}`) and `controlLayouts`
+(`extensions.project_n.controlLayouts`: `id`, `priority`, `when {condition, data}`, `keep` slot ids, `buttons [{slot, command, payload, key}]`, `items`, `description`; a mod adds layouts
+by data). The layout in use is DERIVED from the player's state every frame, never switched: the highest priority that applies wins, none means the player's own controls. A slot neither kept nor a
+button is closed (`PNPlayerSkillSlots`; `PNControlLayoutService`, host for everyone, a client for its own player). Closing a slot releases it and cuts what it was running; a key already down
+does nothing until it is pressed again. A button sends its sync command and stands on its slot's bindings and fixed icon (`Assets/Game/UI/PNControlButtons.cs`); movement is never taken away.
+
+The sample (`BaseContent/items/carry.json`, world feature `project_n:carrying`, `Assets/Game/Item/PNCarryService.cs`): a placed part is picked up into the one-slot "hands" container
+(`project_n:carry`), which makes the carrying layout apply (put down on the attack slot and the left mouse button, move; no other slot, no dash, no bag or item use). A machine's slot (`project_n:machine_slot`) takes it or gives it back;
+an installed `project_n:machine_part` works while it stays and falls out when the machine breaks. Sync command `project_n:carry_put_down`. A carrier who dies puts it down where they fell;
+one who left the world or the game, where they last stood (after 1 s). A carried thing saved with a world nobody returned to stays in that person's hands.
+
+## Holding and the sandbox controls (plan 0.21)
+
+The item in a player's selected quick slot is held. Each machine's bag screen sends `project_n:item_select` `{slot}` (Session target) when the selection or the world changes; the host keeps
+it per person (`Assets/Game/Item/PNHeldItemService.cs`). An item with the part `project_n:held` `{slot, profile, modifiers}` (`PNHeldItemPart`, not on the dash slot) then has its binding
+profile on that player slot through a binding lease (owner `project_n:held_item`) and its modifiers as the stat source `project_n:held_item`, only while it is held in a world with item use;
+the owner's client sees the binding through its skill's owner image (`project_n:skill_sync`). Nothing is worn. The sample is `project_n:practice_blade`: the profile
+`project_n:binding_practice_slash` runs the behavior `project_n:held_strike` (one decision `strike_yaw`, aimed at this machine's mouse, else the nearest enemy, else the last move) with the
+skill data `project_n:practice_slash` (`project_n:combo_strike_action`, no picture yet).
+
+Control layouts gained the conditions `project_n:world_feature` `{feature}`, `project_n:held_grants` `{slot}` and `project_n:all` `{conditions}` (no nesting), and `keys {slot: key path}`
+(a kept slot's keyboard/mouse key is replaced; gamepad bindings stay). `BaseContent/items/controls.json`: `layout_sandbox` (world feature `project_n:sandbox_controls`) closes all five slots;
+`layout_sandbox_held` keeps the attack on the left mouse button while what is held grants it. The two sandbox test worlds declare `project_n:sandbox_controls` and `project_n:skill_sync`; a body
+coming from the lobby is replaced there (transfer with the player role template).
+
 ## Checks
 
 `Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
@@ -177,4 +204,7 @@ Drops: `Assets/Tests/Coop/PNDropPlayChecks.cs` (`--pn-drop-coop=<folder> --pn-dr
 Use, wear, place, chest: `Tests/EveEngine/PNItemUseTests.cs`; two processes `Assets/Tests/Coop/PNItemUsePlayChecks.cs` (`--pn-use-coop=<folder> --pn-use-role=<host|c1>`), runner
 `.utmp/Items/RunUseCoop.ps1`. The screen in a windowed Player with queued keyboard and mouse input, with screenshots: `Assets/Tests/Core/PNBagPlayReview.cs` (`--pn-bag-review=<folder>`),
 runner `.utmp/Items/RunBagReview.ps1`.
+Carrying: `Tests/EveEngine/PNControlLayoutTests.cs`; two processes `Assets/Tests/Coop/PNCarryPlayChecks.cs` (`--pn-carry-coop=<folder> --pn-carry-role=<host|c1> --pn-auto-start=hall
+[--pn-carry-character=<id>]`), runner `.utmp/Items/RunCarryCoop.ps1`; keys and touch buttons in a windowed Player with screenshots: `Assets/Tests/Core/PNCarryPlayReview.cs`
+(`--pn-carry-review=<folder>`), runner `.utmp/Items/RunCarryReview.ps1`. A client's skill input needs `project_n:skill_sync`, which the sandbox test worlds do not declare.
 To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.

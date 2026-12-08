@@ -146,6 +146,10 @@ internal sealed class PNMobileControls : IDisposable
                     !string.IsNullOrEmpty(binding.effectivePath) && binding.effectivePath.StartsWith("<Gamepad>/",StringComparison.Ordinal))
                 { path=binding.effectivePath; break; }
             if(control.Input.controlPath!=path){Release(control);control.Input.Configure(path);}
+            // A control layout hides the buttons of the slots it takes away.
+            var slotId=PNSkillSlots.Player[(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel)];
+            var wanted=owner.Controls==null||owner.Controls.Shows(slotId)?DisplayStyle.Flex:DisplayStyle.None;
+            if(control.Element.style.display!=wanted){Release(control);control.Sparkles?.Clear();control.Element.style.display=wanted;}
         }
         if(show!=visible)
         {
