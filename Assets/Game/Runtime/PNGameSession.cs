@@ -31,6 +31,8 @@ public sealed class PNGameSession : MonoBehaviour
     public PNCarryService Carry {get;private set;}
     // Crafting and process stations (IT7).
     public PNCraftService Crafting {get;private set;}
+    // Upgrading and socketing (IT8).
+    public PNForgeService Forge {get;private set;}
     public PNControlLayoutService ControlLayouts {get;private set;}
     public PNHeldItemService HeldItems {get;private set;}
     public PNWorldBundleService WorldAssets {get;private set;}
@@ -99,6 +101,7 @@ public sealed class PNGameSession : MonoBehaviour
         service.ItemUse=new PNItemUseService(session,service.Containers);session.RegisterCleanup(service.ItemUse.Dispose);
         service.Carry=new PNCarryService(session,service.Containers);session.RegisterCleanup(service.Carry.Dispose);
         service.Crafting=new PNCraftService(session,service.Containers,service.Sync,service.Worlds);session.RegisterCleanup(service.Crafting.Dispose);
+        service.Forge=new PNForgeService(session,service.Containers,service.Crafting);session.RegisterCleanup(service.Forge.Dispose);
         service.HeldItems=new PNHeldItemService(session,service.Containers);session.RegisterCleanup(service.HeldItems.Dispose);
         service.ControlLayouts=new PNControlLayoutService(session,service.Containers);session.RegisterCleanup(service.ControlLayouts.Dispose);
         service.Saves=new PNWorldSaveService(session,service.Worlds,service.Lifetimes,System.IO.Path.Combine(Application.persistentDataPath,"WorldSaves"));

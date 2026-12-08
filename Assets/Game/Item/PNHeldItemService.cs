@@ -21,7 +21,7 @@ public sealed class PNHeldItemService : IDisposable
     private sealed class Held
     {
         public EveEntityLoader Body; public PNSkillBindingState Bindings; public PNSkillBindingLease Lease; public EveId Slot, Profile;
-        public PNStat Stat; public PNHeldItemPart StatPart; public bool StatApplied;
+        public PNStat Stat; public PNHeldItemPart StatPart; public PNItemStack StatStack; public bool StatApplied;
     }
     public EveSessionContext Session { get; }
     private readonly PNContainerService containers;
@@ -66,8 +66,11 @@ public sealed class PNHeldItemService : IDisposable
     public int SelectedOf(string person) => person != null && selected.TryGetValue(person, out var slot) ? slot : 0;
 
     // The held part of what this body holds now, or null.
-    public PNHeldItemPart PartOf(EveEntityLoader body)
+    public PNHeldItemPart PartOf(EveEntityLoader body) => HeldOf(body, out _);
+    // And the stack it is (its level and gems add to its modifiers, IT8).
+    public PNHeldItemPart HeldOf(EveEntityLoader body, out PNItemStack stack)
     {
+        stack = null;
         if (body == null || !body.IsReady || body.LoadContext == null) return null;
         var identity = body.LoadContext.Identity; var world = identity.World; if (world == null) return null;
         string person; int slot;
@@ -77,7 +80,9 @@ public sealed class PNHeldItemService : IDisposable
         if (Session.HasAuthority && PNItemUseService.Of(Session)?.IsEnabled(world) != true) return null;
         var bag = containers.Find(PNContainerService.BagOf(person, world));
         if (bag == null || slot < 0 || slot >= bag.Count || bag[slot] == null) return null;
-        return PNItemCatalog.Of(Session.Registry).TryGet(bag[slot].Item, out var entry) ? entry.PartsOf<PNHeldItemPart>().FirstOrDefault() : null;
+        var part = PNItemCatalog.Of(Session.Registry).TryGet(bag[slot].Item, out var entry) ? entry.PartsOf<PNHeldItemPart>().FirstOrDefault() : null;
+        if (part != null) stack = bag[slot];
+        return part;
     }
 
     // Host only, every frame.
@@ -89,21 +94,21 @@ public sealed class PNHeldItemService : IDisposable
         {
             if (body == null || !body.IsReady || !PNEntityRoles.IsPlayer(body)) continue;
             var identity = body.GetComponent<EveEntityIdentity>(); if (identity == null || !identity.HasId) continue;
-            var part = PartOf(body);
+            var part = HeldOf(body, out var stack);
             if (part == null && !held.ContainsKey(identity.Id)) continue;
             seen.Add(identity.Id);
-            Apply(identity.Id, body, part);
+            Apply(identity.Id, body, part, stack);
         }
         foreach (var id in held.Keys.Where(x => !seen.Contains(x)).ToList()) { Release(held[id], true); held.Remove(id); }
     }
 
-    private void Apply(EveEntityId id, EveEntityLoader body, PNHeldItemPart part)
+    private void Apply(EveEntityId id, EveEntityLoader body, PNHeldItemPart part, PNItemStack stack)
     {
         var skill = body.GetComponent<PNPlayerSkill>(); var stat = body.GetComponent<PNStat>();
         if (!held.TryGetValue(id, out var h)) held[id] = h = new Held { Body = body };
         // A body that was loaded again has a new binding state and stat: what was given to the old one went with it.
         if (h.Bindings != null && skill != null && !ReferenceEquals(h.Bindings, skill.Bindings)) { h.Lease = null; h.Bindings = null; h.Slot = h.Profile = default; }
-        if (h.Stat != null && !ReferenceEquals(h.Stat, stat)) { h.Stat = null; h.StatPart = null; h.StatApplied = false; }
+        if (h.Stat != null && !ReferenceEquals(h.Stat, stat)) { h.Stat = null; h.StatPart = null; h.StatStack = null; h.StatApplied = false; }
         var slot = part?.Slot ?? default; var profile = part?.Profile ?? default;
         if (skill != null && skill.IsReady && skill.Bindings != null && (h.Slot != slot || h.Profile != profile))
         {
@@ -120,16 +125,17 @@ public sealed class PNHeldItemService : IDisposable
             }
             h.Bindings = skill.Bindings; h.Slot = slot; h.Profile = profile;
         }
-        if (stat != null && stat.IsReady && body.LoadContext.CanMutate && !ReferenceEquals(h.StatPart, part))
+        // Another item, or the same one upgraded or with another gem (IT8), changes the source.
+        if (stat != null && stat.IsReady && body.LoadContext.CanMutate && (!ReferenceEquals(h.StatPart, part) || !Equals(h.StatStack, stack)))
         {
             try
             {
-                var modifiers = part?.Modifiers.Select(m => new EveStatModifier(m.Stat, m.Value, m.Group)).ToList();
+                var modifiers = part == null ? null : PNItemStats.Of(Session.Registry, stack, part.Modifiers).Select(m => new EveStatModifier(m.Stat, m.Value, m.Group)).ToList();
                 if (modifiers != null && modifiers.Count > 0) { stat.SetSource(PNHeldItemIds.Source, modifiers); h.StatApplied = true; }
                 else if (h.StatApplied) { stat.RemoveSource(PNHeldItemIds.Source); h.StatApplied = false; }
             }
             catch (Exception error) { Debug.LogException(error, stat); }
-            h.Stat = stat; h.StatPart = part;
+            h.Stat = stat; h.StatPart = part; h.StatStack = stack;
         }
     }
     private static void ReleaseLease(Held h)

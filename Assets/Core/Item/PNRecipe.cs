@@ -36,7 +36,8 @@ public static class PNRecipeLimits
     public const int MaxDescription = 256;
 }
 
-public enum PNStationMode { Instant, Process }
+// Hold (IT8, the socket station): the placed thing has a container of its own whose slot 0 holds what is worked on by hand through its interaction; it makes nothing by itself and has no recipes.
+public enum PNStationMode { Instant, Process, Hold }
 
 public sealed class PNStationDefinition : EveIIdentified
 {
@@ -44,7 +45,7 @@ public sealed class PNStationDefinition : EveIIdentified
     public PNStationMode Mode { get; }
     // How near a player stands to use it (metres from the edge of the placed thing). Chests within the same distance lend their items.
     public double Range { get; }
-    // Process only: the container type of each placed station (slot 0 in, slot 1 out).
+    // Process and Hold: the container type of each placed station (process: slot 0 in, slot 1 out; hold: slot 0 is what is worked on).
     public EveId? Container { get; }
     public string Description { get; }
     public PNStationDefinition(EveId id, PNStationMode mode, double range = PNRecipeLimits.DefaultRange, EveId? container = null, string description = "")
@@ -52,7 +53,7 @@ public sealed class PNStationDefinition : EveIIdentified
         if (!id.IsValid || id.Namespace == "base") throw new ArgumentException("Original station ID required.");
         if (!Enum.IsDefined(typeof(PNStationMode), mode)) throw new ArgumentException("Station " + id + ": unknown mode.");
         if (double.IsNaN(range) || range < PNRecipeLimits.MinRange || range > PNRecipeLimits.MaxRange) throw new ArgumentException("Station " + id + ": range is " + PNRecipeLimits.MinRange + " to " + PNRecipeLimits.MaxRange + " metres.");
-        if (mode == PNStationMode.Process != container.HasValue) throw new ArgumentException("Station " + id + ": a process station names its container type, an instant one does not.");
+        if (mode != PNStationMode.Instant != container.HasValue) throw new ArgumentException("Station " + id + ": a process or hold station names its container type, an instant one does not.");
         Id = id; Mode = mode; Range = range; Container = container; Description = description ?? "";
     }
 }
@@ -127,7 +128,7 @@ public static class PNRecipeRegistries
         {
             if (!station.Container.HasValue) continue;
             if (!hub.ContainerTypes().TryGet(station.Container.Value, out var type)) throw new FormatException("Station " + station.Id + " names unknown container type " + station.Container + ".");
-            if (type.Slots < 2) throw new FormatException("Station " + station.Id + ": container type " + type.Id + " needs an in and an out slot.");
+            if (station.Mode == PNStationMode.Process && type.Slots < 2) throw new FormatException("Station " + station.Id + ": container type " + type.Id + " needs an in and an out slot.");
             if (type.Scope != PNContainerScopeIds.Placed) throw new FormatException("Station " + station.Id + ": container type " + type.Id + " belongs to a placed thing (scope " + PNContainerScopeIds.Placed + ").");
         }
         foreach (var recipe in hub.Recipes().Snapshot().Values)
@@ -144,6 +145,7 @@ public static class PNRecipeRegistries
             }
             PNStationDefinition station = null;
             if (recipe.Station.HasValue && !hub.Stations().TryGet(recipe.Station.Value, out station)) throw new FormatException("Recipe " + recipe.Id + " names unknown station " + recipe.Station + ".");
+            if (station != null && station.Mode == PNStationMode.Hold) throw new FormatException("Recipe " + recipe.Id + ": station " + station.Id + " holds what is worked on by hand and has no recipes.");
             bool process = station != null && station.Mode == PNStationMode.Process;
             if (process && (recipe.Inputs.Count != 1 || !recipe.Inputs[0].Item.HasValue || recipe.Outputs.Count != 1 || recipe.Time <= 0))
                 throw new FormatException("Recipe " + recipe.Id + ": a process station's recipe takes one named item, makes one item and takes some time.");
@@ -216,7 +218,7 @@ public static class PNCraft
     }
 
     // Takes `times` crafts' worth of every input from the pool: named items first, then tags, each in source and slot order. Null when something is short.
-    private static List<(int Source, int Slot, EveId Item, int Take)> Take(PNRecipeBook book, PNRecipeDefinition recipe, Pool pool, long times, Func<EveId, int> reserved)
+    private static List<(int Source, int Slot, EveId Item, int Take)> Take(PNRecipeBook book, IReadOnlyList<PNRecipeInput> inputs, Pool pool, long times, Func<EveId, int> reserved)
     {
         var left = pool.Stacks.Select(x => x.Left).ToArray();
         // What the screen already asked for and has not heard back about is not there any more.
@@ -227,7 +229,7 @@ public static class PNCraft
                 foreach (var p in group) { if (owed <= 0) break; int t = Math.Min(owed, left[p.i]); left[p.i] -= t; owed -= t; }
             }
         var taken = new List<(int, int, EveId, int)>();
-        foreach (var input in recipe.Inputs.OrderBy(x => x.Item.HasValue ? 0 : 1))
+        foreach (var input in inputs.OrderBy(x => x.Item.HasValue ? 0 : 1))
         {
             long need = input.Count * times;
             for (int i = 0; i < pool.Stacks.Count && need > 0; i++)
@@ -250,7 +252,7 @@ public static class PNCraft
         while (low < high)
         {
             int mid = (low + high + 1) / 2;
-            if (Take(book, recipe, pool, mid, reserved) != null) low = mid; else high = mid - 1;
+            if (Take(book, recipe.Inputs, pool, mid, reserved) != null) low = mid; else high = mid - 1;
         }
         return low;
     }
@@ -270,7 +272,7 @@ public static class PNCraft
     {
         if (times < 1) return null;
         var book = PNRecipeBook.Of(hub); var catalog = PNItemCatalog.Of(hub);
-        var taken = Take(book, recipe, Gather(book, catalog, sources), times, null);
+        var taken = Take(book, recipe.Inputs, Gather(book, catalog, sources), times, null);
         if (taken == null) return null;
         var ops = new List<PNItemOp>();
         foreach (var t in taken) ops.Add(new PNItemRemove(sources[t.Source].Key, t.Slot, t.Take, t.Item));
@@ -287,6 +289,16 @@ public static class PNCraft
         var expect = new Dictionary<PNContainerKey, ulong>();
         foreach (var c in sources) if (c != null && !expect.ContainsKey(c.Key)) expect[c.Key] = c.Version;
         return new PNItemTransaction(ops, expect);
+    }
+
+    // A price paid in items that is not a recipe (an upgrade, IT8): whether `times` of these inputs are there, and the removes that take them (null when short). Same rules as a recipe: plain stacks,
+    // named items before tags, the sources in order.
+    public static bool Enough(EveRegistryHub hub, IReadOnlyList<PNRecipeInput> inputs, int times, IReadOnlyList<PNContainer> sources, Func<EveId, int> reserved = null)
+    { var book = PNRecipeBook.Of(hub); return Take(book, inputs, Gather(book, PNItemCatalog.Of(hub), sources), times, reserved) != null; }
+    public static List<PNItemOp> Withdraw(EveRegistryHub hub, IReadOnlyList<PNRecipeInput> inputs, int times, IReadOnlyList<PNContainer> sources)
+    {
+        var book = PNRecipeBook.Of(hub);
+        return Take(book, inputs, Gather(book, PNItemCatalog.Of(hub), sources), times, null)?.Select(t => (PNItemOp)new PNItemRemove(sources[t.Source].Key, t.Slot, t.Take, t.Item)).ToList();
     }
 
     // Metres from a point to the edge of a placed thing's footprint (0 inside it). Positions are local to the grid world's root.

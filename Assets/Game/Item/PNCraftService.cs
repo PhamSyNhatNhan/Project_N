@@ -180,7 +180,7 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     // ---- what every machine asks ----
     public static PNContainerKey StationKeyOf(PNPlacedObject placed, PNStationDefinition station, EveWorldContext world)
         => new PNContainerKey(station.Container.Value, placed.EffectiveKey + "@" + world.DefinitionId);
-    private PNStationDefinition StationOf(PNPlacedObject placed)
+    public PNStationDefinition StationOf(PNPlacedObject placed)
     {
         var id = placed.Definition.Settings.Station;
         if (id == null || !EveId.TryParse(id, out var station) || !Session.Registry.Stations().TryGet(station, out _)) return null;
@@ -268,7 +268,8 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     {
         if (containers.World == null || world == null || !enabled.ContainsKey(world.InstanceId)) return false;
         var placed = PNGridWorldController.Find(world)?.Placements.ByKey(worldKey); if (placed == null) return false;
-        var station = StationOf(placed); if (station == null || station.Mode != PNStationMode.Process) return false;
+        // A process station (the furnace) or a hold station (the socket station, IT8).
+        var station = StationOf(placed); if (station == null || !station.Container.HasValue) return false;
         return PNItemUseService.Of(Session)?.OpenAt(world, owner, placed, StationKeyOf(placed, station, world)) == true;
     }
 
@@ -308,11 +309,13 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
         foreach (var placed in controller.Placements.All.ToList())
         {
             var station = StationOf(placed);
-            if (station == null || station.Mode != PNStationMode.Process || placed.EffectiveKey == null) continue;
+            if (station == null || !station.Container.HasValue || placed.EffectiveKey == null) continue;
             string worldKey = placed.EffectiveKey; var key = StationKeyOf(placed, station, world);
             if (!containers.World.TryGet(key, out var c)) c = containers.OpenIn(key, world);
             var interactable = controller.InteractableOf(placed.Id);
             if (interactable != null && interactable.IsBound && !interactable.Available) interactable.SetAvailable(true);
+            // A hold station makes nothing by itself.
+            if (station.Mode != PNStationMode.Process) continue;
             var input = c[0];
             var recipe = input != null && input.State.IsEmpty && input.Contents.Count == 0 ? book.ProcessFor(station.Id, input.Item) : null;
             if (recipe == null || input.Count < recipe.Inputs[0].Count || !Fits(c, recipe, catalog))
@@ -353,7 +356,7 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     private void Spill(Enabled entry, PNPlacedObject placed)
     {
         var station = StationOf(placed);
-        if (station == null || station.Mode != PNStationMode.Process || placed.EffectiveKey == null || containers.World == null) return;
+        if (station == null || !station.Container.HasValue || placed.EffectiveKey == null || containers.World == null) return;
         var world = entry.World; var key = StationKeyOf(placed, station, world);
         if (entry.Works.Remove(placed.EffectiveKey)) { entry.Signature++; BlockOf(world)?.Dirty(); }
         if (!containers.World.TryGet(key, out var held)) return;

@@ -124,6 +124,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNInstances.Create(hub);
         PNPlaceableContent.Register(hub);
         PNItemPartContent.Register(hub);
+        PNForgeContent.Register(hub);
         PNAreaGameplayContent.Register(hub);
         PNBlastGameplayContent.Register(hub);
         PNProjectileGameplayContent.Register(hub);
@@ -193,6 +194,9 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNCraftIds.CraftCommand,typeof(PNCraftCommandHandler),()=>new PNCraftCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncStates().Register(new PNSyncStateDefinition(PNCraftIds.StationState,1,PNCraftService.StationStateBytes,PNSyncTargets.WorldObject));
         hub.SyncStates().Register(new PNSyncStateDefinition(PNCraftIds.OpenedState,1,PNCraftService.OpenedStateBytes,PNSyncTargets.Session));
+        // Upgrading and socketing (IT8): both are commands the host checks.
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNForgeIds.UpgradeCommand,typeof(PNUpgradeCommandHandler),()=>new PNUpgradeCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNForgeIds.SocketCommand,typeof(PNSocketCommandHandler),()=>new PNSocketCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNCarryIds.PutDownCommand,typeof(PNCarryPutDownCommandHandler),()=>new PNCarryPutDownCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif

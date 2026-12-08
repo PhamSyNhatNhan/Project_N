@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "items": [
+        { "id": "project_n:anvil", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_anvil", "cooldown": 0.2 } } ] },
+        { "id": "project_n:socket_station", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_socket_station", "cooldown": 0.2 } } ] },
+        { "id": "project_n:red_gem", "maxStack": 99, "tags": ["project_n:gem", "project_n:material"], "parts": [ { "part": "project_n:gem", "data": { "modifiers": [ { "statId": "project_n:attack_power", "value": 5 } ] } } ] }
+      ],
+      "itemAttachments": [
+        { "id": "project_n:attach.weapon_sockets", "tags": ["project_n:weapon"], "part": "project_n:sockets", "data": { "container": "project_n:gem_sockets", "station": "project_n:socket_station" } }
+      ],
+      "containerTypes": [
+        { "id": "project_n:gem_sockets", "scope": "project_n:scope_item", "slots": 2, "filter": { "tags": ["project_n:gem"] }, "slotRules": [ { "from": 0, "to": 1, "maxStack": 1 } ], "description": "The gem sockets of a weapon (plan 0.23): one gem each, travelling inside the weapon." },
+        { "id": "project_n:socket_station_slot", "scope": "project_n:scope_placed", "slots": 1, "visibility": "openers", "filter": { "parts": ["project_n:sockets"] }, "description": "The socket station's slot: the item with sockets being worked on. Kept with the world." }
+      ],
+      "stations": [
+        { "id": "project_n:anvil", "mode": "instant", "range": 3, "description": "Standing within 3 m of an anvil, items are upgraded from the bag screen." },
+        { "id": "project_n:socket_station", "mode": "hold", "range": 3, "container": "project_n:socket_station_slot", "description": "Opened with F: the item in its slot shows its sockets; gems go in and out by hand." }
+      ],
+      "upgrades": [
+        { "id": "project_n:upgrade.gear", "tags": ["project_n:weapon", "project_n:equipment"], "station": "project_n:anvil", "maxLevel": 5, "bonus": 0.1, "inputs": [ { "item": "project_n:copper_ingot", "count": 2 } ], "description": "Weapons and worn gear: +10% of their stats per level up to +5; level L costs 2L copper ingots." }
+      ],
+      "instances": [
+        { "id": "project_n:placeable_anvil", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 20, "station": "project_n:anvil", "loot": "project_n:loot.anvil" } },
+        { "id": "project_n:placeable_socket_station", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 15, "interactable": "project_n:open_socket_station", "station": "project_n:socket_station", "loot": "project_n:loot.socket_station" } }
+      ],
+      "lootTables": [
+        { "id": "project_n:loot.anvil", "rolls": 1, "entries": [ { "item": "project_n:anvil" } ], "description": "A broken anvil gives itself back." },
+        { "id": "project_n:loot.socket_station", "rolls": 1, "entries": [ { "item": "project_n:socket_station" } ], "description": "A broken socket station gives itself back; the item in its slot is spilled besides." }
+      ],
+      "recipes": [
+        { "id": "project_n:recipe.anvil", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 2 }, { "item": "project_n:copper_ingot", "count": 5 } ], "outputs": [ { "item": "project_n:anvil" } ] },
+        { "id": "project_n:recipe.socket_station", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 6 }, { "item": "project_n:copper_ingot", "count": 3 } ], "outputs": [ { "item": "project_n:socket_station" } ] },
+        { "id": "project_n:recipe.red_gem", "station": "project_n:workbench", "inputs": [ { "item": "project_n:copper_ingot", "count": 2 }, { "item": "project_n:stone_block", "count": 5 } ], "outputs": [ { "item": "project_n:red_gem" } ], "description": "A sample way to get a gem until gems drop." }
+      ]
+    }
+  }
+}

@@ -38,5 +38,18 @@
   "project_n:item.copper_ingot.text": "Đồng đã nung, dùng làm đồ.",
   "project_n:item.copper_helmet.name": "Mũ đồng",
   "project_n:item.copper_helmet.text": "Mũ giáp đồng, đội lên đầu cho trâu hơn.",
-  "project_n:item_tag.material.name": "Nguyên liệu"
+  "project_n:item_tag.material.name": "Nguyên liệu",
+  "project_n:ui.bag.upgrade": "Nâng cấp",
+  "project_n:ui.bag.upgrade_to": "Lên +{0}:",
+  "project_n:ui.bag.max_level": "Đã tối đa",
+  "project_n:ui.bag.sockets": "Lỗ ngọc:",
+  "project_n:ui.bag.socket_empty": "trống",
+  "project_n:interact.open_socket_station": "Mở trạm khảm",
+  "project_n:item.anvil.name": "Đe",
+  "project_n:item.anvil.text": "Đứng gần đe thì nâng cấp được vũ khí và đồ mặc trong túi.",
+  "project_n:item.socket_station.name": "Trạm khảm",
+  "project_n:item.socket_station.text": "Đặt vũ khí vào trạm để khảm hoặc tháo ngọc.",
+  "project_n:item.red_gem.name": "Ngọc đỏ",
+  "project_n:item.red_gem.text": "Khảm vào vũ khí, cộng tấn công khi cầm.",
+  "project_n:item_tag.gem.name": "Ngọc"
 }

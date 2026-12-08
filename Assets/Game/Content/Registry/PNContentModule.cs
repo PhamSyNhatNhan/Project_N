@@ -223,6 +223,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNLoot.Create(hub);
         // Crafting (IT7): JSON `stations` and `recipes` (BaseContent/items/crafting.json).
         PNRecipeRegistries.Create(hub);
+        // Upgrading and socketing (IT8): JSON `upgrades`, the level compartment and the gem tag.
+        PNUpgrades.Create(hub);
         // Control layouts (IT6): which controls a player has while a mechanism holds them. Condition kinds are code, layouts are JSON.
         PNControlLayoutRegistries.Create(hub);
     }
@@ -243,6 +245,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNContainerRegistries.Validate(hub);
         PNLoot.Validate(hub);
         PNRecipeRegistries.Validate(hub);
+        PNUpgrades.Validate(hub);
         PNControlLayoutRegistries.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)

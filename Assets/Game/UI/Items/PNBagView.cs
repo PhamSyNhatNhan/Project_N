@@ -20,20 +20,24 @@ using UnityEngine.UIElements;
 internal sealed class PNBagView : IDisposable
 {
     private const int Columns = 10, Quick = 10, Page = 5;
-    private enum Where { Bag, Worn, Chest }
+    // Socket: the gem sockets of the item lying in an open socket station (IT8).
+    private enum Where { Bag, Worn, Chest, Socket }
     private sealed class Slot
     {
-        public VisualElement Root; public PNItemIcon Icon; public Label Count, Number; public Where Where; public int Index;
+        public VisualElement Root; public PNItemIcon Icon; public Label Count, Number, Mark; public Where Where; public int Index;
     }
     // A review often runs without window focus.
     internal static bool IgnoreFocus;
 
     private readonly PNUiRuntime owner;
-    private readonly VisualElement root, catcher, screen, bagGrid, wornColumn, chestGrid, details, bar;
+    private readonly VisualElement root, catcher, screen, bagGrid, wornColumn, chestGrid, socketGrid, details, bar;
     private readonly PNItemIcon detailIcon, cursor;
     private readonly Label detailName, detailText, cursorCount;
-    private readonly Button useButton, splitButton, dropButton, bagButton, pageButton, closeButton;
-    private readonly List<Slot> bagSlots = new List<Slot>(), wornSlots = new List<Slot>(), chestSlots = new List<Slot>(), barSlots = new List<Slot>();
+    private readonly Button useButton, upgradeButton, splitButton, dropButton, bagButton, pageButton, closeButton;
+    private readonly List<Slot> bagSlots = new List<Slot>(), wornSlots = new List<Slot>(), chestSlots = new List<Slot>(), socketSlots = new List<Slot>(), barSlots = new List<Slot>();
+    // Upgrading and socketing (IT8): the instant stations near (an anvil lets the bag upgrade), and the socket type of the item in an open socket station.
+    private HashSet<EveId> stationsNear = new HashSet<EveId>();
+    private PNContainerTypeDefinition socketType;
     // Crafting (IT7): the recipes this player can see here (by hand, and of the instant stations near), how many each can be made, the bar of an open process station.
     private sealed class RecipeSlot { public VisualElement Root; public PNItemIcon Icon; public Label Count; public PNRecipeDefinition Recipe; public int Possible; }
     private readonly VisualElement craftColumn, progress, progressFill;
@@ -75,6 +79,7 @@ internal sealed class PNBagView : IDisposable
         screen = Box("bag-screen", "pn-bag-fill", false); root.Add(screen);
         var column = Box("bag-column", "pn-bag-column", false); screen.Add(column);
         chestGrid = Box("bag-chest", "pn-bag-grid", false); column.Add(chestGrid);
+        socketGrid = Box("bag-sockets", "pn-bag-grid", false); column.Add(socketGrid);
         progress = Box("bag-progress", "pn-bag-progress", false); column.Add(progress);
         progressFill = Box("bag-progress-fill", "pn-bag-progress-fill", false); progress.Add(progressFill);
         craftColumn = Box("bag-craft", "pn-bag-craft", false); screen.Add(craftColumn);
@@ -88,6 +93,7 @@ internal sealed class PNBagView : IDisposable
         detailText = Text("pn-bag-detail-text"); details.Add(detailText);
         var buttons = Box("bag-detail-buttons", "pn-bag-buttons", false); details.Add(buttons);
         useButton = Choice("bag-use", "pn-bag-choice", UseLooked); buttons.Add(useButton);
+        upgradeButton = Choice("bag-upgrade", "pn-bag-choice", UpgradeLooked); buttons.Add(upgradeButton);
         splitButton = Choice("bag-split", "pn-bag-choice", SplitLooked); buttons.Add(splitButton);
         dropButton = Choice("bag-drop", "pn-bag-choice", DropLooked); buttons.Add(dropButton);
         bar = Box("quick-bar", "pn-quick-bar", false); root.Add(bar);
@@ -120,6 +126,7 @@ internal sealed class PNBagView : IDisposable
         slot.Icon = new PNItemIcon(); slot.Icon.AddToClassList("pn-slot-icon"); slot.Root.Add(slot.Icon);
         slot.Count = Text("pn-slot-count"); slot.Root.Add(slot.Count);
         slot.Number = Text("pn-slot-number"); slot.Root.Add(slot.Number);
+        slot.Mark = Text("pn-slot-mark"); slot.Root.Add(slot.Mark);
         if (onBar) slot.Number.text = ((index + 1) % 10).ToString();
         slot.Root.RegisterCallback<PointerDownEvent>(e =>
         {
@@ -160,6 +167,7 @@ internal sealed class PNBagView : IDisposable
         chest = game.Containers.Opened(owner.LocalOwnerId).FirstOrDefault();
         if (chest == null) chestKey = default;
         else if (!chestKey.Equals(chest.Key)) { chestKey = chest.Key; if (!IsOpen) Open(); signature = ""; }
+        socketType = SocketsOf(chest);
         hand.Track(actor);
         ReadInput();
         Crafting(world);
@@ -240,6 +248,7 @@ internal sealed class PNBagView : IDisposable
     {
         var rows = new List<(Where Where, int First, int Count)>();
         if (chest != null) for (int i = 0; i < chest.Count; i += Columns) rows.Add((Where.Chest, i, Math.Min(Columns, chest.Count - i)));
+        if (socketType != null) rows.Add((Where.Socket, 0, socketType.Slots));
         int chestRows = rows.Count;
         for (int i = Quick; i < bag.Count; i += Columns) rows.Add((Where.Bag, i, Math.Min(Columns, bag.Count - i)));
         rows.Add((Where.Bag, 0, Quick));
@@ -305,9 +314,28 @@ internal sealed class PNBagView : IDisposable
         TakeOrPut(where, index);
     }
 
-    private PNContainer Container(Where where) => where == Where.Bag ? bag : where == Where.Worn ? worn : chest;
+    private PNContainer Container(Where where) => where == Where.Bag ? bag : where == Where.Worn ? worn : where == Where.Chest ? chest : null;
     private PNContainerKey KeyOf(Where where) => where == Where.Bag ? bagKey : where == Where.Worn ? wornKey : chestKey;
-    private PNItemStack StackAt(Where where, int index) { var c = Container(where); return c != null && index >= 0 && index < c.Count ? c[index] : null; }
+    private PNItemStack StackAt(Where where, int index)
+    {
+        if (where == Where.Socket) return socketType != null && chest != null && chest.Count > 0 && index >= 0 && index < socketType.Slots ? PNSockets.At(chest[0], socketType.Id, index) : null;
+        var c = Container(where); return c != null && index >= 0 && index < c.Count ? c[index] : null;
+    }
+    // The socket type of the item lying in an open hold station (IT8), when that item's sockets are filled there.
+    private PNContainerTypeDefinition SocketsOf(PNContainer open)
+    {
+        if (open == null || open.Count < 1 || open[0] == null || game == null) return null;
+        var hub = game.Session.Registry;
+        var station = hub.Stations().Snapshot().Values.FirstOrDefault(s => s.Mode == PNStationMode.Hold && s.Container.HasValue && hub.ContainerTypes().ResolveIdentity(s.Container.Value) == open.Type.Id);
+        if (station == null || !PNItemCatalog.Of(hub).TryGet(open[0].Item, out var entry)) return null;
+        var part = entry.PartsOf<PNSocketsItemPart>().FirstOrDefault(p => hub.Stations().ResolveIdentity(p.Station) == station.Id);
+        return part == null ? null : hub.ContainerTypes().GetEffective(hub.ContainerTypes().ResolveIdentity(part.Container));
+    }
+    private void SendSocket(int socket, int? gem)
+    {
+        var payload = new JObject { ["socket"] = socket }; if (gem.HasValue) payload["gem"] = gem.Value;
+        game.Sync.Send(PNSyncTarget.Session, PNForgeIds.SocketCommand, payload);
+    }
     private PNItemEntry EntryAt(Where where, int index)
     {
         var stack = StackAt(where, index);
@@ -321,6 +349,15 @@ internal sealed class PNBagView : IDisposable
     }
     private void TakeOrPut(Where where, int index)
     {
+        // A socket is never held: pressing it takes its gem out, putting a gem from the bag on it sockets that gem.
+        if (where == Where.Socket)
+        {
+            var carried = held; held = null;
+            if (carried == null) { if (StackAt(where, index) != null) SendSocket(index, null); }
+            else if (carried.Value.Where == Where.Bag && StackAt(Where.Bag, carried.Value.Index) != null && StackAt(where, index) == null) SendSocket(index, carried.Value.Index);
+            return;
+        }
+        if (held.HasValue && held.Value.Where == Where.Socket) held = null;
         if (held == null)
         {
             var stack = StackAt(where, index); if (stack != null) held = (where, index, stack.Count);
@@ -340,6 +377,13 @@ internal sealed class PNBagView : IDisposable
     {
         var stack = StackAt(where, index); if (stack == null) return;
         held = null;
+        if (where == Where.Socket) { SendSocket(index, null); return; }
+        // A gem goes into the first empty socket of the item in an open socket station.
+        if (where == Where.Bag && socketType != null && EntryAt(where, index)?.HasTag(PNForgeIds.GemTag) == true)
+        {
+            for (int i = 0; i < socketType.Slots; i++) if (StackAt(Where.Socket, i) == null) { SendSocket(i, index); return; }
+            return;
+        }
         if (where == Where.Chest) { Send(new PNItemQuickMove(chestKey, index, bagKey)); return; }
         if (where == Where.Worn) { Send(new PNItemQuickMove(wornKey, index, bagKey)); return; }
         if (chest != null) { Send(new PNItemQuickMove(bagKey, index, chestKey)); return; }
@@ -377,6 +421,12 @@ internal sealed class PNBagView : IDisposable
         else if (where == Where.Chest) Send(new PNItemQuickMove(chestKey, index, bagKey));
         else if (PNItemHand.PlacePart(entry) == null && (entry.PartsOf<PNUsableItemPart>().Any() || entry.PartsOf<PNEquipItemPart>().Any())) PNItemHand.Use(game, index, null);
     }
+    private void UpgradeLooked()
+    {
+        if (!looked.HasValue || looked.Value.Where != Where.Bag || StackAt(Where.Bag, looked.Value.Index) == null) return;
+        held = null;
+        game.Sync.Send(PNSyncTarget.Session, PNForgeIds.UpgradeCommand, new JObject { ["slot"] = looked.Value.Index });
+    }
     private void SplitLooked() { if (looked.HasValue) Split(looked.Value.Where, looked.Value.Index); }
     private void DropLooked()
     {
@@ -391,6 +441,8 @@ internal sealed class PNBagView : IDisposable
         Grow(bagSlots, bagGrid, Where.Bag, Quick, bag.Count);
         Grow(wornSlots, wornColumn, Where.Worn, 0, worn.Count);
         Grow(chestSlots, chestGrid, Where.Chest, 0, chest?.Count ?? 0);
+        Grow(socketSlots, socketGrid, Where.Socket, 0, socketType?.Slots ?? 0);
+        socketGrid.style.display = socketType != null ? DisplayStyle.Flex : DisplayStyle.None;
         screen.style.display = catcher.style.display = IsOpen ? DisplayStyle.Flex : DisplayStyle.None;
         chestGrid.style.display = chest != null ? DisplayStyle.Flex : DisplayStyle.None;
         root.EnableInClassList("pn-bag-phone", phone);
@@ -409,11 +461,11 @@ internal sealed class PNBagView : IDisposable
         }
         // A placement that cannot go there answers with a short blink of the bar.
         bar.style.opacity = Time.unscaledTime - refused < .12f ? .4f : 1f;
-        string key = new StringBuilder().Append(PNLocalization.Revision).Append('|').Append(bag.Version).Append('|').Append(worn.Version).Append('|').Append(chest?.Version ?? 0).Append(chest?.Key.ToString())
+        string key = new StringBuilder().Append(PNLocalization.Revision).Append('|').Append(bag.Version).Append('|').Append(worn.Version).Append('|').Append(chest?.Version ?? 0).Append(chest?.Key.ToString()).Append(socketType?.Id.ToString()).Append(string.Join(",", stationsNear))
             .Append('|').Append(IsOpen).Append(Selected).Append(PageIndex).Append(phone).Append(pad).Append(held).Append(looked).Append(pad ? focus.ToString() : "").ToString();
         if (key == signature) return;
         signature = key;
-        foreach (var slot in bagSlots.Concat(wornSlots).Concat(chestSlots)) Fill(slot, false);
+        foreach (var slot in bagSlots.Concat(wornSlots).Concat(chestSlots).Concat(socketSlots)) Fill(slot, false);
         foreach (var slot in barSlots)
         {
             slot.Root.style.display = !phone || IsOpen || slot.Index / Page == PageIndex ? DisplayStyle.Flex : DisplayStyle.None;
@@ -448,6 +500,10 @@ internal sealed class PNBagView : IDisposable
         slot.Root.EnableInClassList("pn-slot-held", taken);
         slot.Root.EnableInClassList("pn-slot-focus", IsOpen && pad && focus.Where == slot.Where && focus.Index == slot.Index);
         slot.Root.EnableInClassList("pn-slot-worn", slot.Where == Where.Worn);
+        slot.Root.EnableInClassList("pn-slot-socket", slot.Where == Where.Socket);
+        // An upgraded item shows its level in the corner (IT8).
+        int level = PNUpgrades.Level(stack);
+        slot.Mark.text = level > 0 ? "+" + level : "";
     }
     private void Details()
     {
@@ -457,8 +513,15 @@ internal sealed class PNBagView : IDisposable
         details.style.visibility = entry == null ? Visibility.Hidden : Visibility.Visible;
         if (entry == null) return;
         detailIcon.Show(entry.Identity, entry.Definition);
-        detailName.text = PNLocalization.Text(entry.Definition.NameKey);
-        detailText.text = PNLocalization.Text(entry.Definition.TextKey);
+        var stack = StackAt(at.Where, at.Index);
+        int level = PNUpgrades.Level(stack);
+        detailName.text = PNLocalization.Text(entry.Definition.NameKey) + (level > 0 ? " +" + level : "");
+        var text = new StringBuilder(PNLocalization.Text(entry.Definition.TextKey));
+        ForgeDetails(entry, stack, at, text, out bool canUpgrade, out bool affordable);
+        detailText.text = text.ToString();
+        upgradeButton.style.display = canUpgrade ? DisplayStyle.Flex : DisplayStyle.None;
+        upgradeButton.text = PNLocalization.Text("project_n:ui.bag.upgrade");
+        upgradeButton.style.opacity = affordable ? 1f : .45f;
         string use = at.Where == Where.Worn ? "project_n:ui.bag.take_off" : at.Where == Where.Chest ? "project_n:ui.bag.take"
             : entry.PartsOf<PNEquipItemPart>().Any() ? "project_n:ui.bag.wear" : entry.PartsOf<PNUsableItemPart>().Any() ? "project_n:ui.bag.use" : null;
         useButton.style.display = use == null ? DisplayStyle.None : DisplayStyle.Flex;
@@ -468,6 +531,39 @@ internal sealed class PNBagView : IDisposable
         dropButton.style.display = phone && at.Where == Where.Bag ? DisplayStyle.Flex : DisplayStyle.None;
         splitButton.text = PNLocalization.Text("project_n:ui.bag.split");
         dropButton.text = PNLocalization.Text("project_n:ui.bag.drop");
+    }
+
+    // ---- upgrading and sockets (IT8) ----
+    // The sockets of the item, and the price of its next level when an anvil is near and it lies in the bag.
+    private void ForgeDetails(PNItemEntry entry, PNItemStack stack, (Where Where, int Index) at, StringBuilder text, out bool canUpgrade, out bool affordable)
+    {
+        canUpgrade = affordable = false;
+        var hub = game.Session.Registry; var catalog = PNItemCatalog.Of(hub);
+        foreach (var sockets in entry.PartsOf<PNSocketsItemPart>())
+        {
+            if (!hub.ContainerTypes().TryGet(sockets.Container, out _)) continue;
+            var type = hub.ContainerTypes().GetEffective(hub.ContainerTypes().ResolveIdentity(sockets.Container));
+            var names = new List<string>();
+            for (int i = 0; i < type.Slots; i++)
+            {
+                var gem = PNSockets.At(stack, type.Id, i);
+                names.Add(gem != null && catalog.TryGet(gem.Item, out var g) ? PNLocalization.Text(g.Definition.NameKey) : PNLocalization.Text("project_n:ui.bag.socket_empty"));
+            }
+            text.Append('\n').Append(PNLocalization.Text("project_n:ui.bag.sockets")).Append(' ').Append(string.Join(", ", names));
+        }
+        var rule = PNUpgrades.RuleFor(hub, entry);
+        if (rule == null || at.Where != Where.Bag || !stationsNear.Contains(hub.Stations().ResolveIdentity(rule.Station))) return;
+        int next = PNUpgrades.Level(stack) + 1;
+        if (next > rule.MaxLevel) { text.Append('\n').Append(PNLocalization.Text("project_n:ui.bag.max_level")); return; }
+        canUpgrade = stack != null && stack.Count == 1;
+        var price = PNUpgrades.Price(rule, next);
+        text.Append('\n').Append(PNLocalization.Text("project_n:ui.bag.upgrade_to").Replace("{0}", next.ToString()));
+        foreach (var input in price)
+        {
+            string name = input.Item.HasValue && catalog.TryGet(input.Item.Value, out var e) ? PNLocalization.Text(e.Definition.NameKey) : PNLocalization.Text(input.Tag.Value.Namespace + ":item_tag." + input.Tag.Value.Path + ".name");
+            text.Append("  ").Append(name).Append(' ').Append(PNCraft.Have(hub, input, craftSources)).Append('/').Append(input.Count);
+        }
+        affordable = canUpgrade && PNCraft.Enough(hub, price, 1, craftSources);
     }
 
     // ---- crafting (IT7) ----
@@ -483,6 +579,7 @@ internal sealed class PNBagView : IDisposable
             foreach (var key in craft.ChestsNear(world, actor.transform.position)) { var c = game.Containers.Find(key); if (c != null) craftSources.Add(c); }
             stations = craft.StationsNear(world, actor.transform.position);
         }
+        stationsNear = stations;
         var sb = new StringBuilder().Append(IsOpen).Append(phone).Append(PNLocalization.Revision).Append('|');
         foreach (var c in craftSources) sb.Append(c.Key.ToString()).Append(':').Append(c.Version).Append(',');
         foreach (var s in stations.OrderBy(x => x.ToString(), StringComparer.Ordinal)) sb.Append(s.ToString()).Append(',');
@@ -592,7 +689,7 @@ internal sealed class PNBagView : IDisposable
             text.Append(name).Append("  ").Append(PNCraft.Have(hub, input, craftSources, Reserved)).Append('/').Append(input.Count).Append('\n');
         }
         detailText.text = text.ToString().TrimEnd('\n');
-        useButton.style.display = splitButton.style.display = dropButton.style.display = DisplayStyle.None;
+        useButton.style.display = upgradeButton.style.display = splitButton.style.display = dropButton.style.display = DisplayStyle.None;
         return true;
     }
 
@@ -602,6 +699,14 @@ internal sealed class PNBagView : IDisposable
     internal IEnumerable<string> RecipesShown => recipeSlots.Select(x => x.Recipe.Id.ToString());
     internal float ProgressShown => progress.style.display.value == DisplayStyle.Flex ? progressFill.style.width.value.value / 100f : -1f;
     internal bool ReservedAny => reserved.Count > 0;
+    // IT8: the sockets shown (-1 when none), whether the upgrade button is shown for the looked slot, and pressing it.
+    internal int SocketsShown => socketType != null && socketGrid.style.display.value == DisplayStyle.Flex ? socketSlots.Count : -1;
+    internal string SocketGem(int socket) => StackAt(Where.Socket, socket)?.Item.ToString();
+    internal bool UpgradeShown => upgradeButton.style.display.value == DisplayStyle.Flex && details.style.visibility.value == Visibility.Visible;
+    internal string DetailName => detailName.text;
+    internal string DetailText => detailText.text;
+    internal void Upgrade(int bagSlot) { looked = (Where.Bag, bagSlot); UpgradeLooked(); }
+    internal string MarkOf(int bagSlot) => bagSlots.Concat(barSlots).FirstOrDefault(x => x.Index == bagSlot)?.Mark.text;
 
     // For reviews: act on a slot without a pointer ("bag", "worn" or "chest").
     private static Where Parse(string where) => (Where)Enum.Parse(typeof(Where), where, true);

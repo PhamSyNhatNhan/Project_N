@@ -38,5 +38,18 @@
   "project_n:item.copper_ingot.text": "Smelted copper, to make things with.",
   "project_n:item.copper_helmet.name": "Copper helmet",
   "project_n:item.copper_helmet.text": "A copper helmet; worn on the head, it makes the body sturdier.",
-  "project_n:item_tag.material.name": "Material"
+  "project_n:item_tag.material.name": "Material",
+  "project_n:ui.bag.upgrade": "Upgrade",
+  "project_n:ui.bag.upgrade_to": "To +{0}:",
+  "project_n:ui.bag.max_level": "At the highest level",
+  "project_n:ui.bag.sockets": "Sockets:",
+  "project_n:ui.bag.socket_empty": "empty",
+  "project_n:interact.open_socket_station": "Open socket station",
+  "project_n:item.anvil.name": "Anvil",
+  "project_n:item.anvil.text": "Standing near an anvil, weapons and worn gear in the bag can be upgraded.",
+  "project_n:item.socket_station.name": "Socket station",
+  "project_n:item.socket_station.text": "Put a weapon in it to socket or take out gems.",
+  "project_n:item.red_gem.name": "Red gem",
+  "project_n:item.red_gem.text": "Socketed into a weapon, it adds attack while held.",
+  "project_n:item_tag.gem.name": "Gem"
 }

@@ -215,6 +215,28 @@ saved with the grid world (section `project_n:stations`, `{works:{key:{recipe, d
 The bag screen lists hand recipes and the recipes of instant stations nearby (dimmed when nothing can be made); one press crafts one, holding repeats at Terraria's rhythm
 (`PNCraft.HoldWait`, batches when fast, `PNCraft.HoldBatch`). What was asked is held back from the counts until the bag answers (1.5 s at most). An open furnace shows its slots in the chest row and a bar.
 
+A third station mode, `hold` (IT8), names a placed container (any slot count) but processes nothing and takes no recipe: it only keeps what lies in it, opened through its interaction,
+saved with the world, spilled when broken. `PNCraft.Enough` / `PNCraft.Withdraw` are public so other mechanisms pay with the same sources and order as crafting.
+
+## Upgrading and socketing (IT8, plan 0.23)
+
+Core (`Assets/Core/Item/PNForge.cs`, ids in `PNForgeIds`): registry `upgrades` (JSON `extensions.project_n.upgrades`, sample `BaseContent/items/forge.json`):
+`{id, items?, tags?, station, maxLevel 1–20, bonus 0–10 (per level, of the item's own stats), inputs [{item | tag, count}] (price per level), description}`. The station must be `instant`.
+A rule naming the item wins over rules by tag; two rules of the same rank for one item are refused at validation. The level is the item state `project_n:upgrade {level 1–20}`
+(level 0 = no field, so an upgraded item never stacks with a plain one). `PNUpgrades.Plan` builds one transaction: replace the stack (old one expected) + withdraw `inputs × next level`.
+Refusals: empty slot, unknown item, no rule, more than one item in the stack, highest level, missing ingredients.
+
+Sockets are a container inside the item (scope `item`): part `project_n:sockets {container, station}` (Game, `PNForgeParts.cs`), attached to weapons by tag
+(`attach.weapon_sockets`); container type `gem_sockets` (2 slots, filter tag `project_n:gem`, one each). `PNSockets.Insert` / `Take` return the new stack; the item core checks the filter.
+A gem is part `project_n:gem {modifiers}`. Extra stats of a stack: registry `itemStatSources` (Game); `PNItemStats.Of(hub, stack, own)` returns the item's own modifiers plus each
+source in id order (`project_n:gems`, `project_n:upgrade` = own × bonus × level). The held and worn services both use it.
+
+Game (`Assets/Game/Item/PNForgeService.cs`, host, one per play session): sync commands `project_n:upgrade_item {slot}` (the rule's station within range; price from the bag, then chests
+within 3 m) and `project_n:socket_gem {socket, gem?}` (the sender must have a hold station open whose slot holds an item with sockets for that station; with `gem` a bag slot's gem goes in,
+without it the gem goes back to the bag; free; a full bag refuses). Socket station: interaction `project_n:open_socket_station`, container `socket_station_slot` (1 slot, only items with sockets).
+Bag screen: "+N" after the name and in the slot's corner (`pn-slot-mark`), an upgrade button and price in the details near an anvil, sockets line in the details, socket slots
+(`pn-slot-socket`) beside the open station's slot; Shift on a gem sockets it into the first empty socket, Shift on a socket takes it out.
+
 ## Checks
 
 `Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
@@ -228,4 +250,6 @@ Carrying: `Tests/EveEngine/PNControlLayoutTests.cs`; two processes `Assets/Tests
 (`--pn-carry-review=<folder>`), runner `.utmp/Items/RunCarryReview.ps1`. A client's skill input needs `project_n:skill_sync`, which the sandbox test worlds do not declare.
 Crafting: `Tests/EveEngine/PNCraftTests.cs`; two processes `Assets/Tests/Coop/PNCraftPlayChecks.cs` (`--pn-craft-coop=<folder> --pn-craft-role=<host|c1> --pn-auto-start=hall`),
 runner `.utmp/Items/RunCraftCoop.ps1`.
+Upgrading and socketing: `Tests/EveEngine/PNForgeTests.cs`; two processes `Assets/Tests/Coop/PNForgePlayChecks.cs` (`--pn-forge-coop=<folder> --pn-forge-role=<host|c1> --pn-auto-start=hall`),
+runner `.utmp/Items/RunForgeCoop.ps1`. A "full bag" in such a check must also fill the stack the returning item would merge into.
 To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.

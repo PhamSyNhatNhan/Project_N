@@ -16,7 +16,7 @@ using Newtonsoft.Json.Linq;
 // VI: JSON vật phẩm. Loại bộ phận đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments", "containerTypes", "lootTables", "stations", "recipes" };
+    public static readonly string[] ItemFields = { "itemTags", "itemStates", "items", "itemAttachments", "containerTypes", "lootTables", "stations", "recipes", "upgrades" };
     private readonly Dictionary<EveId, PNItemTagDefinition> itemTags = new Dictionary<EveId, PNItemTagDefinition>();
     private readonly Dictionary<EveId, PNItemStateDefinition> itemStates = new Dictionary<EveId, PNItemStateDefinition>();
     private readonly Dictionary<EveId, PNItemDefinition> items = new Dictionary<EveId, PNItemDefinition>();
@@ -24,7 +24,7 @@ public sealed partial class PNBuffContentBatch
     private readonly Dictionary<EveId, PNContainerTypeDefinition> containerTypes = new Dictionary<EveId, PNContainerTypeDefinition>();
     private readonly Dictionary<EveId, PNLootTableDefinition> lootTables = new Dictionary<EveId, PNLootTableDefinition>();
 
-    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values).Concat(containerTypes.Values).Concat(lootTables.Values).Concat(stations.Values).Concat(recipes.Values);
+    private IEnumerable<EveIIdentified> ItemDefinitions => itemTags.Values.Cast<EveIIdentified>().Concat(itemStates.Values).Concat(items.Values).Concat(itemAttachments.Values).Concat(containerTypes.Values).Concat(lootTables.Values).Concat(stations.Values).Concat(recipes.Values).Concat(upgrades.Values);
 
     private void CommitItems()
     {

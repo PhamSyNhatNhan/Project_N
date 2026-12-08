@@ -30,6 +30,9 @@ public static class PNPlaceableContent
         instances.Register(new PNInteractableDefinition(PNCraftIds.OpenStationInteraction, typeof(PNOpenStationHandler), () => new PNOpenStationHandler(),
             new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = PNCraftIds.OpenStationLabel }));
         instances.RegisterBase<PNInteractableDefinition>(new EveId("base", PNCraftIds.OpenStationInteraction.Path), PNCraftIds.OpenStationInteraction, "project_n", compatible: (original, replacement) => true);
+        // The socket station (IT8): opened the same way, under its own label.
+        instances.Register(new PNInteractableDefinition(PNForgeIds.OpenSocketStationInteraction, typeof(PNOpenStationHandler), () => new PNOpenStationHandler(),
+            new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = PNForgeIds.OpenSocketStationLabel }));
         // Carrying (IT6): picking a thing up by hand, and a machine's slot (its label is set by the host: install or take out).
         instances.Register(new PNInteractableDefinition(PNCarryIds.PickUpInteraction, typeof(PNCarryPickUpHandler), () => new PNCarryPickUpHandler(),
             new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = "project_n:interact.pick_up_part" }));

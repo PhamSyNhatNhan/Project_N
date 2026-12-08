@@ -175,7 +175,8 @@ public sealed class PNItemUseService : IDisposable
         for (int i = 0; i < equipment.Count; i++)
             if (equipment[i] != null && catalog.TryGet(equipment[i].Item, out var entry))
                 foreach (var part in entry.PartsOf<PNEquipItemPart>())
-                    foreach (var m in part.Modifiers) modifiers.Add(new EveStatModifier(m.Stat, m.Value, m.Group));
+                    // Its level and gems add to it (IT8).
+                    foreach (var m in PNItemStats.Of(Session.Registry, equipment[i], part.Modifiers)) modifiers.Add(new EveStatModifier(m.Stat, m.Value, m.Group));
         try
         {
             if (modifiers.Count > 0) stat.SetSource(PNItemUseIds.EquipmentSource, modifiers); else if (had) stat.RemoveSource(PNItemUseIds.EquipmentSource);
