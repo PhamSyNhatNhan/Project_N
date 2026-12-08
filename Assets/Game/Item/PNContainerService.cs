@@ -51,6 +51,10 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
     // Which world keeps each host container in its save ("type|owner" -> world instance); and what each world brought back that is dormant.
     private readonly Dictionary<string, Guid> homes = new Dictionary<string, Guid>(StringComparer.Ordinal);
     private readonly HashSet<(long Owner, PNContainerKey Key)> opened = new HashSet<(long, PNContainerKey)>();
+    // IT7: chests a player stands near lend their items to crafting, so that person's machine is sent them (seen, not changed: a move needs the chest open).
+    private readonly Dictionary<long, HashSet<PNContainerKey>> near = new Dictionary<long, HashSet<PNContainerKey>>();
+    // Client: the containers the host says this person has open (PNCraftService reads the session block); a near chest is sent too, but is not open.
+    public HashSet<PNContainerKey> ClientOpened { get; } = new HashSet<PNContainerKey>();
     private readonly HashSet<string> inFlight = new HashSet<string>(StringComparer.Ordinal);
     private readonly Dictionary<Guid, long> worldSignatures = new Dictionary<Guid, long>();
     private float sinceSweep;
@@ -69,7 +73,7 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
         {
             World = new PNContainerStore(session.Registry);
             World.Changed += c => { Revision++; Touch(c.Key.ToString()); };
-            World.Removed += k => { Revision++; opened.RemoveWhere(x => x.Key == k); };
+            World.Removed += k => { Revision++; opened.RemoveWhere(x => x.Key == k); foreach (var set in near.Values) set.Remove(k); };
             PNGridSaveSections.Add(session, this);
         }
         else Replica = new PNContainerReplica(session.Registry);
@@ -103,10 +107,26 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
         foreach (var c in World.All.OrderBy(x => x.Key.ToString(), StringComparer.Ordinal))
         {
             if (into.Count >= PNContainerChannelLimits.MaxWatched) break;
-            if (PNContainerAccess.MaySee(c.Type, Owns(playerId, c.Key), opened.Contains((owner, c.Key)))) into.Add(c.Key);
+            if (PNContainerAccess.MaySee(c.Type, Owns(playerId, c.Key), opened.Contains((owner, c.Key)) || IsNear(owner, c.Key))) into.Add(c.Key);
         }
     }
     public bool IsOpen(long owner, PNContainerKey key) => opened.Contains((owner, key));
+    public bool IsNear(long owner, PNContainerKey key) => near.TryGetValue(owner, out var set) && set.Contains(key);
+    // Every (owner, container) that is open now, for the session block of opened containers.
+    public IEnumerable<(long Owner, PNContainerKey Key)> OpenPairs => opened;
+    // Host: the chests near this person now (replaces what was near before).
+    public void SetNear(long owner, ICollection<PNContainerKey> keys)
+    {
+        near.TryGetValue(owner, out var had);
+        if (keys == null || keys.Count == 0) { if (had != null && near.Remove(owner) && had.Count > 0) Revision++; return; }
+        if (had != null && had.SetEquals(keys)) return;
+        near[owner] = new HashSet<PNContainerKey>(keys); Revision++;
+    }
+    // Host: forgets what was near the people who are no longer here.
+    public void KeepNear(ICollection<long> owners)
+    {
+        foreach (var owner in near.Keys.Where(x => !owners.Contains(x)).ToList()) { near.Remove(owner); Revision++; }
+    }
 
     // ---- the host's side of commands ----
     // A client's moves: every container named must be a host container the sender may see. Dropped without a word otherwise (the client keeps what it was sent).
@@ -145,7 +165,7 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
     public IEnumerable<PNContainer> Opened(long owner)
     {
         if (World != null) return opened.Where(x => x.Owner == owner).Select(x => World.TryGet(x.Key, out var c) ? c : null).Where(x => x != null);
-        return Replica.All.Where(x => x.Type.Visibility == PNContainerVisibility.Openers);
+        return Replica.All.Where(x => x.Type.Visibility == PNContainerVisibility.Openers && ClientOpened.Contains(x.Key));
     }
     // Host: a container that is no more (a broken chest, after what it held went elsewhere).
     public void Discard(PNContainerKey key)
@@ -154,6 +174,7 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
         var text = key.ToString();
         Touch(text);
         opened.RemoveWhere(x => x.Key == key);
+        foreach (var set in near.Values) set.Remove(key);
         World.Forget(new[] { text }); homes.Remove(text);
         Revision++;
     }

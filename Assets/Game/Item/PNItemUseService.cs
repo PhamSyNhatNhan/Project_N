@@ -82,7 +82,13 @@ public sealed class PNItemUseService : IDisposable
     {
         var controller = PNGridWorldController.Find(world); var placed = controller?.Placements.ByKey(worldKey);
         if (placed == null || !IsChest(placed) || !worlds.ContainsKey(world.InstanceId) || containers.World == null) return false;
-        var key = ChestKeyOf(placed, world);
+        return OpenAt(world, owner, placed, ChestKeyOf(placed, world));
+    }
+    // Any placed thing's own container (a chest, a furnace): open for this person until they walk away or the thing is gone. One at a time.
+    public bool OpenAt(EveWorldContext world, long owner, PNPlacedObject placed, PNContainerKey key)
+    {
+        var controller = PNGridWorldController.Find(world);
+        if (controller == null || placed == null || !worlds.ContainsKey(world.InstanceId) || containers.World == null) return false;
         foreach (var other in chests.Keys.Where(x => x.Owner == owner && x.Key != key).ToList()) CloseChest(other);
         containers.OpenIn(key, world); containers.SetOpen(owner, key, true);
         var interactable = controller.InteractableOf(placed.Id);

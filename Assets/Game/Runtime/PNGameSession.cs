@@ -29,6 +29,8 @@ public sealed class PNGameSession : MonoBehaviour
     public PNDropService Drops {get;private set;}
     public PNItemUseService ItemUse {get;private set;}
     public PNCarryService Carry {get;private set;}
+    // Crafting and process stations (IT7).
+    public PNCraftService Crafting {get;private set;}
     public PNControlLayoutService ControlLayouts {get;private set;}
     public PNHeldItemService HeldItems {get;private set;}
     public PNWorldBundleService WorldAssets {get;private set;}
@@ -96,6 +98,7 @@ public sealed class PNGameSession : MonoBehaviour
         service.Drops=new PNDropService(session,service.Containers);session.RegisterCleanup(service.Drops.Dispose);
         service.ItemUse=new PNItemUseService(session,service.Containers);session.RegisterCleanup(service.ItemUse.Dispose);
         service.Carry=new PNCarryService(session,service.Containers);session.RegisterCleanup(service.Carry.Dispose);
+        service.Crafting=new PNCraftService(session,service.Containers,service.Sync,service.Worlds);session.RegisterCleanup(service.Crafting.Dispose);
         service.HeldItems=new PNHeldItemService(session,service.Containers);session.RegisterCleanup(service.HeldItems.Dispose);
         service.ControlLayouts=new PNControlLayoutService(session,service.Containers);session.RegisterCleanup(service.ControlLayouts.Dispose);
         service.Saves=new PNWorldSaveService(session,service.Worlds,service.Lifetimes,System.IO.Path.Combine(Application.persistentDataPath,"WorldSaves"));
@@ -164,7 +167,7 @@ public sealed class PNGameSession : MonoBehaviour
     }
     private void TickContainers()
     {
-        try{Containers?.Tick(Time.unscaledDeltaTime);Drops?.Tick(Time.unscaledDeltaTime);ItemUse?.Tick(Time.deltaTime);Carry?.Tick(Time.deltaTime);HeldItems?.Tick();ControlLayouts?.Tick();}
+        try{Containers?.Tick(Time.unscaledDeltaTime);Drops?.Tick(Time.unscaledDeltaTime);ItemUse?.Tick(Time.deltaTime);Carry?.Tick(Time.deltaTime);Crafting?.Tick(Time.deltaTime);HeldItems?.Tick();ControlLayouts?.Tick();}
         catch(Exception error){Debug.LogException(error,this);}
     }
     private void FlushSync()

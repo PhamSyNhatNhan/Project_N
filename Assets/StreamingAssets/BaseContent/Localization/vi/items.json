@@ -26,5 +26,17 @@
   "project_n:item.machine_gear.name": "Bánh răng",
   "project_n:item.machine_gear.text": "Linh kiện nặng, cầm bằng hai tay. Lắp vào máy thì máy chạy.",
   "project_n:item.machine_frame.name": "Khung máy",
-  "project_n:item.machine_frame.text": "Máy chờ lắp bánh răng; có bánh răng thì cho ra gỗ."
+  "project_n:item.machine_frame.text": "Máy chờ lắp bánh răng; có bánh răng thì cho ra gỗ.",
+  "project_n:interact.open_furnace": "Mở lò nung",
+  "project_n:item.workbench.name": "Bàn chế tạo",
+  "project_n:item.workbench.text": "Đứng gần bàn thì làm được nhiều món hơn.",
+  "project_n:item.furnace.name": "Lò nung",
+  "project_n:item.furnace.text": "Bỏ quặng vào, lò nung từng món một thành thỏi.",
+  "project_n:item.copper_ore.name": "Quặng đồng",
+  "project_n:item.copper_ore.text": "Đá lẫn đồng, nung trong lò thành thỏi.",
+  "project_n:item.copper_ingot.name": "Thỏi đồng",
+  "project_n:item.copper_ingot.text": "Đồng đã nung, dùng làm đồ.",
+  "project_n:item.copper_helmet.name": "Mũ đồng",
+  "project_n:item.copper_helmet.text": "Mũ giáp đồng, đội lên đầu cho trâu hơn.",
+  "project_n:item_tag.material.name": "Nguyên liệu"
 }

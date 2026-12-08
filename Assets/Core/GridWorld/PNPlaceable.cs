@@ -18,7 +18,7 @@ public static class PNPlaceableLimits
 }
 
 // EN: The `data` payload of a placeable. Required: footprint ({"width","depth"} in cells, 1 to 8). Optional: blocksPath (default true), blocksSight (false), breakable (true), health (10, 1 to 100000, needs
-//     breakable), spawnBlock (false: monsters do not spawn within safetyRadius), spawnRateScale (1, 0 to 4: scales the spawn rate within safetyRadius), safetyRadius (0, metres, 0 to 32), work ({"types","left","minPower","enemy"}, see PNPlaceableWork: a thing that can be brought down by work packets), params (for the logic class).
+//     breakable), spawnBlock (false: monsters do not spawn within safetyRadius), spawnRateScale (1, 0 to 4: scales the spawn rate within safetyRadius), safetyRadius (0, metres, 0 to 32), work ({"types","left","minPower","enemy"}, see PNPlaceableWork: a thing that can be brought down by work packets), interactable, loot, station (IT7: the crafting station it is), params (for the logic class).
 //     blocksSight, spawnBlock, spawnRateScale and safetyRadius are data for the spawner and the sight rules of later steps; this step only stores and validates them.
 public sealed class PNPlaceableSettings
 {
@@ -37,6 +37,8 @@ public sealed class PNPlaceableSettings
     [JsonIgnore] public string Interactable { get; }
     // IT3: the registered loot table rolled when the thing is broken (not when it is taken away), or null. The grid world only carries the id; the game's drop service reads it.
     [JsonIgnore] public string Loot { get; }
+    // IT7: the registered crafting station this thing is (Docs/ItemFoundationPlan.md 3.10), or null.
+    [JsonIgnore] public string Station { get; }
     [JsonIgnore] public JToken Params { get; }
 
     public PNPlaceableSettings(JToken data)
@@ -68,10 +70,15 @@ public sealed class PNPlaceableSettings
             if (obj["loot"].Type != JTokenType.String || !EveId.TryParse((string)obj["loot"], out var lootId)) throw new FormatException("placeable loot must be a registered loot table id.");
             Loot = lootId.ToString();
         }
+        if (obj["station"] != null)
+        {
+            if (obj["station"].Type != JTokenType.String || !EveId.TryParse((string)obj["station"], out var stationId)) throw new FormatException("placeable station must be a registered station id.");
+            Station = stationId.ToString();
+        }
         if (obj["params"] != null && !(obj["params"] is JObject)) throw new FormatException("placeable params must be an object.");
         Params = obj["params"]?.DeepClone();
     }
-    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "params" };
+    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params" };
     private static int Int(JObject obj, string field, string name)
         => obj[field]?.Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable " + name + " must be an integer.");
     private static bool Bool(JObject obj, string field, bool fallback)
@@ -166,6 +173,8 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
             if (interactable != null) context.Require<PNInteractableDefinition>(interactable, "placeable interactable");
             var loot = (data as JObject)?["loot"];
             if (loot != null) context.Require<PNLootTableDefinition>(loot, "placeable loot");
+            var station = (data as JObject)?["station"];
+            if (station != null) context.Require<PNStationDefinition>(station, "placeable station");
         };
     private static PNPlaceableSettings Check(JToken data, Action<JToken> validateParams)
     {

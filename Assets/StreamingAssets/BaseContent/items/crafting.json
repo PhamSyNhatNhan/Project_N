@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "items": [
+        { "id": "project_n:workbench", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_workbench", "cooldown": 0.2 } } ] },
+        { "id": "project_n:furnace", "maxStack": 5, "tags": ["project_n:furniture"], "parts": [ { "part": "project_n:place_object", "data": { "placeable": "project_n:placeable_furnace", "cooldown": 0.2 } } ] },
+        { "id": "project_n:copper_ore", "maxStack": 999, "tags": ["project_n:material"] },
+        { "id": "project_n:copper_ingot", "maxStack": 999, "tags": ["project_n:material"] },
+        { "id": "project_n:copper_helmet", "tags": ["project_n:equipment", "project_n:armor_head"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:health", "value": 40 } ] } } ] }
+      ],
+      "containerTypes": [
+        { "id": "project_n:furnace_slots", "scope": "project_n:scope_placed", "slots": 2, "visibility": "openers", "description": "A furnace (plan 0.22): slot 0 is what waits to be smelted (the stack is the queue), slot 1 what came out." }
+      ],
+      "stations": [
+        { "id": "project_n:workbench", "mode": "instant", "range": 3, "description": "Standing within 3 m of a workbench, its recipes are made at once from the bag." },
+        { "id": "project_n:furnace", "mode": "process", "range": 3, "container": "project_n:furnace_slots", "description": "Smelts what lies in its in slot, one at a time, while the world runs." }
+      ],
+      "instances": [
+        { "id": "project_n:placeable_workbench", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "station": "project_n:workbench", "loot": "project_n:loot.workbench" } },
+        { "id": "project_n:placeable_furnace", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 2 }, "blocksPath": false, "health": 20, "interactable": "project_n:open_station", "station": "project_n:furnace", "loot": "project_n:loot.furnace" } }
+      ],
+      "lootTables": [
+        { "id": "project_n:loot.workbench", "rolls": 1, "entries": [ { "item": "project_n:workbench" } ], "description": "A broken workbench gives itself back." },
+        { "id": "project_n:loot.furnace", "rolls": 1, "entries": [ { "item": "project_n:furnace" } ], "description": "A broken furnace gives itself back; what it held is spilled besides." }
+      ],
+      "recipes": [
+        { "id": "project_n:recipe.workbench", "inputs": [ { "item": "project_n:wood", "count": 10 } ], "outputs": [ { "item": "project_n:workbench" } ], "description": "By hand." },
+        { "id": "project_n:recipe.torch", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 1 } ], "outputs": [ { "item": "project_n:torch", "count": 2 } ] },
+        { "id": "project_n:recipe.wooden_crate", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 8 } ], "outputs": [ { "item": "project_n:wooden_crate" } ] },
+        { "id": "project_n:recipe.practice_blade", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 7 } ], "outputs": [ { "item": "project_n:practice_blade" } ] },
+        { "id": "project_n:recipe.furnace", "station": "project_n:workbench", "inputs": [ { "item": "project_n:wood", "count": 4 }, { "item": "project_n:stone_block", "count": 20 } ], "outputs": [ { "item": "project_n:furnace" } ] },
+        { "id": "project_n:recipe.copper_helmet", "station": "project_n:workbench", "inputs": [ { "item": "project_n:copper_ingot", "count": 5 } ], "outputs": [ { "item": "project_n:copper_helmet" } ] },
+        { "id": "project_n:recipe.copper_ingot", "station": "project_n:furnace", "inputs": [ { "item": "project_n:copper_ore", "count": 3 } ], "outputs": [ { "item": "project_n:copper_ingot" } ], "time": 3, "description": "Smelted in a furnace." }
+      ]
+    }
+  }
+}

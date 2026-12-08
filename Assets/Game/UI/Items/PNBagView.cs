@@ -34,6 +34,17 @@ internal sealed class PNBagView : IDisposable
     private readonly Label detailName, detailText, cursorCount;
     private readonly Button useButton, splitButton, dropButton, bagButton, pageButton, closeButton;
     private readonly List<Slot> bagSlots = new List<Slot>(), wornSlots = new List<Slot>(), chestSlots = new List<Slot>(), barSlots = new List<Slot>();
+    // Crafting (IT7): the recipes this player can see here (by hand, and of the instant stations near), how many each can be made, the bar of an open process station.
+    private sealed class RecipeSlot { public VisualElement Root; public PNItemIcon Icon; public Label Count; public PNRecipeDefinition Recipe; public int Possible; }
+    private readonly VisualElement craftColumn, progress, progressFill;
+    private readonly List<RecipeSlot> recipeSlots = new List<RecipeSlot>();
+    private readonly List<PNContainer> craftSources = new List<PNContainer>();
+    private readonly Dictionary<EveId, int> reserved = new Dictionary<EveId, int>();
+    private PNRecipeDefinition lookedRecipe, holding;
+    private int holdStep;
+    private float holdNext, reservedAt;
+    private ulong reservedBag;
+    private string craftSignature = "";
     private readonly PNItemInput input = new PNItemInput();
     private readonly PNItemHand hand = new PNItemHand();
     private readonly PNMenuLock padLock;
@@ -64,6 +75,9 @@ internal sealed class PNBagView : IDisposable
         screen = Box("bag-screen", "pn-bag-fill", false); root.Add(screen);
         var column = Box("bag-column", "pn-bag-column", false); screen.Add(column);
         chestGrid = Box("bag-chest", "pn-bag-grid", false); column.Add(chestGrid);
+        progress = Box("bag-progress", "pn-bag-progress", false); column.Add(progress);
+        progressFill = Box("bag-progress-fill", "pn-bag-progress-fill", false); progress.Add(progressFill);
+        craftColumn = Box("bag-craft", "pn-bag-craft", false); screen.Add(craftColumn);
         var middle = Box("bag-middle", "pn-bag-middle", false); column.Add(middle);
         var main = Box("bag-main", "pn-bag-main", false); middle.Add(main);
         wornColumn = Box("bag-worn", "pn-bag-worn", false); main.Add(wornColumn);
@@ -148,6 +162,7 @@ internal sealed class PNBagView : IDisposable
         else if (!chestKey.Equals(chest.Key)) { chestKey = chest.Key; if (!IsOpen) Open(); signature = ""; }
         hand.Track(actor);
         ReadInput();
+        Crafting(world);
         // What is held follows the selected quick slot (plan 0.21): the host is told once per change or world.
         game.HeldItems?.SelectLocal(Selected, world, game.Sync);
         if (skill != null) skill.AimPoint = IsOpen ? null : aimPoint;
@@ -254,7 +269,7 @@ internal sealed class PNBagView : IDisposable
     internal void Close()
     {
         if (!IsOpen) return;
-        IsOpen = false; held = null; looked = null; padLock.Release();
+        IsOpen = false; held = null; looked = null; lookedRecipe = null; holding = null; padLock.Release();
         if (chestKey.IsValid && game != null && game.Sync != null)
             game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.CloseCommand, new JObject { ["type"] = chestKey.Type.ToString(), ["owner"] = chestKey.Owner });
         signature = "";
@@ -436,6 +451,7 @@ internal sealed class PNBagView : IDisposable
     }
     private void Details()
     {
+        if (IsOpen && lookedRecipe != null && RecipeDetails(lookedRecipe)) return;
         var at = looked ?? (Where.Bag, Selected);
         var entry = IsOpen ? EntryAt(at.Where, at.Index) : null;
         details.style.visibility = entry == null ? Visibility.Hidden : Visibility.Visible;
@@ -453,6 +469,139 @@ internal sealed class PNBagView : IDisposable
         splitButton.text = PNLocalization.Text("project_n:ui.bag.split");
         dropButton.text = PNLocalization.Text("project_n:ui.bag.drop");
     }
+
+    // ---- crafting (IT7) ----
+    private void Crafting(EveWorldContext world)
+    {
+        var craft = game.Crafting; var hub = game.Session.Registry;
+        // An answer came (the bag changed) or it is taking too long: what was promised is counted from the bag again.
+        DropAnswered();
+        craftSources.Clear(); craftSources.Add(bag);
+        var stations = new HashSet<EveId>();
+        if (craft != null && actor != null && world != null)
+        {
+            foreach (var key in craft.ChestsNear(world, actor.transform.position)) { var c = game.Containers.Find(key); if (c != null) craftSources.Add(c); }
+            stations = craft.StationsNear(world, actor.transform.position);
+        }
+        var sb = new StringBuilder().Append(IsOpen).Append(phone).Append(PNLocalization.Revision).Append('|');
+        foreach (var c in craftSources) sb.Append(c.Key.ToString()).Append(':').Append(c.Version).Append(',');
+        foreach (var s in stations.OrderBy(x => x.ToString(), StringComparer.Ordinal)) sb.Append(s.ToString()).Append(',');
+        foreach (var r in reserved) sb.Append(r.Key.ToString()).Append('=').Append(r.Value).Append(',');
+        string key2 = sb.ToString();
+        if (key2 != craftSignature)
+        {
+            craftSignature = key2;
+            var book = PNRecipeBook.Of(hub);
+            var shown = book.All.Where(r =>
+            {
+                if (!r.Station.HasValue) return true;
+                var station = book.StationOf(r);
+                return station != null && station.Mode == PNStationMode.Instant && stations.Contains(station.Id);
+            }).ToList();
+            if (shown.Count != recipeSlots.Count || shown.Where((r, i) => !ReferenceEquals(recipeSlots[i].Recipe, r)).Any())
+            {
+                craftColumn.Clear(); recipeSlots.Clear();
+                foreach (var r in shown) { var slot = MakeRecipe(r); recipeSlots.Add(slot); craftColumn.Add(slot.Root); }
+                if (lookedRecipe != null && !shown.Contains(lookedRecipe)) lookedRecipe = null;
+            }
+            foreach (var slot in recipeSlots)
+            {
+                slot.Possible = PNCraft.Possible(hub, slot.Recipe, craftSources, PNRecipeLimits.MaxBatch, Reserved);
+                var output = slot.Recipe.Outputs[0];
+                var entry = PNItemCatalog.Of(hub).TryGet(output.Item, out var found) ? found : null;
+                slot.Icon.Show(entry?.Identity, entry?.Definition);
+                slot.Count.text = output.Count > 1 ? output.Count.ToString() : "";
+                // Missing ingredients dim the recipe; it stays in the list (plan 0.22).
+                slot.Root.style.opacity = slot.Possible > 0 ? 1f : .38f;
+            }
+            signature = "";
+        }
+        craftColumn.style.display = IsOpen && recipeSlots.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+        // Holding the button repeats, faster the longer it is held (Terraria's rhythm).
+        if (holding != null)
+        {
+            var pointer = UnityEngine.InputSystem.Pointer.current;
+            if (!IsOpen || pointer == null || !pointer.press.isPressed || !recipeSlots.Any(x => ReferenceEquals(x.Recipe, holding))) holding = null;
+            else if (Time.unscaledTime >= holdNext)
+            {
+                holdStep++;
+                if (!CraftNow(holding, PNCraft.HoldBatch(holdStep))) holding = null;
+                holdNext += (float)PNCraft.HoldWait(holdStep);
+                if (holdNext < Time.unscaledTime) holdNext = Time.unscaledTime + (float)PNCraft.FastStep;
+            }
+        }
+        // The bar of an open process station (the furnace).
+        float? done = null;
+        if (IsOpen && chest != null && craft != null && world != null && PNRecipeBook.Of(hub) != null && hub.Stations().Snapshot().Values.Any(s => s.Container.HasValue && hub.ContainerTypes().ResolveIdentity(s.Container.Value) == chest.Type.Id))
+        {
+            int at = chest.Key.Owner.LastIndexOf('@');
+            done = craft.Progress(world, at > 0 ? chest.Key.Owner.Substring(0, at) : chest.Key.Owner) ?? 0f;
+        }
+        progress.style.display = done.HasValue ? DisplayStyle.Flex : DisplayStyle.None;
+        if (done.HasValue) progressFill.style.width = Length.Percent(done.Value * 100f);
+    }
+    private int Reserved(EveId item) => reserved.TryGetValue(item, out var n) ? n : 0;
+    // A craft asked in the same frame the answer arrived must not count the answered ingredients twice.
+    private void DropAnswered() { if (reserved.Count > 0 && bag != null && (bag.Version != reservedBag || Time.unscaledTime - reservedAt > 1.5f)) reserved.Clear(); }
+
+    private RecipeSlot MakeRecipe(PNRecipeDefinition recipe)
+    {
+        var slot = new RecipeSlot { Recipe = recipe, Root = Box("recipe-" + recipe.Id.Path, "pn-slot", true) };
+        slot.Root.AddToClassList("pn-slot-recipe");
+        slot.Icon = new PNItemIcon(); slot.Icon.AddToClassList("pn-slot-icon"); slot.Root.Add(slot.Icon);
+        slot.Count = Text("pn-slot-count"); slot.Root.Add(slot.Count);
+        slot.Root.RegisterCallback<PointerDownEvent>(e => { if (e.button == 0) PressRecipe(recipe); e.StopPropagation(); });
+        slot.Root.RegisterCallback<PointerEnterEvent>(e => { if (!phone && IsOpen) { lookedRecipe = recipe; signature = ""; } });
+        slot.Root.RegisterCallback<PointerLeaveEvent>(e => { if (!phone && ReferenceEquals(lookedRecipe, recipe)) { lookedRecipe = null; signature = ""; } });
+        return slot;
+    }
+    // One press makes one; holding goes on (Refresh).
+    private void PressRecipe(PNRecipeDefinition recipe)
+    {
+        if (!IsOpen) return;
+        held = null; lookedRecipe = recipe; signature = "";
+        if (!CraftNow(recipe, 1)) return;
+        holding = recipe; holdStep = 0; holdNext = Time.unscaledTime + (float)PNCraft.HoldWait(0);
+    }
+    // Asks the host for up to `times` crafts; the ingredients asked for are counted as gone until the bag answers. False when nothing can be made now.
+    private bool CraftNow(PNRecipeDefinition recipe, int times)
+    {
+        var hub = game.Session.Registry;
+        DropAnswered();
+        int possible = PNCraft.Possible(hub, recipe, craftSources, PNRecipeLimits.MaxBatch, Reserved);
+        times = Math.Min(times, possible);
+        if (times < 1) { refused = Time.unscaledTime; return false; }
+        game.Sync.Send(PNSyncTarget.Session, PNCraftIds.CraftCommand, new JObject { ["recipe"] = recipe.Id.ToString(), ["count"] = times });
+        var catalog = PNItemCatalog.Of(hub);
+        foreach (var input in recipe.Inputs)
+            if (input.Item.HasValue && catalog.TryGet(input.Item.Value, out var entry)) reserved[entry.Identity] = Reserved(entry.Identity) + input.Count * times;
+        reservedAt = Time.unscaledTime; reservedBag = bag.Version;
+        return true;
+    }
+    private bool RecipeDetails(PNRecipeDefinition recipe)
+    {
+        var hub = game.Session.Registry; var catalog = PNItemCatalog.Of(hub);
+        if (!catalog.TryGet(recipe.Outputs[0].Item, out var output)) return false;
+        details.style.visibility = Visibility.Visible;
+        detailIcon.Show(output.Identity, output.Definition);
+        detailName.text = PNLocalization.Text(output.Definition.NameKey) + (recipe.Outputs[0].Count > 1 ? " ×" + recipe.Outputs[0].Count : "");
+        var text = new StringBuilder();
+        foreach (var input in recipe.Inputs)
+        {
+            string name = input.Item.HasValue && catalog.TryGet(input.Item.Value, out var e) ? PNLocalization.Text(e.Definition.NameKey) : PNLocalization.Text(input.Tag.Value.Namespace + ":item_tag." + input.Tag.Value.Path + ".name");
+            text.Append(name).Append("  ").Append(PNCraft.Have(hub, input, craftSources, Reserved)).Append('/').Append(input.Count).Append('\n');
+        }
+        detailText.text = text.ToString().TrimEnd('\n');
+        useButton.style.display = splitButton.style.display = dropButton.style.display = DisplayStyle.None;
+        return true;
+    }
+
+    // For reviews: craft without a pointer; how many of a recipe this screen thinks can be made.
+    internal bool CraftRecipe(string recipe, int times = 1) { var r = recipeSlots.FirstOrDefault(x => x.Recipe.Id.ToString() == recipe); return r != null && CraftNow(r.Recipe, times); }
+    internal int RecipePossible(string recipe) => recipeSlots.FirstOrDefault(x => x.Recipe.Id.ToString() == recipe)?.Possible ?? -1;
+    internal IEnumerable<string> RecipesShown => recipeSlots.Select(x => x.Recipe.Id.ToString());
+    internal float ProgressShown => progress.style.display.value == DisplayStyle.Flex ? progressFill.style.width.value.value / 100f : -1f;
+    internal bool ReservedAny => reserved.Count > 0;
 
     // For reviews: act on a slot without a pointer ("bag", "worn" or "chest").
     private static Where Parse(string where) => (Where)Enum.Parse(typeof(Where), where, true);

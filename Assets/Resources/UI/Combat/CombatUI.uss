@@ -321,6 +321,11 @@
 .pn-quick-bag-icon { width: 30px; height: 30px; }
 .pn-bag-close { position: absolute; right: 200px; top: 24px; }
 .pn-bag-cursor { position: absolute; width: 40px; height: 40px; }
+/* Crafting (IT7): the recipes stand in a column at the left, no backdrop; a recipe that cannot be made now is dimmed. The bar of an open furnace sits under its slots. */
+.pn-bag-craft { position: absolute; left: 28px; top: 28px; bottom: 96px; width: 190px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
+.pn-slot-recipe { border-color: rgba(255,255,255,0.45); }
+.pn-bag-progress { width: 120px; height: 6px; margin: -10px 0 16px 0; border-radius: 3px; border-width: 1px; border-color: rgba(255,255,255,0.7); overflow: hidden; }
+.pn-bag-progress-fill { height: 100%; width: 0; background-color: rgb(255,255,255); border-radius: 3px; }
 .pn-bag-phone .pn-slot { width: 58px; height: 58px; }
 .pn-bag-phone .pn-bag-grid { width: 650px; }
 .pn-bag-phone .pn-bag-main { width: 650px; }

@@ -189,6 +189,10 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNHeldItemIds.SelectCommand,typeof(PNHeldItemSelectHandler),()=>new PNHeldItemSelectHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.SortCommand,typeof(PNContainerSortCommandHandler),()=>new PNContainerSortCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.CloseCommand,typeof(PNContainerCloseCommandHandler),()=>new PNContainerCloseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        // Crafting (IT7): the craft command, what process stations work on (per world) and which containers each person has open (session).
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNCraftIds.CraftCommand,typeof(PNCraftCommandHandler),()=>new PNCraftCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        hub.SyncStates().Register(new PNSyncStateDefinition(PNCraftIds.StationState,1,PNCraftService.StationStateBytes,PNSyncTargets.WorldObject));
+        hub.SyncStates().Register(new PNSyncStateDefinition(PNCraftIds.OpenedState,1,PNCraftService.OpenedStateBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNCarryIds.PutDownCommand,typeof(PNCarryPutDownCommandHandler),()=>new PNCarryPutDownCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif

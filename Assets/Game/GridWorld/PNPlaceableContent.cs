@@ -26,6 +26,10 @@ public static class PNPlaceableContent
         instances.Register(new PNInteractableDefinition(PNItemUseIds.OpenChestInteraction, typeof(PNOpenChestHandler), () => new PNOpenChestHandler(),
             new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = "project_n:interact.open_chest" }));
         instances.RegisterBase<PNInteractableDefinition>(new EveId("base", PNItemUseIds.OpenChestInteraction.Path), PNItemUseIds.OpenChestInteraction, "project_n", compatible: (original, replacement) => true);
+        // A process station (IT7, the furnace): opened like a chest; its container holds what it works on.
+        instances.Register(new PNInteractableDefinition(PNCraftIds.OpenStationInteraction, typeof(PNOpenStationHandler), () => new PNOpenStationHandler(),
+            new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = PNCraftIds.OpenStationLabel }));
+        instances.RegisterBase<PNInteractableDefinition>(new EveId("base", PNCraftIds.OpenStationInteraction.Path), PNCraftIds.OpenStationInteraction, "project_n", compatible: (original, replacement) => true);
         // Carrying (IT6): picking a thing up by hand, and a machine's slot (its label is set by the host: install or take out).
         instances.Register(new PNInteractableDefinition(PNCarryIds.PickUpInteraction, typeof(PNCarryPickUpHandler), () => new PNCarryPickUpHandler(),
             new JObject { ["range"] = 1.6, ["permission"] = "everyone", ["uses"] = "repeat", ["label"] = "project_n:interact.pick_up_part" }));

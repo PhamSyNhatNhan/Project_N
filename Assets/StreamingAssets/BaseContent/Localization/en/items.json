@@ -26,5 +26,17 @@
   "project_n:item.machine_gear.name": "Gear",
   "project_n:item.machine_gear.text": "A heavy part, carried in both hands. A machine runs with it.",
   "project_n:item.machine_frame.name": "Machine frame",
-  "project_n:item.machine_frame.text": "A machine waiting for a gear; with one it turns out wood."
+  "project_n:item.machine_frame.text": "A machine waiting for a gear; with one it turns out wood.",
+  "project_n:interact.open_furnace": "Open furnace",
+  "project_n:item.workbench.name": "Workbench",
+  "project_n:item.workbench.text": "Standing near it, more things can be made.",
+  "project_n:item.furnace.name": "Furnace",
+  "project_n:item.furnace.text": "Put ore in; it smelts it into ingots one at a time.",
+  "project_n:item.copper_ore.name": "Copper ore",
+  "project_n:item.copper_ore.text": "Stone with copper in it; a furnace smelts it into ingots.",
+  "project_n:item.copper_ingot.name": "Copper ingot",
+  "project_n:item.copper_ingot.text": "Smelted copper, to make things with.",
+  "project_n:item.copper_helmet.name": "Copper helmet",
+  "project_n:item.copper_helmet.text": "A copper helmet; worn on the head, it makes the body sturdier.",
+  "project_n:item_tag.material.name": "Material"
 }

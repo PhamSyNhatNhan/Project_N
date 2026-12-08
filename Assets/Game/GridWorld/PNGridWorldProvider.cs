@@ -156,6 +156,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         {
             itemUse.Enable(context.World, context.Features.Has(PNItemUseIds.BuildFeature));
             var itemWorld = context.World; context.Own(() => itemUse.Disable(itemWorld));
+            // Crafting and process stations (IT7) come with item use.
+            if (PNCraftService.Of(context.World.Session) is PNCraftService craft) { craft.Enable(itemWorld); context.Own(() => craft.Disable(itemWorld)); }
         }
         // Carrying and installing (IT6): the host gives the world's players hands and its machines a slot.
         if (!replica && context.Features.Has(PNCarryIds.Feature) && PNCarryService.Of(context.World.Session) is PNCarryService carry)

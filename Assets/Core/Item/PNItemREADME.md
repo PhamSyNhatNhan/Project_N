@@ -196,6 +196,25 @@ Control layouts gained the conditions `project_n:world_feature` `{feature}`, `pr
 `layout_sandbox_held` keeps the attack on the left mouse button while what is held grants it. The two sandbox test worlds declare `project_n:sandbox_controls` and `project_n:skill_sync`; a body
 coming from the lobby is replaced there (transfer with the player role template).
 
+## Crafting and stations (IT7, plan 0.22)
+
+Registries `stations` and `recipes` (`Assets/Core/Item/PNRecipe.cs`, JSON in `extensions.project_n.stations` / `.recipes`, sample `BaseContent/items/crafting.json`).
+A station is `{id, mode: instant|process, range (0.5–16 m, default 3), container, description}`: an `instant` station has no container; a `process` station names a container type of the placed
+scope with at least 2 slots (slot 0 in, slot 1 out). A recipe is `{id, station?, inputs [{item | tag, count}], outputs [{item, count}], time?, description}` (at most 8 inputs, 4 outputs, counts ≤ 999);
+a recipe of a process station has exactly one item input, one output and `time` > 0, any other recipe has no `time`. No station means by hand. A placeable names its station with `station`.
+
+Crafting (`Assets/Game/Item/PNCraftService.cs`, host): sync command `project_n:craft` `{recipe, count 1–99}` (Session target). The player must be alive, in a world with item use, with free
+hands, within the station's range (distance to the footprint edge). Ingredients come from the bag, then from chests within 3 m; only plain stacks (no state, no contents) count, named inputs
+before tag inputs. All of it is one transaction (`PNCraft.Plan`, at most 64 operations, every source's version expected): the outputs go into the bag, a full bag refuses and nothing is lost.
+Chests within 3 m are sent to a player for counting (`PNContainerService.SetNear`); the session block `project_n:opened_containers` tells each client which containers it really has open.
+
+A process station (`project_n:furnace` sample, interaction `project_n:open_station` "Open furnace") works on slot 0 one item at a time while its world is Ready; the stack is the queue.
+Its progress is the world block `project_n:station_work` (`{w:[[key, done, length, at]]}`, host clock), which a client runs on with the host's clock; late joiners get it. Progress is
+saved with the grid world (section `project_n:stations`, `{works:{key:{recipe, done}}}`) and taken up when the same recipe starts there again. A broken station spills both slots.
+
+The bag screen lists hand recipes and the recipes of instant stations nearby (dimmed when nothing can be made); one press crafts one, holding repeats at Terraria's rhythm
+(`PNCraft.HoldWait`, batches when fast, `PNCraft.HoldBatch`). What was asked is held back from the counts until the bag answers (1.5 s at most). An open furnace shows its slots in the chest row and a bar.
+
 ## Checks
 
 `Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
@@ -207,4 +226,6 @@ runner `.utmp/Items/RunBagReview.ps1`.
 Carrying: `Tests/EveEngine/PNControlLayoutTests.cs`; two processes `Assets/Tests/Coop/PNCarryPlayChecks.cs` (`--pn-carry-coop=<folder> --pn-carry-role=<host|c1> --pn-auto-start=hall
 [--pn-carry-character=<id>]`), runner `.utmp/Items/RunCarryCoop.ps1`; keys and touch buttons in a windowed Player with screenshots: `Assets/Tests/Core/PNCarryPlayReview.cs`
 (`--pn-carry-review=<folder>`), runner `.utmp/Items/RunCarryReview.ps1`. A client's skill input needs `project_n:skill_sync`, which the sandbox test worlds do not declare.
+Crafting: `Tests/EveEngine/PNCraftTests.cs`; two processes `Assets/Tests/Coop/PNCraftPlayChecks.cs` (`--pn-craft-coop=<folder> --pn-craft-role=<host|c1> --pn-auto-start=hall`),
+runner `.utmp/Items/RunCraftCoop.ps1`.
 To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.
