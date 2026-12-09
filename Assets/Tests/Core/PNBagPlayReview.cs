@@ -288,6 +288,72 @@ public sealed class PNBagPlayReview : MonoBehaviour
             Verdict("closing the bag closes the chest", !ui.Bag.IsOpen && !containers.Opened(0).Any());
         }
 
+        // crafting, the furnace, upgrading and sockets (IT7, IT8), looked at on screen
+        var craft = PNCraftService.Of(session);
+        var taken = new HashSet<(int, int)>();
+        PNPlacedObject Place(string id, int width, int depth)
+        {
+            var definition = registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(EveId.Parse(id));
+            var at = body.transform.position - origin; int cx = Mathf.FloorToInt(at.x / size), cz = Mathf.FloorToInt(at.z / size);
+            var offsets = new List<(int, int)>(); for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) offsets.Add((dx, dz));
+            foreach (var (dx, dz) in offsets.OrderBy(o => o.Item1 * o.Item1 + o.Item2 * o.Item2))
+            {
+                int x = cx + dx, z = cz + dz; bool covers = false;
+                for (int i = 0; i < width && !covers; i++) for (int j = 0; j < depth && !covers; j++) if (x + i == cx && z + j == cz || taken.Contains((x + i, z + j))) covers = true;
+                if (covers || !controller.Placements.CanPlace(definition, x, z, 0, out _) || !controller.Placements.TryPlace(definition, x, z, 0, out var placed, out _)) continue;
+                for (int i = 0; i < placed.CellsX; i++) for (int j = 0; j < placed.CellsZ; j++) taken.Add((placed.X + i, placed.Z + j));
+                return placed;
+            }
+            return null;
+        }
+        var socketStation = Place("project_n:placeable_socket_station", 2, 1);
+        var furnace = Place("project_n:placeable_furnace", 2, 2);
+        var anvil = Place("project_n:placeable_anvil", 1, 1);
+        var bench = Place("project_n:placeable_workbench", 2, 1);
+        Verdict("a socket station, a furnace, an anvil and a workbench stand near", socketStation != null && furnace != null && anvil != null && bench != null);
+        Verdict("materials are in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("copper_ingot", 12), 30), new PNItemAdd(bagKey, Make("copper_ore", 30), 31), new PNItemAdd(bagKey, Make("red_gem", 3), 32))).Ok, Describe(Get(bagKey)));
+        yield return new WaitForSeconds(2f);
+        yield return Press(Key.B);
+        yield return Move(At("quick-4"));
+        yield return new WaitForSeconds(.5f);
+        Verdict("near the anvil the sword's details have the upgrade button", ui.Bag.UpgradeShown);
+        yield return Shot("pc_08_anvil");
+        yield return Click(At("bag-upgrade"));
+        yield return new WaitForSeconds(.6f);
+        yield return Move(At("quick-4"));
+        yield return Click(At("bag-upgrade"));
+        yield return new WaitForSeconds(.6f);
+        yield return Move(At("quick-4"));
+        Verdict("two presses of the button raise the sword to +2", PNUpgrades.Level(Get(bagKey)[4]) == 2, PNUpgrades.Level(Get(bagKey)[4]).ToString());
+        yield return Shot("pc_09_upgraded");
+        yield return Move(At("recipe-recipe.anvil"));
+        yield return Shot("pc_10_recipe");
+        yield return Press(Key.B);
+
+        Verdict("the socket station opens", socketStation != null && craft.OpenStation(grid, 0, socketStation.EffectiveKey));
+        yield return Wait("socket screen", () => ui.Bag.IsOpen && ui.Bag.HasChest, 5);
+        yield return Click(At("quick-4")); yield return Click(At("chest-0"));
+        yield return new WaitForSeconds(.6f);
+        Verdict("the sword in the station shows two sockets", ui.Bag.SocketsShown == 2, ui.Bag.SocketsShown.ToString());
+        yield return Click(At("bag-32")); yield return Click(At("socket-0"));
+        yield return new WaitForSeconds(.6f);
+        Verdict("a click puts a gem into a socket", CountOf(Get(bagKey), "red_gem") == 2, Describe(Get(bagKey)));
+        Verdict("the socket station has no progress bar", ui.Bag.ProgressShown < 0f, ui.Bag.ProgressShown.ToString());
+        yield return Move(At("chest-0"));
+        yield return Shot("pc_11_sockets");
+        yield return Press(Key.B);
+        yield return new WaitForSeconds(.5f);
+
+        Verdict("the furnace opens", furnace != null && craft.OpenStation(grid, 0, furnace.EffectiveKey));
+        yield return Wait("furnace screen", () => ui.Bag.IsOpen && ui.Bag.HasChest, 5);
+        yield return Click(At("bag-31"), MouseButton.Left, Key.LeftShift);
+        yield return new WaitForSeconds(4.5f);
+        Verdict("the furnace smelts and shows its bar", ui.Bag.ProgressShown > 0f, ui.Bag.ProgressShown.ToString());
+        yield return Move(At("chest-1"));
+        yield return Shot("pc_12_furnace");
+        yield return Press(Key.B);
+        yield return new WaitForSeconds(.5f);
+
         // phone layout, simulated
         ui.ShowMobileControls = true; ui.Bag.Pick(0);
         yield return new WaitForSeconds(1f);
@@ -307,6 +373,16 @@ public sealed class PNBagPlayReview : MonoBehaviour
         ui.Bag.Pick(1);
         yield return new WaitForSeconds(.5f);
         yield return Shot("phone_04_aim");
+        Verdict("phone: the socket station opens", craft.OpenStation(grid, 0, socketStation.EffectiveKey));
+        yield return Wait("phone socket screen", () => ui.Bag.IsOpen && ui.Bag.HasChest, 5);
+        yield return new WaitForSeconds(.5f);
+        yield return Shot("phone_05_sockets");
+        yield return Click(At("bag-close"));
+        Verdict("phone: the furnace opens", craft.OpenStation(grid, 0, furnace.EffectiveKey));
+        yield return Wait("phone furnace screen", () => ui.Bag.IsOpen && ui.Bag.HasChest, 5);
+        yield return new WaitForSeconds(1f);
+        yield return Shot("phone_06_furnace");
+        yield return Click(At("bag-close"));
         ui.ShowMobileControls = false;
         InputSystem.RemoveDevice(keyboard); InputSystem.RemoveDevice(mouse);
     }

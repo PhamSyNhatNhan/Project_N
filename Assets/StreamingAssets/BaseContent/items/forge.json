@@ -27,6 +27,7 @@
       ],
       "lootTables": [
         { "id": "project_n:loot.anvil", "rolls": 1, "entries": [ { "item": "project_n:anvil" } ], "description": "A broken anvil gives itself back." },
+        { "id": "project_n:loot.gem_test", "rolls": 1, "entries": [ { "item": "project_n:red_gem" } ], "description": "Test of gems from enemies: the Starkeeper table points here (about one kill in four). Goes away with the sample gem." },
         { "id": "project_n:loot.socket_station", "rolls": 1, "entries": [ { "item": "project_n:socket_station" } ], "description": "A broken socket station gives itself back; the item in its slot is spilled besides." }
       ],
       "recipes": [

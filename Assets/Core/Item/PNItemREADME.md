@@ -196,6 +196,9 @@ Control layouts gained the conditions `project_n:world_feature` `{feature}`, `pr
 `layout_sandbox_held` keeps the attack on the left mouse button while what is held grants it. The two sandbox test worlds declare `project_n:sandbox_controls` and `project_n:skill_sync`; a body
 coming from the lobby is replaced there (transfer with the player role template).
 
+A held item's attack is bound only once the body may execute (`PNWorldGameplay.CanExecute`): during a transfer or right after a world is built from a save it is retried the next frame.
+Binding too early threw and put the profile on the failed list for the whole session (found by the save check, IT9).
+
 ## Crafting and stations (IT7, plan 0.22)
 
 Registries `stations` and `recipes` (`Assets/Core/Item/PNRecipe.cs`, JSON in `extensions.project_n.stations` / `.recipes`, sample `BaseContent/items/crafting.json`).
@@ -230,6 +233,7 @@ Sockets are a container inside the item (scope `item`): part `project_n:sockets 
 (`attach.weapon_sockets`); container type `gem_sockets` (2 slots, filter tag `project_n:gem`, one each). `PNSockets.Insert` / `Take` return the new stack; the item core checks the filter.
 A gem is part `project_n:gem {modifiers}`. Extra stats of a stack: registry `itemStatSources` (Game); `PNItemStats.Of(hub, stack, own)` returns the item's own modifiers plus each
 source in id order (`project_n:gems`, `project_n:upgrade` = own × bonus × level). The held and worn services both use it.
+The sample gem also drops from the Starkeeper (`loot.gem_test`, about one kill in four); gem, table and its entry go together when the real socket system arrives.
 
 Game (`Assets/Game/Item/PNForgeService.cs`, host, one per play session): sync commands `project_n:upgrade_item {slot}` (the rule's station within range; price from the bag, then chests
 within 3 m) and `project_n:socket_gem {socket, gem?}` (the sender must have a hold station open whose slot holds an item with sockets for that station; with `gem` a bag slot's gem goes in,
@@ -252,4 +256,6 @@ Crafting: `Tests/EveEngine/PNCraftTests.cs`; two processes `Assets/Tests/Coop/PN
 runner `.utmp/Items/RunCraftCoop.ps1`.
 Upgrading and socketing: `Tests/EveEngine/PNForgeTests.cs`; two processes `Assets/Tests/Coop/PNForgePlayChecks.cs` (`--pn-forge-coop=<folder> --pn-forge-role=<host|c1> --pn-auto-start=hall`),
 runner `.utmp/Items/RunForgeCoop.ps1`. A "full bag" in such a check must also fill the stack the returning item would merge into.
+A real save to a file and reload in a second process (containers, bag, drops, a working furnace, the socket station, the held attack): `Assets/Tests/Coop/PNItemSavePlayChecks.cs`
+(`--pn-item-save=<folder> --pn-item-save-phase=<write|read> --pn-auto-start=hall`), runner `.utmp/Items/RunItemSave.ps1`. All runners take `-Player <build folder>`.
 To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.

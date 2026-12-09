@@ -629,7 +629,7 @@ internal sealed class PNBagView : IDisposable
         }
         // The bar of an open process station (the furnace).
         float? done = null;
-        if (IsOpen && chest != null && craft != null && world != null && PNRecipeBook.Of(hub) != null && hub.Stations().Snapshot().Values.Any(s => s.Container.HasValue && hub.ContainerTypes().ResolveIdentity(s.Container.Value) == chest.Type.Id))
+        if (IsOpen && chest != null && craft != null && world != null && PNRecipeBook.Of(hub) != null && hub.Stations().Snapshot().Values.Any(s => s.Mode == PNStationMode.Process && s.Container.HasValue && hub.ContainerTypes().ResolveIdentity(s.Container.Value) == chest.Type.Id))
         {
             int at = chest.Key.Owner.LastIndexOf('@');
             done = craft.Progress(world, at > 0 ? chest.Key.Owner.Substring(0, at) : chest.Key.Owner) ?? 0f;

@@ -110,7 +110,8 @@ public sealed class PNHeldItemService : IDisposable
         if (h.Bindings != null && skill != null && !ReferenceEquals(h.Bindings, skill.Bindings)) { h.Lease = null; h.Bindings = null; h.Slot = h.Profile = default; }
         if (h.Stat != null && !ReferenceEquals(h.Stat, stat)) { h.Stat = null; h.StatPart = null; h.StatStack = null; h.StatApplied = false; }
         var slot = part?.Slot ?? default; var profile = part?.Profile ?? default;
-        if (skill != null && skill.IsReady && skill.Bindings != null && (h.Slot != slot || h.Profile != profile))
+        // A body still entering a world (a transfer, a world just built from a save) may not change its bindings yet: it is asked again next frame.
+        if (skill != null && skill.IsReady && skill.Bindings != null && (h.Slot != slot || h.Profile != profile) && (part == null || PNWorldGameplay.CanExecute(skill)))
         {
             ReleaseLease(h);
             if (part != null && !failedProfiles.Contains(profile))

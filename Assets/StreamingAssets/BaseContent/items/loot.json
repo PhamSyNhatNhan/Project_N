@@ -3,7 +3,7 @@
   "extensions": {
     "project_n": {
       "lootTables": [
-        { "id": "project_n:loot.starkeeper", "rolls": [1, 2], "entries": [ { "item": "project_n:wood", "weight": 3, "count": [2, 5] }, { "item": "project_n:health_potion", "weight": 1, "chance": 0.5 } ], "ownerSeconds": 5, "description": "Sample: what a Starkeeper drops in a world that keeps drops (sandbox test worlds)." },
+        { "id": "project_n:loot.starkeeper", "rolls": [1, 2], "entries": [ { "item": "project_n:wood", "weight": 24, "count": [2, 5] }, { "item": "project_n:health_potion", "weight": 8, "chance": 0.5 }, { "table": "project_n:loot.gem_test", "weight": 7 } ], "ownerSeconds": 5, "description": "Sample: what a Starkeeper drops in a world that keeps drops (sandbox test worlds)." },
         { "id": "project_n:loot.crate", "rolls": 1, "entries": [ { "item": "project_n:wood", "weight": 3, "count": [3, 6] }, { "table": "project_n:loot.crate_extra", "chance": 0.5 } ], "description": "Sample: a broken wooden crate; mostly wood, sometimes something else, now and then nothing." },
         { "id": "project_n:loot.chest", "rolls": 1, "entries": [ { "item": "project_n:wooden_crate" } ], "description": "A broken chest gives itself back; what it held is spilled besides." },
         { "id": "project_n:loot.torch", "rolls": 1, "entries": [ { "item": "project_n:torch" } ], "description": "A broken torch gives itself back." },

@@ -115,6 +115,11 @@ namespace ProjectN.Coop.Tests
             var conn = NetworkServer.connections.Values.FirstOrDefault(c => c.authenticationData is PNPeer p && p.Owner > 0 && !(c is LocalConnectionToClient));
             if (conn == null) { Verdict("a client is connected", false); yield break; }
             long ownerId = ((PNPeer)conn.authenticationData).Owner;
+            // L: two stacks already lie in the world before the client has any copy of it (a late joiner); they must come with the first image.
+            var lateAt = controller.Host.transform.position + new Vector3(3f, 0f, 3f);
+            bool lateMade = drops.Spawn(grid, Stack(Wood, 3), lateAt) & drops.Spawn(grid, Stack(Torch, 2), lateAt + new Vector3(1f, 0f, 0f));
+            Verdict("L: two stacks lie in the world before the client subscribes", lateMade && list.Count >= 2, list.Count + " " + Describe(list.All));
+            Mark("L", string.Join(",", list.All.Select(d => d.Id)));
             Manager.SubscribeWorld(conn, grid);
             yield return Wait("c1 grid ready", () => Has("c1-grid-ready"), 120); if (!Has("c1-grid-ready")) yield break;
 
@@ -268,6 +273,12 @@ namespace ProjectN.Coop.Tests
             PNContainer Bag() => containers.Replica != null && containers.Replica.TryGet(bagKey, out var b) ? b : null;
             PNDropView View() => UnityEngine.Object.FindObjectsByType<PNDropView>(FindObjectsSortMode.None).FirstOrDefault();
             void Pick(int id) => Game.Sync.Send(PNSyncTarget.Session, PNDropIds.PickupCommand, new JObject { ["id"] = id });
+
+            // L: the stacks that lay there before this client joined
+            yield return Wait("L", () => Has("L"), 60);
+            var lateIds = Read("L").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+            bool lateSeen = false; yield return Wait("L seen", () => lateSeen = lateIds.Count >= 2 && Copies != null && lateIds.All(id => Copies.Get(id) != null), 20);
+            Verdict("c1: L: the stacks that lay there before it joined are in its copy with the right items and counts", lateSeen && lateIds.Select(id => Copies.Get(id)).Any(d => d.Stack.Item.ToString() == Wood.ToString() && d.Stack.Count == 3) && lateIds.Select(id => Copies.Get(id)).Any(d => d.Stack.Item.ToString() == Torch.ToString() && d.Stack.Count == 2), Describe(Copies));
 
             // A
             yield return Wait("A", () => Has("A"), 120);
