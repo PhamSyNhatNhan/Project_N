@@ -164,6 +164,7 @@ Material:
     - _DoubleSidedGIMode: 0
     - _DoubleSidedNormalMode: 2
     - _DstBlend: 10
+    - _DstBlendAlpha: 10
     - _Emission: 4.29
     - _EnableBlendModePreserveSpecularLighting: 0
     - _EnableFogOnTransparent: 1
@@ -180,9 +181,11 @@ Material:
     - _QueueControl: 0
     - _QueueOffset: 0
     - _RenderQueueType: 3
+    - _ScreenSpaceReflectionsContributeTransparent: 1
     - _SmoothnessTextureChannel: 0
     - _SpecularHighlights: 1
     - _SrcBlend: 5
+    - _SrcBlendAlpha: 1
     - _StencilRef: 0
     - _StencilRefDepth: 1
     - _StencilRefDistortionVec: 4
@@ -205,6 +208,7 @@ Material:
     - _Usealphacenterglow: 0
     - _Usecenterglow: 0
     - _Usedepth: 1
+    - _WritesColor: 1
     - _ZTest: 4
     - _ZTestDepthEqualForOpaque: 4
     - _ZTestTransparent: 4
@@ -230,4 +234,4 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d0353a89b1f911e48b9e16bdc9f2e058, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  version: 10
+  version: 11

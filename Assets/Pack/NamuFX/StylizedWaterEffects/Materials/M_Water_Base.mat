@@ -25,7 +25,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d0353a89b1f911e48b9e16bdc9f2e058, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  version: 10
+  version: 11
 --- !u!21 &2100000
 Material:
   serializedVersion: 8
@@ -105,16 +105,20 @@ Material:
     - _Cull: 0
     - _DistortionStr: 0.1
     - _DstBlend: 10
+    - _DstBlendAlpha: 10
     - _Intensity: 2
     - _MainTexRotation: 0
     - _MaskTexRotation: 0
     - _QueueControl: 0
     - _QueueOffset: 0
     - _Rotation: -90
+    - _ScreenSpaceReflectionsContributeTransparent: 1
     - _SoftParticleFactor: 0.2
     - _SrcBlend: 5
+    - _SrcBlendAlpha: 1
     - _Surface: 1
     - _UseSoftParticle: 0
+    - _WritesColor: 1
     - _ZTest: 4
     - _ZWrite: 0
     - _ZWriteControl: 0

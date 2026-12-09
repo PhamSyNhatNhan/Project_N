@@ -163,6 +163,7 @@ Material:
     - _QueueControl: 0
     - _QueueOffset: 0
     - _RenderQueueType: 1
+    - _ScreenSpaceReflectionsContributeTransparent: 1
     - _SeparateEmission: 2
     - _SeparateFresnel: 0
     - _Sideopacity: 0
@@ -191,6 +192,7 @@ Material:
     - _UseFresnel: 0
     - _UseShadowThreshold: 0
     - _Usesmoothcorners: 0
+    - _WritesColor: 1
     - _ZTestDepthEqualForOpaque: 3
     - _ZTestTransparent: 4
     - _ZWrite: 1
@@ -218,4 +220,4 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d0353a89b1f911e48b9e16bdc9f2e058, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  version: 10
+  version: 11
