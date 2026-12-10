@@ -103,7 +103,7 @@ namespace ProjectN.Coop
     public static class PNGridPlacementWire
     {
         // The most a packet can hold: the ticket and counts, plus 64 Add items of the longest definition and key.
-        public const int PacketBytes=64*(1+4+2+PNGridPlacementLimits.DefinitionChars+4+4+1+4+2+PNSyncLimits.KeyChars)+256;
+        public const int PacketBytes=64*(1+4+2+PNGridPlacementLimits.DefinitionChars+4+4+1+4+2+PNSyncLimits.KeyChars+9)+256;
         public static void WriteGridPlacementPacket(this NetworkWriter w,PNGridPlacementPacket p)
         {
             p.Ticket.Validate();if(p.Items==null||p.Items.Length<1||p.Items.Length>PNGridPlacementLimits.MaxItemsPerPacket)throw new FormatException("Grid placement count.");
@@ -114,6 +114,7 @@ namespace ProjectN.Coop
                 if(item.Kind==PNGridPlacementKind.Remove)continue;
                 if(item.Kind==PNGridPlacementKind.Health){w.WriteInt(item.Health);continue;}
                 w.WriteString(item.Definition);w.WriteInt(item.X);w.WriteInt(item.Z);w.WriteByte((byte)item.Direction);w.WriteInt(item.Health);w.WriteString(item.Key??string.Empty);
+                w.WriteByte((byte)((item.Small?1:0)|(item.Style<<4)));if(item.Small){w.WriteInt(item.Px);w.WriteInt(item.Pz);}
             }
         }
         public static PNGridPlacementPacket ReadGridPlacementPacket(this NetworkReader r)
@@ -129,6 +130,7 @@ namespace ProjectN.Coop
                 else if(item.Kind==PNGridPlacementKind.Add)
                 {
                     item.Definition=r.ReadString();item.X=r.ReadInt();item.Z=r.ReadInt();item.Direction=r.ReadByte();item.Health=r.ReadInt();item.Key=r.ReadString();
+                    int small=r.ReadByte();if((small&0x0E)!=0)throw new FormatException("Grid placement small flag.");item.Small=(small&1)==1;item.Style=small>>4;if(item.Small){item.Px=r.ReadInt();item.Pz=r.ReadInt();}
                     if(item.Key.Length==0)item.Key=null;
                 }
                 PNGridPlacementItem.Validate(item);p.Items[i]=item;

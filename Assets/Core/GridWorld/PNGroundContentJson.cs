@@ -8,6 +8,7 @@ using Newtonsoft.Json.Linq;
 //     "groundShapes":     [ { "id", "factoryId", "size": [sx, sz] (default [1,1]), "variants" (default 1), "params", "description" } ]
 //     "groundShapeRules": [ { "id", "factoryId", "params", "description" } ]
 //     "groundInks":       [ { "id", "description", "color", the ink numbers of PNGroundInkDefinition.Numbers } ]
+//     "placementTags":    [ { "id", "description" } ]   (Docs/PlaceablePlan.md PL1: tags placeables and grounds provide and placement rules ask for)
 //     "grounds":          [ { "id", "extends", "terrain", "mapColor", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "description", "visible" } ]
 //     Factories are registered in code (a pack's factoryId names one). Parsed into pending dictionaries without touching the hub, checked with the batch, committed atomically; ids belong to the pack.
 //     A material with `extends` starts from its parent's effective fields (parent in this batch or already registered, at most PNGroundLimits.MaxExtendsDepth deep). Checks that need every registry
@@ -15,20 +16,22 @@ using Newtonsoft.Json.Linq;
 // VI: JSON hình nền, luật tự bo, vật liệu và mực nền. Factory đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks" };
+    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placementTags" };
     private readonly Dictionary<EveId, PNGroundShapeDefinition> groundShapes = new Dictionary<EveId, PNGroundShapeDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeRulesDefinition> groundRules = new Dictionary<EveId, PNGroundShapeRulesDefinition>();
     private readonly Dictionary<EveId, PNGroundInkDefinition> groundInks = new Dictionary<EveId, PNGroundInkDefinition>();
+    private readonly Dictionary<EveId, PNPlacementTagDefinition> placementTags = new Dictionary<EveId, PNPlacementTagDefinition>();
     private readonly Dictionary<EveId, PNGroundDefinition> groundMaterials = new Dictionary<EveId, PNGroundDefinition>();
     private readonly Dictionary<EveId, (JObject entry, EveContentExtensionDocument document)> pendingGrounds = new Dictionary<EveId, (JObject, EveContentExtensionDocument)>();
 
-    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(groundMaterials.Values);
+    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values);
 
     private void CommitGrounds()
     {
         foreach (var x in groundShapes.Values) hub.GroundShapes().Register(x);
         foreach (var x in groundRules.Values) hub.GroundShapeRules().Register(x);
         foreach (var x in groundInks.Values) hub.GroundInks().Register(x);
+        foreach (var x in placementTags.Values) hub.PlacementTags().Register(x);
         foreach (var x in groundMaterials.Values) hub.Grounds().Register(x);
     }
 
@@ -65,6 +68,14 @@ public sealed partial class PNBuffContentBatch
             var definition = new PNGroundShapeRulesDefinition(id, factory, obj["params"] as JObject, GroundText(obj, "description"));
             groundRules.Add(id, definition);
             foreach (var shape in definition.Rules.Shapes) Reference(shape, document, hub.GroundShapes());
+        }
+        foreach (var token in Array(root["placementTags"]))
+        {
+            var obj = Object(token); Fields(obj, "id", "description");
+            var id = Owned(String(obj, "id"), document);
+            if (placementTags.ContainsKey(id) || hub.PlacementTags().TryGet(id, out _)) throw new FormatException("Duplicate placement tag " + id);
+            try { placementTags.Add(id, new PNPlacementTagDefinition(id, GroundText(obj, "description"))); }
+            catch (ArgumentException error) { throw new FormatException("Placement tag " + id + ": " + error.Message); }
         }
         foreach (var token in Array(root["groundInks"]))
         {
@@ -158,6 +169,7 @@ public static class PNGroundValidation
                 foreach (var shape in rule.Rules.Shapes) if (!ground.AllowsShape(shape.ToString())) throw new FormatException(what + ": its rules " + ground.Rules + " give shape " + shape + ", which it does not allow.");
             }
             if (ground.Look != null && ground.Look.Ink.IsValid && !inks.TryGet(ground.Look.Ink, out _)) throw new FormatException(what + " uses unregistered ink " + ground.Look.Ink + ".");
+            foreach (var tag in ground.Provides) if (!hub.PlacementTags().TryGet(tag, out _)) throw new FormatException(what + " provides unregistered placement tag " + tag + ".");
             foreach (var below in ground.AllowedBelow) if (!grounds.TryGet(below, out _)) throw new FormatException(what + " allows unregistered ground " + below + " below it.");
             foreach (var pattern in ground.Shapes) if (!shapeIds.Any(id => PNGroundDefinition.Matches(pattern, id))) throw new FormatException(what + ": shape pattern " + pattern + " matches no registered shape.");
             ValidateDrawn(ground, shapes, what);

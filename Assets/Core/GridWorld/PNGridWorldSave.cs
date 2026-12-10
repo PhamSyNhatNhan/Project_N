@@ -31,6 +31,10 @@ public sealed class PNGridSavedPlacement
     public string Definition;
     // The authored world object key of a thing with an interactable (G9c); null = the generated one.
     public string Key;
+    // PL2: a small thing's centre in fine ticks (`px`, `pz`; PNPlacementFine); null for a thing on cells. X and Z are then the cells its bounds start at (informative).
+    public (int X, int Z)? Fine;
+    // PL4: which picture of its look (`style`, 0..15; absent = 0).
+    public int Style;
 }
 
 // Where a player stood, by the player's key (`owner:<id>` for the owner id of its identity).
@@ -243,7 +247,10 @@ public sealed class PNGridWorldSnapshot
         foreach (var item in placed)
         {
             if (item == null || item.Id < 1 || !ids.Add(item.Id) || item.Direction < 0 || item.Direction > 3 || item.Health < 0 || item.X < 0 || item.Z < 0 || item.X >= descriptor.Width || item.Z >= descriptor.Depth ||
-                string.IsNullOrEmpty(item.Definition) || item.Definition.Length > PNPlaceableLimits.MaxText || !EveId.TryParse(item.Definition, out _)) throw new FormatException("A saved placed thing is invalid.");
+                string.IsNullOrEmpty(item.Definition) || item.Definition.Length > PNPlaceableLimits.MaxText || !EveId.TryParse(item.Definition, out _) ||
+                item.Fine != null && (item.Fine.Value.X < 0 || item.Fine.Value.Z < 0 || item.Fine.Value.X > (long)descriptor.Width * PNPlacementFine.Lattice || item.Fine.Value.Z > (long)descriptor.Depth * PNPlacementFine.Lattice) ||
+                !PNGridPlacements.StyleOk(item.Style))
+                throw new FormatException("A saved placed thing is invalid.");
         }
         if (players.Count > PNGridSaveLimits.MaxPlayers) throw new FormatException("A save holds at most " + PNGridSaveLimits.MaxPlayers + " players.");
         var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -281,6 +288,8 @@ public sealed class PNGridWorldSnapshot
     {
         var json = new JObject { ["id"] = x.Id, ["def"] = x.Definition, ["x"] = x.X, ["z"] = x.Z, ["dir"] = x.Direction, ["hp"] = x.Health };
         if (x.Key != null) json["key"] = x.Key;
+        if (x.Fine != null) { json["px"] = x.Fine.Value.X; json["pz"] = x.Fine.Value.Z; }
+        if (x.Style != 0) json["style"] = x.Style;
         return json;
     }
 
@@ -335,10 +344,12 @@ public sealed class PNGridWorldSnapshot
         foreach (var item in Items("placed"))
         {
             if (!(item is JObject o)) throw new FormatException("A placed thing is an object.");
-            foreach (var property in o.Properties()) if (property.Name != "id" && property.Name != "def" && property.Name != "x" && property.Name != "z" && property.Name != "dir" && property.Name != "hp" && property.Name != "key") throw new FormatException("Unknown placed field: " + property.Name);
+            foreach (var property in o.Properties()) if (property.Name != "id" && property.Name != "def" && property.Name != "x" && property.Name != "z" && property.Name != "dir" && property.Name != "hp" && property.Name != "key" && property.Name != "px" && property.Name != "pz" && property.Name != "style") throw new FormatException("Unknown placed field: " + property.Name);
+            if ((o["px"] == null) != (o["pz"] == null)) throw new FormatException("A placed small thing has both px and pz.");
             if (o["def"]?.Type != JTokenType.String) throw new FormatException("A placed thing needs its definition id.");
             if (o["key"] != null && o["key"].Type != JTokenType.String) throw new FormatException("A placed thing's key is a string.");
-            placed.Add(new PNGridSavedPlacement { Key = (string)o["key"], Id = Int(o["id"], "id"), Definition = (string)o["def"], X = Int(o["x"], "x"), Z = Int(o["z"], "z"), Direction = Int(o["dir"], "direction"), Health = Int(o["hp"], "health") });
+            placed.Add(new PNGridSavedPlacement { Key = (string)o["key"], Id = Int(o["id"], "id"), Definition = (string)o["def"], X = Int(o["x"], "x"), Z = Int(o["z"], "z"), Direction = Int(o["dir"], "direction"), Health = Int(o["hp"], "health"),
+                Fine = o["px"] == null ? ((int, int)?)null : (Int(o["px"], "px"), Int(o["pz"], "pz")), Style = o["style"] == null ? 0 : Int(o["style"], "style") });
         }
         var players = new List<PNGridSavedPlayer>();
         foreach (var item in Items("players"))

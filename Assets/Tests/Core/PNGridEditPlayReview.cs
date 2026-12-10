@@ -17,12 +17,14 @@ public sealed class PNGridEditReviewRuntime : EveRuntime
 {
     [NonSerialized] public EveContentDocument[] Documents;
     [NonSerialized] public bool Large;
+    [NonSerialized] public bool Looks;   // PL4: the placeables with pictures of PNPlaceableLookPlayReview
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
     protected override void Awake() { }
     protected override IEnumerable<EveIContentModule> CreateContentModules()
     {
         var modules = new List<EveIContentModule> { new PNContentModule(), new PNGameplayContentModule() };
         if (Large) modules.Add(new PNGridEditReviewWorlds()); else modules.Add(new PNGridWorkReviewContent());
+        if (Looks) modules.Add(new PNPlaceableLookReviewContent());
         return modules;
     }
     protected override IEnumerable<EveContentDocument> ReadContentDocuments() => Documents;
@@ -390,6 +392,55 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
             yield return null;
         }
 
+        // ---- losing support (Docs/PlaceablePlan.md PL3): the live host breaks what lost its support ----
+        {
+            PNPlaceableDefinition Def(string id, string json) => new PNPlaceableDefinition(EveId.Parse(id), typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(), JObject.Parse(json));
+            var rtable = Def("review:table", "{'footprint':{'width':2,'depth':1},'blocksPath':false,'provides':[{'tag':'project_n:surface_top','at':'top'}]}");
+            var rcup = Def("review:cup", "{'small':{'circle':0.1},'tier':'top','requires':[{'rule':'project_n:under_tag','tag':'project_n:surface_top'}]}");
+            var rwall = Def("review:wall", "{'footprint':{'width':1,'depth':1},'provides':[{'tag':'project_n:hang_face','at':'faces'}]}");
+            var rpicture = Def("review:picture", "{'footprint':{'width':1,'depth':1},'tier':'hang','dislodge':'vanish','requires':[{'rule':'project_n:face_tag','tag':'project_n:hang_face'}]}");
+            var fell = new List<string>(); System.Action<PNPlacedObject> heard = o => fell.Add(o.Definition.Id.ToString());
+            controller.Placements.Dislodged += heard;
+            try
+            {
+                Check(controller.Placements.Dislodges, "the live host world dislodges");
+                var spots = new List<Vector2Int>();
+                for (int cz = 8; cz < 60 && spots.Count < 2; cz++) for (int cx = 2; cx < 58 && spots.Count < 2; cx++)
+                    if (controller.Placements.CanPlace(rtable, cx, cz, 0, out _) && controller.Placements.CanPlace(rwall, cx + 1, cz, 0, out _) && (spots.Count == 0 || Mathf.Abs(spots[0].x - cx) + Mathf.Abs(spots[0].y - cz) > 4)) spots.Add(new Vector2Int(cx, cz));
+                Check(spots.Count == 2, "two free spots exist for the support checks");
+                if (spots.Count == 2)
+                {
+                    var s0 = spots[0];
+                    int gf = Mathf.RoundToInt(2f / data.CellSize), px = PNPlacementFine.CellCentre(s0.x, gf), pz = PNPlacementFine.CellCentre(s0.y, gf);
+                    bool placed = controller.Placements.TryPlace(rtable, s0.x, s0.y, 0, out var t, out var why) & controller.Placements.TryPlaceSmall(rcup, px, pz, 0, out var c, out var why2);
+                    Check(placed, "a cup stands on a table in the live world: " + why + " " + why2);
+                    PumpAndFlush();
+                    if (placed)
+                    {
+                        Check(controller.Placements.Break(t.Id) && controller.Placements.Get(c.Id) == null && fell.Contains("review:cup"), "breaking the table breaks the cup on it");
+                        PumpAndFlush();
+                    }
+                    var s1 = spots[1];
+                    bool hung = controller.Placements.TryPlace(rwall, s1.x, s1.y, 0, out var w, out _) & controller.Placements.TryPlace(rpicture, s1.x, s1.y, 1, out var pic, out var why3);
+                    Check(hung, "a picture hangs on a wall's face: " + why3);
+                    PumpAndFlush();
+                    if (hung)
+                    {
+                        string face = controller.Placements.HeldReason(pic);
+                        // direction 1 faces +x? whichever: cover all four sides, the rpicture's face is one of them
+                        var covers = new List<int>();
+                        foreach (var d in new[] { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) })
+                            if (controller.Placements.Get(pic.Id) != null && controller.Placements.TryPlace(rwall, s1.x + d.x, s1.y + d.y, 0, out var cover, out _)) { covers.Add(cover.Id); PumpAndFlush(); }
+                        Check(face == null && controller.Placements.Get(pic.Id) == null && fell.Contains("review:picture"), "a wall placed against the picture's face takes the picture when its cells turn solid (through the edit gateway)");
+                        controller.Placements.Remove(w.Id); foreach (var id in covers) controller.Placements.Remove(id);
+                        PumpAndFlush();
+                    }
+                }
+            }
+            finally { controller.Placements.Dislodged -= heard; }
+            yield return null;
+        }
+
         // ---- markers: a thing that does not block the way ----
         Check(PNGridCommands.ApplyPlace(session.Registry, controller, near, Place("project_n:placeable_marker", 16, 12)), "a marker is placed");
         PumpAndFlush();
@@ -412,7 +463,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         Check(lease.TryProject(new Vector3(22.25f, 0, 8.25f), .1f, out _), "before painting, the point projects");
         controller.Editor.Submit(new PNGridEditBatch().AddGround(44, 16, stoneIndex)); PumpAndFlush();
         Check(!lease.TryProject(new Vector3(22.25f, 0, 8.25f), .1f, out _) && lease.TryProject(new Vector3(24.25f, 0, 8.25f), .1f, out _), "stone ground is not walkable in the graph, its neighbour is");
-        controller.Editor.Submit(new PNGridEditBatch().AddGround(44, 16, 0)); PumpAndFlush();
+        controller.Editor.Submit(new PNGridEditBatch().AddGround(44, 16, data.Palette.ToList().IndexOf("project_n:grass"))); PumpAndFlush();   // by name: palette slot 0 is bedrock since the ground work
         Check(lease.TryProject(new Vector3(22.25f, 0, 8.25f), .1f, out _), "painting the grass back makes it walkable again");
         Check(!controller.Editor.Submit(new PNGridEditBatch().AddHeight(3, 3, 1)).Accepted, "height edits are still refused (the navigation is flat only)");
 

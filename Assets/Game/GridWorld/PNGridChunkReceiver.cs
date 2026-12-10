@@ -68,7 +68,7 @@ public sealed class PNGridChunkReceiver : MonoBehaviour
                     case PNGridPlacementKind.Add:
                         var definition = EveId.TryParse(item.Definition, out var id) ? known.GetEffectiveKind<PNPlaceableDefinition>(id) : null;
                         if (definition == null) throw new FormatException("The host placed " + item.Definition + ", which this game does not register.");
-                        controller.Placements.ReplicaAdd(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key); break;
+                        controller.Placements.ReplicaAdd(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key, item.Small ? (item.Px, item.Pz) : ((int, int)?)null, item.Style); break;
                     case PNGridPlacementKind.Remove: controller.Placements.ReplicaRemove(item.Id); break;
                     case PNGridPlacementKind.Health: controller.Placements.ReplicaHealth(item.Id, item.Health); break;
                 }

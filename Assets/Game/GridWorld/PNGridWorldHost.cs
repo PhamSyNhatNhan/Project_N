@@ -107,6 +107,16 @@ public sealed class PNGridWorldHost : MonoBehaviour
 
     private void Update() { if (Data != null && !disposed && isActiveAndEnabled) RebuildDirty(2); }
 
+    // PL4: solid cells whose wall block is not drawn because a placed thing draws its own picture there (a tree, a rock); its colliders stay. Null = every solid cell is drawn.
+    public Func<int, int, bool> HideWall { get; set; }
+    // Rebuilds the chunks of a region on the next updates (a picture came or went over solid cells).
+    public void MarkChunks(PNGridRegion region)
+    {
+        if (disposed || Data == null) return;
+        int c = PNGridWorldLimits.ChunkCells;
+        for (int z = Math.Max(0, region.Z0) / c; z <= Math.Min(Data.Depth - 1, region.Z1) / c; z++) for (int x = Math.Max(0, region.X0) / c; x <= Math.Min(Data.Width - 1, region.X1) / c; x++) built[z * Data.ChunksX + x] = -1;
+    }
+
     public void BuildChunk(int cx, int cz)
     {
         if (disposed) throw new ObjectDisposedException(nameof(PNGridWorldHost));
@@ -118,7 +128,7 @@ public sealed class PNGridWorldHost : MonoBehaviour
         for (int z = region.Z0; z <= region.Z1; z++) for (int x = region.X0; x <= region.X1; x++)
         {
             if (Data.HeightRaw(x, z) != level) flat = false;
-            if (Data.IsSolid(x, z)) continue;
+            if (Data.IsSolid(x, z) && (HideWall == null || !HideWall(x, z))) continue;   // a solid cell under a pictured thing (PL4) keeps its ground: the picture stands on it
             float y = Data.Height(x, z); int g = Data.GroundAt(x, z); var color = g < groundColors.Length ? groundColors[g] : new Color32(0, 0, 0, 0);
             // A ground that is nothing (`project_n:void`) has no picture but keeps a floor collider: its vertex colour is clear, so the quad is there for the collider only. Standing over a hole is the fall rule's business
             // (PNTraversal), not physics: the world never drops anyone through the floor.
@@ -152,7 +162,9 @@ public sealed class PNGridWorldHost : MonoBehaviour
         for (int z = region.Z0; z <= region.Z1; z++) for (int x = region.X0; x <= region.X1; x++)
         {
             if (!Data.IsSolid(x, z)) continue;
-            anySolid = true; float y0 = Data.Height(x, z), y1 = y0 + PNGridWorldLimits.WallHeight; float x0 = x * cell, x1 = (x + 1) * cell, z0 = z * cell, z1 = (z + 1) * cell;
+            anySolid = true;
+            if (HideWall != null && HideWall(x, z)) continue;
+            float y0 = Data.Height(x, z), y1 = y0 + PNGridWorldLimits.WallHeight; float x0 = x * cell, x1 = (x + 1) * cell, z0 = z * cell, z1 = (z + 1) * cell;
             var gray = new Color32(104, 104, 112, 255); var side = new Color32(84, 84, 92, 255);
             AddQuad(new Vector3(x0, y1, z0), new Vector3(x0, y1, z1), new Vector3(x1, y1, z1), new Vector3(x1, y1, z0), Vector3.up, gray);
             if (Open(x - 1, z)) AddQuad(new Vector3(x0, y0, z0), new Vector3(x0, y1, z0), new Vector3(x0, y1, z1), new Vector3(x0, y0, z1), Vector3.left, side);

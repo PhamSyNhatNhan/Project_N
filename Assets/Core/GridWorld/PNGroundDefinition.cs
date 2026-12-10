@@ -41,6 +41,8 @@ public sealed class PNGroundDefinition : EveIIdentified
     public EveId Rules { get; }
     public int Order { get; }
     public PNGroundLook Look { get; }
+    // Placement tags the ground provides (registry `placementTags`, Docs/PlaceablePlan.md PL1): what `project_n:ground_tag` asks for (soil for a sapling). Empty by default.
+    public IReadOnlyList<EveId> Provides { get; private set; } = Array.Empty<EveId>();
 
     public PNGroundDefinition(EveId id, EveId terrain, byte red, byte green, byte blue, string description = "", bool visible = true)
         : this(id, terrain, red, green, blue, description, visible, default, false, null, null, default, 0, null) { }
@@ -84,7 +86,7 @@ public sealed class PNGroundDefinition : EveIIdentified
     }
 
     // ---- JSON (4.4) ----
-    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible" };
+    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible", "provides" };
 
     // The effective fields of this definition (what a material that extends it starts from).
     public JObject ToJson()
@@ -93,6 +95,7 @@ public sealed class PNGroundDefinition : EveIIdentified
             ["order"] = Order, ["mapColor"] = PNGroundColor.Format(Red, Green, Blue), ["description"] = Description, ["visible"] = Visible };
         if (Rules.IsValid) json["rules"] = Rules.ToString();
         if (Look != null) json["look"] = Look.ToJson();
+        if (Provides.Count > 0) json["provides"] = new JArray(Provides.Select(x => x.ToString()));
         return json;
     }
 
@@ -122,12 +125,14 @@ public sealed class PNGroundDefinition : EveIIdentified
         }
         var below = Strings("allowedBelow")?.Select(x => Id(x, "allowedBelow")).ToArray();
         var shapes = Strings("shapes");
+        var provides = Strings("provides")?.Select(x => Id(x, "provides")).ToArray() ?? Array.Empty<EveId>();
+        if (provides.Length > PNPlacementLimits.MaxProvides || provides.Distinct().Count() != provides.Length) throw new FormatException(what + ": provides lists at most " + PNPlacementLimits.MaxProvides + " distinct placement tags.");
         bool visible = json["visible"] == null || (json["visible"].Type == JTokenType.Boolean ? (bool)json["visible"] : throw new FormatException(what + ": visible is true or false."));
         var look = json["look"] == null || json["look"].Type == JTokenType.Null ? null : PNGroundLook.Parse(json["look"] as JObject ?? throw new FormatException(what + ": look is an object."), what);
         try
         {
             return new PNGroundDefinition(id, terrain, rgb[0], rgb[1], rgb[2], Text("description", false) ?? "", visible, extends, Flag("indestructible"), below, shapes,
-                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth };
+                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth, Provides = provides };
         }
         catch (ArgumentException error) { throw new FormatException(what + ": " + error.Message); }
     }

@@ -1,0 +1,271 @@
+#if UNITY_5_3_OR_NEWER
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EveEngine;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+// EN: Draws the placed things that have a `look` in one grid world (Docs/PlaceablePlan.md 3.7, PL4). Static things are GATHERED: one mesh per 32 x 32-cell chunk (a quad per thing, four vertices
+//     sharing its anchor; PN/PlaceableLook stands it up toward the camera, bobs it and cuts its alpha), rebuilt only when a thing of that chunk comes or goes. A thing that takes a hit leaves its
+//     chunk mesh for a short shake in the LOOSE mesh (rebuilt every frame, a handful of things) and goes back. Lying-flat things (rugs) have their own see-through mesh per chunk, drawn before the
+//     puppets. The followed character's screen rectangle and distance go to the shader each frame (the dot-grid fade); the camera pitch too. Every machine draws its own copy; nothing is sent.
+//     Which way was chosen and why (chunk meshes, not GPU instancing): Docs/PlaceablePlan.md 10.4.
+// VI: Vẽ vật đặt có `look` trong một world lưới: tĩnh gom một lưới mỗi chunk, vật bị đánh tách ra vẽ riêng một lúc; thảm vẽ trong suốt trước con rối. Mỗi máy tự vẽ.
+public sealed class PNPlaceableLookView : MonoBehaviour
+{
+    public const float ShakeSeconds = .3f, ShakeMetres = .05f;
+    private static readonly int FacingId = Shader.PropertyToID("_PNLookFacing"), FadeId = Shader.PropertyToID("_PNLookFade"), FadeDepthId = Shader.PropertyToID("_PNLookFadeDepth");
+    private static Material solidMaterial, flatMaterial;
+    private static int frameSet = -1;
+
+    private PNGridWorldData data;
+    private PNGridPlacements placements;
+    private Transform root;
+    private readonly Dictionary<int, Chunk> chunks = new Dictionary<int, Chunk>();
+    private readonly Dictionary<int, int> chunkOf = new Dictionary<int, int>();
+    private readonly HashSet<int> dirty = new HashSet<int>();
+    private readonly Dictionary<int, float> loose = new Dictionary<int, float>();   // id -> time the shake ends
+    private Mesh looseMesh; private GameObject looseObject;
+    private bool disposed;
+
+    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; }
+
+    public int ChunkMeshes => chunks.Values.Count(c => c.Solid != null && c.Solid.vertexCount > 0) + chunks.Values.Count(c => c.Flat != null && c.Flat.vertexCount > 0);
+    public int Drawn { get; private set; }
+    public int Rebuilds { get; private set; }
+    public double RebuildMilliseconds { get; private set; }
+    public int LooseCount => loose.Count;
+    public bool Shows(int id) => chunkOf.ContainsKey(id);
+    public bool IsLoose(int id) => loose.ContainsKey(id);
+
+    public static PNPlaceableLookView Create(Transform worldRoot, PNGridWorldData data, PNGridPlacements placements)
+    {
+        var go = new GameObject("PN Placeable Looks");
+        go.transform.SetParent(worldRoot, false);
+        var view = go.AddComponent<PNPlaceableLookView>();
+        view.data = data; view.placements = placements; view.root = go.transform;
+        placements.Added += view.OnAdded; placements.Removed += view.OnRemoved; placements.Hit += view.OnHit;
+        PNPlaceableLooks.Changed += view.OnAtlas;
+        foreach (var placed in placements.All) view.OnAdded(placed);
+        return view;
+    }
+
+    // True when the thing is drawn as a picture (it has a look and its pictures loaded); the controller then gives it no placeholder marker.
+    public static bool Draws(PNPlacedObject placed) => placed?.Definition.Settings.Look != null && PNPlaceableLooks.Drawable(placed.Definition);
+
+    private void OnAtlas() { chunkOf.Clear(); foreach (var c in chunks.Values) { c.Ids.Clear(); } foreach (var p in placements.All) OnAdded(p); foreach (var k in chunks.Keys) dirty.Add(k); }
+
+    private int ChunkIndex(PNPlacedObject placed)
+    {
+        var point = PNLookPlacement.DefaultPoint(placed, data.CellSize);
+        int x = Mathf.Clamp(Mathf.FloorToInt(point.X / data.CellSize), 0, data.Width - 1), z = Mathf.Clamp(Mathf.FloorToInt(point.Z / data.CellSize), 0, data.Depth - 1);
+        return z / PNGridWorldLimits.ChunkCells * data.ChunksX + x / PNGridWorldLimits.ChunkCells;
+    }
+
+    private void OnAdded(PNPlacedObject placed)
+    {
+        if (!Draws(placed)) return;
+        int index = ChunkIndex(placed);
+        if (!chunks.TryGetValue(index, out var chunk)) chunks[index] = chunk = new Chunk();
+        chunk.Ids.Add(placed.Id); chunkOf[placed.Id] = index; dirty.Add(index);
+        // a thing on a top follows its support's height: the chunk of whatever stands under it changes too (same cells, usually the same chunk)
+        MarkAround(placed);
+    }
+    private void OnRemoved(PNPlacedObject placed)
+    {
+        loose.Remove(placed.Id);
+        if (chunkOf.TryGetValue(placed.Id, out var index)) { chunkOf.Remove(placed.Id); if (chunks.TryGetValue(index, out var chunk)) chunk.Ids.Remove(placed.Id); dirty.Add(index); }
+        MarkAround(placed);
+    }
+    private void MarkAround(PNPlacedObject placed)
+    {
+        int c = PNGridWorldLimits.ChunkCells;
+        for (int z = placed.Z / c; z <= (placed.Z + placed.CellsZ - 1) / c; z++) for (int x = placed.X / c; x <= (placed.X + placed.CellsX - 1) / c; x++)
+        { int k = z * data.ChunksX + x; if (chunks.ContainsKey(k)) dirty.Add(k); }
+    }
+    private void OnHit(PNPlacedObject placed)
+    {
+        if (!chunkOf.TryGetValue(placed.Id, out var index)) return;
+        bool was = loose.ContainsKey(placed.Id);
+        loose[placed.Id] = Time.time + ShakeSeconds;
+        if (!was) dirty.Add(index);   // leaves the static mesh while it shakes
+    }
+
+    // The thing a top thing stands on (its support), or null.
+    private PNPlacedObject SupportOf(PNPlacedObject placed)
+    {
+        if (placed.Definition.Settings.Tier != PNPlaceTier.Top) return null;
+        int x = placed.X, z = placed.Z;
+        if (placed.IsSmall)
+        {
+            float unit = data.CellSize / PNPlacementFine.CellUnits;
+            x = Mathf.Clamp(Mathf.FloorToInt(placed.Shape.X * unit / data.CellSize), 0, data.Width - 1); z = Mathf.Clamp(Mathf.FloorToInt(placed.Shape.Z * unit / data.CellSize), 0, data.Depth - 1);
+        }
+        return placements.AtTier(x, z, PNPlaceTier.Stand);
+    }
+
+    private static void EnsureMaterials()
+    {
+        if (solidMaterial != null) return;
+        var shader = Shader.Find("PN/PlaceableLook");
+        if (shader == null) { Debug.LogWarning("PN/PlaceableLook is missing; placeable pictures are not drawn."); return; }
+        solidMaterial = new Material(shader) { name = "PN Placeable Look", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.AlphaTest };
+        flatMaterial = new Material(shader) { name = "PN Placeable Look (flat)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
+        flatMaterial.EnableKeyword("_PN_LOOK_FLAT"); flatMaterial.SetFloat("_Flat", 1);
+        flatMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); flatMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); flatMaterial.SetFloat("_ZWrite", 0);
+    }
+
+    // ---- building ----
+    private static readonly List<Vector3> positions = new List<Vector3>();
+    private static readonly List<Vector4> uvs = new List<Vector4>();
+    private static readonly List<Vector4> corners = new List<Vector4>(), extras = new List<Vector4>();
+    private static readonly List<int> indices = new List<int>();
+    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); indices.Clear(); }
+
+    private void AddQuad(PNPlacedObject placed, Vector3 shake)
+    {
+        var support = SupportOf(placed); var quad = PNLookPlacement.Quad(placed, data.CellSize, support);
+        if (!PNPlaceableLooks.TryGet(quad.Picture, out var uv)) return;
+        float u0 = quad.Mirror ? uv.xMax : uv.xMin, u1 = quad.Mirror ? uv.xMin : uv.xMax, hw = quad.Width * .5f, h = quad.Height;
+        var anchor = new Vector3(quad.X, data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1)) + quad.Y, quad.Z) + shake;
+        var extra = new Vector4(quad.Phase, quad.SupportZ - quad.Z, hw, h); float onTop = support != null ? 1f : 0f;
+        int b = positions.Count;
+        void Corner(float x, float y, float u, float v) { positions.Add(anchor); uvs.Add(new Vector4(u, v, quad.Y, onTop)); corners.Add(new Vector4(x, y, quad.BobAmplitude, quad.BobPeriod)); extras.Add(extra); }
+        Corner(-hw, 0, u0, uv.yMin); Corner(hw, 0, u1, uv.yMin); Corner(hw, h, u1, uv.yMax); Corner(-hw, h, u0, uv.yMax);
+        indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
+    }
+
+    private void Fill(Mesh mesh, Bounds bounds)
+    {
+        mesh.Clear();
+        if (positions.Count == 0) return;
+        mesh.indexFormat = positions.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+        mesh.SetVertices(positions); mesh.SetUVs(0, uvs); mesh.SetUVs(1, corners); mesh.SetUVs(2, extras); mesh.SetTriangles(indices, 0, false);
+        mesh.bounds = bounds;   // the shader moves the corners: a generous box instead of the anchors' own
+    }
+
+    private Bounds ChunkBounds(int index)
+    {
+        float size = PNGridWorldLimits.ChunkCells * data.CellSize; int cx = index % data.ChunksX, cz = index / data.ChunksX;
+        float reach = (float)PNLookLimits.MaxSize + 1f;
+        return new Bounds(new Vector3((cx + .5f) * size, reach * .5f, (cz + .5f) * size), new Vector3(size + reach * 2, reach * 2 + 64f, size + reach * 2));
+    }
+
+    private GameObject Holder(string name, Mesh mesh, Material material)
+    {
+        var go = new GameObject(name); go.transform.SetParent(root, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
+        return go;
+    }
+
+    private void Rebuild(int index)
+    {
+        if (!chunks.TryGetValue(index, out var chunk)) return;
+        EnsureMaterials(); if (solidMaterial == null) return;
+        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
+        var bounds = ChunkBounds(index);
+        foreach (var flat in new[] { false, true })
+        {
+            Clear();
+            foreach (var id in chunk.Ids)
+            {
+                if (loose.ContainsKey(id)) continue;
+                var placed = placements.Get(id); if (placed == null || placed.Definition.Settings.Look.Flat != flat) continue;
+                AddQuad(placed, Vector3.zero);
+            }
+            ref Mesh mesh = ref flat ? ref chunk.Flat : ref chunk.Solid;
+            ref GameObject holder = ref flat ? ref chunk.FlatObject : ref chunk.SolidObject;
+            if (positions.Count == 0) { if (holder != null) holder.SetActive(false); if (mesh != null) mesh.Clear(); continue; }
+            if (mesh == null) mesh = new Mesh { name = (flat ? "looks flat " : "looks ") + index, hideFlags = HideFlags.HideAndDontSave };
+            Fill(mesh, bounds);
+            if (holder == null) { holder = Holder((flat ? "looks flat " : "looks ") + index, mesh, flat ? flatMaterial : solidMaterial); if (flat) holder.GetComponent<MeshRenderer>().sortingOrder = PNGridWorldHost.GroundSortingOrder + 1; }   // transparents sort by order before queue: after the ground (-100), before puppets (0)
+            else holder.SetActive(true);
+        }
+        Rebuilds++;
+    }
+
+    private void RebuildLoose()
+    {
+        if (loose.Count == 0) { if (looseObject != null) looseObject.SetActive(false); return; }
+        EnsureMaterials(); if (solidMaterial == null) return;
+        Clear();
+        float now = Time.time;
+        foreach (var pair in loose)
+        {
+            var placed = placements.Get(pair.Key); if (placed == null) continue;
+            float left = Mathf.Max(0f, pair.Value - now) / ShakeSeconds;
+            var shake = new Vector3(Mathf.Sin(now * 70f + placed.Id) * ShakeMetres * left, 0f, 0f);
+            AddQuad(placed, shake);
+        }
+        if (looseMesh == null) looseMesh = new Mesh { name = "looks loose", hideFlags = HideFlags.HideAndDontSave };
+        Fill(looseMesh, new Bounds(new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 80, data.Depth * data.CellSize + 40)));
+        if (looseObject == null) looseObject = Holder("looks loose", looseMesh, solidMaterial);
+        looseObject.SetActive(true);
+    }
+
+    private void LateUpdate()
+    {
+        if (disposed || placements == null) return;
+        SetGlobals();
+        // shakes that ended go back to their chunk
+        if (loose.Count > 0)
+            foreach (var id in loose.Where(p => p.Value <= Time.time).Select(p => p.Key).ToList()) { loose.Remove(id); if (chunkOf.TryGetValue(id, out var index)) dirty.Add(index); }
+        if (dirty.Count > 0)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var index in dirty) Rebuild(index);
+            dirty.Clear();
+            RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
+        }
+        RebuildLoose();
+        Drawn = chunkOf.Count;
+    }
+
+    // Whom things fade for when no local actor is followed (a tool's view, the checks); null = the local world context's actor.
+    public static Transform FadeTarget { get; set; }
+
+    // The camera pitch, the display clock and the followed character's rectangle, once per frame for every view.
+    private static void SetGlobals()
+    {
+        if (frameSet == Time.frameCount) return;
+        frameSet = Time.frameCount;
+        var camera = PNViewCamera.Current;
+        float pitch = camera != null ? PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z) : 0f;
+        Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), Time.time, 0f));
+        Transform followed = FadeTarget != null ? FadeTarget : PNLocalWorldContext.Current?.Actor != null ? PNLocalWorldContext.Current.Actor.transform : null;
+        if (camera == null || followed == null) { Shader.SetGlobalVector(FadeDepthId, Vector4.zero); return; }
+        var foot = followed.position;
+        if (!FadeRect(camera, foot, out var rect, out float depth)) { Shader.SetGlobalVector(FadeDepthId, Vector4.zero); return; }
+        Shader.SetGlobalVector(FadeId, rect);
+        Shader.SetGlobalVector(FadeDepthId, new Vector4(depth, 1f, 0f, 0f));
+    }
+
+    // The character as a 0.8 x 1.8 m box standing at its foot, in normalized device coordinates, and its distance along the camera's forward.
+    public const float FadeWidth = .8f, FadeHeight = 1.8f;
+    public static bool FadeRect(Camera camera, Vector3 foot, out Vector4 rect, out float depth)
+    {
+        rect = default; depth = Vector3.Dot(foot - camera.transform.position, camera.transform.forward);
+        if (depth <= camera.nearClipPlane) return false;
+        var a = camera.WorldToViewportPoint(foot - Vector3.right * FadeWidth * .5f); var b = camera.WorldToViewportPoint(foot + Vector3.right * FadeWidth * .5f + Vector3.up * FadeHeight);
+        float x0 = Mathf.Min(a.x, b.x) * 2 - 1, x1 = Mathf.Max(a.x, b.x) * 2 - 1, y0 = Mathf.Min(a.y, b.y) * 2 - 1, y1 = Mathf.Max(a.y, b.y) * 2 - 1;
+        rect = new Vector4(x0, y0, x1, y1); return true;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return; disposed = true;
+        if (placements != null) { placements.Added -= OnAdded; placements.Removed -= OnRemoved; placements.Hit -= OnHit; }
+        PNPlaceableLooks.Changed -= OnAtlas;
+        foreach (var chunk in chunks.Values)
+        {
+            if (chunk.Solid != null) DestroyImmediate(chunk.Solid); if (chunk.Flat != null) DestroyImmediate(chunk.Flat);
+            if (chunk.SolidObject != null) DestroyImmediate(chunk.SolidObject); if (chunk.FlatObject != null) DestroyImmediate(chunk.FlatObject);
+        }
+        chunks.Clear(); chunkOf.Clear(); dirty.Clear(); loose.Clear();
+        if (looseMesh != null) DestroyImmediate(looseMesh); if (looseObject != null) DestroyImmediate(looseObject);
+    }
+    private void OnDestroy() => Dispose();
+}
+#endif

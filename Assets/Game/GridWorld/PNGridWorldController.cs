@@ -53,6 +53,9 @@ public sealed class PNGridWorldController : MonoBehaviour
         controller.Placements = new PNGridPlacements(host.Data, controller.Editor, index => index >= 0 && index < buildable.Length && buildable[index]);
         controller.Placements.Added += controller.OnAdded; controller.Placements.Removed += controller.OnRemoved;
         controller.Placements.BlockedByBody = controller.BodyInRegion;
+        // PL4: things with a look are drawn as pictures (chunk meshes); a blocking one hides the wall block of its cells.
+        controller.Looks = PNPlaceableLookView.Create(host.transform, host.Data, controller.Placements);
+        host.HideWall = (x, z) => { var p = controller.Placements.AtTier(x, z, PNPlaceTier.Stand); return p != null && p.Definition.Settings.BlocksPath && PNPlaceableLookView.Draws(p); };
         controllers[world] = controller; return controller;
     }
 
@@ -131,16 +134,18 @@ public sealed class PNGridWorldController : MonoBehaviour
         float cell = Data.CellSize;
         var go = new GameObject("interactable " + placed.EffectiveKey);
         go.transform.SetParent(Host.transform, false);
-        go.transform.localPosition = new Vector3((placed.X + placed.CellsX * .5f) * cell, 0f, (placed.Z + placed.CellsZ * .5f) * cell);
+        var area = placed.Area(cell);
+        go.transform.localPosition = new Vector3(area.X, 0f, area.Z);
         var worldObject = go.AddComponent<PNWorldObject>(); worldObject.Configure(placed.EffectiveKey);
         go.AddComponent<PNInteractable>().Configure(placed.Definition.Settings.Interactable);
         interactables[placed.Id] = go;
-        if (!placed.Definition.Settings.BlocksPath)
+        if (!placed.Definition.Settings.BlocksPath && !PNPlaceableLookView.Draws(placed))
         {
+            EnsureMarkerRoot();
             var picture = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var collider = picture.GetComponent<Collider>(); if (collider != null) DestroyImmediate(collider);
             picture.name = "picture"; picture.transform.SetParent(go.transform, false);
-            picture.transform.localPosition = new Vector3(0f, .5f, 0f); picture.transform.localScale = new Vector3(placed.CellsX * cell * .6f, 1f, placed.CellsZ * cell * .6f);
+            picture.transform.localPosition = new Vector3(0f, .5f, 0f); picture.transform.localScale = new Vector3(area.SizeX * .6f, 1f, area.SizeZ * .6f);
             if (markerMaterial != null) picture.GetComponent<Renderer>().sharedMaterial = markerMaterial;
         }
         PNSyncWorldBinder.Find(World)?.AddLate(World, SlotId, worldObject);
@@ -169,8 +174,16 @@ public sealed class PNGridWorldController : MonoBehaviour
         if (shader != null) markerMaterial = new Material(shader) { name = "PN Grid Marker (placeholder)", color = new Color(1f, .85f, .3f, 1f) };
     }
 
+    public PNPlaceableLookView Looks { get; private set; }
+
     private void OnAdded(PNPlacedObject placed)
     {
+        if (PNPlaceableLookView.Draws(placed))
+        {
+            if (placed.Definition.Settings.BlocksPath) Host.MarkChunks(placed.Region);
+            if (placed.Definition.Settings.Interactable != null) AddInteractable(placed);
+            return;
+        }
         if (placed.Definition.Settings.Interactable != null) { if (!placed.Definition.Settings.BlocksPath) EnsureMarkerRoot(); AddInteractable(placed); return; }   // it has its own picture
         if (placed.Definition.Settings.BlocksPath) return;
         EnsureMarkerRoot();
@@ -178,14 +191,16 @@ public sealed class PNGridWorldController : MonoBehaviour
         var marker = GameObject.CreatePrimitive(PrimitiveType.Cube);
         var collider = marker.GetComponent<Collider>(); if (collider != null) DestroyImmediate(collider);   // the marker is a picture; bodies walk over it
         marker.name = "marker " + placed.Id; marker.transform.SetParent(markerRoot.transform, false);
-        marker.transform.localPosition = new Vector3((placed.X + placed.CellsX * .5f) * cell, .15f, (placed.Z + placed.CellsZ * .5f) * cell);
-        marker.transform.localScale = new Vector3(placed.CellsX * cell * .8f, .3f, placed.CellsZ * cell * .8f);
+        var area = placed.Area(cell);
+        marker.transform.localPosition = new Vector3(area.X, .15f, area.Z);
+        marker.transform.localScale = new Vector3(area.SizeX * .8f, .3f, area.SizeZ * .8f);
         if (markerMaterial != null) marker.GetComponent<Renderer>().sharedMaterial = markerMaterial;
         markers[placed.Id] = marker;
     }
 
     private void OnRemoved(PNPlacedObject placed)
     {
+        if (placed.Definition.Settings.BlocksPath && PNPlaceableLookView.Draws(placed)) Host.MarkChunks(placed.Region);
         if (markers.TryGetValue(placed.Id, out var marker)) { markers.Remove(placed.Id); if (marker != null) DestroyImmediate(marker); }
         RemoveInteractable(placed);
     }
@@ -196,6 +211,7 @@ public sealed class PNGridWorldController : MonoBehaviour
         if (World != null) controllers.Remove(World);
         if (Placements != null) { Placements.Added -= OnAdded; Placements.Removed -= OnRemoved; }
         markers.Clear(); interactables.Clear();
+        if (Looks != null) { Looks.Dispose(); if (Looks != null) DestroyImmediate(Looks.gameObject); Looks = null; }
         if (markerRoot != null) DestroyImmediate(markerRoot);
         if (markerMaterial != null) DestroyImmediate(markerMaterial);
         markerRoot = null; markerMaterial = null;

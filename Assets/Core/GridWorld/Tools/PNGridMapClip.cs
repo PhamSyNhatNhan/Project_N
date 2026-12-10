@@ -230,11 +230,20 @@ public sealed partial class PNGridMapDoc
         foreach (var t in stamp.Things)
         {
             var definition = resolve(t.Definition) ?? throw new InvalidOperationException("The stamp places " + t.Definition + ", which this game does not register.");
+            int turnedDirection = ((mirror ? 4 - t.Direction : t.Direction) - turns + 8) % 4;
+            if (t.Fine != null)
+            {
+                // PL2: a small thing's centre turns as a point over the stamp's area in ticks (whole ground cells, so exact).
+                long sw = (long)w * PNPlacementFine.Lattice / f, sd = (long)d * PNPlacementFine.Lattice / f, fx = mirror ? sw - t.Fine.Value.X : t.Fine.Value.X, fz = t.Fine.Value.Z;
+                for (int k = 0; k < turns; k++) { long nx = sd - fz, nz = fx; fx = nx; fz = nz; (sw, sd) = (sd, sw); }
+                things.Add(new PNStampThing { Definition = t.Definition, X = (int)(fx * f / PNPlacementFine.Lattice), Z = (int)(fz * f / PNPlacementFine.Lattice), Direction = turnedDirection, Fine = ((int)fx, (int)fz), Style = t.Style });
+                continue;
+            }
             bool side = (t.Direction & 1) == 1;
             int tw = side ? definition.Settings.Depth : definition.Settings.Width, td = side ? definition.Settings.Width : definition.Settings.Depth;
             var (ax, az) = Map(t.X, t.Z); var (bx, bz) = Map(t.X + tw - 1, t.Z + td - 1);
             int direction = ((mirror ? 4 - t.Direction : t.Direction) - turns + 8) % 4;
-            things.Add(new PNStampThing { Definition = t.Definition, X = Math.Min(ax, bx), Z = Math.Min(az, bz), Direction = direction });
+            things.Add(new PNStampThing { Definition = t.Definition, X = Math.Min(ax, bx), Z = Math.Min(az, bz), Direction = direction, Style = t.Style });
         }
         return new PNGridStamp(nw, nd, f, palette, shapes, stacks, height, solid, things);
     }

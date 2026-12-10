@@ -25,10 +25,12 @@ public sealed class PNGridMapContent
         byId = Shapes.ToDictionary(x => x.id, x => x.shape, StringComparer.Ordinal);
     }
     public IReadOnlyList<PNGroundDefinition> Definitions { get; }
+    // The placement rules and ground tags (Docs/PlaceablePlan.md PL1); given by From(hub). Without it a document places only things without `requires`.
+    public PNPlacementContent Placement { get; set; }
     public PNGroundShape Shape(string id) => id != null && byId.TryGetValue(id, out var s) ? s : null;
 
     public static PNGridMapContent From(EveRegistryHub hub) => new PNGridMapContent(hub.Grounds().Snapshot().Values,
-        id => hub.GroundShapeRules().TryGet(id, out var d) ? d.Rules : null, PNGroundValidation.RegisteredShapes(hub));
+        id => hub.GroundShapeRules().TryGet(id, out var d) ? d.Rules : null, PNGroundValidation.RegisteredShapes(hub)) { Placement = PNPlacementContent.From(hub) };
 }
 
 // What a ground operation did: cells (per layer) changed, and cells it left alone because they could not take the change.
@@ -50,6 +52,7 @@ public sealed partial class PNGridMapDoc
         set
         {
             content = value;
+            Placements.Content = value?.Placement;
             if (value == null) { materialRules = null; Editor.GroundRules = null; return; }
             foreach (var (id, shape) in value.Shapes) if (Data.ShapeIndexOf(id) < 0) Data.AddShape(shape);
             materialRules = new PNGroundRules(value.Definitions);

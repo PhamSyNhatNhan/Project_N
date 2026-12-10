@@ -215,6 +215,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNWorkTypeDefinition>(); hub.NameRegistry<PNWorkTypeDefinition>("work_types");
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Pickaxe, "Digs and breaks stone and ore."));
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Axe, "Chops wood."));
+        // Placement tags and rules of placeables (Docs/PlaceablePlan.md PL1): the base tags and rules in code; a mod adds tags in JSON (`placementTags`) and rules in code.
+        PNPlacementRegistries.Create(hub);
         // Items (Docs/ItemFoundationPlan.md IT1): their registries and the base classification tags. Items are JSON (BaseContent/items); part types are registered by gameplay modules.
         PNItemRegistries.Create(hub);
         // Containers (IT2): the base scopes in code; container types are JSON (BaseContent/items/containers.json).

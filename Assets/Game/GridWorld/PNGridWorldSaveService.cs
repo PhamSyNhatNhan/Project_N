@@ -249,7 +249,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
 
     private Job Prepare()
     {
-        var placed = Controller.Placements.All.Select(x => new PNGridSavedPlacement { Id = x.Id, Definition = x.Definition.Id.ToString(), X = x.X, Z = x.Z, Direction = x.Direction, Health = x.Health, Key = x.Key }).ToArray();
+        var placed = Controller.Placements.All.Select(x => new PNGridSavedPlacement { Id = x.Id, Definition = x.Definition.Id.ToString(), X = x.X, Z = x.Z, Direction = x.Direction, Health = x.Health, Key = x.Key, Fine = x.Fine, Style = x.Style }).ToArray();
         CapturePlayers();
         var kept = players.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new PNGridSavedPlayer { Key = x.Key, X = x.Value.x, Y = x.Value.y, Z = x.Value.z }).ToArray();
         var definition = World.Session.Registry.Get<PNWorldDefinition>().Get(World.DefinitionId);
@@ -326,7 +326,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         unchecked
         {
             int hash = 17;
-            foreach (var x in Controller.Placements.All) hash = hash * 31 + (x.Id * 7 + x.X * 13 + x.Z * 17 + x.Direction * 19 + x.Health * 23);
+            foreach (var x in Controller.Placements.All) hash = hash * 31 + (x.Id * 7 + x.X * 13 + x.Z * 17 + x.Direction * 19 + x.Health * 23 + (x.Fine?.X ?? 0) * 29 + (x.Fine?.Z ?? 0) * 37 + x.Style * 41);
             return hash * 31 + Controller.Placements.Count;
         }
     }

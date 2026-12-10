@@ -29,6 +29,11 @@ public struct PNGridPlacementItem
     public string Definition;
     public int X, Z, Direction;
     public string Key;
+    // PL2: a small thing's centre in fine ticks (Small true).
+    public bool Small;
+    public int Px, Pz;
+    // PL4: which picture of its look (0..15); on the wire it shares the small flag byte (high four bits).
+    public int Style;
     // Add and Health.
     public int Health;
 
@@ -42,6 +47,8 @@ public struct PNGridPlacementItem
         if (string.IsNullOrEmpty(item.Definition) || item.Definition.Length > PNGridPlacementLimits.DefinitionChars) throw new FormatException("A placement definition is 1 to " + PNGridPlacementLimits.DefinitionChars + " characters.");
         if (item.X < 0 || item.Z < 0 || item.X >= PNGridWorldLimits.MaxCells || item.Z >= PNGridWorldLimits.MaxCells) throw new FormatException("A placement cell is inside the largest world.");
         if (item.Direction < 0 || item.Direction > 3) throw new FormatException("A placement direction is 0 to 3.");
+        if (!PNGridPlacements.StyleOk(item.Style)) throw new FormatException(PNGridPlacements.StyleProblem);
+        if (item.Small && (item.Px < 0 || item.Pz < 0 || item.Px > PNGridWorldLimits.MaxCells * PNPlacementFine.Lattice || item.Pz > PNGridWorldLimits.MaxCells * PNPlacementFine.Lattice)) throw new FormatException("A small placement's fine position is inside the largest world.");
         if (item.Key != null && item.Key.Length > PNSyncLimits.KeyChars) throw new FormatException("A placement key is at most " + PNSyncLimits.KeyChars + " characters.");
     }
 }
@@ -136,7 +143,7 @@ public sealed class PNGridPlacementSender
         foreach (var add in adds)
         {
             var placed = placements.Get(add.Id);
-            pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Add, Id = placed.Id, Definition = placed.Definition.Id.ToString(), X = placed.X, Z = placed.Z, Direction = placed.Direction, Health = placed.Health, Key = placed.Key ?? "" });
+            pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Add, Id = placed.Id, Definition = placed.Definition.Id.ToString(), X = placed.X, Z = placed.Z, Direction = placed.Direction, Health = placed.Health, Small = placed.IsSmall, Style = placed.Style, Px = placed.Fine?.X ?? 0, Pz = placed.Fine?.Z ?? 0, Key = placed.Key ?? "" });
         }
         pending.AddRange(healths);
     }

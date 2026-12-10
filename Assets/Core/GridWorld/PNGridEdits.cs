@@ -270,6 +270,8 @@ public sealed class PNGridEditor
     private bool Reject(string reason) { RejectedEdits++; LastRejection = reason; return false; }
     // True (default false) when a sandbox edit may not take away or replace a layer of an indestructible material; the map tool leaves it off.
     public bool ProtectIndestructible { get; set; }
+    // PL3: raised after a Tick with the clusters of cells that changed (cells, ground, height), so the placed things can look again at what holds them.
+    public event Action<IReadOnlyList<PNGridRegion>> Applied;
 
     // Applies up to `budget` queued edits (never more than PNGridEditLimits.MaxCellsPerTick) and returns the clusters of cells that changed in `regions`; the clearance field is already recomputed for them.
     // Returns the number of edits taken from the queue.
@@ -306,6 +308,7 @@ public sealed class PNGridEditor
         if (solidChanged) foreach (var region in found) data.RecomputeClearance(region);
         regions.AddRange(found);
         ReleaseSettle();
+        if (found.Count > 0) Applied?.Invoke(found);
         return taken;
     }
 }

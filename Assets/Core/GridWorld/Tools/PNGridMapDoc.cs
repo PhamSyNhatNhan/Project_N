@@ -61,7 +61,7 @@ public sealed partial class PNGridMapDoc
         foreach (var item in snapshot.Placed)
         {
             var definition = resolve(item.Definition) ?? throw new FormatException("The map places " + item.Definition + ", which this game does not register.");
-            doc.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key);
+            doc.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key, item.Fine, item.Style);
         }
         if (snapshot.Meta != null) doc.Meta = snapshot.Meta.Clone();
         doc.Content = content;
@@ -71,7 +71,7 @@ public sealed partial class PNGridMapDoc
 
     public PNGridWorldSnapshot ToSnapshot()
     {
-        var placed = Placements.All.OrderBy(x => x.Id).Select(x => new PNGridSavedPlacement { Id = x.Id, Definition = x.Definition.Id.ToString(), X = x.X, Z = x.Z, Direction = x.Direction, Health = x.Health, Key = x.Key }).ToList();
+        var placed = Placements.All.OrderBy(x => x.Id).Select(x => new PNGridSavedPlacement { Id = x.Id, Definition = x.Definition.Id.ToString(), X = x.X, Z = x.Z, Direction = x.Direction, Health = x.Health, Key = x.Key, Fine = x.Fine, Style = x.Style }).ToList();
         return PNGridWorldSnapshot.Build(Data, Descriptor, placed, null, Meta.IsEmpty ? null : Meta.Clone());
     }
 
@@ -225,20 +225,31 @@ public sealed partial class PNGridMapDoc
     }
 
     // ---- placed things ----
-    public PNPlacedObject Place(string definitionId, int x, int z, int direction)
+    public PNPlacedObject Place(string definitionId, int x, int z, int direction, int style = 0)
     {
         var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
         if (!Placements.CanPlace(definition, x, z, direction, out string reason)) throw new InvalidOperationException(reason);
         PNPlacedObject placed = null;
         Do("place " + definitionId, () =>
         {
-            if (!Placements.TryPlace(definition, x, z, direction, out placed, out string why)) throw new InvalidOperationException(why);
+            if (!Placements.TryPlace(definition, x, z, direction, null, style, out placed, out string why)) throw new InvalidOperationException(why);
             Drain();
         }, () => { Placements.Remove(placed.Id); Drain(); });
         return placed;
     }
 
     // Places a thing with an interactable under an authored key (G9c). The key is checked before anything changes.
+    // PL2: a small thing at a fine position (its centre in ticks, PNPlacementFine).
+    public PNPlacedObject PlaceSmall(string definitionId, int px, int pz, int direction, int style = 0)
+    {
+        var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
+        var check = Placements.CheckSmall(definition, px, pz, direction); if (!check.Ok) throw new InvalidOperationException(check.Detail);
+        PNPlacedObject placed = null;
+        Do("place " + definitionId, () => { if (!Placements.TryPlaceSmall(definition, px, pz, direction, null, style, out placed, out string why)) throw new InvalidOperationException(why); },
+            () => Placements.Remove(placed.Id));
+        return placed;
+    }
+
     public PNPlacedObject Place(string definitionId, int x, int z, int direction, string key)
     {
         var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
@@ -265,9 +276,14 @@ public sealed partial class PNGridMapDoc
     {
         var thing = Placements.At(x, z);
         if (thing == null) return false;
-        var definition = thing.Definition; int tx = thing.X, tz = thing.Z, dir = thing.Direction; string key = thing.Key; PNPlacedObject current = thing;
+        var definition = thing.Definition; int tx = thing.X, tz = thing.Z, dir = thing.Direction; string key = thing.Key; PNPlacedObject current = thing; var fine = thing.Fine; int style = thing.Style;
         Do("remove " + definition.Id, () => { Placements.Remove(current.Id); Drain(); },
-            () => { if (!Placements.TryPlace(definition, tx, tz, dir, key, out current, out string why)) throw new InvalidOperationException(why); Drain(); });
+            () =>
+            {
+                bool back = fine != null ? Placements.TryPlaceSmall(definition, fine.Value.X, fine.Value.Z, dir, key, style, out current, out string why) : Placements.TryPlace(definition, tx, tz, dir, key, style, out current, out why);
+                if (!back) throw new InvalidOperationException(why);
+                Drain();
+            });
         return true;
     }
 
@@ -358,6 +374,11 @@ public sealed partial class PNGridMapDoc
     {
         var definition = resolve(thing.Definition) ?? throw new InvalidOperationException("The stamp places " + thing.Definition + ", which this game does not register.");
         int tx = ox + thing.X, tz = oz + thing.Z;
+        if (thing.Fine != null)
+        {
+            PlaceSmall(thing.Definition, OriginTicks(ox) + thing.Fine.Value.X, OriginTicks(oz) + thing.Fine.Value.Z, thing.Direction, thing.Style);
+            return;
+        }
         // the cells of a blocking thing are solid already (they came with the stamp); the gateway wants them free, so free them for the placement
         if (definition.Settings.BlocksPath)
         {
@@ -365,8 +386,11 @@ public sealed partial class PNGridMapDoc
             int w = turned ? definition.Settings.Depth : definition.Settings.Width, d = turned ? definition.Settings.Width : definition.Settings.Depth;
             Change("stamp thing cells", Cells(new PNGridRegion(tx, tz, tx + w - 1, tz + d - 1), (cx, cz) => new PNGridEdit(PNGridEditKind.Solid, cx, cz, 0)));
         }
-        Place(thing.Definition, tx, tz, thing.Direction);
+        Place(thing.Definition, tx, tz, thing.Direction, thing.Style);
     }
+
+    // The fine tick of a cell's lower edge (exact on ground cells, where stamps go).
+    private int OriginTicks(int cell) => (int)((long)cell * PNPlacementFine.Lattice / Data.GroundFactor);
 
     // ---- validation ----
     public const int MaxIssues = 200;

@@ -38,6 +38,9 @@ namespace EveEngine
         public static EveRegistry<PNGroundShapeRulesFactoryDefinition> GroundShapeRuleFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesFactoryDefinition>();
         public static EveRegistry<PNGroundInkDefinition> GroundInks(this EveRegistryHub hub) => hub.Get<PNGroundInkDefinition>();
         public static EveRegistry<PNWorkTypeDefinition> WorkTypes(this EveRegistryHub hub) => hub.Get<PNWorkTypeDefinition>();
+        // Placement tags and rules (Docs/PlaceablePlan.md PL1).
+        public static EveRegistry<PNPlacementTagDefinition> PlacementTags(this EveRegistryHub hub) => hub.Get<PNPlacementTagDefinition>();
+        public static EveRegistry<PNPlacementRuleDefinition> PlacementRules(this EveRegistryHub hub) => hub.Get<PNPlacementRuleDefinition>();
         public static EveRegistry<PNTerrainDefinition> Terrains(this EveRegistryHub hub) => hub.Get<PNTerrainDefinition>();
         public static EveRegistry<PNLocomotionDefinition> Locomotions(this EveRegistryHub hub) => hub.Get<PNLocomotionDefinition>();
         public static EveRegistry<PNEntranceDefinition> Entrances(this EveRegistryHub hub) => hub.Get<PNEntranceDefinition>();

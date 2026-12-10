@@ -13,12 +13,17 @@ using Newtonsoft.Json.Linq;
 //     vật chặn đường biến các ô dấu chân thành ô đặc qua cổng sửa ô, mesh và collider theo ô.
 public static class PNPlaceableLimits
 {
-    public const int MaxFootprint = 8, MaxHealth = 100000, MaxPlaced = 100000, MaxText = 128;
+    public const int MaxFootprint = 16, MaxHealth = 100000, MaxPlaced = 100000, MaxText = 128;
     public const double MaxSpawnRateScale = 4, MaxSafetyRadius = 32;
 }
 
-// EN: The `data` payload of a placeable. Required: footprint ({"width","depth"} in cells, 1 to 8). Optional: blocksPath (default true), blocksSight (false), breakable (true), health (10, 1 to 100000, needs
+// EN: The `data` payload of a placeable. Required: footprint ({"width","depth"} in cells, 1 to 16). Optional: blocksPath (default true), blocksSight (false), breakable (true), health (10, 1 to 100000, needs
 //     breakable), spawnBlock (false: monsters do not spawn within safetyRadius), spawnRateScale (1, 0 to 4: scales the spawn rate within safetyRadius), safetyRadius (0, metres, 0 to 32), work ({"types","left","minPower","enemy"}, see PNPlaceableWork: a thing that can be brought down by work packets), interactable, loot, station (IT7: the crafting station it is), params (for the logic class).
+//     PL1 (Docs/PlaceablePlan.md 3.1): tier ("floor" | "stand" (default) | "top" | "hang"; only a standing thing blocks the way, so blocksPath defaults to false elsewhere; a hanging thing is one cell deep),
+//     provides ([{"tag", "at": "footprint" | "top" | "faces"}], at most 16; a top or faces only on a standing thing), requires ([{"rule", ...arguments}], at most 8; registered placement rules; a top or
+//     hanging thing needs at least one; without it a floor or standing thing needs buildable ground), origin ([x, z]: the footprint cell under the pointer, unturned; default the centre).
+//     PL3: dislodge ("drop" default: broken like any break when its requires no longer hold; "vanish": taken away).
+//     PL2: small ({"circle": r} or {"box": [w, d]} in metres, instead of footprint; tier floor (default) or top; never blocks the way; placed by a fine position), a top's area ([x0, z0, x1, z1] metres).
 //     blocksSight, spawnBlock, spawnRateScale and safetyRadius are data for the spawner and the sight rules of later steps; this step only stores and validates them.
 public sealed class PNPlaceableSettings
 {
@@ -40,18 +45,45 @@ public sealed class PNPlaceableSettings
     // IT7: the registered crafting station this thing is (Docs/ItemFoundationPlan.md 3.10), or null.
     [JsonIgnore] public string Station { get; }
     [JsonIgnore] public JToken Params { get; }
+    // PL1: the tier, the tags it provides, the conditions it requires, the origin cell (null = the centre).
+    public PNPlaceTier Tier { get; }
+    [JsonIgnore] public IReadOnlyList<PNPlacementProvide> Provides { get; }
+    [JsonIgnore] public IReadOnlyList<PNPlacementRequire> Requires { get; }
+    [JsonIgnore] public (int X, int Z)? Origin { get; }
+    // PL2: a small thing placed freely by fine position (Docs/PlaceablePlan.md decision 8); null for a thing on cells. Its Width and Depth are 1 and unused.
+    [JsonIgnore] public PNSmallSize Small { get; }
+    // PL3: what happens when its `requires` no longer hold ("drop" default, "vanish").
+    public PNDislodge Dislodge { get; }
+    // PL4: its 2D picture (Docs/PlaceablePlan.md 3.6); null = the placeholder marker as before.
+    [JsonIgnore] public PNPlaceableLook Look { get; }
 
-    public PNPlaceableSettings(JToken data)
+    // `pack`: the namespace a look picture without a pack is read from (the definition id's namespace).
+    public PNPlaceableSettings(JToken data, string pack = "project_n")
     {
         var obj = data as JObject ?? throw new FormatException("A placeable's data is an object.");
         foreach (var property in obj.Properties())
             if (Array.IndexOf(Fields, property.Name) < 0) throw new FormatException("Unknown placeable field: " + property.Name);
-        if (!(obj["footprint"] is JObject foot)) throw new FormatException("placeable footprint is required ({\"width\",\"depth\"}).");
-        foreach (var property in foot.Properties()) if (property.Name != "width" && property.Name != "depth") throw new FormatException("Unknown placeable footprint field: " + property.Name);
-        Width = Int(foot, "width", "footprint.width"); Depth = Int(foot, "depth", "footprint.depth");
-        if (Width < 1 || Width > PNPlaceableLimits.MaxFootprint || Depth < 1 || Depth > PNPlaceableLimits.MaxFootprint)
-            throw new FormatException("placeable footprint is 1 to " + PNPlaceableLimits.MaxFootprint + " cells on a side.");
-        BlocksPath = Bool(obj, "blocksPath", true); BlocksSight = Bool(obj, "blocksSight", false); Breakable = Bool(obj, "breakable", true); SpawnBlock = Bool(obj, "spawnBlock", false);
+        if (obj["small"] != null)
+        {
+            if (obj["footprint"] != null) throw new FormatException("a placeable has a footprint (cells) or small (metres), not both.");
+            Small = new PNSmallSize(obj["small"]); Width = Depth = 1;
+        }
+        else
+        {
+            if (!(obj["footprint"] is JObject foot)) throw new FormatException("placeable footprint is required ({\"width\",\"depth\"}), or small for a small thing.");
+            foreach (var property in foot.Properties()) if (property.Name != "width" && property.Name != "depth") throw new FormatException("Unknown placeable footprint field: " + property.Name);
+            Width = Int(foot, "width", "footprint.width"); Depth = Int(foot, "depth", "footprint.depth");
+            if (Width < 1 || Width > PNPlaceableLimits.MaxFootprint || Depth < 1 || Depth > PNPlaceableLimits.MaxFootprint)
+                throw new FormatException("placeable footprint is 1 to " + PNPlaceableLimits.MaxFootprint + " cells on a side.");
+        }
+        if (obj["tier"] == null) Tier = Small != null ? PNPlaceTier.Floor : PNPlaceTier.Stand;
+        else if (obj["tier"].Type != JTokenType.String || !PNPlacementLimits.TryTier((string)obj["tier"], out var tier)) throw new FormatException("placeable tier is floor, stand, top or hang.");
+        else Tier = tier;
+        if (Small != null && Tier != PNPlaceTier.Floor && Tier != PNPlaceTier.Top) throw new FormatException("a small placeable lies on the floor or on a top (tier floor or top).");
+        if (Tier == PNPlaceTier.Hang && Depth != 1) throw new FormatException("a hanging placeable is one cell deep (footprint.depth 1).");
+        BlocksPath = Bool(obj, "blocksPath", Tier == PNPlaceTier.Stand);
+        if (BlocksPath && Tier != PNPlaceTier.Stand) throw new FormatException("only a standing placeable blocks the way.");
+        BlocksSight = Bool(obj, "blocksSight", false); Breakable = Bool(obj, "breakable", true); SpawnBlock = Bool(obj, "spawnBlock", false);
         Health = obj["health"] == null ? 10 : Int(obj, "health", "health");
         if (Health < 1 || Health > PNPlaceableLimits.MaxHealth) throw new FormatException("placeable health is 1 to " + PNPlaceableLimits.MaxHealth + ".");
         if (!Breakable && obj["health"] != null) throw new FormatException("placeable health needs breakable.");
@@ -77,8 +109,67 @@ public sealed class PNPlaceableSettings
         }
         if (obj["params"] != null && !(obj["params"] is JObject)) throw new FormatException("placeable params must be an object.");
         Params = obj["params"]?.DeepClone();
+        Provides = ParseProvides(obj["provides"], Tier);
+        Requires = ParseRequires(obj["requires"]);
+        if (obj["look"] != null) Look = new PNPlaceableLook(obj["look"], pack);
+        if (obj["dislodge"] == null) Dislodge = PNDislodge.Drop;
+        else if (obj["dislodge"].Type == JTokenType.String && (string)obj["dislodge"] == "drop") Dislodge = PNDislodge.Drop;
+        else if (obj["dislodge"].Type == JTokenType.String && (string)obj["dislodge"] == "vanish") Dislodge = PNDislodge.Vanish;
+        else throw new FormatException("placeable dislodge is drop or vanish.");
+        if ((Tier == PNPlaceTier.Top || Tier == PNPlaceTier.Hang) && Requires.Count == 0) throw new FormatException("a top or hanging placeable needs at least one requires entry (what holds it).");
+        if (obj["origin"] != null)
+        {
+            if (Small != null) throw new FormatException("a small placeable has no origin cell (it is placed by its centre).");
+            if (!(obj["origin"] is JArray origin) || origin.Count != 2 || origin.Any(t => t.Type != JTokenType.Integer)) throw new FormatException("placeable origin is [x, z] in footprint cells.");
+            int ox = (int)(long)origin[0], oz = (int)(long)origin[1];
+            if (ox < 0 || ox >= Width || oz < 0 || oz >= Depth) throw new FormatException("placeable origin lies inside the footprint.");
+            Origin = (ox, oz);
+        }
     }
-    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params" };
+    private static IReadOnlyList<PNPlacementProvide> ParseProvides(JToken token, PNPlaceTier tier)
+    {
+        if (token == null) return Array.Empty<PNPlacementProvide>();
+        if (!(token is JArray list) || list.Count > PNPlacementLimits.MaxProvides) throw new FormatException("placeable provides is a list of at most " + PNPlacementLimits.MaxProvides + " entries.");
+        var result = new List<PNPlacementProvide>();
+        foreach (var item in list)
+        {
+            if (!(item is JObject entry)) throw new FormatException("a provides entry is {\"tag\", \"at\"}.");
+            foreach (var property in entry.Properties()) if (property.Name != "tag" && property.Name != "at" && property.Name != "area") throw new FormatException("Unknown provides field: " + property.Name);
+            if (entry["tag"]?.Type != JTokenType.String || !EveId.TryParse((string)entry["tag"], out var tag)) throw new FormatException("a provides entry needs a placement tag id in tag.");
+            var atText = entry["at"]?.Type == JTokenType.String ? (string)entry["at"] : null;
+            PNProvideAt at = atText == "footprint" ? PNProvideAt.Footprint : atText == "top" ? PNProvideAt.Top : atText == "faces" ? PNProvideAt.Faces : throw new FormatException("a provides entry's at is footprint, top or faces.");
+            if (at != PNProvideAt.Footprint && tier != PNPlaceTier.Stand) throw new FormatException("only a standing placeable provides a top or faces (one level of support).");
+            if (result.Any(x => x.Tag == tag && x.At == at)) throw new FormatException("provides lists " + tag + " at " + atText + " twice.");
+            (double, double, double, double)? area = null;
+            if (entry["area"] != null)
+            {
+                if (at != PNProvideAt.Top) throw new FormatException("only a top has an area.");
+                if (!(entry["area"] is JArray box) || box.Count != 4 || box.Any(t => t.Type != JTokenType.Integer && t.Type != JTokenType.Float)) throw new FormatException("a top area is [x0, z0, x1, z1] in metres from the footprint centre.");
+                var v = box.Select(t => t.Value<double>()).ToArray();
+                if (v.Any(x => double.IsNaN(x) || Math.Abs(x) > PNPlacementLimits.MaxAreaMetres) || !(v[0] < v[2]) || !(v[1] < v[3]))
+                    throw new FormatException("a top area has x0 < x1 and z0 < z1, each within " + PNPlacementLimits.MaxAreaMetres + " metres of the centre.");
+                area = (v[0], v[1], v[2], v[3]);
+            }
+            result.Add(new PNPlacementProvide(tag, at, area));
+        }
+        return result.AsReadOnly();
+    }
+    private static IReadOnlyList<PNPlacementRequire> ParseRequires(JToken token)
+    {
+        if (token == null) return Array.Empty<PNPlacementRequire>();
+        if (!(token is JArray list) || list.Count > PNPlacementLimits.MaxRequires) throw new FormatException("placeable requires is a list of at most " + PNPlacementLimits.MaxRequires + " entries.");
+        var result = new List<PNPlacementRequire>();
+        foreach (var item in list)
+        {
+            if (!(item is JObject entry)) throw new FormatException("a requires entry is {\"rule\", ...arguments}.");
+            if (entry["rule"]?.Type != JTokenType.String || !EveId.TryParse((string)entry["rule"], out var rule)) throw new FormatException("a requires entry needs a placement rule id in rule.");
+            var args = (JObject)entry.DeepClone(); args.Remove("rule");
+            if (args.ToString(Formatting.None).Length > PNPlacementLimits.MaxArgsChars) throw new FormatException("a requires entry's arguments are at most " + PNPlacementLimits.MaxArgsChars + " characters.");
+            result.Add(new PNPlacementRequire(rule, args));
+        }
+        return result.AsReadOnly();
+    }
+    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params", "tier", "provides", "requires", "origin", "small", "dislodge", "look" };
     private static int Int(JObject obj, string field, string name)
         => obj[field]?.Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable " + name + " must be an integer.");
     private static bool Bool(JObject obj, string field, bool fallback)
@@ -156,11 +247,11 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
 
     // validateParams checks the logic class's own `params` object (null = the logic takes none).
     public PNPlaceableDefinition(EveId id, Type logicType, Func<IPNPlaceableLogic> create, JToken data, Action<JToken> validateParams = null, Action<JToken, PNContentReferenceContext> references = null)
-        : base(id, RequireLogic(logicType), data, (payload, hub) => Check(payload, validateParams), input => { }, WithWork(references))
+        : base(id, RequireLogic(logicType), data, (payload, hub) => Check(payload, validateParams, id.Namespace), input => { }, WithWork(references))
     {
         this.create = create ?? throw new ArgumentNullException(nameof(create));
         this.validateParams = validateParams; this.references = references;
-        Settings = Check(data, validateParams);
+        Settings = Check(data, validateParams, id.Namespace);
     }
     // The work types a thing names must be registered, besides whatever its logic class references.
     private static Action<JToken, PNContentReferenceContext> WithWork(Action<JToken, PNContentReferenceContext> logic)
@@ -175,10 +266,20 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
             if (loot != null) context.Require<PNLootTableDefinition>(loot, "placeable loot");
             var station = (data as JObject)?["station"];
             if (station != null) context.Require<PNStationDefinition>(station, "placeable station");
+            // PL1: the tags it provides are registered; each condition names a registered rule that accepts its arguments.
+            if ((data as JObject)?["provides"] is JArray provides) foreach (var entry in provides) context.Require<PNPlacementTagDefinition>(entry["tag"], "placeable provides tag");
+            if ((data as JObject)?["requires"] is JArray requires)
+                foreach (var entry in requires.OfType<JObject>())
+                {
+                    var ruleId = context.Read(entry["rule"], "placeable requires rule");
+                    context.Require<PNPlacementRuleDefinition>(ruleId, "placeable requires rule");
+                    var args = (JObject)entry.DeepClone(); args.Remove("rule");
+                    context.Registry.PlacementRules().Get(ruleId).Rule.Validate(args, context);
+                }
         };
-    private static PNPlaceableSettings Check(JToken data, Action<JToken> validateParams)
+    private static PNPlaceableSettings Check(JToken data, Action<JToken> validateParams, string pack = "project_n")
     {
-        var settings = new PNPlaceableSettings(data);
+        var settings = new PNPlaceableSettings(data, pack);
         if (validateParams != null) validateParams(settings.Params);
         else if (settings.Params != null && settings.Params.HasValues) throw new FormatException("this placeable takes no params.");
         return settings;
@@ -232,26 +333,61 @@ public sealed class PNPlacedObject
     public string EffectiveKey => Definition.Settings.Interactable == null ? null : Key ?? PNGridPlacements.GeneratedKeyPrefix + Id;
     // Work still to do before the thing is brought down (0 for a thing that takes no work). Not kept by a save on purpose (health is): a restored thing starts with all its work.
     public int WorkLeft { get; internal set; }
+    // PL2: a small thing's centre in fine ticks (PNPlacementFine) and its shape; X, Z and the cells are then the cells its bounds overlap. Null for a thing on cells.
+    public (int X, int Z)? Fine { get; }
+    public bool IsSmall => Fine != null;
+    public PNPlacementShape Shape { get; }
+    // PL4: which of its look's pictures it shows (0..15, modulo the look's styles; Docs/PlaceablePlan.md decision 12). Saved, stamped and sent; only the picture changes.
+    public int Style { get; internal set; }
     internal PNPlacedObject(int id, PNPlaceableDefinition definition, int x, int z, int direction)
     {
         Id = id; Definition = definition; X = x; Z = z; Direction = direction;
         bool turned = (direction & 1) == 1; CellsX = turned ? definition.Settings.Depth : definition.Settings.Width; CellsZ = turned ? definition.Settings.Width : definition.Settings.Depth;
         Health = definition.Settings.Health; WorkLeft = definition.Settings.Work?.Left ?? 0;
     }
+    internal PNPlacedObject(int id, PNPlaceableDefinition definition, int px, int pz, int direction, int groundFactor)
+    {
+        Id = id; Definition = definition; Direction = direction; Fine = (px, pz);
+        Shape = PNPlacementFine.Shape(definition.Settings.Small, px, pz, direction, groundFactor);
+        var cells = PNPlacementFine.Cells(Shape); X = cells.X0; Z = cells.Z0; CellsX = cells.X1 - cells.X0 + 1; CellsZ = cells.Z1 - cells.Z0 + 1;
+        Health = definition.Settings.Health; WorkLeft = definition.Settings.Work?.Left ?? 0;
+    }
     public bool Covers(int x, int z) => x >= X && x < X + CellsX && z >= Z && z < Z + CellsZ;
+    // Where the thing lies in the world's local metres: its centre and its size (a small thing by its shape, a thing on cells by its footprint).
+    public (float X, float Z, float SizeX, float SizeZ) Area(float cellSize)
+    {
+        if (!IsSmall) return ((X + CellsX * .5f) * cellSize, (Z + CellsZ * .5f) * cellSize, CellsX * cellSize, CellsZ * cellSize);
+        float unit = cellSize / PNPlacementFine.CellUnits;
+        return (Shape.X * unit, Shape.Z * unit, Shape.Hx * 2 * unit, Shape.Hz * 2 * unit);
+    }
     public PNGridRegion Region => new PNGridRegion(X, Z, X + CellsX - 1, Z + CellsZ - 1);
 }
 
 // The placed things of one grid world. Every cell it changes goes through the edit gateway, so the clearance field, the graph and the meshes follow.
-public sealed class PNGridPlacements
+// PL1 (Docs/PlaceablePlan.md 3.2, 3.3): one check (Check) for every caller, four independent tiers per cell, and the derived indexes the rules read (who holds each tier, the hang slot of each face, the tags
+// things provide). The indexes follow the list on every machine (place, restore, replica, remove); they are never saved or sent.
+// PL2: small things (CheckSmall, TryPlaceSmall; a fine position) sit on the floor or on a top area, never overlap each other, and are not covered by a standing thing (or a top thing on cells).
+public sealed class PNGridPlacements : IPNPlacementView
 {
     private readonly PNGridWorldData data;
     private readonly PNGridEditor editor;
     private readonly Func<int, bool> buildableGround;
     private readonly Dictionary<int, PNPlacedObject> byId = new Dictionary<int, PNPlacedObject>();
-    private readonly Dictionary<long, int> occupied = new Dictionary<long, int>();
+    // Who holds each tier of a cell (key: cell), and each hang slot (key: cell * 4 + face).
+    private readonly Dictionary<long, int> stand = new Dictionary<long, int>(), floor = new Dictionary<long, int>(), top = new Dictionary<long, int>(), hang = new Dictionary<long, int>();
+    // The tags things provide: over their footprint and as a top (key: cell), on their outer faces (key: cell * 4 + face).
+    private readonly Dictionary<long, List<(EveId Tag, int Id)>> footTags = new Dictionary<long, List<(EveId, int)>>(), topTags = new Dictionary<long, List<(EveId, int)>>(), faceTags = new Dictionary<long, List<(EveId, int)>>();
+    private readonly Dictionary<int, IReadOnlyList<EveId>> groundTags = new Dictionary<int, IReadOnlyList<EveId>>();
+    // PL2: the small things whose bounds overlap each cell (key: cell).
+    private readonly Dictionary<long, List<int>> smalls = new Dictionary<long, List<int>>();
+    // PL3: the LEANING TABLE: the things with `requires`, by block of BlockCells x BlockCells cells their cells reach into. A change asks only the blocks near it, never the whole list.
+    private readonly Dictionary<long, List<int>> leaning = new Dictionary<long, List<int>>();
+    public const int BlockCells = 16;
+    private readonly Queue<PNGridRegion> unsettled = new Queue<PNGridRegion>();
+    private bool settling;
     private readonly Dictionary<string, int> byKey = new Dictionary<string, int>();
     private int nextId = 1;
+    private PNPlacementContent content;
     // Keys that a thing gets by itself (`placed_<id>`); an authored key may not start with it, so the two never meet.
     public const string GeneratedKeyPrefix = "placed_";
     public event Action<PNPlacedObject> Added;
@@ -272,6 +408,10 @@ public sealed class PNGridPlacements
         return true;
     }
     private void Bump() { Revision++; }
+    public static bool StyleOk(int style) => style >= 0 && style < PNLookLimits.MaxStyles;
+    public const string StyleProblem = "A style is 0 to 15.";
+    // PL4: a thing took a hit (damage, work, or a lower health told to a copy). Only the drawing listens (a short shake); nothing gameplay hangs on it.
+    public event Action<PNPlacedObject> Hit;
     private void LogRemoval(int id)
     {
         Bump(); removalLog.Add((Revision, id));
@@ -281,36 +421,390 @@ public sealed class PNGridPlacements
     // Set by the live world: true when a body stands inside the region. A thing that blocks the way is not placed on top of one (G8b); a restored save is not asked.
     public Func<PNGridRegion, bool> BlockedByBody { get; set; }
     public IEnumerable<PNPlacedObject> All => byId.Values;
+    public PNGridWorldData Data => data;
+    // The registered rules and the tags of the grounds (PNPlacementContent.From(hub)). Without it only placeables without `requires` can be placed (the default rule: buildable ground).
+    public PNPlacementContent Content { get => content; set { content = value; groundTags.Clear(); } }
+    // PL3 (Docs/PlaceablePlan.md 3.4): true on the host of a live world. Then a thing leaving the list (broken, taken away, dislodged) and every batch of cell edits the gateway applies make the things
+    // leaning near it look again at their `requires`; one that no longer holds is broken (dislodge drop) or taken away (vanish). False on a client (it only applies the removals it is sent), in the map tool
+    // (it lists such things instead) and while a save is restored.
+    public bool Dislodges { get; set; }
+    // A thing broken or taken away because it lost its support, after it left the list.
+    public event Action<PNPlacedObject> Dislodged;
 
     // `buildableGround(paletteIndex)` says whether something may be put down on that ground type.
     public PNGridPlacements(PNGridWorldData data, PNGridEditor editor, Func<int, bool> buildableGround)
     {
         this.data = data ?? throw new ArgumentNullException(nameof(data)); this.editor = editor ?? throw new ArgumentNullException(nameof(editor));
         this.buildableGround = buildableGround ?? throw new ArgumentNullException(nameof(buildableGround));
+        editor.Applied += regions => { if (!Dislodges) return; foreach (var region in regions) unsettled.Enqueue(region); Settle(); };
     }
     private long Key(int x, int z) => (long)z * data.Width + x;
+    private Dictionary<long, int> Slots(PNPlaceTier tier) => tier == PNPlaceTier.Floor ? floor : tier == PNPlaceTier.Top ? top : tier == PNPlaceTier.Hang ? hang : stand;
+    private long SlotKey(PNPlaceTier tier, int x, int z, int direction) => tier == PNPlaceTier.Hang ? Key(x, z) * 4 + direction : Key(x, z);
+    private PNPlacedObject Find(Dictionary<long, int> slots, long key) => slots.TryGetValue(key, out var id) ? byId[id] : null;
     public PNPlacedObject Get(int id) => byId.TryGetValue(id, out var value) ? value : null;
     public PNPlacedObject ByKey(string key) => key != null && byKey.TryGetValue(key, out var id) ? byId[id] : null;
-    public PNPlacedObject At(int x, int z) => occupied.TryGetValue(Key(x, z), out var id) ? byId[id] : null;
+    // The thing a cell shows first: what stands on a top (on cells, then small), else the standing thing, else a small thing on the floor, else the floor thing (a hanging thing is found with HangAt).
+    public PNPlacedObject At(int x, int z)
+    {
+        long key = Key(x, z);
+        return Find(top, key) ?? SmallIn(x, z, PNPlaceTier.Top) ?? Find(stand, key) ?? SmallIn(x, z, PNPlaceTier.Floor) ?? Find(floor, key);
+    }
+    // PL2: the small things whose shape reaches into a cell, and the one under a fine point (the latest placed first).
+    public IEnumerable<PNPlacedObject> SmallsAt(int x, int z)
+    {
+        if (!data.InBounds(x, z) || !smalls.TryGetValue(Key(x, z), out var ids)) yield break;
+        var cell = PNPlacementFine.CellRect(x, z);
+        for (int i = ids.Count - 1; i >= 0; i--) { var o = byId[ids[i]]; if (PNPlacementFine.OverlapsRect(o.Shape, cell)) yield return o; }
+    }
+    public PNPlacedObject SmallAt(int px, int pz)
+    {
+        long ux = PNPlacementFine.Units(px, data.GroundFactor), uz = PNPlacementFine.Units(pz, data.GroundFactor);
+        int x = (int)Math.Floor(ux / (double)PNPlacementFine.CellUnits), z = (int)Math.Floor(uz / (double)PNPlacementFine.CellUnits);
+        if (!data.InBounds(x, z) || !smalls.TryGetValue(Key(x, z), out var ids)) return null;
+        for (int i = ids.Count - 1; i >= 0; i--) { var o = byId[ids[i]]; if (PNPlacementFine.Contains(o.Shape, ux, uz)) return o; }
+        return null;
+    }
+    private PNPlacedObject SmallIn(int x, int z, PNPlaceTier tier)
+    {
+        foreach (var o in SmallsAt(x, z)) if (o.Definition.Settings.Tier == tier) return o;
+        return null;
+    }
+    public PNPlacedObject AtTier(int x, int z, PNPlaceTier tier) => tier == PNPlaceTier.Hang ? null : Find(Slots(tier), Key(x, z));
+    public PNPlacedObject HangAt(int x, int z, int face) => face < 0 || face > 3 ? null : Find(hang, Key(x, z) * 4 + face);
     public IEnumerable<PNPlacedObject> InRegion(PNGridRegion region) => byId.Values.Where(o => o.X <= region.X1 && o.X + o.CellsX - 1 >= region.X0 && o.Z <= region.Z1 && o.Z + o.CellsZ - 1 >= region.Z0);
 
-    // Checks a placement without doing it: inside the world, every footprint cell free, not occupied, on buildable ground.
-    public bool CanPlace(PNPlaceableDefinition definition, int x, int z, int direction, out string reason)
+    // ---- the check (PL1) ----
+    // Whether the placement may go ahead, and if not why. Order: the definition and direction, room in the world, inside the world; per cell the tier's slot, a solid cell (floor and stand only) and one
+    // level; then the conditions (`requires`, or buildable ground on the floor and stand tiers), last a body in the way of a blocking thing.
+    // A small thing asked for by cell goes to the cell's centre (callers before PL5 place by cell).
+    public PNPlacementCheck Check(PNPlaceableDefinition definition, int x, int z, int direction)
     {
-        reason = null;
-        if (definition == null) { reason = "No such placeable."; return false; }
-        if (direction < 0 || direction > 3) { reason = "Direction is 0 to 3."; return false; }
-        if (byId.Count >= PNPlaceableLimits.MaxPlaced) { reason = "The world holds no more placed things."; return false; }
-        bool turned = (direction & 1) == 1; int w = turned ? definition.Settings.Depth : definition.Settings.Width, d = turned ? definition.Settings.Width : definition.Settings.Depth;
-        if (!data.InBounds(x, z) || !data.InBounds(x + w - 1, z + d - 1)) { reason = "The footprint leaves the world."; return false; }
+        if (definition == null) return new PNPlacementCheck(PNPlacementReasons.NoPlaceable, "No such placeable.");
+        if (definition.Settings.Small != null)
+            return data.InBounds(x, z) ? CheckSmall(definition, PNPlacementFine.CellCentre(x, data.GroundFactor), PNPlacementFine.CellCentre(z, data.GroundFactor), direction)
+                : new PNPlacementCheck(PNPlacementReasons.Outside, "The cell is outside the world.");
+        if (direction < 0 || direction > 3) return new PNPlacementCheck(PNPlacementReasons.Direction, "Direction is 0 to 3.");
+        if (byId.Count >= PNPlaceableLimits.MaxPlaced) return new PNPlacementCheck(PNPlacementReasons.WorldFull, "The world holds no more placed things.");
+        var settings = definition.Settings; var (w, d) = PNPlacementOrigin.Cells(settings, direction);
+        if (!data.InBounds(x, z) || !data.InBounds(x + w - 1, z + d - 1)) return new PNPlacementCheck(PNPlacementReasons.Outside, "The footprint leaves the world.");
+        var slots = Slots(settings.Tier); bool onGround = settings.Tier == PNPlaceTier.Floor || settings.Tier == PNPlaceTier.Stand; short level = data.HeightRaw(x, z);
         for (int cz = z; cz < z + d; cz++) for (int cx = x; cx < x + w; cx++)
         {
-            if (data.IsSolid(cx, cz)) { reason = "Cell (" + cx + "," + cz + ") is solid."; return false; }
-            if (occupied.ContainsKey(Key(cx, cz))) { reason = "Cell (" + cx + "," + cz + ") is taken."; return false; }
-            if (data.GroundAt(cx, cz) == PNGridWorldData.NoGround || !buildableGround(data.GroundAt(cx, cz))) { reason = "Cell (" + cx + "," + cz + ") is not buildable ground."; return false; }
+            if (onGround && data.IsSolid(cx, cz)) return new PNPlacementCheck(PNPlacementReasons.Solid, "Cell (" + cx + "," + cz + ") is solid.");
+            if (slots.ContainsKey(SlotKey(settings.Tier, cx, cz, direction))) return new PNPlacementCheck(PNPlacementReasons.Taken, "Cell (" + cx + "," + cz + ") is taken.");
+            if (SmallInTheWay(settings.Tier, cx, cz)) return new PNPlacementCheck(PNPlacementReasons.Taken, "A small thing lies on cell (" + cx + "," + cz + ").");
+            if (data.HeightRaw(cx, cz) != level) return new PNPlacementCheck(PNPlacementReasons.Height, "The footprint is not level at (" + cx + "," + cz + ").");
         }
-        if (definition.Settings.BlocksPath && BlockedByBody != null && BlockedByBody(new PNGridRegion(x, z, x + w - 1, z + d - 1))) { reason = "Something stands there."; return false; }
-        return true;
+        var cells = new PNGridRegion(x, z, x + w - 1, z + d - 1);
+        if (settings.Requires.Count == 0)
+        {
+            if (onGround)
+                for (int cz = z; cz < z + d; cz++) for (int cx = x; cx < x + w; cx++)
+                    if (!Buildable(cx, cz)) return new PNPlacementCheck(PNPlacementReasons.Ground, "Cell (" + cx + "," + cz + ") is not buildable ground.");
+        }
+        else
+        {
+            if (content == null) return new PNPlacementCheck(PNPlacementReasons.NoRules, "This world was given no placement rules.");
+            var query = new PNPlacementQuery(definition, cells, direction, this);
+            foreach (var need in settings.Requires)
+            {
+                var rule = content.Rule(need.Rule);
+                if (rule == null) return new PNPlacementCheck(PNPlacementReasons.RuleFailed, "Placement rule " + need.Rule + " is not registered.");
+                var code = rule.Check(query, need.Args);
+                if (code != null) return new PNPlacementCheck(code, need.Rule + " refused: " + code + ".");
+            }
+        }
+        if (settings.BlocksPath && BlockedByBody != null && BlockedByBody(cells)) return new PNPlacementCheck(PNPlacementReasons.Body, "Something stands there.");
+        return PNPlacementCheck.Pass;
+    }
+
+    // PL2: a standing thing may not cover a small thing, a top thing on cells may not cover a small thing on a top.
+    private bool SmallInTheWay(PNPlaceTier tier, int x, int z)
+    {
+        if (tier != PNPlaceTier.Stand && tier != PNPlaceTier.Top) return false;
+        foreach (var o in SmallsAt(x, z)) if (tier == PNPlaceTier.Stand || o.Definition.Settings.Tier == PNPlaceTier.Top) return true;
+        return false;
+    }
+
+    // ---- small things (PL2) ----
+    // A small thing at a fine position (its centre, in ticks). Order: the definition and direction, room, inside the world; per cell its shape reaches into: a solid cell (floor), a thing on cells in the way
+    // (a standing thing for a floor thing, a top thing for a top thing), one level, another small thing; then the conditions (`requires`, or buildable ground for a floor thing). Never blocks the way.
+    public PNPlacementCheck CheckSmall(PNPlaceableDefinition definition, int px, int pz, int direction)
+    {
+        if (definition == null) return new PNPlacementCheck(PNPlacementReasons.NoPlaceable, "No such placeable.");
+        if (definition.Settings.Small == null) return new PNPlacementCheck(PNPlacementReasons.NoPlaceable, definition.Id + " is not a small thing.");
+        if (direction < 0 || direction > 3) return new PNPlacementCheck(PNPlacementReasons.Direction, "Direction is 0 to 3.");
+        if (byId.Count >= PNPlaceableLimits.MaxPlaced) return new PNPlacementCheck(PNPlacementReasons.WorldFull, "The world holds no more placed things.");
+        var shape = PNPlacementFine.Shape(definition.Settings.Small, px, pz, direction, data.GroundFactor);
+        if (shape.X0 < 0 || shape.Z0 < 0 || shape.X1 > data.Width * PNPlacementFine.CellUnits || shape.Z1 > data.Depth * PNPlacementFine.CellUnits)
+            return new PNPlacementCheck(PNPlacementReasons.Outside, "The thing leaves the world.");
+        var tier = definition.Settings.Tier; var cells = PNPlacementFine.Cells(shape); short? level = null;
+        for (int cz = cells.Z0; cz <= cells.Z1; cz++) for (int cx = cells.X0; cx <= cells.X1; cx++)
+        {
+            var rect = PNPlacementFine.CellRect(cx, cz);
+            if (!PNPlacementFine.OverlapsRect(shape, rect)) continue;
+            if (tier == PNPlaceTier.Floor && data.IsSolid(cx, cz) && Find(stand, Key(cx, cz)) == null) return new PNPlacementCheck(PNPlacementReasons.Solid, "Cell (" + cx + "," + cz + ") is solid.");
+            var inTheWay = tier == PNPlaceTier.Floor ? Find(stand, Key(cx, cz)) : Find(top, Key(cx, cz));
+            if (inTheWay != null) return new PNPlacementCheck(PNPlacementReasons.Taken, "Cell (" + cx + "," + cz + ") is taken.");
+            if (level == null) level = data.HeightRaw(cx, cz);
+            else if (data.HeightRaw(cx, cz) != level) return new PNPlacementCheck(PNPlacementReasons.Height, "The thing is not level at (" + cx + "," + cz + ").");
+            if (smalls.TryGetValue(Key(cx, cz), out var ids))
+                foreach (var id in ids) if (PNPlacementFine.Overlaps(shape, byId[id].Shape)) return new PNPlacementCheck(PNPlacementReasons.Taken, "Another small thing lies there.");
+        }
+        if (definition.Settings.Requires.Count == 0)
+        {
+            for (int cz = cells.Z0; cz <= cells.Z1; cz++) for (int cx = cells.X0; cx <= cells.X1; cx++)
+                if (PNPlacementFine.OverlapsRect(shape, PNPlacementFine.CellRect(cx, cz)) && !Buildable(cx, cz)) return new PNPlacementCheck(PNPlacementReasons.Ground, "Cell (" + cx + "," + cz + ") is not buildable ground.");
+            return PNPlacementCheck.Pass;
+        }
+        if (content == null) return new PNPlacementCheck(PNPlacementReasons.NoRules, "This world was given no placement rules.");
+        var query = new PNPlacementQuery(definition, shape, direction, this);
+        foreach (var need in definition.Settings.Requires)
+        {
+            var rule = content.Rule(need.Rule);
+            if (rule == null) return new PNPlacementCheck(PNPlacementReasons.RuleFailed, "Placement rule " + need.Rule + " is not registered.");
+            var code = rule.Check(query, need.Args);
+            if (code != null) return new PNPlacementCheck(code, need.Rule + " refused: " + code + ".");
+        }
+        return PNPlacementCheck.Pass;
+    }
+
+    public bool TryPlaceSmall(PNPlaceableDefinition definition, int px, int pz, int direction, out PNPlacedObject placed, out string reason) => TryPlaceSmall(definition, px, pz, direction, null, out placed, out reason);
+    public bool TryPlaceSmall(PNPlaceableDefinition definition, int px, int pz, int direction, string key, out PNPlacedObject placed, out string reason) => TryPlaceSmall(definition, px, pz, direction, key, 0, out placed, out reason);
+    public bool TryPlaceSmall(PNPlaceableDefinition definition, int px, int pz, int direction, string key, int style, out PNPlacedObject placed, out string reason)
+    {
+        placed = null;
+        if (!StyleOk(style)) { reason = StyleProblem; return false; }
+        var check = CheckSmall(definition, px, pz, direction);
+        if (!check.Ok) { reason = check.Detail; return false; }
+        reason = KeyProblem(definition, key, 0); if (reason != null) return false;
+        var candidate = new PNPlacedObject(nextId, definition, px, pz, direction, data.GroundFactor) { Key = key, Style = style };
+        nextId++; Attach(candidate);
+        placed = candidate; Bump(); Added?.Invoke(candidate); return true;
+    }
+
+    // The same check with the English detail as the reason (the callers before PL1 keep their signature).
+    public bool CanPlace(PNPlaceableDefinition definition, int x, int z, int direction, out string reason)
+    {
+        var check = Check(definition, x, z, direction);
+        reason = check.Ok ? null : check.Detail;
+        return check.Ok;
+    }
+
+    // ---- what the rules read (IPNPlacementView) ----
+    public bool Buildable(int x, int z)
+    {
+        if (!data.InBounds(x, z)) return false;
+        int ground = data.GroundAt(x, z);
+        return ground != PNGridWorldData.NoGround && buildableGround(ground);
+    }
+    public bool GroundHas(int x, int z, EveId tag)
+    {
+        if (content == null || !data.InBounds(x, z)) return false;
+        int ground = data.GroundAt(x, z); if (ground == PNGridWorldData.NoGround) return false;
+        if (!groundTags.TryGetValue(ground, out var tags)) groundTags[ground] = tags = content.GroundTags(data.Palette[ground]);
+        for (int i = 0; i < tags.Count; i++) if (tags[i] == tag) return true;
+        return false;
+    }
+    // PL2: the whole cell lies inside a top area that provides the tag.
+    public bool TopHas(int x, int z, EveId tag) => data.InBounds(x, z) && TopHolding(Key(x, z), tag, PNPlacementFine.CellRect(x, z));
+    public bool TopHolds(in PNPlacementShape shape, EveId tag)
+    {
+        var cells = PNPlacementFine.Cells(shape); var bounds = (shape.X0, shape.Z0, shape.X1, shape.Z1);
+        for (int z = Math.Max(0, cells.Z0); z <= Math.Min(data.Depth - 1, cells.Z1); z++) for (int x = Math.Max(0, cells.X0); x <= Math.Min(data.Width - 1, cells.X1); x++)
+            if (TopHolding(Key(x, z), tag, bounds)) return true;
+        return false;
+    }
+    private bool TopHolding(long key, EveId tag, (long X0, long Z0, long X1, long Z1) bounds)
+    {
+        if (!topTags.TryGetValue(key, out var list)) return false;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Tag != tag) continue;
+            var holder = byId[list[i].Id];
+            foreach (var provide in holder.Definition.Settings.Provides)
+            {
+                if (provide.At != PNProvideAt.Top || provide.Tag != tag) continue;
+                var rect = PNPlacementFine.TopRect(holder.Region, holder.Direction, provide, data.GroundFactor);
+                if (rect != null && bounds.X0 >= rect.Value.X0 && bounds.X1 <= rect.Value.X1 && bounds.Z0 >= rect.Value.Z0 && bounds.Z1 <= rect.Value.Z1) return true;
+            }
+        }
+        return false;
+    }
+    // A face counts only when the cell in front of it is inside the world and open: the face between two walls is hidden.
+    public bool FaceHas(int x, int z, int face, EveId tag)
+    {
+        if (face < 0 || face > 3 || !data.InBounds(x, z)) return false;
+        int fx = x + PNPlacementLimits.FaceDx(face), fz = z + PNPlacementLimits.FaceDz(face);
+        return data.InBounds(fx, fz) && !data.IsSolid(fx, fz) && Has(faceTags, Key(x, z) * 4 + face, tag);
+    }
+    public bool NearHas(PNGridRegion cells, double metres, EveId tag)
+    {
+        if (!(metres >= 0)) return false;
+        int reach = (int)Math.Ceiling(metres / data.CellSize);
+        int x0 = Math.Max(0, cells.X0 - reach), z0 = Math.Max(0, cells.Z0 - reach), x1 = Math.Min(data.Width - 1, cells.X1 + reach), z1 = Math.Min(data.Depth - 1, cells.Z1 + reach);
+        for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++)
+        {
+            if (!Has(footTags, Key(x, z), tag)) continue;
+            // The gap between cell (x, z) and the footprint, in cells, edge to edge.
+            int gx = Math.Max(0, Math.Max(cells.X0 - (x + 1), x - (cells.X1 + 1))), gz = Math.Max(0, Math.Max(cells.Z0 - (z + 1), z - (cells.Z1 + 1)));
+            if (Math.Sqrt((double)gx * gx + (double)gz * gz) * data.CellSize <= metres) return true;
+        }
+        return false;
+    }
+    private static bool Has(Dictionary<long, List<(EveId Tag, int Id)>> index, long key, EveId tag)
+    {
+        if (!index.TryGetValue(key, out var list)) return false;
+        for (int i = 0; i < list.Count; i++) if (list[i].Tag == tag) return true;
+        return false;
+    }
+
+    // ---- the indexes ----
+    private void Attach(PNPlacedObject placed)
+    {
+        byId[placed.Id] = placed; AddKey(placed); if (placed.Id >= nextId) nextId = placed.Id + 1;
+        var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
+        for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
+        {
+            if (!placed.IsSmall) { slots[SlotKey(settings.Tier, cx, cz, placed.Direction)] = placed.Id; continue; }
+            if (!data.InBounds(cx, cz)) continue;
+            if (!smalls.TryGetValue(Key(cx, cz), out var ids)) smalls[Key(cx, cz)] = ids = new List<int>(1);
+            ids.Add(placed.Id);
+        }
+        foreach (var provide in settings.Provides) ForProvided(placed, provide, (index, key) =>
+        {
+            if (!index.TryGetValue(key, out var list)) index[key] = list = new List<(EveId, int)>(1);
+            list.Add((provide.Tag, placed.Id));
+        });
+        if (settings.Requires.Count > 0) ForBlocks(placed.Region, key => { if (!leaning.TryGetValue(key, out var ids)) leaning[key] = ids = new List<int>(1); ids.Add(placed.Id); });
+    }
+    private void ForBlocks(PNGridRegion region, Action<long> visit)
+    {
+        int bx0 = Math.Max(0, region.X0) / BlockCells, bz0 = Math.Max(0, region.Z0) / BlockCells, bx1 = Math.Min(data.Width - 1, region.X1) / BlockCells, bz1 = Math.Min(data.Depth - 1, region.Z1) / BlockCells;
+        for (int bz = bz0; bz <= bz1; bz++) for (int bx = bx0; bx <= bx1; bx++) visit((long)bz * 65536 + bx);
+    }
+    private void Unattach(PNPlacedObject placed)
+    {
+        byId.Remove(placed.Id); var effectiveKey = placed.EffectiveKey; if (effectiveKey != null) byKey.Remove(effectiveKey);
+        var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
+        for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
+        {
+            if (placed.IsSmall)
+            {
+                if (data.InBounds(cx, cz) && smalls.TryGetValue(Key(cx, cz), out var ids)) { ids.Remove(placed.Id); if (ids.Count == 0) smalls.Remove(Key(cx, cz)); }
+                continue;
+            }
+            long key = SlotKey(settings.Tier, cx, cz, placed.Direction);
+            if (slots.TryGetValue(key, out var holder) && holder == placed.Id) slots.Remove(key);
+        }
+        foreach (var provide in settings.Provides) ForProvided(placed, provide, (index, key) =>
+        {
+            if (!index.TryGetValue(key, out var list)) return;
+            list.RemoveAll(x => x.Id == placed.Id); if (list.Count == 0) index.Remove(key);
+        });
+        if (settings.Requires.Count > 0) ForBlocks(placed.Region, key => { if (leaning.TryGetValue(key, out var ids)) { ids.Remove(placed.Id); if (ids.Count == 0) leaning.Remove(key); } });
+    }
+
+    // ---- losing support (PL3) ----
+    // Whether a placed thing's `requires` still hold where it is. Only the conditions are asked (its own slot and cells are its own). A rule that faults (rule_failed) or a list without rules counts as
+    // holding: a broken mod rule must not tear the world down. A thing without `requires` always holds (the default rule is checked when it is placed, not afterwards).
+    public bool IsHeld(PNPlacedObject placed) => HeldReason(placed) == null;
+    public string HeldReason(PNPlacedObject placed)
+    {
+        if (placed == null) throw new ArgumentNullException(nameof(placed));
+        var settings = placed.Definition.Settings;
+        if (settings.Requires.Count == 0 || content == null) return null;
+        var query = placed.IsSmall ? new PNPlacementQuery(placed.Definition, placed.Shape, placed.Direction, this) : new PNPlacementQuery(placed.Definition, placed.Region, placed.Direction, this);
+        foreach (var need in settings.Requires)
+        {
+            var rule = content.Rule(need.Rule); if (rule == null) continue;
+            var code = rule.Check(query, need.Args);
+            if (code != null && code != PNPlacementReasons.RuleFailed) return code;
+        }
+        return null;
+    }
+    // The things leaning within reach of a region (the widest a rule may look: PNPlacementLimits.MaxNearMetres), by id.
+    public List<PNPlacedObject> LeaningNear(PNGridRegion region)
+    {
+        int reach = (int)Math.Ceiling(PNPlacementLimits.MaxNearMetres / data.CellSize) + 1;
+        var wide = new PNGridRegion(region.X0 - reach, region.Z0 - reach, region.X1 + reach, region.Z1 + reach);
+        var found = new SortedSet<int>();
+        ForBlocks(wide, key => { if (leaning.TryGetValue(key, out var ids)) foreach (var id in ids) found.Add(id); });
+        var result = new List<PNPlacedObject>(found.Count);
+        foreach (var id in found) { var o = byId[id]; if (o.X <= wide.X1 && o.X + o.CellsX - 1 >= wide.X0 && o.Z <= wide.Z1 && o.Z + o.CellsZ - 1 >= wide.Z0) result.Add(o); }
+        return result;
+    }
+    // Looks again at the things leaning near the regions that changed; the ones that lost their support go (by id order, so every host does the same), and what their going changes is looked at in turn.
+    // Called after a break or removal has finished (its logic ran, its loot dropped), so what fell from it comes after it.
+    private void Settle()
+    {
+        if (settling || unsettled.Count == 0) return;
+        settling = true;
+        try
+        {
+            while (unsettled.Count > 0)
+                foreach (var o in LeaningNear(unsettled.Dequeue()))
+                {
+                    if (!byId.ContainsKey(o.Id) || IsHeld(o)) continue;
+                    bool gone = o.Definition.Settings.Dislodge == PNDislodge.Vanish ? Remove(o.Id) : Break(o.Id);
+                    if (gone) Dislodged?.Invoke(o);
+                }
+        }
+        finally { settling = false; unsettled.Clear(); }
+    }
+    // The index entries one `provides` entry of a thing makes: its footprint cells, the cells its top area reaches into, or the outer faces of its footprint.
+    private void ForProvided(PNPlacedObject placed, PNPlacementProvide provide, Action<Dictionary<long, List<(EveId Tag, int Id)>>, long> visit)
+    {
+        if (provide.At == PNProvideAt.Top)
+        {
+            var rect = PNPlacementFine.TopRect(placed.Region, placed.Direction, provide, data.GroundFactor); if (rect == null) return;
+            var r = rect.Value; long c = PNPlacementFine.CellUnits;
+            for (long cz = r.Z0 / c; cz * c < r.Z1; cz++) for (long cx = r.X0 / c; cx * c < r.X1; cx++) visit(topTags, Key((int)cx, (int)cz));
+            return;
+        }
+        for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
+        {
+            if (!data.InBounds(cx, cz)) continue;
+            if (provide.At == PNProvideAt.Footprint) visit(footTags, Key(cx, cz));
+            else for (int face = 0; face < 4; face++)
+                if (!placed.Covers(cx + PNPlacementLimits.FaceDx(face), cz + PNPlacementLimits.FaceDz(face))) visit(faceTags, Key(cx, cz) * 4 + face);
+        }
+    }
+    // The things already in the way of a thing (a save, a replica): the same tier's slots, and between small things and things on cells the pairs the check refuses (PL2).
+    private IEnumerable<int> Holders(PNPlacedObject placed)
+    {
+        var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
+        for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
+        {
+            if (!data.InBounds(cx, cz)) continue;
+            if (!placed.IsSmall)
+            {
+                if (slots.TryGetValue(SlotKey(settings.Tier, cx, cz, placed.Direction), out var id)) yield return id;
+                if (settings.Tier == PNPlaceTier.Stand || settings.Tier == PNPlaceTier.Top)
+                    foreach (var o in SmallsAt(cx, cz)) if (settings.Tier == PNPlaceTier.Stand || o.Definition.Settings.Tier == PNPlaceTier.Top) yield return o.Id;
+                continue;
+            }
+            var rect = PNPlacementFine.CellRect(cx, cz);
+            if (!PNPlacementFine.OverlapsRect(placed.Shape, rect)) continue;
+            var cellThing = settings.Tier == PNPlaceTier.Floor ? Find(stand, Key(cx, cz)) : Find(top, Key(cx, cz));
+            if (cellThing != null) yield return cellThing.Id;
+            if (smalls.TryGetValue(Key(cx, cz), out var ids)) foreach (var id in ids) if (PNPlacementFine.Overlaps(placed.Shape, byId[id].Shape)) yield return id;
+        }
+    }
+    // A placed thing as a save or a client copy names it: by cell, or a small thing by its fine centre (cell centre when a save gives none).
+    private PNPlacedObject Make(PNPlaceableDefinition definition, int id, int x, int z, int direction, (int X, int Z)? fine)
+    {
+        if (definition.Settings.Small == null)
+        {
+            if (fine != null) throw new FormatException("Only a small thing has a fine position (" + definition.Id + ").");
+            return new PNPlacedObject(id, definition, x, z, direction);
+        }
+        var (px, pz) = fine ?? (PNPlacementFine.CellCentre(x, data.GroundFactor), PNPlacementFine.CellCentre(z, data.GroundFactor));
+        var made = new PNPlacedObject(id, definition, px, pz, direction, data.GroundFactor);
+        var s = made.Shape;
+        if (s.X0 < 0 || s.Z0 < 0 || s.X1 > data.Width * PNPlacementFine.CellUnits || s.Z1 > data.Depth * PNPlacementFine.CellUnits) throw new FormatException("A small thing leaves the world.");
+        return made;
     }
 
     // An authored key: only a thing with an interactable has one; a valid sync key, not the reserved `grid` object, not a generated one, not used.
@@ -330,70 +824,77 @@ public sealed class PNGridPlacements
 
     public bool TryPlace(PNPlaceableDefinition definition, int x, int z, int direction, out PNPlacedObject placed, out string reason) => TryPlace(definition, x, z, direction, null, out placed, out reason);
 
-    public bool TryPlace(PNPlaceableDefinition definition, int x, int z, int direction, string key, out PNPlacedObject placed, out string reason)
+    public bool TryPlace(PNPlaceableDefinition definition, int x, int z, int direction, string key, out PNPlacedObject placed, out string reason) => TryPlace(definition, x, z, direction, key, 0, out placed, out reason);
+    // PL4: `style` (0..15) picks the picture of its look.
+    public bool TryPlace(PNPlaceableDefinition definition, int x, int z, int direction, string key, int style, out PNPlacedObject placed, out string reason)
     {
         placed = null;
+        if (!StyleOk(style)) { reason = StyleProblem; return false; }
+        if (definition?.Settings.Small != null)
+        {
+            if (!data.InBounds(x, z)) { reason = "The cell is outside the world."; return false; }
+            return TryPlaceSmall(definition, PNPlacementFine.CellCentre(x, data.GroundFactor), PNPlacementFine.CellCentre(z, data.GroundFactor), direction, key, style, out placed, out reason);
+        }
         if (!CanPlace(definition, x, z, direction, out reason)) return false;
         reason = KeyProblem(definition, key, 0); if (reason != null) return false;
-        var candidate = new PNPlacedObject(nextId, definition, x, z, direction) { Key = key };
+        var candidate = new PNPlacedObject(nextId, definition, x, z, direction) { Key = key, Style = style };
         if (definition.Settings.BlocksPath)
         {
             var batch = new PNGridEditBatch().AddSolidRegion(candidate.Region, true);
             var result = editor.Submit(batch);
             if (!result.Accepted) { reason = result.Reason; return false; }
         }
-        nextId++; byId[candidate.Id] = candidate; AddKey(candidate);
-        for (int cz = z; cz < z + candidate.CellsZ; cz++) for (int cx = x; cx < x + candidate.CellsX; cx++) occupied[Key(cx, cz)] = candidate.Id;
+        nextId++; Attach(candidate);
         placed = candidate; Bump(); Added?.Invoke(candidate); return true;
     }
 
     // Puts back a thing that a save kept (Docs/SandboxPlan.md G7): the cells were restored with the world, so nothing is edited, but the footprint is checked against them. The id and the health are the saved ones.
-    public PNPlacedObject Restore(PNPlaceableDefinition definition, int id, int x, int z, int direction, int health, string key = null)
+    // The placement rules are not asked again (a save keeps what was allowed when it was placed); only the tier's slots must be free.
+    // PL2: `fine` is a small thing's centre in ticks (a save before PL2 has none: the cell's centre).
+    public PNPlacedObject Restore(PNPlaceableDefinition definition, int id, int x, int z, int direction, int health, string key = null, (int X, int Z)? fine = null, int style = 0)
     {
         if (definition == null) throw new ArgumentNullException(nameof(definition));
+        if (!StyleOk(style)) throw new FormatException(StyleProblem);
         if (id < 1 || byId.ContainsKey(id)) throw new FormatException("A saved placed thing needs a free positive id (" + id + ").");
         if (direction < 0 || direction > 3) throw new FormatException("A saved direction is 0 to 3.");
         if (byId.Count >= PNPlaceableLimits.MaxPlaced) throw new FormatException("The world holds no more placed things.");
         var problem = KeyProblem(definition, key, 0); if (problem != null) throw new FormatException("A saved placed thing: " + problem);
-        var placed = new PNPlacedObject(id, definition, x, z, direction) { Key = key };
+        var placed = Make(definition, id, x, z, direction, fine); placed.Key = key; placed.Style = style;
         if (health < 0 || health > definition.Settings.Health) throw new FormatException("A saved health is 0 to the definition's " + definition.Settings.Health + ".");
         placed.Health = health;
-        if (!data.InBounds(x, z) || !data.InBounds(x + placed.CellsX - 1, z + placed.CellsZ - 1)) throw new FormatException("A saved footprint leaves the world.");
-        for (int cz = z; cz < z + placed.CellsZ; cz++) for (int cx = x; cx < x + placed.CellsX; cx++)
-        {
-            if (occupied.ContainsKey(Key(cx, cz))) throw new FormatException("A saved footprint overlaps another thing at (" + cx + "," + cz + ").");
-            if (definition.Settings.BlocksPath && !data.IsSolid(cx, cz)) throw new FormatException("A saved blocking thing stands on a cell that is not solid at (" + cx + "," + cz + ").");
-        }
+        if (!placed.IsSmall && (!data.InBounds(x, z) || !data.InBounds(x + placed.CellsX - 1, z + placed.CellsZ - 1))) throw new FormatException("A saved footprint leaves the world.");
+        if (Holders(placed).Any()) throw new FormatException("A saved footprint overlaps another thing in its way near (" + placed.X + "," + placed.Z + ").");
+        if (definition.Settings.BlocksPath)
+            for (int cz = z; cz < z + placed.CellsZ; cz++) for (int cx = x; cx < x + placed.CellsX; cx++)
+                if (!data.IsSolid(cx, cz)) throw new FormatException("A saved blocking thing stands on a cell that is not solid at (" + cx + "," + cz + ").");
         if (placed.EffectiveKey != null && byKey.ContainsKey(placed.EffectiveKey)) throw new FormatException("A saved placed thing's key " + placed.EffectiveKey + " is used.");
-        byId[id] = placed; AddKey(placed); if (id >= nextId) nextId = id + 1;
-        for (int cz = z; cz < z + placed.CellsZ; cz++) for (int cx = x; cx < x + placed.CellsX; cx++) occupied[Key(cx, cz)] = id;
+        Attach(placed);
         Bump(); Added?.Invoke(placed); return placed;
     }
 
     // ---- the client's copy (G9c part 2) ----
     // A client never edits: it is told what the host's list holds. These three change the list and the objects that follow it (markers, interactables) but not the cells (they arrive as chunks) and never run a logic class.
-    // Adding a thing that is already there (the client built it from the map) only brings its health up to date; a thing in the way of the new one is a stale copy and goes first.
-    public PNPlacedObject ReplicaAdd(PNPlaceableDefinition definition, int id, int x, int z, int direction, int health, string key)
+    // Adding a thing that is already there (the client built it from the map) only brings its health up to date; a thing in the way of the new one (same tier) is a stale copy and goes first.
+    public PNPlacedObject ReplicaAdd(PNPlaceableDefinition definition, int id, int x, int z, int direction, int health, string key, (int X, int Z)? fine = null, int style = 0)
     {
         if (definition == null) throw new ArgumentNullException(nameof(definition));
+        if (!StyleOk(style)) throw new FormatException(StyleProblem);
         if (id < 1) throw new FormatException("A placed thing needs a positive id (" + id + ").");
         if (direction < 0 || direction > 3) throw new FormatException("A direction is 0 to 3.");
         if (health < 0 || health > definition.Settings.Health) throw new FormatException("A health is 0 to the definition's " + definition.Settings.Health + ".");
         if (byId.TryGetValue(id, out var same))
         {
-            if (same.Definition.Id == definition.Id && same.X == x && same.Z == z && same.Direction == direction) { ReplicaHealth(id, health); return same; }
+            if (same.Definition.Id == definition.Id && same.Direction == direction && same.Style == style && (same.IsSmall ? fine != null && same.Fine == fine : same.X == x && same.Z == z)) { ReplicaHealth(id, health); return same; }
             Detach(same, false);
         }
         var problem = KeyProblem(definition, key, 0); if (problem != null) throw new FormatException("A placed thing: " + problem);
-        var placed = new PNPlacedObject(id, definition, x, z, direction) { Key = key };
-        if (!data.InBounds(x, z) || !data.InBounds(x + placed.CellsX - 1, z + placed.CellsZ - 1)) throw new FormatException("A footprint leaves the world.");
-        for (int cz = z; cz < z + placed.CellsZ; cz++) for (int cx = x; cx < x + placed.CellsX; cx++)
-            if (occupied.TryGetValue(Key(cx, cz), out var other) && byId.TryGetValue(other, out var stale)) Detach(stale, false);
+        var placed = Make(definition, id, x, z, direction, fine); placed.Key = key; placed.Style = style;
+        if (!placed.IsSmall && (!data.InBounds(x, z) || !data.InBounds(x + placed.CellsX - 1, z + placed.CellsZ - 1))) throw new FormatException("A footprint leaves the world.");
+        foreach (var other in Holders(placed).Distinct().ToList()) if (byId.TryGetValue(other, out var stale)) Detach(stale, false);
         if (placed.EffectiveKey != null && byKey.TryGetValue(placed.EffectiveKey, out var keyOwner) && byId.TryGetValue(keyOwner, out var keyStale)) Detach(keyStale, false);
         if (byId.Count >= PNPlaceableLimits.MaxPlaced) throw new FormatException("The world holds no more placed things.");
         placed.Health = health;
-        byId[id] = placed; AddKey(placed); if (id >= nextId) nextId = id + 1;
-        for (int cz = z; cz < z + placed.CellsZ; cz++) for (int cx = x; cx < x + placed.CellsX; cx++) occupied[Key(cx, cz)] = id;
+        Attach(placed);
         Bump(); Added?.Invoke(placed); return placed;
     }
     public bool ReplicaRemove(int id) => byId.TryGetValue(id, out var placed) && Detach(placed, false);
@@ -401,7 +902,7 @@ public sealed class PNGridPlacements
     {
         if (!byId.TryGetValue(id, out var placed)) return false;
         if (health < 0 || health > placed.Definition.Settings.Health) throw new FormatException("A health is 0 to the definition's " + placed.Definition.Settings.Health + ".");
-        if (placed.Health != health) { placed.Health = health; Bump(); }
+        if (placed.Health != health) { bool lower = health < placed.Health; placed.Health = health; Bump(); if (lower && health > 0) Hit?.Invoke(placed); }
         return true;
     }
 
@@ -420,6 +921,7 @@ public sealed class PNGridPlacements
     {
         if (amount <= 0 || !byId.TryGetValue(id, out var placed) || !placed.Definition.Settings.Breakable) return false;
         placed.Health = Math.Max(0, placed.Health - amount); Bump();
+        if (placed.Health > 0) Hit?.Invoke(placed);
         return placed.Health == 0 && Break(id);
     }
 
@@ -437,6 +939,7 @@ public sealed class PNGridPlacements
         var work = placed.Definition.Settings.Work;
         if (work == null || !work.Accepts(packet)) return PNWorkOutcome.Refused;
         placed.WorkLeft = Math.Max(0, placed.WorkLeft - packet.Amount);
+        if (placed.WorkLeft > 0) Hit?.Invoke(placed);
         return placed.WorkLeft == 0 && Break(id) ? PNWorkOutcome.Broken : PNWorkOutcome.Worked;
     }
 
@@ -446,11 +949,16 @@ public sealed class PNGridPlacements
         if (!byId.TryGetValue(id, out var placed) || !Detach(placed)) return false;
         placed.Definition.Logic.Broken(new PNPlaceableBreakContext(data, editor, placed, placed.Definition.Settings.Params));
         Broke?.Invoke(placed);
+        Settle();
         return true;
     }
 
     // Takes a thing away without running its logic (a tool or a save that rebuilds the world).
-    public bool Remove(int id) => byId.TryGetValue(id, out var placed) && Detach(placed);
+    public bool Remove(int id)
+    {
+        if (!byId.TryGetValue(id, out var placed) || !Detach(placed)) return false;
+        Settle(); return true;
+    }
 
     private bool Detach(PNPlacedObject placed, bool editCells = true)
     {
@@ -459,8 +967,9 @@ public sealed class PNGridPlacements
             var result = editor.Submit(new PNGridEditBatch().AddSolidRegion(placed.Region, false));
             if (!result.Accepted) return false;   // the queue is full: keep the thing and try again later
         }
-        byId.Remove(placed.Id); var effectiveKey = placed.EffectiveKey; if (effectiveKey != null) byKey.Remove(effectiveKey);
-        for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++) occupied.Remove(Key(cx, cz));
-        LogRemoval(placed.Id); Removed?.Invoke(placed); return true;
+        Unattach(placed);
+        LogRemoval(placed.Id); Removed?.Invoke(placed);
+        if (editCells && Dislodges) unsettled.Enqueue(placed.Region);
+        return true;
     }
 }

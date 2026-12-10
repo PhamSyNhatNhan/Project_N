@@ -39,6 +39,7 @@ public static class PNShaderWarmupContent
     }
     private static readonly (string slug, string shader, string[] keywords)[] Keyworded =
     {
+        ("placeablelook", "PN/PlaceableLook", new string[0]), ("placeablelook_flat", "PN/PlaceableLook", new[] { "_PN_LOOK_FLAT" }),   // PL4 pictures of placed things
         ("visualactor", "PN/VisualActor", new string[0]), ("visualactor_baked", "PN/VisualActor", new[] { "PN_BAKED" }), ("visualinkbake", "Hidden/PN/VisualInkBake", new string[0]), ("visualstrings", "PN/VisualStrings", new string[0]), ("visualshadebake", "Hidden/PN/VisualShadeBake", new string[0]),
     };
 }
