@@ -23,7 +23,9 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
     public void ValidateLoadDescriptor(JToken descriptor)
     {
         var parsed = PNGridWorldDescriptor.Parse(descriptor);
-        if (!PNGridTestMaps.Knows(parsed.Map) && !PNGridMaps.Has(parsed.Map)) throw new FormatException("Unknown grid map: " + parsed.Map);
+        // PL9a: maps live in the session's registry; outside a session (nothing to ask) only the shape is checked here, and Load checks the map.
+        var hub = EveRegistrySession.Context?.Registry;
+        if (hub != null && !PNGridTestMaps.Knows(parsed.Map) && PNGridMaps.Find(hub, parsed.Map) == null) throw new FormatException("Unknown grid map: " + parsed.Map);
     }
 
     public IEnumerator Load(PNWorldBuildContext context)
@@ -59,7 +61,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         foreach (var shape in registry.GroundShapes().Snapshot().Values.Where(x => x.Id != PNGridIds.SquareShape).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal)) data.AddShape(shape.Geometry);
         var groundRules = new PNGroundRules(definitions);
         // A map made with the map tool (a file or a generated one, step G9) fills the world like a restored save does; the built-in test maps are still filled by code.
-        var mapEntry = PNGridMaps.Get(descriptor.Map);
+        var mapEntry = PNGridMaps.Find(registry, descriptor.Map);
+        if (mapEntry == null && !PNGridTestMaps.Knows(descriptor.Map)) throw new FormatException("Unknown grid map: " + descriptor.Map);
         var mapContent = mapEntry == null ? null : PNGridMapContent.From(registry);
         if (!replica && restored == null && mapEntry != null)
         {

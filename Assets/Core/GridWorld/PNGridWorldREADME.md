@@ -210,3 +210,9 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - Zones (`PNAmbienceZone`): map meta `ambience` (room/rect/circle/void_band, <= 32), placeable `ambience` and area definition `ambience` (rect/circle around the owner, <= 2).
 - `PNAmbienceField` makes pieces as a pure function of seed, index and time; `sync` kinds seed from the world seed and read the host clock, so every machine shows the same moment. `PNAmbienceView` (game) draws them per machine, nothing is sent.
 - Caps (`PNAmbienceLimits`): 512 per zone, 1500 PC, 400 phone, scaled by the ground detail setting. Render queue Transparent + 2 (after picture edges, before the placing preview).
+
+## Map steps and maps (Docs/PlaceablePlan.md PL9a; RulesVersion project_n:256)
+
+- Steps are the session registry `mapSteps` (`PNMapStepDefinition`, code only): a public id (`project_n:noise_ground`, `base:` alias), an `IPNMapStep` made by its factory, and typed field declarations (`PNMapStepField`). A chain is `[{"step": "<full id>", ...fields}]`, checked against the declarations; a step reads its fields (or their declared defaults) through `PNMapStepArgs`. A step runs behind `PNGuardedMapStep`; a throw stops the chain as `PNMapStepException` and the document rolls back.
+- Each step's random stream mixes the world seed, its place in the chain and the resolved step id.
+- Maps are the session registry `gridMaps` (`PNGridMapDefinition.File(id, snapshot)`, `PNGridMapDefinition.Generate(hub, id, chain, stamps, meta)`); look one up with `PNGridMaps.Find(hub, id)`. The built-in test maps (`PNGridTestMaps`) are still filled by code and cannot be taken as ids.

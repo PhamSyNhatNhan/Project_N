@@ -1,4 +1,5 @@
 using System;
+using EveEngine;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -11,7 +12,7 @@ using Newtonsoft.Json.Linq;
 //     Điểm `player`, các điểm `monster_a`, `monster_b`, `island` (kind monster) tra theo tên; nhóm `dummy` là bia tập cạnh lối vào.
 public static class PNArenaMaps
 {
-    public const string ArenaMapId = "project_n:arena_map", StepName = "arena";
+    public const string ArenaMapId = "project_n:arena_map";
     public const int Cells = 128, FloorBlock0 = 2, FloorBlock1 = 21, IslandBlockX0 = 24, IslandBlockX1 = 29, IslandBlockZ0 = 8, IslandBlockZ1 = 13;   // floor: blocks 2..21 = cells 8..91; island: blocks 24..29 x 8..13 = cells 96..119 x 32..55
     public const float CellSize = .5f;
     public const int WallZ = 48, WallX0 = 8, WallX1 = 72;   // the rock wall: 2 x 2 cells each from x = 8 to 71, one row at z 48; the floor beyond x = 72 is the gap
@@ -43,11 +44,14 @@ public static class PNArenaMaps
 
     public static PNGridWorldDescriptor Descriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, ArenaMapId, 1);
 
-    // Safe to call more than once and from several sessions (the registries are static).
-    public static void EnsureRegistered()
+    // PL9a: the step and the map(s) go into the session's registries (once per session; nothing static).
+    public static readonly EveId StepId = EveId.Parse("project_n:arena");
+    public sealed class ArenaStep : IPNMapStep { public void Run(PNGridGenContext context, PNMapStepArgs args) => Build(context, args.Raw); }
+    public static void Register(EveRegistryHub hub)
     {
-        if (PNGridMapSteps.Get(StepName) == null) PNGridMapSteps.Register(new PNGridMapStep(StepName, new string[0], Build));
-        if (!PNGridMaps.Has(ArenaMapId)) PNGridMaps.RegisterGenerated(ArenaMapId, new JArray(new JObject { ["step"] = StepName }), null, Meta());
+        hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(ArenaStep), () => new ArenaStep(), Array.Empty<PNMapStepField>(), "The test arena (a fixed layout)."));
+        hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
+        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, ArenaMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, Meta()));
     }
 
     private static void Build(PNGridGenContext context, JObject args)

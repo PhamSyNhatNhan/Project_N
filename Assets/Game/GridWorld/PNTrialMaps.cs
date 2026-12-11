@@ -1,4 +1,5 @@
 using System;
+using EveEngine;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -10,7 +11,6 @@ using Newtonsoft.Json.Linq;
 // VI: Ba map phòng tạm của run Star Trial: đấu trường chiến đấu 24 x 24 m (vài tảng đá làm vật cản), phòng cửa hàng nhỏ 12 x 12 m và đấu trường boss 32 x 32 m (bốn cột đá). Là map SINH như PNRoomMaps; map thật vẽ sau.
 public static class PNTrialMaps
 {
-    public const string Step = "trial_room";
     public const string ArenaMapId = "project_n:trial_arena_map", ShopMapId = "project_n:trial_shop_map", BossMapId = "project_n:trial_boss_map";
     public static readonly string[] WorldIds = { "project_n:map_trial_arena", "project_n:map_trial_shop", "project_n:map_trial_boss" };
     private const int Cells = PNRoomMaps.Cells, Start = PNRoomMaps.Inset + 1;   // the floor's first cell
@@ -67,12 +67,15 @@ public static class PNTrialMaps
         return meta;
     }
 
-    // Safe to call more than once and from several sessions (the registries are static).
-    public static void EnsureRegistered()
+    // PL9a: the step and the map(s) go into the session's registries (once per session; nothing static).
+    public static readonly EveId StepId = EveId.Parse("project_n:trial_room");
+    public sealed class TrialRoomStep : IPNMapStep { public void Run(PNGridGenContext context, PNMapStepArgs args) => Build(context, args.Raw); }
+    public static void Register(EveRegistryHub hub)
     {
-        if (PNGridMapSteps.Get(Step) == null) PNGridMapSteps.Register(new PNGridMapStep(Step, new[] { "map" }, Build));
+        hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(TrialRoomStep), () => new TrialRoomStep(), new[] { PNMapStepField.Id("map", true, "The trial room map whose layout is built.") }, "A trial room of the roguelite, laid out by its map id."));
+        hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
         foreach (var layout in Layouts)
-            if (!PNGridMaps.Has(layout.MapId)) PNGridMaps.RegisterGenerated(layout.MapId, new JArray(new JObject { ["step"] = Step, ["map"] = layout.MapId }), null, Meta(layout.MapId));
+            hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, layout.MapId, new JArray(new JObject { ["step"] = StepId.ToString(), ["map"] = layout.MapId }), null, Meta(layout.MapId)));
     }
 
     private static void Build(PNGridGenContext context, JObject args)

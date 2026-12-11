@@ -45,6 +45,9 @@ namespace EveEngine
         // Ambience kinds and conditions (Docs/PlaceablePlan.md PL8).
         public static EveRegistry<PNAmbienceDefinition> Ambience(this EveRegistryHub hub) => hub.Get<PNAmbienceDefinition>();
         public static EveRegistry<PNAmbienceConditionDefinition> AmbienceConditions(this EveRegistryHub hub) => hub.Get<PNAmbienceConditionDefinition>();
+        // Map generator steps and maps (Docs/PlaceablePlan.md 3.14, PL9a).
+        public static EveRegistry<PNMapStepDefinition> MapSteps(this EveRegistryHub hub) => hub.Get<PNMapStepDefinition>();
+        public static EveRegistry<PNGridMapDefinition> GridMaps(this EveRegistryHub hub) => hub.Get<PNGridMapDefinition>();
         public static EveRegistry<PNTerrainDefinition> Terrains(this EveRegistryHub hub) => hub.Get<PNTerrainDefinition>();
         public static EveRegistry<PNLocomotionDefinition> Locomotions(this EveRegistryHub hub) => hub.Get<PNLocomotionDefinition>();
         public static EveRegistry<PNEntranceDefinition> Entrances(this EveRegistryHub hub) => hub.Get<PNEntranceDefinition>();

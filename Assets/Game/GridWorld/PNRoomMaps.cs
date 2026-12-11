@@ -1,4 +1,5 @@
 using System;
+using EveEngine;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -13,7 +14,7 @@ using Newtonsoft.Json.Linq;
 //     Map SINH (bước đã đăng ký) nên luôn khớp loại đất hiện có và client dựng cùng khóa với host.
 public static class PNRoomMaps
 {
-    public const string StarRoomMapId = "project_n:star_room_01", StepName = "star_room";
+    public const string StarRoomMapId = "project_n:star_room_01";
     // The room sits well away from the world's corner: the Lobby scene keeps a floor of 12 x 8 m around the origin, and it must not show through the room (the world's origin is the same point for every world).
     public const int Cells = 128, Inset = 23, Last = Inset + 49, Shift = Inset - 7;
     public const float CellSize = .5f;
@@ -42,11 +43,14 @@ public static class PNRoomMaps
 
     public static PNGridWorldDescriptor Descriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, StarRoomMapId, 1);
 
-    // Safe to call more than once and from several sessions (the registries are static).
-    public static void EnsureRegistered()
+    // PL9a: the step and the map(s) go into the session's registries (once per session; nothing static).
+    public static readonly EveId StepId = EveId.Parse("project_n:star_room");
+    public sealed class StarRoomStep : IPNMapStep { public void Run(PNGridGenContext context, PNMapStepArgs args) => BuildRoom(context, args.Raw); }
+    public static void Register(EveRegistryHub hub)
     {
-        if (PNGridMapSteps.Get(StepName) == null) PNGridMapSteps.Register(new PNGridMapStep(StepName, new string[0], BuildRoom));
-        if (!PNGridMaps.Has(StarRoomMapId)) PNGridMaps.RegisterGenerated(StarRoomMapId, new JArray(new JObject { ["step"] = StepName }), null, Meta());
+        hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(StarRoomStep), () => new StarRoomStep(), Array.Empty<PNMapStepField>(), "The star room of the roguelite (a fixed layout)."));
+        hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
+        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, StarRoomMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, Meta()));
     }
 
     private static void BuildRoom(PNGridGenContext context, JObject args)

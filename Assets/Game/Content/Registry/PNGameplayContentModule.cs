@@ -46,7 +46,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // The persistent world keys of the shared value store (G5): never named by a world policy, added to every world that has such a key (PNSharedWorldStateProvider.WorldProviders).
         stateProviders.Register(new PNWorldStateDefinition(PNSharedWorldStateProvider.Id,PNSharedWorldStateProvider.Schema,PNSharedLimits.BlockBytes,typeof(PNSharedWorldStateProvider),()=>new PNSharedWorldStateProvider()));
         // G13: the Hall and the Lobby are grid worlds (PNHallMaps); the scenes PNHall / PNLobby are only the shell (runtime, entry marker, camera).
-        PNHallMaps.EnsureRegistered();
+        PNHallMaps.Register(hub);
         var hallDescriptor=PNHallMaps.HallDescriptor();var lobbyDescriptor=PNHallMaps.LobbyDescriptor();
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:hall_world"),PNWorldDefinition.HashContent("project_n:hall_world/v2/"+hallDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(hallDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature}),ShellView));
@@ -56,26 +56,26 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             new PNWorldPolicy(PNEmptyWorldPolicy.Discard,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature}),ShellView));
         worlds.RegisterBase(EveId.Parse("base:roguelite_lobby"),EveId.Parse("project_n:roguelite_lobby"),"project_n",compatible:(a,b)=>true);
         // G14: the developers' test arena is a grid world (PNArenaMaps); the scene ErMode becomes its shell.
-        PNArenaMaps.EnsureRegistered();
+        PNArenaMaps.Register(hub);
         var arenaDescriptor=PNArenaMaps.Descriptor();
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:test_arena"),PNWorldDefinition.HashContent("project_n:test_arena/v1/"+arenaDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(arenaDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature}),ShellView));
         worlds.RegisterBase(EveId.Parse("base:test_arena"),EveId.Parse("project_n:test_arena"),"project_n",compatible:(a,b)=>true);
 #if UNITY_EDITOR
         // The map tool's play test (editor only, while one is asked for): the open map as the world project_n:map_playtest.
-        PNMapPlaytest.Register(worlds,ShellView);
+        PNMapPlaytest.Register(hub,worlds,ShellView);
 #endif
         // A roguelite room map: one scene, a world of its own for every room played. Policy Continue (not Discard): a new room world is empty when it becomes ready and the team is only
         // transferred in afterwards, so an empty-world discard would remove it first; the run director unloads the room the team has left.
         // G10a: the room is grid data (PNRoomMaps), no longer a scene; the old scene PNRoomStarTest01 and the Recast path were removed in G14. The world has only the grid feature: a room world is not saved,
         // spawns nothing by itself and despawns nothing (the room director does the enemies).
-        PNRoomMaps.EnsureRegistered();
+        PNRoomMaps.Register(hub);
         var roomDescriptor=PNRoomMaps.Descriptor();
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_test_01"),PNWorldDefinition.HashContent("project_n:map_star_test_01/v2/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
         worlds.RegisterBase(EveId.Parse("base:map_star_test_01"),EveId.Parse("project_n:map_star_test_01"),"project_n",compatible:(a,b)=>true);
         // The Star Trial run's temporary room maps (combat arena, shop room, boss arena): grid data like the star room, the real maps replace them later by id.
-        PNTrialMaps.EnsureRegistered();
+        PNTrialMaps.Register(hub);
         foreach(var (worldName,trialMap) in new[]{("map_trial_arena",PNTrialMaps.ArenaMapId),("map_trial_shop",PNTrialMaps.ShopMapId),("map_trial_boss",PNTrialMaps.BossMapId)})
         {
             var trialDescriptor=PNTrialMaps.Descriptor(trialMap);var worldId=EveId.Parse("project_n:"+worldName);
@@ -96,7 +96,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
         {
             const string largeMap="check:large_noise";
-            if(!PNGridMaps.Has(largeMap)) PNGridMaps.RegisterGenerated(largeMap,JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5}]"),null,null);
+            hub.GridMaps().Register(PNGridMapDefinition.Generate(hub,largeMap,JArray.Parse("[{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5}]")));
             var largeDescriptor=new PNGridWorldDescriptor(1024,1024,.5f,largeMap,7);
             var largeId=EveId.Parse("project_n:check_large_grid");
             worlds.Register(new PNWorldDefinition(largeId,PNWorldDefinition.HashContent("project_n:check_large_grid/v1"),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(largeDescriptor),

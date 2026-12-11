@@ -220,6 +220,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNPlacementRegistries.Create(hub);
         // Ambience (Docs/PlaceablePlan.md PL8): kinds in JSON (`ambience`), conditions in code; the base condition here.
         PNAmbienceRegistries.Create(hub);
+        // Map generator steps and maps (Docs/PlaceablePlan.md 3.14, PL9a): the two registries and the base steps; the game's maps and steps come from PNGameplayContentModule.
+        PNMapStepRegistries.Create(hub);
         // Items (Docs/ItemFoundationPlan.md IT1): their registries and the base classification tags. Items are JSON (BaseContent/items); part types are registered by gameplay modules.
         PNItemRegistries.Create(hub);
         // Containers (IT2): the base scopes in code; container types are JSON (BaseContent/items/containers.json).

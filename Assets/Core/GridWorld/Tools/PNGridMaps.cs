@@ -1,4 +1,5 @@
 using System;
+using EveEngine;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,7 +8,8 @@ using Newtonsoft.Json.Linq;
 
 // EN: The maps a grid world can be made from (Docs/SandboxPlan.md, step G9), by id. A map is either a FILE (a snapshot made with the map tool: cells, placed things, the map block) or a GENERATED one (a chain of
 //     generator steps run once with the world's seed). The world provider asks for a map by the id in the world's descriptor; the built-in test maps (`PNGridTestMaps`) stay as they are. A map file is the snapshot of step G7
-//     plus its descriptor, not wrapped in the world-save envelope (a map belongs to no world definition). Registration is a startup act: content modules and the tool register, nothing registers during play.
+//     plus its descriptor, not wrapped in the world-save envelope (a map belongs to no world definition). Since PL9a (Docs/PlaceablePlan.md 3.14) maps are definitions of the session registry `gridMaps`
+//     (`hub.GridMaps()`), registered by content modules at startup; the editor's play test registers its file map in its own session the same way, nothing is removed or registered twice.
 // VI: Các map mà world lưới có thể dựng từ, theo id: FILE (snapshot do công cụ tạo) hoặc SINH (chuỗi bước chạy một lần với seed của world). Provider hỏi map theo id trong descriptor; map thử dựng sẵn giữ nguyên.
 public sealed class PNGridMapEntry
 {
@@ -17,16 +19,20 @@ public sealed class PNGridMapEntry
     private readonly PNGridWorldSnapshot snapshot;
     private readonly JArray chain;
     private readonly Func<string, PNGridStamp> stamps;
+    private readonly Func<string, PNMapStepDefinition> steps;
+    public bool Generated => chain != null;
+    // The generator chain of a generated map (a copy), or null.
+    public JArray Chain => (JArray)chain?.DeepClone();
 
     internal PNGridMapEntry(string id, PNGridWorldSnapshot snapshot) { Id = id; this.snapshot = snapshot; Meta = snapshot.Meta; }
-    internal PNGridMapEntry(string id, JArray chain, Func<string, PNGridStamp> stamps, PNGridMapMeta meta) { Id = id; this.chain = chain; this.stamps = stamps; Meta = meta; }
+    internal PNGridMapEntry(string id, JArray chain, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps, PNGridMapMeta meta) { Id = id; this.chain = chain; this.steps = steps; this.stamps = stamps; Meta = meta; }
 
     // The cells of the map for a world of this shape. A generated map is made now (same seed, same cells).
     public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
     {
         if (snapshot != null) return snapshot;
         var doc = new PNGridMapDoc(descriptor, palette, walkable, resolve) { Content = content };
-        PNGridMapGen.Run(doc, chain, descriptor.Seed, stamps);
+        PNGridMapGen.Run(doc, chain, descriptor.Seed, steps, stamps);
         if (Meta != null)
         {
             foreach (var s in Meta.Spawns) doc.SetSpawn(s.Name, s.Kind, s.X, s.Z);
@@ -38,35 +44,41 @@ public sealed class PNGridMapEntry
     }
 }
 
+// A map of the session registry `gridMaps` (PL9a): a file map (its snapshot) or a generated one (a chain checked against the session's steps when it is made).
+public sealed class PNGridMapDefinition : EveEngine.EveIIdentified
+{
+    public EveEngine.EveId Id { get; }
+    public string Description { get; }
+    [Newtonsoft.Json.JsonIgnore] public PNGridMapEntry Entry { get; }
+    public bool Generated => Entry.Generated;
+    private PNGridMapDefinition(EveEngine.EveId id, PNGridMapEntry entry, string description) { Id = id; Entry = entry; Description = description ?? ""; }
+
+    public static PNGridMapDefinition File(string id, PNGridWorldSnapshot snapshot, string description = "")
+        => new PNGridMapDefinition(EveEngine.EveId.Parse(PNGridMaps.CheckId(id)), new PNGridMapEntry(id, snapshot ?? throw new ArgumentNullException(nameof(snapshot))), description);
+
+    // `meta` (optional) is the map block of a generated map: spawn points, gates, zones and groups are all put into the built map. The chain is checked against the steps of `hub` (the session making it).
+    public static PNGridMapDefinition Generate(EveEngine.EveRegistryHub hub, string id, JArray chain, Func<string, PNGridStamp> stamps = null, PNGridMapMeta meta = null, string description = "")
+    {
+        var steps = PNMapSteps.Of(hub);
+        PNGridMapGen.Validate(chain ?? throw new ArgumentNullException(nameof(chain)), steps);
+        return new PNGridMapDefinition(EveEngine.EveId.Parse(PNGridMaps.CheckId(id)), new PNGridMapEntry(id, (JArray)chain.DeepClone(), steps, stamps, meta), description);
+    }
+}
+
 public static class PNGridMaps
 {
     // File format 3 (PL6/PL7) holds a format 3 world (held bits, decor); format 2 (Docs/GroundSurfacePlan.md GS2, a format 2 world) and format 1 files are still read. A file's world is of the file's format.
     public const int MaxFileBytes = 64 * 1024 * 1024, FileFormat = 3, StackFileFormat = 2, LegacyFileFormat = 1;
-    private static readonly Dictionary<string, PNGridMapEntry> entries = new Dictionary<string, PNGridMapEntry>(StringComparer.Ordinal);
-
-    private static void Add(PNGridMapEntry entry)
-    {
-        lock (entries) { if (entries.ContainsKey(entry.Id)) throw new InvalidOperationException("Grid map " + entry.Id + " is already registered."); entries[entry.Id] = entry; }
-    }
-    private static string CheckId(string id)
+    internal static string CheckId(string id)
     {
         if (string.IsNullOrEmpty(id) || id.Length > PNGridWorldLimits.MaxMapIdLength || !EveEngine.EveId.TryParse(id, out _)) throw new ArgumentException("A map id of the form namespace:name is required.", nameof(id));
         if (PNGridTestMaps.Knows(id)) throw new ArgumentException("Map " + id + " is a built-in test map.", nameof(id));
         return id;
     }
 
-    public static void RegisterFile(string id, PNGridWorldSnapshot snapshot) => Add(new PNGridMapEntry(CheckId(id), snapshot ?? throw new ArgumentNullException(nameof(snapshot))));
-
-    // `meta` (optional) is the map block of a generated map: spawn points, gates, zones and groups are all put into the built map.
-    public static void RegisterGenerated(string id, JArray chain, Func<string, PNGridStamp> stamps = null, PNGridMapMeta meta = null)
-    {
-        PNGridMapGen.Validate(chain ?? throw new ArgumentNullException(nameof(chain)));
-        Add(new PNGridMapEntry(CheckId(id), (JArray)chain.DeepClone(), stamps, meta));
-    }
-
-    public static bool Has(string id) { lock (entries) return id != null && entries.ContainsKey(id); }
-    public static PNGridMapEntry Get(string id) { lock (entries) return id != null && entries.TryGetValue(id, out var entry) ? entry : null; }
-    public static void Remove(string id) { lock (entries) entries.Remove(id); }
+    // The map `id` of a session's registry, or null (also for the built-in test maps, which PNGridTestMaps fills by code).
+    public static PNGridMapEntry Find(EveEngine.EveRegistryHub hub, string id)
+        => hub != null && id != null && EveEngine.EveId.TryParse(id, out var parsed) && hub.GridMaps().TryGet(parsed, out var definition) ? definition.Entry : null;
 
     // ---- the file ----
     public static string ToFileJson(PNGridWorldSnapshot snapshot)

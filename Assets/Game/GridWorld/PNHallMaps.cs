@@ -1,4 +1,5 @@
 using System;
+using EveEngine;
 using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
@@ -11,7 +12,7 @@ using Newtonsoft.Json.Linq;
 // VI: Map của Hall và Lobby dạng dữ liệu ô (G13): bệ 12 x 8 m giữa world 32 x 32 m, void xung quanh, lối vào `player` ở giữa bệ, bia tập là NHÓM CỐ ĐỊNH (entries là id nhân vật; world tạo khi sẵn sàng).
 public static class PNHallMaps
 {
-    public const string HallMapId = "project_n:hall_map", LobbyMapId = "project_n:lobby_map", StepName = "platform";
+    public const string HallMapId = "project_n:hall_map", LobbyMapId = "project_n:lobby_map";
     public const int Cells = 64, Middle = 32, BlockX0 = 5, BlockZ0 = 6, BlockX1 = 10, BlockZ1 = 9;   // the platform: blocks 5..10 x 6..9 = cells 20..43 x 24..39
     public const float CellSize = .5f;
     public const string DummyCharacter = "project_n:dummy", DummyLoricaCharacter = "project_n:dummy_lorica";
@@ -35,13 +36,16 @@ public static class PNHallMaps
     public static PNGridWorldDescriptor HallDescriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, HallMapId, 1);
     public static PNGridWorldDescriptor LobbyDescriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, LobbyMapId, 1);
 
-    // Safe to call more than once and from several sessions (the registries are static).
-    public static void EnsureRegistered()
+    // PL9a: the step and the map(s) go into the session's registries (once per session; nothing static).
+    public static readonly EveId StepId = EveId.Parse("project_n:platform");
+    public sealed class PlatformStep : IPNMapStep { public void Run(PNGridGenContext context, PNMapStepArgs args) => BuildPlatform(context, args.Raw); }
+    public static void Register(EveRegistryHub hub)
     {
-        if (PNGridMapSteps.Get(StepName) == null) PNGridMapSteps.Register(new PNGridMapStep(StepName, new string[0], BuildPlatform));
-        var chain = new JArray(new JObject { ["step"] = StepName });
-        if (!PNGridMaps.Has(HallMapId)) PNGridMaps.RegisterGenerated(HallMapId, chain, null, Meta(true));
-        if (!PNGridMaps.Has(LobbyMapId)) PNGridMaps.RegisterGenerated(LobbyMapId, (JArray)chain.DeepClone(), null, Meta(false));
+        hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(PlatformStep), () => new PlatformStep(), Array.Empty<PNMapStepField>(), "The hall and lobby platform (a fixed layout)."));
+        hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
+        var chain = new JArray(new JObject { ["step"] = StepId.ToString() });
+        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, HallMapId, chain, null, Meta(true)));
+        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, LobbyMapId, chain, null, Meta(false)));
     }
 
     private static void BuildPlatform(PNGridGenContext context, JObject args)

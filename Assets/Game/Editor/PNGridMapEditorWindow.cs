@@ -62,7 +62,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
     public int NewWidth = 128, NewDepth = 128;
     public float NewCell = .5f;
     public long Seed = 1;
-    public string Chain = "[\n  { \"step\": \"noise_ground\", \"ground\": \"project_n:sand\", \"scale\": 14, \"threshold\": 0.55 }\n]";
+    public string Chain = "[\n  { \"step\": \"project_n:noise_ground\", \"ground\": \"project_n:sand\", \"scale\": 14, \"threshold\": 0.55 }\n]";
     public readonly Dictionary<string, PNGridStamp> Stamps = new Dictionary<string, PNGridStamp>(StringComparer.Ordinal);
     // eraser chips
     public bool EraseSolid = true, EraseThings = true, EraseMarkers = true, EraseGround = true;
@@ -182,7 +182,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
     public bool RunGenerator()
     {
         if (Doc == null) return false;
-        try { PNGridMapGen.Run(Doc, JArray.Parse(Chain), Seed, name => Stamps.TryGetValue(name, out var stamp) ? stamp : null); Dirty(); Status = "Generated."; return true; }
+        try { if (hub == null && !LoadContent()) return false; PNGridMapGen.Run(Doc, JArray.Parse(Chain), Seed, PNMapSteps.Of(hub), name => Stamps.TryGetValue(name, out var stamp) ? stamp : null); Dirty(); Status = "Generated."; return true; }
         catch (Exception error) { Status = "Generator: " + error.Message; return false; }
     }
 

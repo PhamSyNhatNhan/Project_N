@@ -29,7 +29,7 @@ public static class PNGroundTerrainChecks
             foreach (var descriptor in maps)
             {
                 var data = new PNGridWorldData(descriptor, grounds.Select(x => x.Id.ToString()).ToArray());
-                var entry = PNGridMaps.Get(descriptor.Map);
+                var entry = PNGridMaps.Find(session.Registry, descriptor.Map);
                 if (entry != null)
                 {
                     var restored = entry.Build(descriptor, data.Palette, grounds.Select(x => x.Walkable).ToArray(), s => EveId.TryParse(s, out var p) ? known.GetEffectiveKind<PNPlaceableDefinition>(p) : null);

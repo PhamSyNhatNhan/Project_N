@@ -29,12 +29,11 @@ public sealed class PNGridMapReviewWorlds : EveIContentModule
     public void Register(EveRegistryHub hub)
     {
         // Grass over everything first: a new world is bedrock (not walkable) since the ground materials were exported (GS4), and the spawner needs ground to stand on.
-        if (!PNGridMaps.Has(MapId))
         {
             var meta = new PNGridMapMeta();
             meta.Spawns.Add(new PNMapSpawn { Name = "start", Kind = PNGridMapMeta.PlayerKind, X = 64, Z = 64 });
             meta.Zones.Add(new PNMapZone { Name = "safe", Region = new PNGridRegion(100, 60, 127, 68), SpawnBlock = true });
-            PNGridMaps.RegisterGenerated(MapId, JArray.Parse("[{\"step\":\"noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"noise_ground\",\"ground\":\"project_n:sand\",\"scale\":12,\"threshold\":0.5}]"), null, meta);
+            hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, MapId, JArray.Parse("[{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:sand\",\"scale\":12,\"threshold\":0.5}]"), null, meta));
         }
         var descriptor = new PNGridWorldDescriptor(128, 128, .5f, MapId, 11);
         hub.GetOrCreate<PNWorldDefinition>().Register(new PNWorldDefinition(World, PNWorldDefinition.HashContent("review/g9map"), typeof(PNGridWorldProvider), () => new PNGridWorldProvider(descriptor),
@@ -107,7 +106,6 @@ public sealed class PNGridMapPlayReview : MonoBehaviour
         float deadline = Time.realtimeSinceStartup + 20;
         while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
         try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
-        PNGridMaps.Remove(PNGridMapReviewWorlds.MapId);
         Application.logMessageReceived -= Logged;
         Application.targetFrameRate = previousFrameRate; QualitySettings.vSyncCount = previousVSync; Application.runInBackground = previousBackground;
         bool pass = failure == null && errors == 0 && EveRegistrySession.State == EveSessionState.Stopped;
@@ -155,7 +153,7 @@ public sealed class PNGridMapPlayReview : MonoBehaviour
         world = worlds.Create(PNGridMapReviewWorlds.World);
         yield return WaitReady(world, "the map world", 60);
         var controller = PNGridWorldController.Find(world); var data = controller.Data;
-        Check(PNGridMaps.Has(PNGridMapReviewWorlds.MapId), "the generated map is registered by id");
+        Check(PNGridMaps.Find(session.Registry, PNGridMapReviewWorlds.MapId) != null, "the generated map is registered by id in the session's registry");
         Check(controller.Meta != null && controller.Meta.Spawns.Count == 1 && controller.Meta.Zones.Count == 1, "the controller has the map block of the map");
         int sand = Array.IndexOf(data.Palette.ToArray(), "project_n:sand"), sandCells = 0;
         for (int z = 0; z < data.Depth; z++) for (int x = 0; x < data.Width; x++) if (data.GroundAt(x, z) == sand) sandCells++;
