@@ -17,7 +17,8 @@ using Newtonsoft.Json.Linq;
 // VI: JSON hình nền, luật tự bo, vật liệu và mực nền. Factory đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placeableInks", "placementTags" };
+    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placeableInks", "placementTags", "ambience" };
+    private readonly Dictionary<EveId, PNAmbienceDefinition> ambienceKinds = new Dictionary<EveId, PNAmbienceDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeDefinition> groundShapes = new Dictionary<EveId, PNGroundShapeDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeRulesDefinition> groundRules = new Dictionary<EveId, PNGroundShapeRulesDefinition>();
     private readonly Dictionary<EveId, PNGroundInkDefinition> groundInks = new Dictionary<EveId, PNGroundInkDefinition>();
@@ -26,7 +27,7 @@ public sealed partial class PNBuffContentBatch
     private readonly Dictionary<EveId, PNGroundDefinition> groundMaterials = new Dictionary<EveId, PNGroundDefinition>();
     private readonly Dictionary<EveId, (JObject entry, EveContentExtensionDocument document)> pendingGrounds = new Dictionary<EveId, (JObject, EveContentExtensionDocument)>();
 
-    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placeableInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values);
+    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placeableInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values).Concat(ambienceKinds.Values);
 
     private void CommitGrounds()
     {
@@ -36,6 +37,7 @@ public sealed partial class PNBuffContentBatch
         foreach (var x in placeableInks.Values) hub.PlaceableInks().Register(x);
         foreach (var x in placementTags.Values) hub.PlacementTags().Register(x);
         foreach (var x in groundMaterials.Values) hub.Grounds().Register(x);
+        foreach (var x in ambienceKinds.Values) hub.Ambience().Register(x);
     }
 
     private static string GroundText(JObject obj, string field) => obj[field] == null ? "" : obj[field].Type == JTokenType.String ? (string)obj[field] : throw new FormatException(field + " is a string.");
@@ -79,6 +81,14 @@ public sealed partial class PNBuffContentBatch
             if (placementTags.ContainsKey(id) || hub.PlacementTags().TryGet(id, out _)) throw new FormatException("Duplicate placement tag " + id);
             try { placementTags.Add(id, new PNPlacementTagDefinition(id, GroundText(obj, "description"))); }
             catch (ArgumentException error) { throw new FormatException("Placement tag " + id + ": " + error.Message); }
+        }
+        // PL8: ambience kinds (`ambience`: PNAmbienceDefinition's fields; pictures read from the kind's pack).
+        foreach (var token in Array(root["ambience"]))
+        {
+            var obj = Object(token); var id = Owned(String(obj, "id"), document);
+            if (ambienceKinds.ContainsKey(id) || hub.Ambience().TryGet(id, out _)) throw new FormatException("Duplicate ambience " + id);
+            var data = (JObject)obj.DeepClone(); data.Remove("id");
+            ambienceKinds.Add(id, new PNAmbienceDefinition(id, data));
         }
         foreach (var token in Array(root["groundInks"]))
         {

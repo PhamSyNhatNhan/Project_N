@@ -952,6 +952,7 @@
       "project_n:shape.*"
      ],
      "rules": "project_n:rules.round",
+     "autoShape": true,
      "order": 100,
      "look": {
       "mode": "baked",
@@ -1048,6 +1049,7 @@
       "project_n:shape.*"
      ],
      "rules": "project_n:rules.round",
+     "autoShape": true,
      "order": 200,
      "look": {
       "mode": "baked",
@@ -1110,6 +1112,7 @@
       "project_n:shape.*"
      ],
      "rules": "project_n:rules.round",
+     "autoShape": true,
      "order": 300,
      "look": {
       "mode": "baked",

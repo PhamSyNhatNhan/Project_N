@@ -122,6 +122,8 @@ public sealed class PNGridWorldData
     private readonly int[] chunkRevision;
     private readonly int[] journalFloor;
     private PNGridChunkJournal[] journals;
+    // PL7 (Docs/PlaceablePlan.md 3.9): the decor of each chunk (null = none), in the order it was put down.
+    private readonly List<PNGridDecor>[] decor;
 
     public PNGridWorldData(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette)
     {
@@ -146,6 +148,7 @@ public sealed class PNGridWorldData
         clearance = new byte[Width * Depth];
         chunkVersion = new int[ChunksX * ChunksZ];
         chunkRevision = new int[chunkVersion.Length]; journalFloor = new int[chunkVersion.Length];
+        decor = new List<PNGridDecor>[chunkVersion.Length];
         // A new world is the first palette entry everywhere (one full square each), or empty when that entry is the void.
         int g = GroundPerChunk; var first = VoidIndex == 0 ? (ulong?)null : PNGroundLayer.Square(0).Pack();
         starts = new ushort[chunkVersion.Length][]; layers = new ulong[chunkVersion.Length][];
@@ -325,7 +328,8 @@ public sealed class PNGridWorldData
 
     // Gives the layer at `index` a shape (an index into Shapes). A multi-cell shape makes this cell the anchor (lower-left) of a cluster: every cell of its frame must have a layer at the same index with the
     // same material; those layers become members. Any cluster the touched layers belonged to is split back to squares first. Not on the bottom layer, which stays a full square.
-    public void SetShape(int gx, int gz, int index, int shape, int variant, bool pinned)
+    // `hold` (PL6): 1 holds the shape (auto-shaping leaves it), 0 frees it, -1 keeps what the layer had.
+    public void SetShape(int gx, int gz, int index, int shape, int variant, bool pinned, int hold = -1)
     {
         var layer = Layer(gx, gz, index);
         if (shape < 0 || shape >= shapes.Count) throw new ArgumentOutOfRangeException(nameof(shape), "Shape " + shape + " is not in the world's shape palette.");
@@ -340,10 +344,15 @@ public sealed class PNGridWorldData
             if (LayerCount(gx + dx, gz + dz) <= index || Layer(gx + dx, gz + dz, index).Material != layer.Material)
                 throw new InvalidOperationException("Shape " + geometry.Id + " at (" + gx + "," + gz + ") layer " + index + " needs the same material at layer " + index + " of ground cell (" + (gx + dx) + "," + (gz + dz) + ").");
         }
-        if (!layer.InCluster && layer.Shape == shape && layer.Pinned == pinned && (!pinned || layer.Variant == variant) && !geometry.IsMultiCell) return;
+        bool held = hold < 0 ? layer.Held : hold > 0;
+        if (!layer.InCluster && layer.Shape == shape && layer.Pinned == pinned && (!pinned || layer.Variant == variant) && !geometry.IsMultiCell)
+        {
+            if (layer.Held != held) { ReplaceLayer(gx, gz, index, layer.WithHeld(held)); Rederive(new List<(int, int)> { (gx, gz) }); }
+            return;
+        }
         var changed = new List<(int, int)>();
         for (int dz = 0; dz < sz; dz++) for (int dx = 0; dx < sx; dx++) SplitCluster(gx + dx, gz + dz, index, changed);
-        ReplaceLayer(gx, gz, index, Layer(gx, gz, index).WithShape((byte)shape, (byte)(pinned ? variant : 0), pinned)); changed.Add((gx, gz));
+        ReplaceLayer(gx, gz, index, Layer(gx, gz, index).WithShape((byte)shape, (byte)(pinned ? variant : 0), pinned).WithHeld(held)); changed.Add((gx, gz));
         for (int dz = 0; dz < sz; dz++) for (int dx = 0; dx < sx; dx++)
         {
             if (dx == 0 && dz == 0) continue;
@@ -597,7 +606,8 @@ public sealed class PNGridWorldData
     // copy: a cell whose only layer is the void becomes empty. Every layer is checked on its own (palettes, bottom square, the void is no layer, a multi-cell shape stays inside the world, at most 8 layers);
     // clusters may cross into chunks not imported yet, so whole clusters are checked by FindBrokenCluster after the last chunk. The clearance field is NOT recomputed: call RecomputeClearance once over the
     // whole world after the last chunk. The chunk's version moves on, so the mesh and any other user rebuild.
-    public void ImportChunk(int cx, int cz, byte[] countsIn, ulong[] layersIn, int layerCount, short[] heightIn, byte[] solidIn, int[] materialMap = null, int[] shapeMap = null, bool legacy = false)
+    // PL7: the chunk's decor becomes `decorIn` (null = none; checked like AddDecor, each must lie in this chunk).
+    public void ImportChunk(int cx, int cz, byte[] countsIn, ulong[] layersIn, int layerCount, short[] heightIn, byte[] solidIn, int[] materialMap = null, int[] shapeMap = null, bool legacy = false, IReadOnlyList<PNGridDecor> decorIn = null)
     {
         int chunk = ChunkIndex(cx, cz), g = GroundPerChunk, c = PNGridWorldLimits.ChunkCells;
         if (countsIn == null || layersIn == null || heightIn == null || solidIn == null || countsIn.Length != g * g || layerCount < 0 || layerCount > layersIn.Length || heightIn.Length != c * c || solidIn.Length != c * c)
@@ -618,6 +628,12 @@ public sealed class PNGridWorldData
             s[i] = (ushort)packed.Count; foreach (var layer in stack) packed.Add(layer.Pack());
         }
         if (read != layerCount) throw new FormatException("A chunk copy has more layers than its counts say.");
+        if (decorIn != null)
+        {
+            if (decorIn.Count > PNGridDecorLimits.MaxPerChunk) throw new FormatException("A chunk holds at most " + PNGridDecorLimits.MaxPerChunk + " decor.");
+            foreach (var d in decorIn) { var why = DecorProblem(d); if (why != null) throw new FormatException(why); if (DecorChunk(d.Px, d.Pz) != chunk) throw new FormatException("A chunk's decor lies outside it."); }
+            if (decorIn.Select(d => d.Definition).Distinct(StringComparer.Ordinal).Count() > PNGridDecorLimits.MaxKindsPerChunk) throw new FormatException("A chunk's decor names at most " + PNGridDecorLimits.MaxKindsPerChunk + " kinds.");
+        }
         s[g * g] = (ushort)packed.Count;
         starts[chunk] = s; layers[chunk] = packed.ToArray();
         for (int z = 0; z < c; z++)
@@ -626,9 +642,64 @@ public sealed class PNGridWorldData
             for (int x = 0; x < c; x++) SolidCount += solidIn[z * c + x] - solid[at + x];
             Array.Copy(heightIn, z * c, height, at, c); Array.Copy(solidIn, z * c, solid, at, c);
         }
+        bool hadDecor = decor[chunk] != null && decor[chunk].Count > 0;
+        decor[chunk] = decorIn != null && decorIn.Count > 0 ? new List<PNGridDecor>(decorIn) : null;
         chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk];
         Touch(ChunkRegion(cx, cz));
         RederiveAround(cx * g, cz * g, cx * g + g - 1, cz * g + g - 1);
+        if (hadDecor || decor[chunk] != null) DecorChanged?.Invoke(chunk);
+    }
+
+    // ---- decor (PL7, Docs/PlaceablePlan.md 3.9) ----
+    // Things only to look at that came with the map (the map tool, a scatter step): no id, no code, not in the placed list, never blocking. Each lies in the chunk of its centre and travels, is saved and
+    // is checksummed with that chunk's cells (chunk format 3). Changing the decor of a chunk moves its revision and cuts its journal, so a client gets the whole chunk again. A player's decor is a placed
+    // thing instead (it has an id, PNGridPlacements).
+    public event Action<int> DecorChanged;
+    public int DecorCount { get { int n = 0; foreach (var list in decor) if (list != null) n += list.Count; return n; } }
+    public IReadOnlyList<PNGridDecor> DecorOf(int chunk) => (IReadOnlyList<PNGridDecor>)decor[chunk] ?? Array.Empty<PNGridDecor>();
+    public IEnumerable<PNGridDecor> AllDecor { get { foreach (var list in decor) if (list != null) foreach (var d in list) yield return d; } }
+    // The navigation cell of a fine point, and the chunk holding it (-1 outside the world).
+    public (int X, int Z) FineCell(int px, int pz) => ((int)Math.Floor(px * (double)GroundFactor / PNGroundLimits.Lattice), (int)Math.Floor(pz * (double)GroundFactor / PNGroundLimits.Lattice));
+    public int DecorChunk(int px, int pz)
+    {
+        var (x, z) = FineCell(px, pz);
+        return InBounds(x, z) ? (z / PNGridWorldLimits.ChunkCells) * ChunksX + x / PNGridWorldLimits.ChunkCells : -1;
+    }
+    // The fine tick of a chunk's lower corner (exact: a chunk is a whole number of ground cells).
+    public int ChunkOriginTicks(int chunkCoordinate) => chunkCoordinate * PNGridWorldLimits.ChunkCells * PNGroundLimits.Lattice / GroundFactor;
+    public int ChunkSpanTicks => PNGridWorldLimits.ChunkCells * PNGroundLimits.Lattice / GroundFactor;
+    private string DecorProblem(in PNGridDecor d)
+    {
+        if (!PNGridDecor.ValidId(d.Definition)) return "A decor names a placeable id of at most " + PNGridDecorLimits.IdChars + " characters.";
+        if (d.Style > PNGridDecorLimits.MaxStyle || d.Direction > 3) return "A decor's style is 0 to " + PNGridDecorLimits.MaxStyle + " and its direction 0 to 3.";
+        if (Math.Abs((int)d.Lift) > PNGridDecorLimits.MaxLiftCentimetres) return "A decor is lifted at most " + PNGridDecorLimits.MaxLiftCentimetres + " cm up or down.";
+        if (DecorChunk(d.Px, d.Pz) < 0) return "A decor lies outside the world.";
+        return null;
+    }
+    // Adds a decor to the chunk of its centre; false (with the reason) when it is malformed, outside the world, or the chunk is full.
+    public bool AddDecor(PNGridDecor item, out string reason)
+    {
+        reason = DecorProblem(item); if (reason != null) return false;
+        int chunk = DecorChunk(item.Px, item.Pz); var list = decor[chunk];
+        if (list != null && list.Count >= PNGridDecorLimits.MaxPerChunk) { reason = "A chunk holds at most " + PNGridDecorLimits.MaxPerChunk + " decor."; return false; }
+        if (list != null && list.Count(d => d.Definition == item.Definition) == 0 && list.Select(d => d.Definition).Distinct(StringComparer.Ordinal).Count() >= PNGridDecorLimits.MaxKindsPerChunk)
+        { reason = "A chunk's decor names at most " + PNGridDecorLimits.MaxKindsPerChunk + " kinds."; return false; }
+        (decor[chunk] ?? (decor[chunk] = new List<PNGridDecor>())).Add(item);
+        DecorMutated(chunk); return true;
+    }
+    // Takes one decor away (the last one equal to `item`); false when there is none.
+    public bool RemoveDecor(PNGridDecor item)
+    {
+        int chunk = DecorChunk(item.Px, item.Pz); if (chunk < 0) return false;
+        var list = decor[chunk]; if (list == null) return false;
+        int at = list.LastIndexOf(item); if (at < 0) return false;
+        list.RemoveAt(at); if (list.Count == 0) decor[chunk] = null;
+        DecorMutated(chunk); return true;
+    }
+    private void DecorMutated(int chunk)
+    {
+        chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk]; chunkVersion[chunk]++;
+        DecorChanged?.Invoke(chunk);
     }
 
     // A format 1 copy (one ground value per ground cell, an index into the same palette): each becomes one full square, the void an empty cell.
@@ -672,7 +743,7 @@ public sealed class PNGridWorldData
         if (shapeMap != null) { if (shape >= shapeMap.Length) throw new FormatException("A chunk copy names shape " + shape + ", which is not in its shape palette."); shape = shapeMap[shape]; }
         if (material < 0 || material >= Palette.Count) throw new FormatException("Material " + material + " is not in the palette.");
         if (shape < 0 || shape >= shapes.Count) throw new FormatException("Shape " + shape + " is not in the world's shape palette.");
-        return new PNGroundLayer((ushort)material, (byte)shape, layer.Variant, layer.Pinned, layer.Surface, layer.Cluster);
+        return new PNGroundLayer((ushort)material, (byte)shape, layer.Variant, layer.Pinned, layer.Surface, layer.Cluster, layer.Held);
     }
 
     // The checks a copied stack must pass on its own; the rest of a cluster may not be there yet.

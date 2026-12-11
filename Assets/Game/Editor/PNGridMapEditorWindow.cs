@@ -408,6 +408,12 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
                 var c = thing.Definition.Settings.BlocksPath ? new Color32(214, 120, 40, 255) : new Color32(240, 210, 60, 255);
                 for (int z = thing.Z; z < thing.Z + thing.CellsZ; z++) for (int x = thing.X; x < thing.X + thing.CellsX; x++) colors[z * d.Width + x] = over[z * d.Width + x] = c;
             }
+        if (ShowThings)
+            foreach (var decor in d.AllDecor)   // PL7: the map's decor, one teal cell at its centre
+            {
+                var (x, z) = d.FineCell(decor.Px, decor.Pz);
+                if (d.InBounds(x, z)) colors[z * d.Width + x] = over[z * d.Width + x] = new Color32(110, 200, 176, 255);
+            }
         texture.SetPixels32(colors); texture.Apply(false);
         UpdateOverlay(over, d.Width, d.Depth);
         UpdateTint();
@@ -1110,6 +1116,13 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             float h = d.Height(Mathf.Clamp(thing.X, 0, d.Width - 1), Mathf.Clamp(thing.Z, 0, d.Depth - 1));
             var color = thing.Definition.Settings.BlocksPath ? new Color32(214, 120, 40, 255) : new Color32(240, 210, 60, 255);
             Box(thing.X * cell, thing.Z * cell, thing.CellsX * cell, thing.CellsZ * cell, h, h + (thing.Definition.Settings.BlocksPath ? PNGridWorldLimits.WallHeight * .9f : .6f), color);
+        }
+        foreach (var decor in d.AllDecor)
+        {
+            var (x, z) = d.FineCell(decor.Px, decor.Pz);
+            if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+            float h = d.Height(x, z) + decor.LiftMetres, mx = (float)PNPlacementFine.Metres(decor.Px), mz = (float)PNPlacementFine.Metres(decor.Pz), half = cell * .2f;
+            Box(mx - half, mz - half, half * 2, half * 2, h, h + .3f, new Color32(110, 200, 176, 255));
         }
         foreach (var s in Doc.Meta.Spawns)
         {

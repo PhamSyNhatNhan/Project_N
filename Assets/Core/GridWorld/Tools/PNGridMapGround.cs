@@ -29,6 +29,9 @@ public sealed class PNGridMapContent
     public PNPlacementContent Placement { get; set; }
     public PNGroundShape Shape(string id) => id != null && byId.TryGetValue(id, out var s) ? s : null;
 
+    // One per registry hub, made on first use (a sealed session's content does not change).
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EveRegistryHub, PNGridMapContent> cached = new System.Runtime.CompilerServices.ConditionalWeakTable<EveRegistryHub, PNGridMapContent>();
+    public static PNGridMapContent Of(EveRegistryHub hub) => cached.GetValue(hub ?? throw new ArgumentNullException(nameof(hub)), From);
     public static PNGridMapContent From(EveRegistryHub hub) => new PNGridMapContent(hub.Grounds().Snapshot().Values,
         id => hub.GroundShapeRules().TryGet(id, out var d) ? d.Rules : null, PNGroundValidation.RegisteredShapes(hub)) { Placement = PNPlacementContent.From(hub) };
 }
@@ -184,13 +187,14 @@ public sealed partial class PNGridMapDoc
     public string ShapeAt(int gx, int gz, int layer) { var (ax, az) = AnchorOf(gx, gz, layer); return Data.Shapes[Data.Layer(ax, az, layer).Shape].Id; }
 
     // Gives layer `layer` of ground cell (gx, gz) a shape; a multi-cell shape takes this cell as its lower-left anchor and needs the same material under its whole frame. `variant` -1 = from the seed.
-    public void SetShape(int gx, int gz, int layer, string shapeId, int variant = -1)
+    // PL6: a shape chosen by hand is HELD (auto-shaping leaves it) unless `hold` is false.
+    public void SetShape(int gx, int gz, int layer, string shapeId, int variant = -1, bool hold = true)
     {
         var geometry = Required.Shape(shapeId) ?? throw new ArgumentException("No such ground shape: " + shapeId);
         int shape = Data.ShapeIndexOf(shapeId);
         if (gx < 0 || gz < 0 || gx >= Data.GroundColumns || gz >= Data.GroundRows || layer < 0 || layer >= Data.LayerCount(gx, gz)) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") has no layer " + layer + ".");
         if (variant < -1 || variant >= geometry.Variants) throw new ArgumentOutOfRangeException(nameof(variant), shapeId + " has " + geometry.Variants + " variants.");
-        GroundEdits("shape " + shapeId, new[] { PNGridEdit.Shape(gx * Factor, gz * Factor, layer, shape, Math.Max(0, variant), variant >= 0) });
+        GroundEdits("shape " + shapeId, new[] { PNGridEdit.Shape(gx * Factor, gz * Factor, layer, shape, Math.Max(0, variant), variant >= 0, -1, hold ? 1 : 0) });
     }
 
     // The choices of the hammer for a material: its allowed one-cell shapes, each variant, the square first.
@@ -205,7 +209,11 @@ public sealed partial class PNGridMapDoc
         return list;
     }
 
-    // The next (or with a negative step the previous) one-cell shape of the material, like a hammer in a block game.
+    // What CycleShape returns for the last stop of the turn: the shape is freed and the material's rules choose it again.
+    public const string AutomaticShape = "automatic";
+
+    // The next (or with a negative step the previous) one-cell shape of the material, like a hammer in a block game. PL6 (decision 36): the shape the hammer gives is HELD; after the last shape
+    // comes AutomaticShape, which frees the layer and lets the rules round it (one undo step).
     public string CycleShape(int gx, int gz, int layer, int step)
     {
         if (layer <= 0) throw new InvalidOperationException("The bottom layer of a ground cell is a full square; paint a layer above it to shape it.");
@@ -213,11 +221,32 @@ public sealed partial class PNGridMapDoc
         var now = Data.Layer(gx, gz, layer);
         var choices = HammerChoices(Required.Ground(Data.Palette[now.Material]));
         if (choices.Count == 0) throw new InvalidOperationException(Data.Palette[now.Material] + " has no shape to turn through.");
-        int at = now.InCluster || Data.Shapes[now.Shape].IsMultiCell ? -1 : choices.IndexOf((Data.Shapes[now.Shape].Id, Data.EffectiveVariant(gx, gz, layer)));
-        var next = choices[at < 0 ? (step < 0 ? choices.Count - 1 : 0) : ((at + step) % choices.Count + choices.Count) % choices.Count];
+        // the stops: every choice, then the automatic one
+        // a free layer stands at the automatic stop (the next hit gives the square, the previous the last shape); so does a held shape the list does not have (a multi-cell one)
+        int stops = choices.Count + 1, at = !now.Held || now.InCluster || Data.Shapes[now.Shape].IsMultiCell ? -1 : choices.IndexOf((Data.Shapes[now.Shape].Id, Data.EffectiveVariant(gx, gz, layer)));
+        if (at < 0) at = choices.Count;
+        int stop = ((at + step) % stops + stops) % stops;
+        if (stop == choices.Count) { FreeShape(gx, gz, layer); return AutomaticShape; }
+        var next = choices[stop];
         bool several = Required.Shape(next.shape).Variants > 1;
         SetShape(gx, gz, layer, next.shape, several ? next.variant : -1);
         return next.shape;
+    }
+
+    // Frees a held layer and lets its material's rules shape it (with the cells around as they are), as one undo step.
+    public void FreeShape(int gx, int gz, int layer)
+    {
+        var c = Required;
+        if (layer <= 0 || layer >= Data.LayerCount(gx, gz)) throw new InvalidOperationException("Ground cell (" + gx + "," + gz + ") has no layer " + layer + " above the bottom.");
+        var area = new HashSet<(int, int)>(); Touches(area, gx, gz, true);
+        GroundStep("automatic shape", area, () =>
+        {
+            var now = Data.Layer(gx, gz, layer);
+            int shape = now.InCluster ? 0 : now.Shape;
+            Submit(new[] { PNGridEdit.Shape(gx * Factor, gz * Factor, layer, shape, now.Variant, now.Pinned && !now.InCluster, -1, 0) });
+            var result = new PNMapGroundResult();
+            Submit(new PNGroundShaping(Data, c, materialRules).Plan(new PNGridRegion(gx, gz, gx, gz), layer, null, false, null, ref result));
+        });
     }
 
     // Pins the surface (0 = automatic, 1.. = the material's n-th surface) of a layer, without touching its shape.
@@ -232,119 +261,13 @@ public sealed partial class PNGridMapDoc
     // Runs the materials' shaping rules (4.2) over the ground cells of the region, on layer `layer` (-1 = every layer above the bottom), for one material (`material` null = every material with rules).
     // The rules read the state before the run, so the order of the cells does not matter; a result the material does not allow, or a multi-cell result whose frame is not all that material, is skipped.
     // `fill`: rules that can fill (IPNGroundFillRules) also put their material into the empty cells of the inner corners (a cell whose stack ends just under that layer); a multi-cell fill needs its
-    // whole frame empty like that. Without `fill` the region never grows.
+    // whole frame empty like that. Without `fill` the region never grows. PL6: a held layer (the hammer chose its shape) is left alone (PNGroundShaping).
     public PNMapGroundResult AutoShape(PNGridRegion region, int layer = -1, string material = null, bool fill = false)
     {
-        var c = Required;
-        if (layer == 0 || layer >= PNGroundLimits.MaxLayers) throw new ArgumentOutOfRangeException(nameof(layer), "Auto-shaping works on layers 1 to " + (PNGroundLimits.MaxLayers - 1) + " (the bottom is a full square).");
-        var g = GroundCells(region); var result = new PNMapGroundResult();
-        var chosen = new List<(int gx, int gz, int layer, string shape, int variant, int put)>();
-        for (int gz = g.Z0; gz <= g.Z1; gz++) for (int gx = g.X0; gx <= g.X1; gx++)
-        {
-            int count = Data.LayerCount(gx, gz);
-            for (int i = layer < 0 ? 1 : layer; i < count && (layer < 0 || i == layer); i++)
-            {
-                var own = Data.Layer(gx, gz, i); string id = Data.Palette[own.Material];
-                if (material != null && id != material) continue;
-                var definition = c.Ground(id);
-                if (definition == null || !definition.Rules.IsValid) continue;
-                var rules = c.Rules(definition.Rules);
-                if (rules == null) { result.Skipped++; continue; }
-                if (rules is IPNGroundFillRules filled && filled.FillShapes.Any(s => s.ToString() == ShapeAt(gx, gz, i))) continue;   // a filled inner corner stays
-                var answer = rules.Evaluate(Window(rules.Neighbours == 8 ? 3 : 5, gx, gz, i, own.Material, Filled(rules)));
-                var shape = c.Shape(answer.Shape.ToString());
-                // the full square is always allowed (it is also what a faulting mod rule gives, PNGuardedGroundRules)
-                if (shape == null || (answer.Shape != PNGridIds.SquareShape && !definition.AllowsShape(answer.Shape.ToString())) || answer.Variant >= shape.Variants) { result.Skipped++; continue; }
-                chosen.Add((gx, gz, i, answer.Shape.ToString(), answer.Variant, -1));
-            }
-            if (fill) Fills(chosen, ref result, gx, gz, count, layer, material);
-        }
-        // Multi-cell results first (their frames are claimed), then the one-cell results of the cells nothing claimed.
-        var claimed = new HashSet<(int, int, int)>(); var edits = new List<PNGridEdit>();
-        foreach (var multi in new[] { true, false })
-            foreach (var x in chosen.OrderBy(x => x.put >= 0 ? 1 : 0))
-            {
-                var shape = c.Shape(x.shape);
-                if (shape.IsMultiCell != multi || claimed.Contains((x.gx, x.gz, x.layer))) continue;
-                if (x.put >= 0)
-                {
-                    // A fill: every cell of the frame ends just under the layer, is not taken, and accepts the material on top.
-                    var put = PNGroundLayer.Square((ushort)x.put);
-                    bool free = x.gx + shape.SizeX <= Data.GroundColumns && x.gz + shape.SizeZ <= Data.GroundRows;
-                    for (int dz = 0; free && dz < shape.SizeZ; dz++) for (int dx = 0; free && dx < shape.SizeX; dx++)
-                    {
-                        int fx = x.gx + dx, fz = x.gz + dz;
-                        free = !claimed.Contains((fx, fz, x.layer)) && Data.LayerCount(fx, fz) == x.layer && StackAllowed(Data.Stack(fx, fz).Append(put).ToList());
-                    }
-                    if (!free) { result.Skipped++; continue; }
-                    for (int dz = 0; dz < shape.SizeZ; dz++) for (int dx = 0; dx < shape.SizeX; dx++)
-                    {
-                        claimed.Add((x.gx + dx, x.gz + dz, x.layer));
-                        edits.Add(PNGridEdit.SetLayer((x.gx + dx) * Factor, (x.gz + dz) * Factor, x.layer, put));
-                    }
-                    edits.Add(PNGridEdit.Shape(x.gx * Factor, x.gz * Factor, x.layer, Data.ShapeIndexOf(x.shape), Math.Max(0, x.variant), x.variant >= 0)); result.Changed++;
-                    continue;
-                }
-                var own = Data.Layer(x.gx, x.gz, x.layer);
-                if (multi)
-                {
-                    bool fits = x.gx + shape.SizeX <= Data.GroundColumns && x.gz + shape.SizeZ <= Data.GroundRows;
-                    for (int dz = 0; fits && dz < shape.SizeZ; dz++) for (int dx = 0; fits && dx < shape.SizeX; dx++)
-                        fits = !claimed.Contains((x.gx + dx, x.gz + dz, x.layer)) && Data.LayerCount(x.gx + dx, x.gz + dz) > x.layer && Data.Layer(x.gx + dx, x.gz + dz, x.layer).Material == own.Material;
-                    if (!fits) { result.Skipped++; continue; }
-                    for (int dz = 0; dz < shape.SizeZ; dz++) for (int dx = 0; dx < shape.SizeX; dx++) claimed.Add((x.gx + dx, x.gz + dz, x.layer));
-                }
-                bool pinned = x.variant >= 0;
-                if (!own.InCluster && Data.Shapes[own.Shape].Id == x.shape && own.Pinned == pinned && (!pinned || own.Variant == x.variant)) continue;   // already that shape (a multi-cell anchor keeps its members)
-                edits.Add(PNGridEdit.Shape(x.gx * Factor, x.gz * Factor, x.layer, Data.ShapeIndexOf(x.shape), Math.Max(0, x.variant), pinned)); result.Changed++;
-            }
+        var result = new PNMapGroundResult();
+        var edits = new PNGroundShaping(Data, Required, materialRules).Plan(GroundCells(region), layer, material, fill, null, ref result);
         GroundEdits("auto shape", edits);
         return result;
-    }
-
-    // The fill candidates of the empty cell (gx, gz): for the layer just above its stack, each material within two cells (a 5 x 5 window; the anchor of a 2 x 2 fill can sit diagonally away
-    // from the land) with fill rules, by id; the first that fills wins.
-    private void Fills(List<(int gx, int gz, int layer, string shape, int variant, int put)> chosen, ref PNMapGroundResult result, int gx, int gz, int count, int layer, string material)
-    {
-        int i = count;
-        if (i < 1 || i >= PNGroundLimits.MaxLayers || (layer >= 0 && i != layer)) return;
-        var near = new SortedSet<string>(StringComparer.Ordinal);
-        for (int dz = -2; dz <= 2; dz++) for (int dx = -2; dx <= 2; dx++)
-        {
-            int x = gx + dx, z = gz + dz;
-            if ((dx != 0 || dz != 0) && x >= 0 && z >= 0 && x < Data.GroundColumns && z < Data.GroundRows && Data.LayerCount(x, z) > i) near.Add(Data.Palette[Data.Layer(x, z, i).Material]);
-        }
-        foreach (var id in near)
-        {
-            if (material != null && id != material) continue;
-            var definition = content.Ground(id);
-            if (definition == null || !definition.Rules.IsValid || !(content.Rules(definition.Rules) is IPNGroundFillRules rules)) continue;
-            int m = Data.GroundIndexOf(id);
-            if (!rules.TryFill(Window(((IPNGroundShapeRules)rules).Neighbours == 8 ? 3 : 5, gx, gz, i, (ushort)m, Filled(rules), PNGroundRuleInput.Other), out var answer)) continue;
-            var shape = content.Shape(answer.Shape.ToString());
-            if (shape == null || !definition.AllowsShape(answer.Shape.ToString()) || answer.Variant >= shape.Variants) { result.Skipped++; continue; }
-            chosen.Add((gx, gz, i, answer.Shape.ToString(), answer.Variant, m));
-            return;
-        }
-    }
-
-    private static HashSet<string> Filled(object rules) => rules is IPNGroundFillRules f && f.FillShapes.Count > 0 ? new HashSet<string>(f.FillShapes.Select(s => s.ToString()), StringComparer.Ordinal) : null;
-
-    // The neighbourhood of a cell at one layer index; a cell past the world's edge counts as the same material (`offWorld`), so a region that runs off the map is not rounded there.
-    // A cell of the material holding one of its fill shapes (`filled`, an inner corner already rounded) reads as empty, so the fill never feeds itself and a second run changes nothing.
-    private PNGroundRuleInput Window(int window, int gx, int gz, int layer, ushort material, HashSet<string> filled, byte offWorld = PNGroundRuleInput.Same)
-    {
-        var codes = new byte[window * window]; int r = window / 2;
-        for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++)
-        {
-            int x = gx + dx, z = gz + dz; byte code;
-            if (x < 0 || z < 0 || x >= Data.GroundColumns || z >= Data.GroundRows) code = offWorld;
-            else if (Data.LayerCount(x, z) <= layer) code = PNGroundRuleInput.Empty;
-            else if (Data.Layer(x, z, layer).Material != material) code = PNGroundRuleInput.Other;
-            else code = filled != null && (dx != 0 || dz != 0) && filled.Contains(ShapeAt(x, z, layer)) ? PNGroundRuleInput.Empty : PNGroundRuleInput.Same;
-            codes[(r - dz) * window + dx + r] = code;
-        }
-        return new PNGroundRuleInput(window, codes, Data.Seed, gx, gz, layer);
     }
 
     // The map's own weight for one surface picture of a material (null = back to the material's weight).

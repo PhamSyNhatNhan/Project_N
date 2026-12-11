@@ -68,7 +68,7 @@ public sealed partial class PNGridMapDoc
                 if (locked != null && locked[i]) { why = PNGroundPaintSkip.Locked; continue; }
                 var refused = ShapeRefused(gx, gz, i); if (refused != PNGroundPaintSkip.None) { why = refused; continue; }
                 var l = stack[i];
-                stack[i] = new PNGroundLayer((ushort)to, l.Shape, l.Variant, l.Pinned, l.Surface <= surfaces ? l.Surface : (byte)0, l.Cluster);
+                stack[i] = new PNGroundLayer((ushort)to, l.Shape, l.Variant, l.Pinned, l.Surface <= surfaces ? l.Surface : (byte)0, l.Cluster, l.Held);
                 any = true;
             }
             if (any && !StackAllowed(stack)) { Skip(gx, gz, PNGroundPaintSkip.Refused); continue; }

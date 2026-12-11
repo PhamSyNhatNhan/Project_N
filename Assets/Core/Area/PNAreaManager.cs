@@ -35,8 +35,10 @@ public sealed class PNAreaSnapshot
     public bool IsRunning { get; }
     public PNAreaEndReason? EndReason { get; }
     public Vector3 Position { get; }
+    // The world the area lives in (PL8: ambience draws an area's zones in its own world), or null.
+    public EveWorldContext World { get; }
     internal PNAreaSnapshot(PNAreaHandle handle, EveId id, EveId profileId, PNAreaInstance instance)
-    { Handle = handle; Id = id; ProfileId = profileId; IsRunning = instance.IsRunning; EndReason = instance.EndReason; Position = instance.transform.position; }
+    { Handle = handle; Id = id; ProfileId = profileId; IsRunning = instance.IsRunning; EndReason = instance.EndReason; Position = instance.transform.position; World = instance.World; }
 }
 public sealed class PNAreaCreateRequest
 {

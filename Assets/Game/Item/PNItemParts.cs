@@ -13,6 +13,8 @@ public static class PNItemPartIds
     public static readonly EveId PlaceObject = EveId.Parse("project_n:place_object");
     public static readonly EveId PlaceGround = EveId.Parse("project_n:place_ground");
     public static readonly EveId Equip = EveId.Parse("project_n:equip");
+    // PL6: reshapes the top ground layer of a cell (the shape ring, Docs/PlaceablePlan.md 3.8); the item is not used up.
+    public static readonly EveId ShapeHammer = EveId.Parse("project_n:shape_hammer");
     public static readonly EveId EquipAction = EveId.Parse("project_n:item_equip");
 }
 
@@ -86,6 +88,16 @@ public sealed class PNPlaceGroundItemPart : PNTimedItemPart
     }
 }
 
+public sealed class PNShapeHammerItemPart : PNTimedItemPart
+{
+    public float Reach { get; }
+    public PNShapeHammerItemPart(JObject data) : base(data)
+    {
+        Fields(data, "time", "cooldown", "reach");
+        Reach = Number(data, "reach", PNItemUseLimits.DefaultReach, PNItemUseLimits.MinReach, PNItemUseLimits.MaxReach);
+    }
+}
+
 public sealed class PNEquipItemPart : PNTimedItemPart
 {
     public sealed class Modifier { public EveId Stat; public double Value; public int Group; }
@@ -149,6 +161,7 @@ public static class PNItemPartContent
         parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.PlaceGround, typeof(PNPlaceGroundItemPart), data => new PNPlaceGroundItemPart(data), new[] { PNItemActions.Place },
             validate: (data, content) => content.Grounds().Get(new PNPlaceGroundItemPart((JObject)data).Ground),
             validateReferences: (data, context) => context.Require<PNGroundDefinition>(new PNPlaceGroundItemPart((JObject)data).Ground, "ground")));
+        parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.ShapeHammer, typeof(PNShapeHammerItemPart), data => new PNShapeHammerItemPart(data), new[] { PNItemActions.Place }));
         parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.Equip, typeof(PNEquipItemPart), data => new PNEquipItemPart(data), new[] { PNItemPartIds.EquipAction },
             validate: (data, content) => { foreach (var m in new PNEquipItemPart((JObject)data).Modifiers) content.Stats.Get(m.Stat); }));
         // Held in the hand (plan 0.21): a skill on a slot and stat modifiers while selected.

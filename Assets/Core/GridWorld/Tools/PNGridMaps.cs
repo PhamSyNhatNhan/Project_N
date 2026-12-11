@@ -40,8 +40,8 @@ public sealed class PNGridMapEntry
 
 public static class PNGridMaps
 {
-    // File format 2 (Docs/GroundSurfacePlan.md GS2) holds a format 2 world (layer stacks, shapes); a format 1 file (a format 1 world) is still read.
-    public const int MaxFileBytes = 64 * 1024 * 1024, FileFormat = 2, LegacyFileFormat = 1;
+    // File format 3 (PL6/PL7) holds a format 3 world (held bits, decor); format 2 (Docs/GroundSurfacePlan.md GS2, a format 2 world) and format 1 files are still read. A file's world is of the file's format.
+    public const int MaxFileBytes = 64 * 1024 * 1024, FileFormat = 3, StackFileFormat = 2, LegacyFileFormat = 1;
     private static readonly Dictionary<string, PNGridMapEntry> entries = new Dictionary<string, PNGridMapEntry>(StringComparer.Ordinal);
 
     private static void Add(PNGridMapEntry entry)
@@ -82,8 +82,8 @@ public static class PNGridMaps
         JObject file;
         try { file = JObject.Parse(json); } catch (Newtonsoft.Json.JsonException error) { throw new FormatException("A map file is not valid JSON: " + error.Message); }
         foreach (var p in file.Properties()) if (p.Name != "format" && p.Name != "descriptor" && p.Name != "world") throw new FormatException("Unknown map file field: " + p.Name);
-        if (file["format"]?.Type != JTokenType.Integer || (int)file["format"] != FileFormat && (int)file["format"] != LegacyFileFormat) throw new FormatException("Unknown map file format.");
-        int worldFormat = (int)file["format"] == FileFormat ? PNGridSaveLimits.Format : PNGridSaveLimits.LegacyFormat;
+        if (file["format"]?.Type != JTokenType.Integer || (int)file["format"] != FileFormat && (int)file["format"] != StackFileFormat && (int)file["format"] != LegacyFileFormat) throw new FormatException("Unknown map file format.");
+        int worldFormat = (int)file["format"] == FileFormat ? PNGridSaveLimits.Format : (int)file["format"] == StackFileFormat ? PNGridSaveLimits.StackFormat : PNGridSaveLimits.LegacyFormat;
         if (!(file["world"] is JObject world) || world["format"]?.Type != JTokenType.Integer || (int)world["format"] != worldFormat) throw new FormatException("A map file of format " + (int)file["format"] + " holds a world of format " + worldFormat + ".");
         var descriptor = PNGridWorldDescriptor.Parse(file["descriptor"]);
         return PNGridWorldSnapshot.Parse(file["world"], descriptor);

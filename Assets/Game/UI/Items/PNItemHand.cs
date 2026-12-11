@@ -1,5 +1,6 @@
 #if UNITY_5_3_OR_NEWER
 using System;
+using System.Collections.Generic;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -48,7 +49,7 @@ internal sealed class PNItemInput : IDisposable
         return -1;
     }
     // The wheel without Ctrl (Ctrl + wheel belongs to the interaction list): -1, 0 or 1.
-    // Shift held: no snap for a small thing (plan decision 37).
+    // Shift held: no snap for a small thing, no rounding for a ground (plan decision 37).
     public static bool Shift => Keyboard.current != null && Keyboard.current.shiftKey.isPressed;
     public int Wheel()
     {
@@ -61,7 +62,7 @@ internal sealed class PNItemInput : IDisposable
 
 internal sealed class PNItemHand : IDisposable
 {
-    public enum Kind { None, Thing, Small, Hang, Ground }
+    public enum Kind { None, Thing, Small, Hang, Ground, Hammer }
     private LineRenderer outline;
     private Material material;
     private Vector3 lastPosition;
@@ -84,6 +85,10 @@ internal sealed class PNItemHand : IDisposable
     // Whether R / T change anything for the aimed thing (the phone shows only the buttons that do).
     public bool CanTurn { get; private set; }
     public bool CanRestyle { get; private set; }
+    // PL6, the shape hammer: the choices for the aimed layer (PNItemPlacing.HammerChoices, "automatic" last) and the one it has now; a click gives the next one (Shift: the previous).
+    public IReadOnlyList<(string Shape, int Variant)> HammerChoices => hammerChoices;
+    private readonly List<(string Shape, int Variant)> hammerChoices = new List<(string, int)>();
+    public int HammerCurrent { get; private set; } = -1;
 
     // Remembers which way the character last went, for "the spot in front".
     public void Track(EveEntityLoader actor)
@@ -98,7 +103,7 @@ internal sealed class PNItemHand : IDisposable
     public static PNTimedItemPart PlacePart(PNItemEntry entry)
     {
         if (entry == null) return null;
-        foreach (var part in entry.Parts) if (part.Value is PNPlaceObjectItemPart || part.Value is PNPlaceGroundItemPart) return (PNTimedItemPart)part.Value;
+        foreach (var part in entry.Parts) if (part.Value is PNPlaceObjectItemPart || part.Value is PNPlaceGroundItemPart || part.Value is PNShapeHammerItemPart) return (PNTimedItemPart)part.Value;
         return null;
     }
     private static PNPlaceableDefinition DefinitionOf(EveRegistryHub hub, PNTimedItemPart part)
@@ -135,7 +140,7 @@ internal sealed class PNItemHand : IDisposable
     // Aims and shows the preview. `mouse`: the pointer's screen position, or null for the spot in front of the character. `free`: Shift (no snap). Hides everything when nothing is placed.
     public void Update(EveEntityLoader actor, PNItemEntry entry, Vector2? mouse, bool free)
     {
-        Aiming = Kind.None; Aimed = null; AimedAllowed = false; Reason = null; PreviewPoint = null; CanTurn = CanRestyle = false;
+        Aiming = Kind.None; Aimed = null; AimedAllowed = false; Reason = null; PreviewPoint = null; CanTurn = CanRestyle = false; hammerChoices.Clear(); HammerCurrent = -1;
         var part = PlacePart(entry);
         var controller = part == null || actor == null ? null : PNGridWorldController.Find(actor.LoadContext.Identity.World);
         if (controller == null) { Hide(); return; }
@@ -158,9 +163,27 @@ internal sealed class PNItemHand : IDisposable
         {
             int x = Mathf.FloorToInt(local.x / data.CellSize), z = Mathf.FloorToInt(local.z / data.CellSize);
             if (!data.InBounds(x, z)) { Hide(); return; }
-            Aiming = Kind.Ground; region = PNItemPlacing.GroundCell(data, x, z); Aimed = new PNPlaceRequest(0, x, z);
+            Aiming = Kind.Ground; region = PNItemPlacing.GroundCell(data, x, z); Aimed = new PNPlaceRequest(0, x, z, plain: free);   // PL6: Shift puts the ground down without rounding it
             code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, ground.Reach) ? PNRefusalCodes.TooFar
                 : PNItemPlacing.CanPlaceGround(hub, data, ground.Ground, x, z, out _, out var why) ? null : why;
+        }
+        else if (part is PNShapeHammerItemPart hammer)
+        {
+            int x = Mathf.FloorToInt(local.x / data.CellSize), z = Mathf.FloorToInt(local.z / data.CellSize);
+            if (!data.InBounds(x, z)) { Hide(); return; }
+            Aiming = Kind.Hammer; region = PNItemPlacing.GroundCell(data, x, z);
+            int gx = x / data.GroundFactor, gz = z / data.GroundFactor, top = data.LayerCount(gx, gz) - 1;
+            if (top >= 1)
+            {
+                var now = data.Layer(gx, gz, top);
+                hammerChoices.AddRange(PNItemPlacing.HammerChoices(hub, hub.Grounds().TryGet(EveId.Parse(data.Palette[now.Material]), out var material) ? material : null));
+                HammerCurrent = now.Held && !now.InCluster ? hammerChoices.IndexOf((data.Shapes[now.Shape].Id, data.EffectiveVariant(gx, gz, top))) : -1;
+                if (HammerCurrent < 0) HammerCurrent = hammerChoices.Count - 1;
+            }
+            var next = hammerChoices.Count > 1 ? hammerChoices[((HammerCurrent + (free ? -1 : 1)) % hammerChoices.Count + hammerChoices.Count) % hammerChoices.Count] : (PNItemPlacing.AutomaticShape, 0);
+            Aimed = new PNPlaceRequest(0, x, z, shape: next.Item1, variant: next.Item2);
+            code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, hammer.Reach) ? PNRefusalCodes.TooFar
+                : PNItemPlacing.CanHammer(hub, data, x, z, next.Item1, next.Item2, out _, out var why) ? null : why;
         }
         else
         {
@@ -245,7 +268,7 @@ internal sealed class PNItemHand : IDisposable
     public static void Use(PNGameSession game, int slot, PNPlaceRequest? request)
     {
         var r = request ?? new PNPlaceRequest(slot);
-        var payload = new PNPlaceRequest(slot, r.X, r.Z, r.Direction, r.Style, r.Px, r.Pz).ToJson();
+        var payload = new PNPlaceRequest(slot, r.X, r.Z, r.Direction, r.Style, r.Px, r.Pz, r.Plain, r.Shape, r.Variant).ToJson();
         game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, payload);
     }
 

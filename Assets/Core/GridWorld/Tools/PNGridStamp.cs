@@ -11,7 +11,8 @@ using Newtonsoft.Json.Linq;
 //     other type one full square.
 // VI: Mẩu map: một mảnh map đặt lại được, cùng dạng ô như world (chồng lớp đất, vật liệu và hình theo TÊN, độ cao, ô đặc) cùng các vật đặt bên trong. Format 2 giữ chồng lớp; format 1 vẫn đọc được.
 // PL2: Fine is a small thing's centre in ticks from the stamp's corner (`px`, `pz`); null for a thing on cells.
-public sealed class PNStampThing { public string Definition; public int X, Z, Direction; public (int X, int Z)? Fine; public int Style; }
+// PL7: a decor (a placeable with `decor: true`) is a thing with Fine set and its Lift (centimetres); pasting puts it back into the decor list.
+public sealed class PNStampThing { public string Definition; public int X, Z, Direction; public (int X, int Z)? Fine; public int Style; public int Lift; }
 
 public sealed class PNGridStamp
 {
@@ -57,7 +58,7 @@ public sealed class PNGridStamp
         things = things ?? Array.Empty<PNStampThing>();
         if (things.Count > MaxThings) throw new FormatException("A stamp holds at most " + MaxThings + " things.");
         foreach (var t in things)
-            if (t == null || string.IsNullOrEmpty(t.Definition) || t.Definition.Length > PNPlaceableLimits.MaxText || t.X < 0 || t.Z < 0 || t.X >= width || t.Z >= depth || t.Direction < 0 || t.Direction > 3 ||
+            if (t == null || string.IsNullOrEmpty(t.Definition) || t.Definition.Length > PNPlaceableLimits.MaxText || t.X < 0 || t.Z < 0 || t.X >= width || t.Z >= depth || t.Direction < 0 || t.Direction > 3 || Math.Abs(t.Lift) > PNGridDecorLimits.MaxLiftCentimetres || t.Lift != 0 && t.Fine == null ||
                 t.Fine != null && (t.Fine.Value.X < 0 || t.Fine.Value.Z < 0 || t.Fine.Value.X > (long)width * PNPlacementFine.Lattice / groundFactor || t.Fine.Value.Z > (long)depth * PNPlacementFine.Lattice / groundFactor) || !PNGridPlacements.StyleOk(t.Style)) throw new FormatException("A stamp's thing is invalid.");
         Width = width; Depth = depth; GroundFactor = groundFactor; Palette = Array.AsReadOnly(palette.ToArray()); Shapes = Array.AsReadOnly(shapes.ToArray());
         this.stacks = copy; this.height = (short[])height.Clone(); this.solid = (byte[])solid.Clone(); Things = Array.AsReadOnly(things.ToArray());
@@ -122,7 +123,7 @@ public sealed class PNGridStamp
         for (int k = 0; k < stack.Length; k++)
         {
             var l = stack[k];
-            mapped[k] = new PNGroundLayer((ushort)paletteMap[l.Material], (byte)shapeMap[l.Shape], l.Variant, l.Pinned, l.Surface, l.Cluster);
+            mapped[k] = new PNGroundLayer((ushort)paletteMap[l.Material], (byte)shapeMap[l.Shape], l.Variant, l.Pinned, l.Surface, l.Cluster, l.Held);
         }
         return mapped;
     }
@@ -148,7 +149,7 @@ public sealed class PNGridStamp
         // the stamp names only the shapes it uses (the square first), so it pastes into any world that has those
         var used = new List<int> { 0 }; var remap = new Dictionary<int, int> { [0] = 0 };
         foreach (var stack in stacks) foreach (var l in stack) if (!remap.ContainsKey(l.Shape)) { remap[l.Shape] = used.Count; used.Add(l.Shape); }
-        foreach (var stack in stacks) for (int k = 0; k < stack.Length; k++) { var l = stack[k]; stack[k] = new PNGroundLayer(l.Material, (byte)remap[l.Shape], l.Variant, l.Pinned, l.Surface, l.Cluster); }
+        foreach (var stack in stacks) for (int k = 0; k < stack.Length; k++) { var l = stack[k]; stack[k] = new PNGroundLayer(l.Material, (byte)remap[l.Shape], l.Variant, l.Pinned, l.Surface, l.Cluster, l.Held); }
         for (int z = 0; z < d; z++) for (int x = 0; x < w; x++)
         { height[z * w + x] = data.HeightRaw(region.X0 + x, region.Z0 + z); solid[z * w + x] = data.IsSolid(region.X0 + x, region.Z0 + z) ? (byte)1 : (byte)0; }
         var things = new List<PNStampThing>();
@@ -157,6 +158,14 @@ public sealed class PNGridStamp
             if (t.X < region.X0 || t.Z < region.Z0 || t.X + t.CellsX - 1 > region.X1 || t.Z + t.CellsZ - 1 > region.Z1) throw new InvalidOperationException("The region cuts through a " + t.Definition.Id + ".");
             things.Add(new PNStampThing { Definition = t.Definition.Id.ToString(), X = t.X - region.X0, Z = t.Z - region.Z0, Direction = t.Direction,
                 Fine = t.Fine == null ? ((int, int)?)null : (t.Fine.Value.X - (int)((long)region.X0 * PNPlacementFine.Lattice / f), t.Fine.Value.Z - (int)((long)region.Z0 * PNPlacementFine.Lattice / f)), Style = t.Style });
+        }
+        // PL7: the map's decor whose centre lies in the region
+        int ox = (int)((long)region.X0 * PNPlacementFine.Lattice / f), oz = (int)((long)region.Z0 * PNPlacementFine.Lattice / f);
+        foreach (var decor in data.AllDecor)
+        {
+            var (cx, cz) = data.FineCell(decor.Px, decor.Pz);
+            if (!region.Contains(cx, cz)) continue;
+            things.Add(new PNStampThing { Definition = decor.Definition, X = cx - region.X0, Z = cz - region.Z0, Direction = decor.Direction, Fine = (decor.Px - ox, decor.Pz - oz), Style = decor.Style, Lift = decor.Lift });
         }
         return new PNGridStamp(w, d, f, data.Palette, used.Select(i => data.Shapes[i].Id).ToArray(), stacks, height, solid, things);
     }
@@ -252,6 +261,7 @@ public sealed class PNGridStamp
         var json = new JObject { ["def"] = t.Definition, ["x"] = t.X, ["z"] = t.Z, ["dir"] = t.Direction };
         if (t.Fine != null) { json["px"] = t.Fine.Value.X; json["pz"] = t.Fine.Value.Z; }
         if (t.Style != 0) json["style"] = t.Style;
+        if (t.Lift != 0) json["lift"] = t.Lift;
         return json;
     }
 
@@ -263,11 +273,12 @@ public sealed class PNGridStamp
         foreach (var item in list)
         {
             var o = item as JObject ?? throw new FormatException("A stamp's thing is an object.");
-            foreach (var p in o.Properties()) if (p.Name != "def" && p.Name != "x" && p.Name != "z" && p.Name != "dir" && p.Name != "px" && p.Name != "pz" && p.Name != "style") throw new FormatException("Unknown stamp thing field: " + p.Name);
+            foreach (var p in o.Properties()) if (p.Name != "def" && p.Name != "x" && p.Name != "z" && p.Name != "dir" && p.Name != "px" && p.Name != "pz" && p.Name != "style" && p.Name != "lift") throw new FormatException("Unknown stamp thing field: " + p.Name);
+            if (o["lift"] != null && o["lift"].Type != JTokenType.Integer) throw new FormatException("A stamp's thing lift is an integer (centimetres).");
             if (o["style"] != null && o["style"].Type != JTokenType.Integer) throw new FormatException("A stamp's thing style is an integer.");
             if ((o["px"] == null) != (o["pz"] == null) || o["px"] != null && (o["px"].Type != JTokenType.Integer || o["pz"].Type != JTokenType.Integer)) throw new FormatException("A stamp's small thing has integer px and pz.");
             if (o["def"]?.Type != JTokenType.String || o["x"]?.Type != JTokenType.Integer || o["z"]?.Type != JTokenType.Integer || o["dir"]?.Type != JTokenType.Integer) throw new FormatException("A stamp's thing has the wrong field types.");
-            things.Add(new PNStampThing { Definition = (string)o["def"], X = (int)o["x"], Z = (int)o["z"], Direction = (int)o["dir"], Fine = o["px"] == null ? ((int, int)?)null : ((int)o["px"], (int)o["pz"]), Style = o["style"] == null ? 0 : (int)o["style"] });
+            things.Add(new PNStampThing { Definition = (string)o["def"], X = (int)o["x"], Z = (int)o["z"], Direction = (int)o["dir"], Fine = o["px"] == null ? ((int, int)?)null : ((int)o["px"], (int)o["pz"]), Style = o["style"] == null ? 0 : (int)o["style"], Lift = o["lift"] == null ? 0 : (int)o["lift"] });
         }
         return things;
     }

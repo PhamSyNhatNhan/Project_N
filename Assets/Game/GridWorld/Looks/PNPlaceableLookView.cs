@@ -11,6 +11,7 @@ using UnityEngine.Rendering;
 //     chunk mesh for a short shake in the LOOSE mesh (rebuilt every frame, a handful of things) and goes back. Lying-flat things (rugs) have their own see-through mesh per chunk, drawn before the
 //     puppets. The followed character's screen rectangle and distance go to the shader each frame (the dot-grid fade); the camera pitch too. Every machine draws its own copy; nothing is sent.
 //     Which way was chosen and why (chunk meshes, not GPU instancing): Docs/PlaceablePlan.md 10.4.
+//     PL7: the map's decor (PNGridWorldData.DecorOf, no id) goes into the same chunk meshes, rebuilt when the chunk's decor changes; a decor whose look is a 3D model is not drawn yet.
 // VI: Vẽ vật đặt có `look` trong một world lưới: tĩnh gom một lưới mỗi chunk, vật bị đánh tách ra vẽ riêng một lúc; thảm vẽ trong suốt trước con rối. Mỗi máy tự vẽ.
 public sealed class PNPlaceableLookView : MonoBehaviour
 {
@@ -22,6 +23,9 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 
     private PNGridWorldData data;
     private PNGridPlacements placements;
+    private Func<string, PNPlaceableDefinition> resolveDecor;
+    private readonly HashSet<string> decorWarned = new HashSet<string>(StringComparer.Ordinal);
+    public int DecorDrawn { get; private set; }
     private Transform root;
     private readonly Dictionary<int, Chunk> chunks = new Dictionary<int, Chunk>();
     private readonly Dictionary<int, int> chunkOf = new Dictionary<int, int>();
@@ -44,13 +48,16 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     public bool Shows(int id) => chunkOf.ContainsKey(id) || Models != null && Models.Shows(id);
     public bool IsLoose(int id) => loose.ContainsKey(id);
 
-    public static PNPlaceableLookView Create(Transform worldRoot, PNGridWorldData data, PNGridPlacements placements)
+    // `resolveDecor`: the placeable definition of a decor id (null = the map's decor is not drawn).
+    public static PNPlaceableLookView Create(Transform worldRoot, PNGridWorldData data, PNGridPlacements placements, Func<string, PNPlaceableDefinition> resolveDecor = null)
     {
         var go = new GameObject("PN Placeable Looks");
         go.transform.SetParent(worldRoot, false);
         var view = go.AddComponent<PNPlaceableLookView>();
-        view.data = data; view.placements = placements; view.root = go.transform;
+        view.data = data; view.placements = placements; view.root = go.transform; view.resolveDecor = resolveDecor;
         placements.Added += view.OnAdded; placements.Removed += view.OnRemoved; placements.Hit += view.OnHit;
+        data.DecorChanged += view.OnDecor;
+        for (int i = 0; i < data.ChunkCount; i++) if (data.DecorOf(i).Count > 0) view.OnDecor(i);
         PNPlaceableLooks.Changed += view.OnAtlas;
         view.Models = new PNPlaceableModelView(data, placements, go.transform, view.SupportOf);
         PNPlaceableModels.Changed += view.Models.Reload;
@@ -97,6 +104,28 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         for (int z = placed.Z / c; z <= (placed.Z + placed.CellsZ - 1) / c; z++) for (int x = placed.X / c; x <= (placed.X + placed.CellsX - 1) / c; x++)
         { int k = z * data.ChunksX + x; if (chunks.ContainsKey(k)) dirty.Add(k); }
     }
+    private void OnDecor(int index)
+    {
+        if (!chunks.ContainsKey(index)) chunks[index] = new Chunk();
+        dirty.Add(index);
+    }
+    // The decor of a chunk, as preview things (id -1) the quads are built from; an unknown id is warned once and skipped.
+    private void AddDecor(int index, bool flat)
+    {
+        if (resolveDecor == null) return;
+        foreach (var d in data.DecorOf(index))
+        {
+            var definition = resolveDecor(d.Definition);
+            if (definition?.Settings.Small == null || !definition.Settings.Decor) { if (decorWarned.Add(d.Definition)) Debug.LogWarning("Decor " + d.Definition + " is not a registered decor placeable; it is not drawn."); continue; }
+            var look = definition.Settings.Look;
+            if (look == null || look.IsModel || look.Flat != flat || !PNPlaceableLooks.Drawable(definition)) continue;
+            AddQuad(PNPlacedObject.PreviewSmall(definition, d.Px, d.Pz, d.Direction, data.GroundFactor, d.Style), new Vector3(0f, d.LiftMetres, 0f));
+            decorCounted++;
+        }
+    }
+    private int decorCounted;
+    private readonly Dictionary<int, int> decorPerChunk = new Dictionary<int, int>();
+
     private void OnHit(PNPlacedObject placed)
     {
         Models.Hit(placed);
@@ -140,7 +169,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
     private static Material GhostMaterial(Shader shader, string name, bool flat)
     {
-        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 2 };
+        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 3 };   // after ambience (+2)
         if (flat) { m.EnableKeyword("_PN_LOOK_FLAT"); m.SetFloat("_Flat", 1); }
         m.SetFloat("_Ghost", 1); m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); m.SetFloat("_ZWrite", 0); m.SetFloat("_ZTest", (float)CompareFunction.Always);   // drawn over what stands in front, so a refused spot stays readable
         return m;
@@ -242,7 +271,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         if (!chunks.TryGetValue(index, out var chunk)) return;
         EnsureMaterials(); if (solidMaterial == null) return;
         solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas; fringeMaterial.mainTexture = PNPlaceableLooks.Atlas; shadowMaterial.mainTexture = PNPlaceableLooks.Atlas; footMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
-        var bounds = ChunkBounds(index);
+        var bounds = ChunkBounds(index); decorCounted = 0;
         foreach (var flat in new[] { false, true })
         {
             Clear();
@@ -252,6 +281,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
                 var placed = placements.Get(id); if (placed == null || placed.Definition.Settings.Look.Flat != flat) continue;
                 AddQuad(placed, Vector3.zero);
             }
+            AddDecor(index, flat);
             ref Mesh mesh = ref flat ? ref chunk.Flat : ref chunk.Solid;
             ref GameObject holder = ref flat ? ref chunk.FlatObject : ref chunk.SolidObject;
             if (positions.Count == 0) { if (holder != null) holder.SetActive(false); if (mesh != null) mesh.Clear(); continue; }
@@ -260,6 +290,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             if (holder == null) { holder = Holder((flat ? "looks flat " : "looks ") + index, mesh, flat ? flatMaterial : solidMaterial); if (flat) holder.GetComponent<MeshRenderer>().sortingOrder = PNGridWorldHost.GroundSortingOrder + 1; }   // transparents sort by order before queue: after the ground (-100), before puppets (0)
             else holder.SetActive(true);
         }
+        decorPerChunk[index] = decorCounted;
         Rebuilds++;
     }
 
@@ -295,6 +326,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             foreach (var index in dirty) Rebuild(index);
             dirty.Clear();
             RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
+            DecorDrawn = decorPerChunk.Values.Sum();
         }
         RebuildLoose();
         Models.Draw();
@@ -336,6 +368,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         if (disposed) return; disposed = true;
         if (placements != null) { placements.Added -= OnAdded; placements.Removed -= OnRemoved; placements.Hit -= OnHit; }
+        if (data != null) data.DecorChanged -= OnDecor;
         PNPlaceableLooks.Changed -= OnAtlas;
         if (Models != null) { PNPlaceableModels.Changed -= Models.Reload; Models.Dispose(); }
         foreach (var chunk in chunks.Values)

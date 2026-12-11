@@ -169,9 +169,13 @@ public sealed class PNBagPlayReview : MonoBehaviour
         PNItemStack Make(string item, int n) => PNItems.Create(registry, Id(item), n);
         var given = containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("health_potion", 5), 0), new PNItemAdd(bagKey, Make("stone_block", 20), 1), new PNItemAdd(bagKey, Make("torch", 9), 2),
             new PNItemAdd(bagKey, Make("wooden_crate", 2), 3), new PNItemAdd(bagKey, Make("practice_blade", 1), 4), new PNItemAdd(bagKey, Make("practice_charm", 1), 5), new PNItemAdd(bagKey, Make("wood", 31), 6),
-            new PNItemAdd(bagKey, Make("wood", 12), 23), new PNItemAdd(bagKey, Make("torch", 4), 37)));
+            new PNItemAdd(bagKey, Make("wood", 12), 23), new PNItemAdd(bagKey, Make("torch", 4), 37),
+            new PNItemAdd(bagKey, Make("test_table", 3), 8), new PNItemAdd(bagKey, Make("test_chair", 3), 9)));
         Verdict("the bag is stocked", given.Ok, given.Refusal);
         // Trying by hand also gets the carrying sample (IT6): place the frame and the gear, pick the gear up, install it. The scripted review keeps its own bag layout.
+        // the temporary placing samples with placeholder pictures (PL5), for trying by hand
+        if (Play) containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("test_cup", 5), 11), new PNItemAdd(bagKey, Make("test_candle", 5), 12), new PNItemAdd(bagKey, Make("test_rug", 3), 13),
+            new PNItemAdd(bagKey, Make("test_frame", 5), 14), new PNItemAdd(bagKey, Make("test_wall", 10), 15)));
         if (Play) Verdict("the carrying sample is in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("machine_frame", 2), 7), new PNItemAdd(bagKey, Make("machine_gear", 1), 8))).Ok);
         yield return Wait("quick bar", () => ui.Bag.Available, 20);
         yield return new WaitForSeconds(3f);
@@ -219,6 +223,58 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return new WaitForSeconds(PNBagView.HostReasonSeconds + .3f);
         Verdict("the host's reason goes after a while", ui.Bag.ReasonShown == null, ui.Bag.ReasonShown);
         yield return Press(Key.R); yield return Press(Key.R); yield return Press(Key.R);
+        // a thing with real (placeholder) pictures: the see-through picture, T for the other style, the placed table keeps the style shown; the chair turns four ways
+        yield return Press(Key.Digit9);
+        yield return Move(CellOnScreen(px + 3, pz + 3)); yield return Frames(4);
+        Verdict("the table's preview shows its picture where it may stand", ui.Bag.Hand.GhostShown && ui.Bag.Hand.AimedAllowed, ui.Bag.Hand.GhostShown + " " + ui.Bag.ReasonShown);
+        int styleBefore = ui.Bag.Hand.Style;
+        yield return Press(Key.T); yield return Frames(2);
+        Verdict("T shows the table's other style", ui.Bag.Hand.Style == (styleBefore + 1) % 2, styleBefore + " -> " + ui.Bag.Hand.Style);
+        yield return Shot("pc_02d_table_ghost");
+        int shownStyle = ui.Bag.Hand.Style; var tableAt = ui.Bag.Hand.Aimed.Value;
+        yield return Click(CellOnScreen(px + 3, pz + 3)); yield return new WaitForSeconds(.6f);
+        var placedTable = controller.Placements.AtTier(tableAt.X.Value, tableAt.Z.Value, PNPlaceTier.Stand);
+        Verdict("the placed table has the style the preview showed", placedTable != null && placedTable.Style == shownStyle && CountOf(Get(bagKey), "test_table") == 2, placedTable?.Style + " wanted " + shownStyle);
+        yield return Press(Key.Digit0);
+        yield return Move(CellOnScreen(px + 1, pz + 3)); yield return Frames(4);
+        int chairFrom = ui.Bag.Hand.Direction;
+        yield return Press(Key.R); yield return Frames(2);
+        Verdict("R turns the chair's preview to its next side", ui.Bag.Hand.Direction == (chairFrom + 1) % 4 && ui.Bag.Hand.GhostShown, chairFrom + " -> " + ui.Bag.Hand.Direction);
+        yield return Shot("pc_02e_chair_turned");
+        yield return Click(CellOnScreen(px + 1, pz + 3)); yield return new WaitForSeconds(.6f);
+        var placedChair = controller.Placements.AtTier(px + 1, pz + 3, PNPlaceTier.Stand);
+        Verdict("the chair stands turned", placedChair != null && placedChair.Direction == (chairFrom + 1) % 4, placedChair?.Direction.ToString());
+        yield return new WaitForSeconds(.5f); yield return Shot("pc_02f_placed");
+
+        // PL6 (PlaceablePlan 3.8): the shape hammer. A lone soil layer (left square by its rules), the right button opens the ring around the pointer, releasing toward the second choice gives it, held;
+        // a left click then gives the next one.
+        {
+            var data = controller.Data; int f = data.GroundFactor; int hx = px + 4, hz = pz - 2, gx = hx / f, gz = hz / f;
+            Verdict("the hammer is in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("test_hammer", 1), 7))).Ok);
+            Verdict("a soil layer goes on the test cell", PNItemPlacing.PlaceGround(registry, data, controller.Editor, Id("soil"), hx, hz, out var soilWhy), soilWhy);
+            yield return new WaitForSeconds(.4f);
+            yield return Press(Key.Digit8);
+            yield return Move(CellOnScreen(hx, hz)); yield return Frames(4);
+            var choices = ui.Bag.Hand.HammerChoices.ToList();
+            Verdict("the hammer aims at the top layer and knows its choices", ui.Bag.Hand.Aiming == PNItemHand.Kind.Hammer && ui.Bag.Hand.AimedAllowed && choices.Count > 3 && choices.Last().Shape == PNItemPlacing.AutomaticShape,
+                ui.Bag.Hand.Aiming + " " + ui.Bag.ReasonShown + " " + choices.Count);
+            var at = pointer;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = at }.WithButton(MouseButton.Right)); yield return Frames();
+            Verdict("holding the right button opens the shape ring", ui.Bag.Ring.Shown && ui.Bag.Ring.Count == choices.Count, ui.Bag.Ring.Count.ToString());
+            float angle = 2 * Mathf.PI / choices.Count;
+            var toward = at + new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * 110f;
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = toward }.WithButton(MouseButton.Right)); pointer = toward; yield return Frames(3);
+            Verdict("the choice in the pointer's direction is lit", ui.Bag.Ring.Lit == 1, ui.Bag.Ring.Lit.ToString());
+            yield return Shot("pc_02g_hammer_ring");
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = toward }); yield return Frames();
+            yield return new WaitForSeconds(.6f);
+            var top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
+            Verdict("releasing gives the lit shape, held, and the ring closes", !ui.Bag.Ring.Shown && data.Shapes[top.Shape].Id == choices[1].Shape && top.Held, data.Shapes[top.Shape].Id + " held " + top.Held + " sent " + ui.Bag.RingSent);
+            yield return Click(CellOnScreen(hx, hz)); yield return new WaitForSeconds(.6f);
+            top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
+            Verdict("a left click gives the next shape", data.Shapes[top.Shape].Id == choices[2].Shape && top.Held, data.Shapes[top.Shape].Id);
+            yield return Shot("pc_02h_hammered");
+        }
 
         // drink with a click
         var stat = body.GetComponent<PNStat>();
@@ -343,6 +399,10 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Shot("pc_09_upgraded");
         yield return Move(At("recipe-recipe.anvil"));
         yield return Shot("pc_10_recipe");
+        // plan 3.13 (PL5): a craft the host refuses answers inside the panel, under the details, not beside the pointer
+        craft.Craft(0, EveId.Parse("project_n:recipe.anvil"), PNRecipeLimits.MaxBatch + 1); yield return Frames(4);
+        Verdict("a refused craft shows its reason in the panel", ui.Bag.PanelReasonShown == PNRefusalCodes.Count && ui.Bag.ReasonShown == null, ui.Bag.PanelReasonShown + " / " + ui.Bag.ReasonShown);
+        yield return Shot("pc_10b_craft_refused");
         yield return Press(Key.B);
 
         Verdict("the socket station opens", socketStation != null && craft.OpenStation(grid, 0, socketStation.EffectiveKey));

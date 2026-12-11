@@ -76,9 +76,17 @@ internal sealed class PNBagView : IDisposable
     private readonly Label reason;
     private readonly VisualElement placeButtons;
     private PNPlaceRequest? lastSent; private float nextHold; private bool placeHeld;
-    private long seenRefusal = -1; private EveEntityLoader refusalActor; private string hostReason; private float hostReasonUntil;
+    private long seenRefusal = -1; private EveEntityLoader refusalActor; private string hostReason, hostSource; private float hostReasonUntil;
+    // A craft or forge refusal while the bag is open stands in the panel, under the details' buttons (plan 3.13), not beside the pointer.
+    private readonly Label panelReason;
+    internal string PanelReasonShown { get; private set; }
     public const float HostReasonSeconds = 2f;
     internal string ReasonShown { get; private set; }
+    // PL6: the shape hammer's ring (hold the right button), the cell it was opened on, and for checks the last shape it sent.
+    private readonly PNShapeRing ring;
+    private PNPlaceRequest? ringAim;
+    internal PNShapeRing Ring => ring;
+    internal string RingSent { get; private set; }
 
     internal PNBagView(PNUiRuntime owner, VisualElement host)
     {
@@ -103,6 +111,7 @@ internal sealed class PNBagView : IDisposable
         detailName = Text("pn-bag-detail-name"); details.Add(detailName);
         detailText = Text("pn-bag-detail-text"); details.Add(detailText);
         var buttons = Box("bag-detail-buttons", "pn-bag-buttons", false); details.Add(buttons);
+        panelReason = Text("pn-bag-reason"); panelReason.name = "bag-reason"; panelReason.style.display = DisplayStyle.None;
         useButton = Choice("bag-use", "pn-bag-choice", UseLooked); buttons.Add(useButton);
         upgradeButton = Choice("bag-upgrade", "pn-bag-choice", UpgradeLooked); buttons.Add(upgradeButton);
         splitButton = Choice("bag-split", "pn-bag-choice", SplitLooked); buttons.Add(splitButton);
@@ -115,11 +124,13 @@ internal sealed class PNBagView : IDisposable
         var glyph = new PNItemIcon(); glyph.AddToClassList("pn-quick-bag-icon"); glyph.Show(EveId.Parse("project_n:ui_bag"), null); bagButton.Add(glyph);
         bar.Add(bagButton);
         closeButton = Choice("bag-close", "pn-quick-round", Close); closeButton.AddToClassList("pn-bag-close"); closeButton.text = "✕"; screen.Add(closeButton);
+        details.Add(panelReason);
         reason = Text("pn-place-reason"); reason.name = "place-reason"; root.Add(reason);
         placeButtons = Box("place-buttons", "pn-place-buttons", false); root.Add(placeButtons);
         foreach (var (buttonName, mark, act) in new (string, string, Action)[] { ("place-turn", "⟳", () => hand.Turn(actor, EntryAt(Where.Bag, Selected))), ("place-style", "✦", () => hand.NextStyle(actor, EntryAt(Where.Bag, Selected))), ("place-do", "✓", UseSelected) })
         { var button = Choice(buttonName, "pn-quick-round", act); button.text = mark; placeButtons.Add(button); }
         placeButtons.style.display = DisplayStyle.None;
+        ring = new PNShapeRing(); root.Add(ring);
         cursor = new PNItemIcon(); cursor.AddToClassList("pn-bag-cursor"); root.Add(cursor);
         cursorCount = Text("pn-slot-count"); cursor.Add(cursorCount);
         root.style.display = DisplayStyle.None;
@@ -177,7 +188,7 @@ internal sealed class PNBagView : IDisposable
         {
             if (IsOpen) Close();
             if (skill != null) skill.AimPoint = null;
-            root.style.display = DisplayStyle.None; hand.Hide(); padLock.Tick(); return;
+            root.style.display = DisplayStyle.None; hand.Hide(); CloseRing(); padLock.Tick(); return;
         }
         root.style.display = DisplayStyle.Flex;
         chest = game.Containers.Opened(owner.LocalOwnerId).FirstOrDefault();
@@ -218,7 +229,7 @@ internal sealed class PNBagView : IDisposable
             if (pad && gamepad != null) Walk(gamepad);
             // A pad's sticks and buttons belong to the screen while it is open; a mouse and keyboard keep walking.
             if (pad) padLock.Acquire(); else padLock.Release();
-            hand.Hide(); placeHeld = false;
+            hand.Hide(); placeHeld = false; CloseRing();
             return;
         }
         padLock.Release();
@@ -231,10 +242,12 @@ internal sealed class PNBagView : IDisposable
             if (input.Turn.WasPressedThisFrame()) hand.Turn(actor, entry);
             if (input.Style.WasPressedThisFrame()) hand.NextStyle(actor, entry);
         }
-        hand.Update(actor, entry, mouse, PNItemInput.Shift);
-        if (!InputAllowed) { placeHeld = false; return; }
+        if (!ring.Shown) hand.Update(actor, entry, mouse, PNItemInput.Shift);
+        if (!InputAllowed) { placeHeld = false; CloseRing(); return; }
+        if (Ringing(mouse)) return;
+        bool hammer = hand.Aiming == PNItemHand.Kind.Hammer;
         bool clicked = mouse.HasValue && input.Click.WasPressedThisFrame() && !OverUi(mouse.Value);
-        if (clicked || input.PadUse.WasPressedThisFrame()) { UseSelected(); placeHeld = clicked && placing; }
+        if (clicked || input.PadUse.WasPressedThisFrame()) { UseSelected(); placeHeld = clicked && placing && !hammer; }
         // Holding the left button places again whenever the aimed spot changes and the item's time has passed (plan decision 15).
         else if (placeHeld && placing && mouse.HasValue && Mouse.current.leftButton.isPressed)
         {
@@ -243,6 +256,35 @@ internal sealed class PNBagView : IDisposable
         else placeHeld = false;
         if (input.PadDrop.WasPressedThisFrame()) Throw(Selected, 1);
     }
+
+    // The shape ring: the right button goes down over a layer the hammer can shape -> the ring opens around the pointer; on release the lit choice is sent for that cell. True while it is open.
+    private bool Ringing(Vector2? mouse)
+    {
+        var right = Mouse.current?.rightButton;
+        if (!ring.Shown)
+        {
+            if (!mouse.HasValue || right == null || !right.wasPressedThisFrame || hand.Aiming != PNItemHand.Kind.Hammer || OverUi(mouse.Value)) return false;
+            if (hand.HammerChoices.Count < 2 || !hand.Aimed.HasValue) { refused = Time.unscaledTime; return false; }
+            var hub = actor.LoadContext.Identity.World.Session.Registry; var content = PNGridMapContent.Of(hub);
+            ringAim = hand.Aimed;
+            ring.Open(hand.HammerChoices.Select(c => (c.Shape == PNItemPlacing.AutomaticShape ? null : content.Shape(c.Shape), c.Variant)), hand.HammerCurrent, ToPanel(mouse.Value));
+            return true;
+        }
+        if (mouse.HasValue) ring.Point(ToPanel(mouse.Value));
+        if (right != null && right.isPressed) return true;
+        int lit = ring.Lit; var aim = ringAim; var choices = hand.HammerChoices;
+        CloseRing();
+        if (lit >= 0 && lit < choices.Count && aim.HasValue)
+        {
+            var pick = choices[lit];
+            var request = new PNPlaceRequest(0, aim.Value.X, aim.Value.Z, shape: pick.Shape, variant: pick.Variant);
+            PNItemHand.Use(game, Selected, request); lastSent = request; RingSent = pick.Shape + "#" + pick.Variant;
+        }
+        return true;
+    }
+    private void CloseRing() { if (ring.Shown) ring.Close(); ringAim = null; }
+    private Vector2 ToPanel(Vector2 screen)
+        => root.panel == null ? screen : RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
 
     // Where the mouse points on the ground plane through the player's feet (the aim of what is held), or null.
     private Vector3? aimPoint;
@@ -331,13 +373,18 @@ internal sealed class PNBagView : IDisposable
     private void Prompts()
     {
         var log = PNRefusals.Of(actor);
-        if (!ReferenceEquals(actor, refusalActor)) { refusalActor = actor; seenRefusal = log?.Sequence ?? 0; hostReason = null; }
+        if (!ReferenceEquals(actor, refusalActor)) { refusalActor = actor; seenRefusal = log?.Sequence ?? 0; hostReason = hostSource = null; }
         if (log != null && log.Sequence > seenRefusal)
         {
             seenRefusal = log.Sequence;
-            var latest = log.Latest; if (latest.HasValue) { hostReason = latest.Value.Code; hostReasonUntil = Time.unscaledTime + HostReasonSeconds; }
+            var latest = log.Latest; if (latest.HasValue) { hostReason = latest.Value.Code; hostSource = latest.Value.Source; hostReasonUntil = Time.unscaledTime + HostReasonSeconds; }
         }
-        string code = hostReason != null && Time.unscaledTime < hostReasonUntil ? hostReason : !IsOpen && hand.Aiming != PNItemHand.Kind.None && !hand.AimedAllowed ? hand.Reason : null;
+        bool hostFresh = hostReason != null && Time.unscaledTime < hostReasonUntil;
+        bool inPanel = hostFresh && IsOpen && hostSource != PNRefusals.ItemUseSource.ToString();
+        PanelReasonShown = inPanel ? hostReason : null;
+        if (inPanel) { panelReason.text = ReasonText(hostReason); panelReason.style.display = DisplayStyle.Flex; panelReason.style.visibility = Visibility.Visible; }
+        else panelReason.style.display = DisplayStyle.None;
+        string code = hostFresh && !inPanel ? hostReason : !IsOpen && hand.Aiming != PNItemHand.Kind.None && !hand.AimedAllowed ? hand.Reason : null;
         ReasonShown = code;
         Vector2? screen = null;
         var mouse = Mouse.current;

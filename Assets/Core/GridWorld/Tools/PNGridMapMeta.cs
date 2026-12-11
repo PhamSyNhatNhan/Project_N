@@ -57,7 +57,9 @@ public sealed class PNGridMapMeta
     public List<PNMapGroup> Groups { get; } = new List<PNMapGroup>();
     // Docs/GroundSurfacePlan.md 4.6 (GS2): per material id, the surface weights this map uses instead of the material's (by surface image); a surface not named keeps its weight. Optional.
     public SortedDictionary<string, SortedDictionary<string, double>> SurfaceWeights { get; } = new SortedDictionary<string, SortedDictionary<string, double>>(StringComparer.Ordinal);
-    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0;
+    // PL8 (Docs/PlaceablePlan.md 3.10): the map's ambience zones, in world metres (room, rect, circle, void_band); optional, at most PNAmbienceLimits.MaxMapZones. Every machine draws them.
+    public List<PNAmbienceZone> Ambience { get; } = new List<PNAmbienceZone>();
+    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0 && Ambience.Count == 0;
 
     public PNGridMapMeta Clone()
     {
@@ -67,6 +69,7 @@ public sealed class PNGridMapMeta
         copy.Zones.AddRange(Zones.Select(x => new PNMapZone { Name = x.Name, Region = x.Region, SpawnBlock = x.SpawnBlock, RateScale = x.RateScale }));
         copy.Groups.AddRange(Groups.Select(x => new PNMapGroup { Name = x.Name, X = x.X, Z = x.Z, Radius = x.Radius, Entries = x.Entries.Select(e => new PNMapGroupEntry { Entity = e.Entity, Count = e.Count }).ToList() }));
         foreach (var m in SurfaceWeights) copy.SurfaceWeights[m.Key] = new SortedDictionary<string, double>(m.Value, StringComparer.Ordinal);
+        copy.Ambience.AddRange(Ambience);   // zones are immutable
         return copy;
     }
 
@@ -112,6 +115,7 @@ public sealed class PNGridMapMeta
             foreach (var e in g.Entries)
                 if (e.Entity == null || e.Entity.Length > 128 || !EveId.TryParse(e.Entity, out _) || e.Count < 1 || e.Count > PNGridMapLimits.MaxCount) throw new FormatException("Group " + g.Name + " has a bad entry.");
         }
+        if (Ambience.Count > PNAmbienceLimits.MaxMapZones) throw new FormatException("A map has at most " + PNAmbienceLimits.MaxMapZones + " ambience zones.");
         if (SurfaceWeights.Count > PNGridMapLimits.MaxEach) throw new FormatException("A map overrides the surfaces of at most " + PNGridMapLimits.MaxEach + " materials.");
         foreach (var m in SurfaceWeights)
         {
@@ -126,6 +130,9 @@ public sealed class PNGridMapMeta
     }
 
     // Against the registered materials (a map load): every material named exists and every image named is one of its surfaces, and a material keeps a surface above weight 0. Throws FormatException.
+    // PL8: against the registries (a map load): every ambience zone names a registered kind and condition. Throws FormatException.
+    public void CheckAmbience(EveRegistryHub hub) { foreach (var zone in Ambience) zone.ValidateReferences(hub); }
+
     public void CheckSurfaces(Func<string, PNGroundLook> look)
     {
         foreach (var m in SurfaceWeights)
@@ -151,13 +158,14 @@ public sealed class PNGridMapMeta
             foreach (var m in SurfaceWeights) { var o = new JObject(); foreach (var w in m.Value) o[w.Key] = w.Value; weights[m.Key] = o; }
             json["surfaceWeights"] = weights;
         }
+        if (Ambience.Count > 0) json["ambience"] = new JArray(Ambience.Select(x => x.ToJson()));
         return json;
     }
 
     public static PNGridMapMeta Parse(JToken token, int width, int depth)
     {
         var obj = token as JObject ?? throw new FormatException("A map block is an object.");
-        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights") throw new FormatException("Unknown map field: " + p.Name);
+        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights" && p.Name != "ambience") throw new FormatException("Unknown map field: " + p.Name);
         JArray Items(string name) => obj[name] == null ? new JArray() : obj[name] as JArray ?? throw new FormatException("Map field " + name + " must be an array.");
         var meta = new PNGridMapMeta();
         foreach (var item in Items("spawns"))
@@ -209,6 +217,7 @@ public sealed class PNGridMapMeta
                 meta.SurfaceWeights[m.Name] = map;
             }
         }
+        if (obj["ambience"] != null) meta.Ambience.AddRange(PNAmbienceZone.ParseList(obj["ambience"], false));
         meta.CheckShape(width, depth);
         return meta;
     }

@@ -34,6 +34,9 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "chair", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':[['things/chair_0.png','things/chair_1.png','things/chair_2.png','things/chair_3.png']],'rotate':'four','size':[0.6,0.9]}}");
         Add(hub, "stone", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/stone_floating.png'],'size':[0.9,0.6],'lift':0.8,'bob':{'amplitude':0.15,'period':2.5}}}");
         Add(hub, "pebble", "{'small':{'circle':0.2},'look':{'pictures':['things/rock.png'],'size':[0.4,0.28]}}");
+        // PL7: decor (no id, in the chunk's decor list), standing and flat
+        Add(hub, "decor", "{'small':{'circle':0.15},'tier':'floor','decor':true,'look':{'pictures':['things/rock.png','things/candle.png'],'size':[0.3,0.21]}}");
+        Add(hub, "decor_flat", "{'small':{'circle':0.3},'tier':'floor','decor':true,'look':{'pictures':['things/rug.png'],'size':[0.6,0.6],'flat':true}}");
         // PL4c: 3D models, each shape from a glTF file of the pack and from the Unity bundle `review:pl4c_models` (the same meshes), one without ink, one missing
         Add(hub, "crate3d", "{'footprint':{'width':2,'depth':2},'health':20,'look':{'models':['models/crate.glb'],'size':[0.9,0.9]}}");
         Add(hub, "crate3d_bundle", "{'footprint':{'width':2,'depth':2},'look':{'models':[{'bundle':'pl4c_models','asset':'crate'}],'size':[0.9,0.9]}}");
@@ -42,6 +45,10 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "conveyor3d_bundle", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':[{'bundle':'pl4c_models','asset':'conveyor'}],'size':[1.0,0.6]}}");
         Add(hub, "model_missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'models':['models/none.glb'],'size':[1,1]}}");
         Add(hub, "missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/none.png'],'size':[1,1]}}");
+        // PL8: ambience kinds (pictures given by the review, white; the kind colours them) and a lantern with a zone of motes around it
+        hub.Ambience().Register(new PNAmbienceDefinition(EveId.Parse("review:amb_petals"), JObject.Parse("{'pictures':['amb/petal.png'],'motion':'fall','speed':0.45,'depth':[0,4],'size':[0.12,0.2],'spin':160,'color':'#F4A8C0','alpha':0.95,'sync':true}".Replace('\'', '"')), "review"));
+        hub.Ambience().Register(new PNAmbienceDefinition(EveId.Parse("review:amb_motes"), JObject.Parse("{'pictures':['amb/mote.png'],'motion':'wander','speed':0.25,'depth':[0.3,1.6],'size':[0.08,0.16],'life':5,'color':'#FFE79A','alpha':1}".Replace('\'', '"')), "review"));
+        Add(hub, "lantern", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/candle.png'],'size':[0.3,0.75]},'ambience':[{'kind':'review:amb_motes','shape':'circle','circle':[0,0,2.2],'density':40}]}");
     }
 }
 
@@ -436,6 +443,76 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Check(p.All.Count() == placedBefore && !controller.Looks.Shows(PNPlacedObject.PreviewId), "a preview is not a placed thing");
             Check(!controller.Looks.ShowGhost(null, default), "the preview hides");
             yield return null; yield return Capture(camera, "ghost_hidden.png");
+            Aim(50, 22);
+        }
+
+        // ---- PL7: the map's decor, drawn into the chunk meshes; a change of the chunk's decor rebuilds it ----
+        {
+            var grid = controller.Data; int f = grid.GroundFactor;
+            int Tick(float cell) => (int)(cell * PNGroundLimits.Lattice / f);
+            int drawnBefore = controller.Looks.DecorDrawn;
+            var standing = new List<PNGridDecor>();
+            for (int i = 0; i < 6; i++) standing.Add(new PNGridDecor("review:look_decor", Tick(24.5f + i * .9f), Tick(26.3f + (i % 2) * .7f), i % 2, 0, i == 5 ? 40 : 0));
+            var flat = new PNGridDecor("review:look_decor_flat", Tick(26f), Tick(24.6f));
+            foreach (var d in standing) Check(grid.AddDecor(d, out _), "decor goes into the chunk's list");
+            Check(grid.AddDecor(flat, out _), "a flat decor too");
+            yield return null; yield return null;
+            Check(controller.Looks.DecorDrawn == drawnBefore + 7, "the seven decor are drawn (" + controller.Looks.DecorDrawn + ")");
+            var decorSpot = hostPosition + new Vector3(13.5f * grid.CellSize * 2f, 0, 13f * grid.CellSize * 2f);
+            cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = decorSpot - cameraObject.transform.forward * 5f;
+            yield return Capture(camera, "decor.png");
+            Check(grid.RemoveDecor(standing[5]), "a decor comes out again");
+            yield return null; yield return null;
+            Check(controller.Looks.DecorDrawn == drawnBefore + 6, "and is no longer drawn");
+            yield return Capture(camera, "decor_removed.png");
+            Aim(50, 22);
+        }
+
+        // ---- PL8: ambience, a map zone of falling petals and a lantern with motes around it ----
+        {
+            var amb = controller.Ambience;
+            Check(amb != null, "the world has an ambience view");
+            Texture2D Soft(bool petal)
+            {
+                var t = new Texture2D(64, 64, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp }; made.Add(t);
+                for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+                {
+                    float u = (x + .5f) / 32 - 1, v = (y + .5f) / 32 - 1;
+                    float d = petal ? Mathf.Sqrt(u * u / .36f + v * v) : Mathf.Sqrt(u * u + v * v);
+                    float a = petal ? Mathf.Clamp01((1 - d) * 6) : Mathf.Pow(Mathf.Clamp01(1 - d), 2.2f);
+                    float shade = petal ? Mathf.Lerp(1, .82f, Mathf.Clamp01(v * .5f + .5f)) : 1;
+                    t.SetPixel(x, y, new Color(shade, shade, shade, a));
+                }
+                t.Apply(); return t;
+            }
+            var petals = session.Registry.Ambience().Get(EveId.Parse("review:amb_petals")); var motes = session.Registry.Ambience().Get(EveId.Parse("review:amb_motes"));
+            PNAmbienceLooks.Provide(petals.Pictures.First(), Soft(true)); PNAmbienceLooks.Provide(motes.Pictures.First(), Soft(false));
+            var meta = controller.Meta ?? new PNGridMapMeta(); controller.Meta = meta;
+            int metaBefore = meta.Ambience.Count;
+            meta.Ambience.Add(new PNAmbienceZone(JObject.Parse("{\"kind\":\"review:amb_petals\",\"shape\":\"rect\",\"rect\":[8,6,24,22],\"density\":30,\"wind\":[0.3,0.1]}"), false));
+            var lantern = Put("lantern", 33, 29);
+            amb.Refresh();
+            for (int i = 0; i < 4; i++) yield return null;
+            Check(amb.ZonesKnown == metaBefore + 2, "the map zone and the lantern's zone are known (" + amb.ZonesKnown + ")");
+            Check(amb.ZonesShown == 2 && amb.PiecesDrawn > 60, "both are in view and drawn (" + amb.PiecesDrawn + " pieces)");
+            yield return Capture(camera, "ambience.png");
+            var lanternSpot = hostPosition + new Vector3(33.5f * data.CellSize, 0, 29.5f * data.CellSize);
+            cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = lanternSpot - cameraObject.transform.forward * 7f;
+            yield return null; yield return Capture(camera, "ambience_lantern.png");
+            yield return new WaitForSeconds(1f); yield return Capture(camera, "ambience_lantern_later.png");
+            // pieces passing in front of pictures: the pictures' smoothed edges (Transparent + 1, no depth) must not lay over them
+            var chairSpot = hostPosition + new Vector3(33f * data.CellSize, .4f, 22.5f * data.CellSize);
+            cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = chairSpot - cameraObject.transform.forward * 3.2f;
+            for (int i = 0; i < 4; i++) { yield return new WaitForSeconds(.35f); yield return Capture(camera, "ambience_chairs_" + i + ".png"); }
+            Aim(50, 22);
+            amb.TimeShift = 0; yield return null; int first = amb.PiecesDrawn;
+            Check(p.Break(lantern.Id), "the lantern is broken");
+            amb.Refresh(); yield return null; yield return null;
+            Check(amb.ZonesKnown == metaBefore + 1 && amb.PiecesDrawn < first, "its zone goes with it (" + amb.PiecesDrawn + " pieces left)");
+            Aim(50, 70); yield return null; yield return null;
+            Note("ambience far out: " + amb.ZonesShown + " zones, " + amb.PiecesDrawn + " pieces");
+            meta.Ambience.RemoveRange(metaBefore, meta.Ambience.Count - metaBefore); amb.Refresh(); yield return null; yield return null;
+            Check(amb.ZonesKnown == metaBefore && amb.PiecesDrawn == 0, "without zones nothing is drawn");
             Aim(50, 22);
         }
 

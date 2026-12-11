@@ -14,6 +14,8 @@ public struct PNGroundClipLayer
     public string Material, Shape;   // Shape null = full square
     public byte Variant, Surface, Cluster;
     public bool Pinned;
+    // PL6: the hammer chose the shape (auto-shaping leaves it); kept through copy, turn and paste.
+    public bool Held;
 }
 
 public sealed class PNGroundClip
@@ -54,8 +56,8 @@ public sealed partial class PNGridMapDoc
                 if (l.InCluster) { int ax = gx - l.ClusterDx, az = gz - l.ClusterDz; keep = ax >= area.X0 && az >= area.Z0 && ax + Data.Shapes[Data.Layer(ax, az, i).Shape].SizeX - 1 <= area.X1 && az + Data.Shapes[Data.Layer(ax, az, i).Shape].SizeZ - 1 <= area.Z1; }
                 else if (shape.IsMultiCell) keep = gx + shape.SizeX - 1 <= area.X1 && gz + shape.SizeZ - 1 <= area.Z1;
                 layers[i] = keep
-                    ? new PNGroundClipLayer { Material = Data.Palette[l.Material], Shape = l.Shape == 0 ? null : shape.Id, Variant = l.Variant, Pinned = l.Pinned, Surface = l.Surface, Cluster = l.Cluster }
-                    : new PNGroundClipLayer { Material = Data.Palette[l.Material], Surface = l.Surface };
+                    ? new PNGroundClipLayer { Material = Data.Palette[l.Material], Shape = l.Shape == 0 ? null : shape.Id, Variant = l.Variant, Pinned = l.Pinned, Surface = l.Surface, Cluster = l.Cluster, Held = l.Held }
+                    : new PNGroundClipLayer { Material = Data.Palette[l.Material], Surface = l.Surface, Held = l.Held };
             }
             cells[z * w + x] = layers;
         }
@@ -88,7 +90,7 @@ public sealed partial class PNGridMapDoc
                 if (x + shape.SizeX > w || z + shape.SizeZ > d) continue;
                 if (!FindTurned(ShapeKey(shape, Math.Min(l.Variant, shape.Variants - 1), turns, mirror), out var found)) continue;
                 var (ax, az) = Map(x, z); var (bx, bz) = Map(x + shape.SizeX - 1, z + shape.SizeZ - 1);
-                anchors.Add((Math.Min(ax, bx), Math.Min(az, bz), i, new PNGroundClipLayer { Material = l.Material, Shape = found.shape, Variant = (byte)found.variant, Pinned = l.Pinned, Surface = l.Surface }));
+                anchors.Add((Math.Min(ax, bx), Math.Min(az, bz), i, new PNGroundClipLayer { Material = l.Material, Shape = found.shape, Variant = (byte)found.variant, Pinned = l.Pinned, Surface = l.Surface, Held = l.Held }));
             }
         }
         foreach (var a in anchors) { var stack = cells[a.z * nw + a.x]; if (a.layer < stack.Length && stack[a.layer].Material == a.put.Material) stack[a.layer] = a.put; }
@@ -98,13 +100,13 @@ public sealed partial class PNGridMapDoc
     // A one-cell layer turned (a multi-cell shape is turned by TurnClip on its anchor; its frame cells are plain squares in the clip).
     private PNGroundClipLayer TurnLayer(PNGroundClipLayer layer, int turns, bool mirror)
     {
-        var square = new PNGroundClipLayer { Material = layer.Material, Surface = layer.Surface };
+        var square = new PNGroundClipLayer { Material = layer.Material, Surface = layer.Surface, Held = layer.Held };
         if (layer.Cluster != 0) return square;
         if (layer.Shape == null) return layer;
         var shape = Required.Shape(layer.Shape);
         if (shape == null || shape.IsMultiCell) return square;
         if (!FindTurned(ShapeKey(shape, Math.Min(layer.Variant, shape.Variants - 1), turns, mirror), out var found)) return square;
-        return new PNGroundClipLayer { Material = layer.Material, Shape = found.shape, Variant = (byte)found.variant, Pinned = layer.Pinned, Surface = layer.Surface };
+        return new PNGroundClipLayer { Material = layer.Material, Shape = found.shape, Variant = (byte)found.variant, Pinned = layer.Pinned, Surface = layer.Surface, Held = layer.Held };
     }
 
     // The outline of a shape over its whole frame as a grid of samples, turned and mirrored like the clip; the key starts with the turned frame size.
@@ -155,7 +157,7 @@ public sealed partial class PNGridMapDoc
         void Skip(int x, int z, PNGroundPaintSkip why) { result.Skipped++; skipped?.Add((x, z, why)); }
         var palette = Data.Palette.ToList();
         // A multi-cell shape is not written in a stack: its frame cells get a square of the ground and the anchor gets the shape afterwards (as the brush does), when its whole frame was written.
-        var anchors = new List<(int gx, int gz, int layer, int shape, int variant, bool pinned)>(); var written = new Dictionary<(int, int), List<PNGroundLayer>>();
+        var anchors = new List<(int gx, int gz, int layer, int shape, int variant, bool pinned, bool held)>(); var written = new Dictionary<(int, int), List<PNGroundLayer>>();
         for (int z = 0; z < clip.Depth; z++) for (int x = 0; x < clip.Width; x++)
         {
             int tx = gx + x, tz = gz + z;
@@ -171,8 +173,8 @@ public sealed partial class PNGridMapDoc
                 if (material < 0 || material == Data.VoidIndex || shape < 0) { ok = false; why = PNGroundPaintSkip.Refused; break; }
                 if (shape != 0 && !(Required.Ground(l.Material)?.AllowsShape(l.Shape) ?? false)) { ok = false; why = PNGroundPaintSkip.Refused; break; }
                 if (l.Cluster != 0) { stack.Add(new PNGroundLayer((ushort)material, 0, 0, false, l.Surface)); continue; }
-                if (shape != 0 && Data.Shapes[shape].IsMultiCell) { anchors.Add((tx, tz, stack.Count, shape, l.Variant, l.Pinned)); stack.Add(new PNGroundLayer((ushort)material, 0, 0, false, l.Surface)); continue; }
-                stack.Add(new PNGroundLayer((ushort)material, (byte)shape, l.Variant, l.Pinned, l.Surface));
+                if (shape != 0 && Data.Shapes[shape].IsMultiCell) { anchors.Add((tx, tz, stack.Count, shape, l.Variant, l.Pinned, l.Held)); stack.Add(new PNGroundLayer((ushort)material, 0, 0, false, l.Surface)); continue; }
+                stack.Add(new PNGroundLayer((ushort)material, (byte)shape, l.Variant, l.Pinned, l.Surface, 0, l.Held));
             }
             if (!ok) { Skip(tx, tz, why); continue; }
             int first = onTop ? start : 0, last = Math.Max(stack.Count, onTop ? 0 : Data.LayerCount(tx, tz)) - 1;   // replace touches every old layer too
@@ -191,7 +193,7 @@ public sealed partial class PNGridMapDoc
             for (int dz = 0; whole && dz < frame.SizeZ; dz++) for (int dx = 0; whole && dx < frame.SizeX; dx++)
                 whole = written.TryGetValue((a.gx + dx, a.gz + dz), out var st) && st.Count > a.layer && st[a.layer].Material == written[(a.gx, a.gz)][a.layer].Material;
             if (!whole) { skipped?.Add((a.gx, a.gz, PNGroundPaintSkip.Frame)); continue; }
-            shapes.Add(PNGridEdit.Shape(a.gx * Factor, a.gz * Factor, a.layer, a.shape, Math.Min(a.variant, frame.Variants - 1), a.pinned));
+            shapes.Add(PNGridEdit.Shape(a.gx * Factor, a.gz * Factor, a.layer, a.shape, Math.Min(a.variant, frame.Variants - 1), a.pinned, -1, a.held ? 1 : 0));
         }
         if (edits.Count > 0 || shapes.Count > 0)
             Compound(onTop ? "paste ground on top" : "paste ground", () => { GroundEdits("paste ground", edits); GroundEdits("paste shapes", shapes); });
@@ -215,11 +217,11 @@ public sealed partial class PNGridMapDoc
         int gw = w / f, gd = d / f;
         var ground = new PNGroundClipLayer[gw * gd][];
         for (int gz = 0; gz < gd; gz++) for (int gx = 0; gx < gw; gx++)
-            ground[gz * gw + gx] = stamp.StackAt(gx, gz).Select(l => new PNGroundClipLayer { Material = stamp.Palette[l.Material], Shape = l.Shape == 0 ? null : stamp.Shapes[l.Shape], Variant = l.Variant, Pinned = l.Pinned, Surface = l.Surface, Cluster = l.Cluster }).ToArray();
+            ground[gz * gw + gx] = stamp.StackAt(gx, gz).Select(l => new PNGroundClipLayer { Material = stamp.Palette[l.Material], Shape = l.Shape == 0 ? null : stamp.Shapes[l.Shape], Variant = l.Variant, Pinned = l.Pinned, Surface = l.Surface, Cluster = l.Cluster, Held = l.Held }).ToArray();
         var turned = TurnClip(new PNGroundClip(gw, gd, ground), turns, mirror);
         var palette = stamp.Palette.ToList(); var shapes = new List<string> { PNGroundShape.SquareId };
         int ShapeIndex(string id) { if (id == null) return 0; int i = shapes.IndexOf(id); if (i < 0) { i = shapes.Count; shapes.Add(id); } return i; }
-        var stacks = turned.Cells.Select(cell => cell.Select(l => new PNGroundLayer((ushort)palette.IndexOf(l.Material), (byte)ShapeIndex(l.Shape), l.Variant, l.Pinned, l.Surface)).ToArray()).ToArray();
+        var stacks = turned.Cells.Select(cell => cell.Select(l => new PNGroundLayer((ushort)palette.IndexOf(l.Material), (byte)ShapeIndex(l.Shape), l.Variant, l.Pinned, l.Surface, 0, l.Held)).ToArray()).ToArray();
         var height = new short[nw * nd]; var solid = new byte[nw * nd];
         for (int z = 0; z < d; z++) for (int x = 0; x < w; x++)
         {
@@ -236,7 +238,7 @@ public sealed partial class PNGridMapDoc
                 // PL2: a small thing's centre turns as a point over the stamp's area in ticks (whole ground cells, so exact).
                 long sw = (long)w * PNPlacementFine.Lattice / f, sd = (long)d * PNPlacementFine.Lattice / f, fx = mirror ? sw - t.Fine.Value.X : t.Fine.Value.X, fz = t.Fine.Value.Z;
                 for (int k = 0; k < turns; k++) { long nx = sd - fz, nz = fx; fx = nx; fz = nz; (sw, sd) = (sd, sw); }
-                things.Add(new PNStampThing { Definition = t.Definition, X = (int)(fx * f / PNPlacementFine.Lattice), Z = (int)(fz * f / PNPlacementFine.Lattice), Direction = turnedDirection, Fine = ((int)fx, (int)fz), Style = t.Style });
+                things.Add(new PNStampThing { Definition = t.Definition, X = (int)(fx * f / PNPlacementFine.Lattice), Z = (int)(fz * f / PNPlacementFine.Lattice), Direction = turnedDirection, Fine = ((int)fx, (int)fz), Style = t.Style, Lift = t.Lift });
                 continue;
             }
             bool side = (t.Direction & 1) == 1;

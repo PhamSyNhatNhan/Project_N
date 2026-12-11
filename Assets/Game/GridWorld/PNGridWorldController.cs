@@ -54,8 +54,10 @@ public sealed class PNGridWorldController : MonoBehaviour
         controller.Placements.Added += controller.OnAdded; controller.Placements.Removed += controller.OnRemoved;
         controller.Placements.BlockedByBody = controller.BodyInRegion;
         // PL4: things with a look are drawn as pictures (chunk meshes); a blocking one hides the wall block of its cells.
-        controller.Looks = PNPlaceableLookView.Create(host.transform, host.Data, controller.Placements);
+        var instances = world.Session.Registry.Instances();
+        controller.Looks = PNPlaceableLookView.Create(host.transform, host.Data, controller.Placements, id => EveId.TryParse(id, out var decorId) ? instances.GetEffectiveKind<PNPlaceableDefinition>(decorId) : null);   // PL7: and the map's decor
         host.HideWall = (x, z) => { var p = controller.Placements.AtTier(x, z, PNPlaceTier.Stand); return p != null && p.Definition.Settings.BlocksPath && PNPlaceableLookView.Draws(p); };
+        controller.Ambience = PNAmbienceView.Create(host.transform, world, controller);   // PL8: each machine draws the ambience zones by itself
         controllers[world] = controller; return controller;
     }
 
@@ -175,6 +177,7 @@ public sealed class PNGridWorldController : MonoBehaviour
     }
 
     public PNPlaceableLookView Looks { get; private set; }
+    public PNAmbienceView Ambience { get; private set; }
 
     private void OnAdded(PNPlacedObject placed)
     {
@@ -212,6 +215,7 @@ public sealed class PNGridWorldController : MonoBehaviour
         if (Placements != null) { Placements.Added -= OnAdded; Placements.Removed -= OnRemoved; }
         markers.Clear(); interactables.Clear();
         if (Looks != null) { Looks.Dispose(); if (Looks != null) DestroyImmediate(Looks.gameObject); Looks = null; }
+        if (Ambience != null) { Ambience.Dispose(); if (Ambience != null) DestroyImmediate(Ambience.gameObject); Ambience = null; }
         if (markerRoot != null) DestroyImmediate(markerRoot);
         if (markerMaterial != null) DestroyImmediate(markerMaterial);
         markerRoot = null; markerMaterial = null;

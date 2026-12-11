@@ -70,6 +70,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var meta = replica ? mapEntry?.Meta : restored?.Meta ?? mapEntry?.Meta;
         // GS2: the map's surface weights name registered materials and their surfaces (Docs/GroundSurfacePlan.md 4.6).
         meta?.CheckSurfaces(id => definitions.FirstOrDefault(x => x.Id.ToString() == id)?.Look);
+        meta?.CheckAmbience(registry);   // PL8: the map's ambience zones name registered kinds and conditions
         if (replica) { }
         else if (restored == null) PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
         else
@@ -80,6 +81,13 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             restored.Finish(data);
             var broken = groundRules.CheckWorld(data);
             if (broken != null) throw new FormatException("The map or save of " + descriptor.Map + " breaks a ground material rule. " + broken);
+            // PL7: every decor of the map or save names a registered decor placeable (by id, like the grounds)
+            var decorKinds = context.World.Session.Registry.Instances();
+            foreach (var id in data.AllDecor.Select(x => x.Definition).Distinct(StringComparer.Ordinal))
+            {
+                var definition = EveId.TryParse(id, out var decorId) ? decorKinds.GetEffectiveKind<PNPlaceableDefinition>(decorId) : null;
+                if (definition == null || !definition.Settings.Decor) throw new FormatException("The map or save of " + descriptor.Map + " has decor " + id + ", which this game does not register as decor.");
+            }
         }
 
         var barrierLayers = PNTerrainLayers.Assign(context.World.Session.Registry.Get<PNTerrainDefinition>().Snapshot().Values.Select(x => x.Id));

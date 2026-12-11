@@ -63,6 +63,8 @@ public sealed partial class PNGridMapDoc
             var definition = resolve(item.Definition) ?? throw new FormatException("The map places " + item.Definition + ", which this game does not register.");
             doc.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key, item.Fine, item.Style);
         }
+        foreach (var id in doc.Data.AllDecor.Select(x => x.Definition).Distinct(StringComparer.Ordinal))
+            if (resolve(id)?.Settings.Decor != true) throw new FormatException("The map has decor " + id + ", which this game does not register as decor.");
         if (snapshot.Meta != null) doc.Meta = snapshot.Meta.Clone();
         doc.Content = content;
         doc.Dirty = false;
@@ -225,9 +227,16 @@ public sealed partial class PNGridMapDoc
     }
 
     // ---- placed things ----
+    // PL7: a decor (`decor: true`) goes into the map's decor list instead (PlaceDecor, at the cell's centre) and the result is null.
     public PNPlacedObject Place(string definitionId, int x, int z, int direction, int style = 0)
     {
         var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
+        if (definition.Settings.Decor)
+        {
+            if (!Data.InBounds(x, z)) throw new InvalidOperationException("The cell is outside the world.");
+            PlaceDecor(definitionId, PNPlacementFine.CellCentre(x, Data.GroundFactor), PNPlacementFine.CellCentre(z, Data.GroundFactor), direction, style);
+            return null;
+        }
         if (!Placements.CanPlace(definition, x, z, direction, out string reason)) throw new InvalidOperationException(reason);
         PNPlacedObject placed = null;
         Do("place " + definitionId, () =>
@@ -243,6 +252,7 @@ public sealed partial class PNGridMapDoc
     public PNPlacedObject PlaceSmall(string definitionId, int px, int pz, int direction, int style = 0)
     {
         var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
+        if (definition.Settings.Decor) { PlaceDecor(definitionId, px, pz, direction, style); return null; }
         var check = Placements.CheckSmall(definition, px, pz, direction); if (!check.Ok) throw new InvalidOperationException(check.Detail);
         PNPlacedObject placed = null;
         Do("place " + definitionId, () => { if (!Placements.TryPlaceSmall(definition, px, pz, direction, null, style, out placed, out string why)) throw new InvalidOperationException(why); },
@@ -272,10 +282,48 @@ public sealed partial class PNGridMapDoc
         Do("key of " + thing.Definition.Id, () => { if (!Placements.SetKey(id, key, out string why)) throw new InvalidOperationException(why); }, () => Placements.SetKey(id, before, out _));
     }
 
+    // ---- decor (PL7, Docs/PlaceablePlan.md 3.9) ----
+    // Puts a decor into the map's decor list (no id, no code; it travels with its chunk). Its shape stays inside the world; nothing else is asked (it takes no room). One undo step.
+    public PNGridDecor PlaceDecor(string definitionId, int px, int pz, int direction = 0, int style = 0, int liftCentimetres = 0)
+    {
+        var definition = resolve(definitionId) ?? throw new ArgumentException("No such placeable: " + definitionId);
+        if (!definition.Settings.Decor) throw new ArgumentException(definitionId + " is not decor.");
+        var check = Placements.CheckSmall(definition, px, pz, direction);
+        if (!check.Ok && check.Code != PNPlacementReasons.WorldFull) throw new InvalidOperationException(check.Detail);
+        var item = new PNGridDecor(definition.Id.ToString(), px, pz, style, direction, liftCentimetres);
+        Do("decor " + definitionId, () => { if (!Data.AddDecor(item, out var why)) throw new InvalidOperationException(why); }, () => Data.RemoveDecor(item));
+        return item;
+    }
+    public bool RemoveDecor(PNGridDecor item)
+    {
+        int chunk = Data.DecorChunk(item.Px, item.Pz);
+        if (chunk < 0 || !Data.DecorOf(chunk).Contains(item)) return false;
+        Do("remove decor " + item.Definition, () => Data.RemoveDecor(item), () => Data.AddDecor(item, out _));
+        return true;
+    }
+    // The decor drawn over a cell (its shape reaches into it; the one put down last first), or null.
+    public PNGridDecor? DecorAt(int x, int z)
+    {
+        if (!Data.InBounds(x, z)) return null;
+        var cell = PNPlacementFine.CellRect(x, z); int c = PNGridWorldLimits.ChunkCells, ccx = x / c, ccz = z / c;
+        for (int dz = 1; dz >= -1; dz--) for (int dx = 1; dx >= -1; dx--)
+        {
+            int cx = ccx + dx, cz = ccz + dz; if (cx < 0 || cz < 0 || cx >= Data.ChunksX || cz >= Data.ChunksZ) continue;
+            var list = Data.DecorOf(Data.ChunkIndex(cx, cz));
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                var d = list[i]; var definition = resolve(d.Definition); if (definition?.Settings.Small == null) continue;
+                if (PNPlacementFine.OverlapsRect(PNPlacementFine.Shape(definition.Settings.Small, d.Px, d.Pz, d.Direction, Data.GroundFactor), cell)) return d;
+            }
+        }
+        return null;
+    }
+
+    // Takes away the thing at a cell; with none there, the decor over it (PL7).
     public bool RemoveAt(int x, int z)
     {
         var thing = Placements.At(x, z);
-        if (thing == null) return false;
+        if (thing == null) { var decor = DecorAt(x, z); return decor.HasValue && RemoveDecor(decor.Value); }
         var definition = thing.Definition; int tx = thing.X, tz = thing.Z, dir = thing.Direction; string key = thing.Key; PNPlacedObject current = thing; var fine = thing.Fine; int style = thing.Style;
         Do("remove " + definition.Id, () => { Placements.Remove(current.Id); Drain(); },
             () =>
@@ -342,6 +390,7 @@ public sealed partial class PNGridMapDoc
         Compound("paste stamp", () =>
         {
             foreach (var thing in Placements.InRegion(target).ToList()) RemoveAt(thing.X, thing.Z);
+            foreach (var decor in Data.AllDecor.Where(d => target.Contains(Data.FineCell(d.Px, d.Pz).X, Data.FineCell(d.Px, d.Pz).Z)).ToList()) RemoveDecor(decor);
             var edits = new List<PNGridEdit>();
             for (int cz = 0; cz < stamp.Depth; cz++) for (int cx = 0; cx < stamp.Width; cx++)
             {
@@ -358,7 +407,7 @@ public sealed partial class PNGridMapDoc
                     var layer = stack[k];
                     if (layer.InCluster) { stack[k] = layer.Detached(); continue; }
                     if (!Data.Shapes[layer.Shape].IsMultiCell) continue;
-                    shaped.Add(PNGridEdit.Shape(cx, cz, k, layer.Shape, layer.Variant, layer.Pinned, layer.Surface));
+                    shaped.Add(PNGridEdit.Shape(cx, cz, k, layer.Shape, layer.Variant, layer.Pinned, layer.Surface, layer.Held ? 1 : 0));
                     stack[k] = layer.Detached();
                 }
                 edits.Add(PNGridEdit.GroundStack(cx, cz, stack));
@@ -374,6 +423,11 @@ public sealed partial class PNGridMapDoc
     {
         var definition = resolve(thing.Definition) ?? throw new InvalidOperationException("The stamp places " + thing.Definition + ", which this game does not register.");
         int tx = ox + thing.X, tz = oz + thing.Z;
+        if (definition.Settings.Decor && thing.Fine != null)
+        {
+            PlaceDecor(thing.Definition, OriginTicks(ox) + thing.Fine.Value.X, OriginTicks(oz) + thing.Fine.Value.Z, thing.Direction, thing.Style, thing.Lift);
+            return;
+        }
         if (thing.Fine != null)
         {
             PlaceSmall(thing.Definition, OriginTicks(ox) + thing.Fine.Value.X, OriginTicks(oz) + thing.Fine.Value.Z, thing.Direction, thing.Style);

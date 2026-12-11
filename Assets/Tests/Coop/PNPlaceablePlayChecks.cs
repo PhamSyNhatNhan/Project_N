@@ -92,6 +92,38 @@ namespace ProjectN.Coop.Tests
         private static PNGridWorldController Grid(EveWorldContext world) => world == null ? null : PNGridWorldController.Find(world);
 
         // Places a table and a cup 30 ticks right of its first cell's centre, at the first free spot from (cx, cz). Returns "tableId cupId px pz" or null.
+        // PL6/PL7 (Docs/PlaceablePlan.md 3.8-3.9): a soil layer shaped by the hammer (held) and two map decor in the chunk lists, on the host. Returns "gx gz shape held|px,pz,style;px,pz,style" or null.
+        private static readonly EveId Pebble = EveId.Parse("project_n:placeable_test_pebble"), Soil = EveId.Parse("project_n:soil"), Hammer = EveId.Parse("project_n:test_hammer"), PebbleItem = EveId.Parse("project_n:test_pebble");
+        private string shaped;
+        private IEnumerator ShapeAndDecor(PNGridWorldController controller, int x, int z)
+        {
+            shaped = null;
+            var data = controller.Data; var hub = EveRegistrySession.Context.Registry; int f = data.GroundFactor, gx = x / f, gz = z / f;
+            if (!PNItemPlacing.PlaceGround(hub, data, controller.Editor, Soil, x, z, out var why, plain: true)) { Say("soil refused " + why); yield break; }
+            yield return new WaitForSeconds(.5f);
+            var choices = PNItemPlacing.HammerChoices(hub, hub.Grounds().Get(Soil));
+            var pick = choices[Math.Min(3, choices.Count - 2)];
+            if (!PNItemPlacing.HammerShape(hub, data, controller.Editor, x, z, pick.Shape, pick.Variant, out why)) { Say("hammer refused " + why); yield break; }
+            yield return new WaitForSeconds(.5f);
+            var top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
+            int px = (int)((x + .3f) * PNGroundLimits.Lattice / f), pz = (int)((z + .6f) * PNGroundLimits.Lattice / f);
+            var decor = new[] { new PNGridDecor(Pebble.ToString(), px, pz, 0, 0, 0), new PNGridDecor(Pebble.ToString(), px + 90, pz + 20, 1, 0, 15) };
+            foreach (var d in decor) if (!data.AddDecor(d, out why)) { Say("decor refused " + why); yield break; }
+            shaped = gx + " " + gz + " " + data.Shapes[top.Shape].Id + " " + top.Held + "|" + string.Join(";", decor.Select(d => d.Px + "," + d.Pz + "," + d.Style + "," + d.Lift));
+        }
+        // The client's copy has the same shape (held) and the decor.
+        private bool SeesShape(string desc, out string detail)
+        {
+            var parts = desc.Split('|'); var head = parts[0].Split(' ');
+            int gx = int.Parse(head[0]), gz = int.Parse(head[1]);
+            var data = Grid(Replica())?.Data; detail = "no copy";
+            if (data == null || data.LayerCount(gx, gz) < 2) return false;
+            var top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
+            var all = data.AllDecor.Select(d => d.Px + "," + d.Pz + "," + d.Style + "," + d.Lift).ToList();
+            detail = data.Shapes[top.Shape].Id + " " + top.Held + " decor " + string.Join(";", all);
+            return data.Shapes[top.Shape].Id == head[2] && top.Held.ToString() == head[3] && parts[1].Split(';').All(all.Contains) && data.AllDecor.All(d => d.Definition == Pebble.ToString());
+        }
+
         private string PlaceSet(PNGridWorldController controller, int cx, int cz)
         {
             var table = DefOf(Table); var cup = DefOf(Cup); var p = controller.Placements;
@@ -137,6 +169,11 @@ namespace ProjectN.Coop.Tests
             Verdict("L: a table with a cup is placed before the client subscribes", late != null, late);
             if (late == null) yield break;
             Mark("L", late);
+            // S: before the client subscribes too, a hammered soil layer and two map decor (the late joiner gets them with the chunk)
+            yield return ShapeAndDecor(controller, Mathf.FloorToInt((home.x + 5) / cell), Mathf.FloorToInt((home.z + 2) / cell));
+            Verdict("S: a hammered soil layer and two decor are made before the client subscribes", shaped != null, shaped);
+            if (shaped == null) yield break;
+            Mark("S", shaped);
             Manager.SubscribeWorld(conn, grid);
             yield return Wait("c1 grid ready", () => Has("c1-grid-ready"), 120); if (!Has("c1-grid-ready")) yield break;
 
@@ -187,6 +224,51 @@ namespace ProjectN.Coop.Tests
             Verdict("C: taking the first table away takes its cup", removed && controller.Placements.Get(l[1]) == null && fell.Contains(l[1] + ":" + Cup), string.Join(",", fell));
             Mark("C");
             yield return Wait("c1 C", () => Has("c1-C"), 60);
+
+            // D: while the client watches, another hammered layer and decor near it
+            yield return ShapeAndDecor(controller, Mathf.FloorToInt((at.x + 3) / cell), Mathf.FloorToInt((at.z - 3) / cell));
+            Verdict("D: a hammered layer and decor are made while the client is in the world", shaped != null, shaped);
+            if (shaped == null) yield break;
+            Mark("D", shaped);
+            yield return Wait("c1 D", () => Has("c1-D"), 60);
+
+            // H and R: the client's own commands over the network. The host gives c1 the test hammer (slot 0) and test pebbles (slot 1) and lays a held soil square beside it;
+            // c1 hammers that layer with `item_use_slot` {shape, variant}, puts a pebble down by fine position and breaks it with `grid_break` (its loot gives it back).
+            var registry = EveRegistrySession.Context.Registry; string c1Id = Read("c1-lobby").Trim(); var bagKey = PNContainerService.BagOf(c1Id, grid);
+            bool bag = false; yield return Wait("c1's bag", () => bag = Containers != null && Containers.World.TryGet(bagKey, out _), 20);
+            var given = bag ? Containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, PNItems.Create(registry, Hammer, 1), 0), new PNItemAdd(bagKey, PNItems.Create(registry, PebbleItem, 3), 1))) : null;
+            at = body.transform.position;
+            int hx = Mathf.FloorToInt((at.x + 2.5f) / cell), hz = Mathf.FloorToInt(at.z / cell), gf = controller.Data.GroundFactor;
+            bool laid = PNItemPlacing.PlaceGround(registry, controller.Data, controller.Editor, Soil, hx, hz, out var laidWhy, plain: true);
+            yield return new WaitForSeconds(.5f);
+            Verdict("H: c1 gets the hammer and pebbles, and a held soil square lies beside it", given != null && given.Ok && laid, given == null ? "no bag" : given.Ok ? laidWhy : given.Refusal);
+            if (given == null || !given.Ok || !laid) yield break;
+            Mark("H", hx + " " + hz);
+            yield return Wait("c1 H sent", () => Has("c1-H"), 60); if (!Has("c1-H")) yield break;
+            var sent = Read("c1-H").Split(' ');
+            int sgx = hx / gf, sgz = hz / gf; string got = null;
+            bool hammered = false; yield return Wait("hammered", () =>
+            {
+                var top = controller.Data.Layer(sgx, sgz, controller.Data.LayerCount(sgx, sgz) - 1);
+                got = controller.Data.Shapes[top.Shape].Id + " " + top.Variant + " " + top.Held;
+                return controller.Data.Shapes[top.Shape].Id == sent[0] && top.Held;
+            }, 10, v => hammered = v);
+            Verdict("H: the client's hammer command shapes the layer on the host (held)", hammered, got + " wanted " + sent[0]);
+            Mark("H-done", got);
+            yield return Wait("c1 H", () => Has("c1-H-seen"), 60);
+
+            int rolledBefore = Drops?.Rolled ?? 0;
+            Mark("R");
+            yield return Wait("c1 R placed", () => Has("c1-R-placed"), 60);
+            PNPlacedObject pebble = null; yield return Wait("pebble placed", () => (pebble = controller.Placements.All.FirstOrDefault(o => o.Definition.Id.ToString() == Pebble.ToString())) != null, 10);
+            Verdict("R: the client's pebble is placed on the host (a decor in the placed list)", pebble != null && pebble.Definition.Settings.Decor, pebble?.Fine?.ToString());
+            if (pebble == null) yield break;
+            int pebbleId = pebble.Id;
+            Mark("R-placed", pebbleId + " " + pebble.X + " " + pebble.Z);
+            yield return Wait("c1 R broke", () => Has("c1-R-break"), 60);
+            bool broken = false; yield return Wait("pebble broken", () => controller.Placements.Get(pebbleId) == null, 10, v => broken = v);
+            Verdict("R: the client's break command breaks its own decor, and its loot is rolled once", broken && (Drops == null || Drops.Rolled == rolledBefore + 1), "rolled " + ((Drops?.Rolled ?? 0) - rolledBefore));
+            Mark("R-done");
             yield return Wait("c1 finished", () => Has("c1-finished"), 120);
             Mark("host-done");
             yield return new WaitForSeconds(1f);
@@ -252,6 +334,52 @@ namespace ProjectN.Coop.Tests
             gone = false; yield return Wait("C gone", () => gone = Gone(late), 30);
             Verdict("c1: C: the table taken away and its cup both leave its copy", gone);
             Mark("c1-C");
+
+            yield return Wait("S", () => Has("S"), 10);
+            string sd = Read("S"); seen = false;
+            yield return Wait("S seen", () => seen = SeesShape(sd, out detail), 30);
+            Verdict("c1: S: the late joiner has the hammered shape (held) and the map decor", seen, detail);
+            yield return Wait("D", () => Has("D"), 120);
+            string dd = Read("D"); seen = false;
+            yield return Wait("D seen", () => seen = SeesShape(dd, out detail), 30);
+            Verdict("c1: D: a shape and decor made while it watches arrive too", seen, detail);
+            Mark("c1-D");
+
+            // H: hammer the held soil square the host laid, through the command the hand sends
+            yield return Wait("H", () => Has("H"), 120);
+            var h = Read("H").Split(' ').Select(int.Parse).ToArray();
+            var hub = EveRegistrySession.Context.Registry; var choices = PNItemPlacing.HammerChoices(hub, hub.Grounds().Get(Soil));
+            var pick = choices[Math.Min(2, choices.Count - 2)];
+            yield return new WaitForSeconds(.5f);
+            Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(0, h[0], h[1], shape: pick.Shape, variant: pick.Variant).ToJson());   // as the hand sends it
+            Mark("c1-H", pick.Shape + " " + pick.Variant);
+            yield return Wait("H done", () => Has("H-done"), 30);
+            var rdata = Grid(Replica())?.Data; int f2 = rdata?.GroundFactor ?? 1; string mineShape = null;
+            seen = false; yield return Wait("H seen", () =>
+            {
+                var top = rdata.Layer(h[0] / f2, h[1] / f2, rdata.LayerCount(h[0] / f2, h[1] / f2) - 1);
+                mineShape = rdata.Shapes[top.Shape].Id + " " + top.Variant + " " + top.Held; return mineShape == Read("H-done");
+            }, 30, v => seen = v);
+            Verdict("c1: H: its own hammer command comes back as the same held shape", seen, mineShape + " host " + Read("H-done"));
+            Mark("c1-H-seen");
+
+            // R: put a pebble down beside its body by fine position, then break it
+            yield return Wait("R", () => Has("R"), 60);
+            var pos = mine.transform.position; float rc = rdata.CellSize;
+            int nx = Mathf.FloorToInt((pos.x - 1.5f) / rc), nz = Mathf.FloorToInt(pos.z / rc), gf2 = Mathf.RoundToInt(2f / rc);
+            int fpx = PNPlacementFine.CellCentre(nx, gf2), fpz = PNPlacementFine.CellCentre(nz, gf2);
+            Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(1, nx, nz, 0, 0, fpx, fpz).ToJson());
+            Mark("c1-R-placed");
+            yield return Wait("R placed", () => Has("R-placed"), 30);
+            var rp = Read("R-placed").Split(' ').Select(int.Parse).ToArray();
+            seen = false; yield return Wait("R seen", () => Copy?.Get(rp[0]) != null, 30, v => seen = v);
+            Verdict("c1: R: its pebble arrives in its copy", seen);
+            var cmdTarget = PNSyncTarget.ForWorldObject(gridId, Replica().Incarnation, "main", PNGridCommands.ObjectKey);
+            Game.Sync.Send(cmdTarget, PNGridCommands.Break, new JObject { ["x"] = rp[1], ["z"] = rp[2] });
+            Mark("c1-R-break");
+            yield return Wait("R done", () => Has("R-done"), 30);
+            gone = false; yield return Wait("R gone", () => Copy?.Get(rp[0]) == null, 30, v => gone = v);
+            Verdict("c1: R: the broken pebble leaves its copy", gone);
             Mark("c1-finished");
             yield return Wait("host done", () => Has("host-done"), 60);
         }

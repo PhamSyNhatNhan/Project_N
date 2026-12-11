@@ -136,7 +136,7 @@ public sealed partial class PNGridMapEditorWindow
     private void GroundOptions(Action gap)
     {
         PaintModeChoice(); gap();
-        if (Current == Tool.Hammer) optionsBar.Add(Text("Click: next shape   Shift: previous" + (EditLayer < 0 ? "   (top layer)" : ""), true));
+        if (Current == Tool.Hammer) optionsBar.Add(Text("Click: next shape (held)   Shift: previous   after the last: automatic" + (EditLayer < 0 ? "   (top layer)" : ""), true));
         else if (Current == Tool.Shape && groundContent != null)
         {
             var ids = groundContent.Shapes.Select(x => x.id).ToList();

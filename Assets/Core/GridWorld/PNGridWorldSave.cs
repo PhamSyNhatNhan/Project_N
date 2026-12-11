@@ -21,7 +21,8 @@ public static class PNGridSaveIds
 
 public static class PNGridSaveLimits
 {
-    public const int Format = 2, LegacyFormat = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16, MaxDataSections = 16;
+    // Save formats: 1 = format 1 chunks, 2 = format 2 chunks (read only), 3 = format 3 chunks (held bits and decor; PL6/PL7). Each save holds chunks of its own format only.
+    public const int Format = 3, StackFormat = 2, LegacyFormat = 1, MaxPlayers = 64, MaxKeyLength = 64, MaxChunkBlobBytes = 1 << 16, MaxDataSections = 16;
 }
 
 // A thing placed in the world, as the save keeps it.
@@ -47,9 +48,10 @@ public sealed class PNGridSavedPlayer
 // An immutable-by-convention copy of one chunk, taken on the main thread and encoded on a worker (or decoded from a blob).
 public sealed class PNGridChunkCopy
 {
-    // The chunk blob formats: 1 = one ground value per ground cell (read only), 2 = the layer stacks (Docs/GroundSurfacePlan.md GS2).
-    public const byte Format = 2, LegacyFormat = 1;
-    // Bytes of one packed layer in the raw form (its 37 bits, little-endian).
+    // The chunk blob formats: 1 = one ground value per ground cell (read only), 2 = the layer stacks (Docs/GroundSurfacePlan.md GS2; read only), 3 = the layer stacks with the held bit (PL6) and the
+    // chunk's decor (PL7, Docs/PlaceablePlan.md decision 40).
+    public const byte Format = 3, StackFormat = 2, LegacyFormat = 1;
+    // Bytes of one packed layer in the raw form (its 38 bits, little-endian).
     public const int LayerBytes = 5;
     public int Cx { get; }
     public int Cz { get; }
@@ -64,9 +66,11 @@ public sealed class PNGridChunkCopy
     public byte[] Solid { get; private set; }
     // A copy decoded from a format 1 blob: its single layers are one ground value each (the void included), turned into empty cells on import.
     public bool Legacy { get; private set; }
+    // PL7: the chunk's decor, its position in ticks from the CHUNK's corner (the blob does not know where the chunk is); empty for a format 1 or 2 copy.
+    public PNGridDecor[] Decor { get; private set; } = Array.Empty<PNGridDecor>();
 
-    private PNGridChunkCopy(int cx, int cz, int index, int version, byte[] counts, ulong[] layers, int layerCount, short[] height, byte[] solid, bool legacy)
-    { Cx = cx; Cz = cz; Index = index; Version = version; Counts = counts; Layers = layers; LayerCount = layerCount; Height = height; Solid = solid; Legacy = legacy; }
+    private PNGridChunkCopy(int cx, int cz, int index, int version, byte[] counts, ulong[] layers, int layerCount, short[] height, byte[] solid, bool legacy, PNGridDecor[] decor = null)
+    { Cx = cx; Cz = cz; Index = index; Version = version; Counts = counts; Layers = layers; LayerCount = layerCount; Height = height; Solid = solid; Legacy = legacy; Decor = decor ?? Array.Empty<PNGridDecor>(); }
 
     // The arrays of a copy are reused: a save that copies hundreds of chunks on the main thread would otherwise allocate several KB per chunk, and a garbage collection in the middle of a capture frame is the one hitch
     // the time budget cannot prevent. `Release` (called by whoever is done with the copy, normally the worker after `Encode`) hands the arrays back; the copy must not be used afterwards.
@@ -102,20 +106,37 @@ public sealed class PNGridChunkCopy
         if (counts == null) { counts = new byte[data.GroundCellsPerChunk]; layers = new ulong[data.MaxLayersPerChunk]; height = new short[PNGridWorldData.CellsPerChunk]; solid = new byte[PNGridWorldData.CellsPerChunk]; }
         int version = data.ChunkVersion(cx, cz);
         int n = data.ExportChunk(cx, cz, counts, layers, height, solid);
-        return new PNGridChunkCopy(cx, cz, data.ChunkIndex(cx, cz), version, counts, layers, n, height, solid, false);
+        var own = data.DecorOf(data.ChunkIndex(cx, cz)); var decor = own.Count == 0 ? Array.Empty<PNGridDecor>() : new PNGridDecor[own.Count];
+        int ox = data.ChunkOriginTicks(cx), oz = data.ChunkOriginTicks(cz);
+        for (int i = 0; i < decor.Length; i++) { var d = own[i]; decor[i] = new PNGridDecor(d.Definition, d.Px - ox, d.Pz - oz, d.Style, d.Direction, d.Lift); }
+        return new PNGridChunkCopy(cx, cz, data.ChunkIndex(cx, cz), version, counts, layers, n, height, solid, false, decor);
     }
 
     // The largest raw form of a chunk of `groundCells` ground cells: every cell full.
-    public static int MaxRawBytes(int groundCells) => groundCells + groundCells * PNGroundLimits.MaxLayers * LayerBytes + PNGridWorldData.CellsPerChunk * 3;
+    public static int MaxRawBytes(int groundCells) => groundCells + groundCells * PNGroundLimits.MaxLayers * LayerBytes + PNGridWorldData.CellsPerChunk * 3 + PNGridDecorLimits.MaxSectionBytes;
 
-    // The raw form (format 2): the counts, the layers (5 bytes each), the heights (2 bytes each) and the solid flags, little-endian. The blob deflates it and the checksum sums it.
+    // The raw form (format 3): the counts, the layers (5 bytes each), the heights (2 bytes each), the solid flags, then the decor section: its count (2 bytes); when there is any, the kinds (a count byte,
+    // then each id as a length byte and ASCII) and the records (kind 1, x 2, z 2, style | direction << 4 1, lift 2; ticks from the chunk's corner). Little-endian. The blob deflates it and the checksum sums it.
     private byte[] Raw()
     {
-        var raw = new byte[Counts.Length + LayerCount * LayerBytes + Height.Length * 2 + Solid.Length]; int at = 0;
+        var kinds = new List<string>();
+        foreach (var d in Decor) if (!kinds.Contains(d.Definition)) kinds.Add(d.Definition);
+        int section = 2 + (Decor.Length == 0 ? 0 : 1 + kinds.Sum(k => 1 + k.Length) + Decor.Length * PNGridDecorLimits.RecordBytes);
+        var raw = new byte[Counts.Length + LayerCount * LayerBytes + Height.Length * 2 + Solid.Length + section]; int at = 0;
         Buffer.BlockCopy(Counts, 0, raw, 0, Counts.Length); at += Counts.Length;
         for (int i = 0; i < LayerCount; i++) { ulong v = Layers[i]; for (int b = 0; b < LayerBytes; b++) raw[at++] = (byte)(v >> (8 * b)); }
         foreach (var value in Height) { raw[at++] = (byte)value; raw[at++] = (byte)(value >> 8); }
-        Buffer.BlockCopy(Solid, 0, raw, at, Solid.Length);
+        Buffer.BlockCopy(Solid, 0, raw, at, Solid.Length); at += Solid.Length;
+        raw[at++] = (byte)Decor.Length; raw[at++] = (byte)(Decor.Length >> 8);
+        if (Decor.Length == 0) return raw;
+        raw[at++] = (byte)kinds.Count;
+        foreach (var k in kinds) { raw[at++] = (byte)k.Length; foreach (char ch in k) raw[at++] = (byte)ch; }
+        foreach (var d in Decor)
+        {
+            raw[at++] = (byte)kinds.IndexOf(d.Definition);
+            raw[at++] = (byte)d.Px; raw[at++] = (byte)(d.Px >> 8); raw[at++] = (byte)d.Pz; raw[at++] = (byte)(d.Pz >> 8);
+            raw[at++] = (byte)(d.Style | d.Direction << 4); raw[at++] = (byte)d.Lift; raw[at++] = (byte)(d.Lift >> 8);
+        }
         return raw;
     }
 
@@ -148,12 +169,12 @@ public sealed class PNGridChunkCopy
         return b << 16 | a;
     }
 
-    // Reads a blob back (format 2, or format 1 as single layers marked Legacy). The inflated size is bounded by the largest chunk and must match what the counts say exactly (no decompression bomb, no
+    // Reads a blob back (format 3, format 2 (no decor, no held bits), or format 1 as single layers marked Legacy). The inflated size is bounded by the largest chunk and must match what the counts say exactly (no decompression bomb, no
     // truncated file). Cell values are checked against the world when the copy is imported.
     public static PNGridChunkCopy Decode(byte[] blob, int groundPerChunk, int index = 0)
     {
         if (blob == null || blob.Length < 6 || blob.Length > PNGridSaveLimits.MaxChunkBlobBytes) throw new FormatException("A saved chunk is 6 to " + PNGridSaveLimits.MaxChunkBlobBytes + " bytes.");
-        if (blob[0] != Format && blob[0] != LegacyFormat) throw new FormatException("Unknown saved chunk format " + blob[0] + ".");
+        if (blob[0] != Format && blob[0] != StackFormat && blob[0] != LegacyFormat) throw new FormatException("Unknown saved chunk format " + blob[0] + ".");
         if (groundPerChunk < 1 || groundPerChunk > PNGridWorldLimits.ChunkCells) throw new ArgumentOutOfRangeException(nameof(groundPerChunk));
         int groundCount = groundPerChunk * groundPerChunk, cells = PNGridWorldData.CellsPerChunk;
         int max = blob[0] == LegacyFormat ? groundCount * 2 + cells * 3 : MaxRawBytes(groundCount);
@@ -188,13 +209,48 @@ public sealed class PNGridChunkCopy
             layerCount = 0;
             for (int i = 0; i < groundCount; i++) { counts[i] = raw[i]; if (raw[i] > PNGroundLimits.MaxLayers) throw new FormatException("A ground cell holds at most " + PNGroundLimits.MaxLayers + " layers."); layerCount += raw[i]; }
             int expected = groundCount + layerCount * LayerBytes + cells * 3;
-            if (read != expected) throw new FormatException("A saved chunk is " + (read < expected ? "shorter" : "longer") + " than its size.");
+            if (blob[0] == StackFormat ? read != expected : read < expected + 2) throw new FormatException("A saved chunk is " + (read < expected ? "shorter" : "longer") + " than its size.");
             at = groundCount; layers = new ulong[layerCount];
-            for (int i = 0; i < layerCount; i++) { ulong v = 0; for (int b = 0; b < LayerBytes; b++) v |= (ulong)raw[at++] << (8 * b); layers[i] = v; PNGridWorldData.Unpacked(v); }
+            for (int i = 0; i < layerCount; i++)
+            {
+                ulong v = 0; for (int b = 0; b < LayerBytes; b++) v |= (ulong)raw[at++] << (8 * b);
+                if (blob[0] == StackFormat && (v >> 37) != 0) throw new FormatException("A format 2 ground layer uses 37 bits.");
+                layers[i] = v; PNGridWorldData.Unpacked(v);
+            }
         }
         for (int i = 0; i < cells; i++, at += 2) height[i] = (short)(raw[at] | raw[at + 1] << 8);
-        Buffer.BlockCopy(raw, at, solid, 0, cells);
-        return new PNGridChunkCopy(0, 0, index, 0, counts, layers, layerCount, height, solid, blob[0] == LegacyFormat);
+        Buffer.BlockCopy(raw, at, solid, 0, cells); at += cells;
+        var decor = blob[0] == Format ? ReadDecor(raw, at, groundPerChunk * PNGroundLimits.Lattice) : null;
+        return new PNGridChunkCopy(0, 0, index, 0, counts, layers, layerCount, height, solid, blob[0] == LegacyFormat, decor);
+    }
+
+    // The decor section of a format 3 raw form, from `at` to the end exactly. `span`: the chunk's side in ticks.
+    private static PNGridDecor[] ReadDecor(byte[] raw, int at, int span)
+    {
+        int Byte() { if (at >= raw.Length) throw new FormatException("A saved chunk's decor is cut short."); return raw[at++]; }
+        int count = Byte() | Byte() << 8;
+        if (count > PNGridDecorLimits.MaxPerChunk) throw new FormatException("A chunk holds at most " + PNGridDecorLimits.MaxPerChunk + " decor.");
+        if (count == 0) { if (at != raw.Length) throw new FormatException("A saved chunk is longer than its size."); return Array.Empty<PNGridDecor>(); }
+        int kindCount = Byte();
+        if (kindCount < 1 || kindCount > PNGridDecorLimits.MaxKindsPerChunk) throw new FormatException("A chunk's decor names 1 to " + PNGridDecorLimits.MaxKindsPerChunk + " kinds.");
+        var kinds = new string[kindCount];
+        for (int k = 0; k < kindCount; k++)
+        {
+            int length = Byte(); var chars = new char[length];
+            for (int c = 0; c < length; c++) { int ch = Byte(); if (ch < 0x21 || ch > 0x7e) throw new FormatException("A decor id is printable ASCII."); chars[c] = (char)ch; }
+            kinds[k] = new string(chars);
+            if (!PNGridDecor.ValidId(kinds[k])) throw new FormatException("A chunk's decor names an invalid id.");
+        }
+        var result = new PNGridDecor[count];
+        for (int i = 0; i < count; i++)
+        {
+            int kind = Byte(), x = Byte() | Byte() << 8, z = Byte() | Byte() << 8, sd = Byte(); short lift = (short)(Byte() | Byte() << 8);
+            if (kind >= kindCount || x >= span || z >= span || (sd >> 4) > 3) throw new FormatException("A saved decor is out of range.");
+            try { result[i] = new PNGridDecor(kinds[kind], x, z, sd & 15, sd >> 4, lift); }
+            catch (ArgumentException error) { throw new FormatException("A saved decor is invalid: " + error.Message); }
+        }
+        if (at != raw.Length) throw new FormatException("A saved chunk is longer than its size.");
+        return result;
     }
 
     // Puts a decoded copy into chunk `index` of a world, with the palette maps of its source (null = the world's own palette).
@@ -203,7 +259,14 @@ public sealed class PNGridChunkCopy
         if (data == null) throw new ArgumentNullException(nameof(data));
         if (Counts == null) throw new InvalidOperationException("The copy was released.");
         if (Counts.Length != data.GroundCellsPerChunk) throw new FormatException("A saved chunk is of another ground cell size.");
-        data.ImportChunk(index % data.ChunksX, index / data.ChunksX, Counts, Layers, LayerCount, Height, Solid, materialMap, shapeMap, Legacy);
+        int cx = index % data.ChunksX, cz = index / data.ChunksX;
+        PNGridDecor[] decor = null;
+        if (Decor.Length > 0)
+        {
+            int ox = data.ChunkOriginTicks(cx), oz = data.ChunkOriginTicks(cz); decor = new PNGridDecor[Decor.Length];
+            for (int i = 0; i < decor.Length; i++) { var d = Decor[i]; decor[i] = new PNGridDecor(d.Definition, d.Px + ox, d.Pz + oz, d.Style, d.Direction, d.Lift); }
+        }
+        data.ImportChunk(cx, cz, Counts, Layers, LayerCount, Height, Solid, materialMap, shapeMap, Legacy, decor);
     }
 }
 
@@ -325,11 +388,11 @@ public sealed class PNGridWorldSnapshot
     {
         if (!(token is JObject obj)) throw new FormatException("A grid save is a JSON object.");
         foreach (var property in obj.Properties()) if (property.Name != "format" && property.Name != "palette" && property.Name != "shapes" && property.Name != "chunks" && property.Name != "placed" && property.Name != "players" && property.Name != "map" && property.Name != "data") throw new FormatException("Unknown grid save field: " + property.Name);
-        if (obj["format"]?.Type != JTokenType.Integer || (int)obj["format"] != PNGridSaveLimits.Format && (int)obj["format"] != PNGridSaveLimits.LegacyFormat) throw new FormatException("Unknown grid save format.");
+        if (obj["format"]?.Type != JTokenType.Integer || (int)obj["format"] != PNGridSaveLimits.Format && (int)obj["format"] != PNGridSaveLimits.StackFormat && (int)obj["format"] != PNGridSaveLimits.LegacyFormat) throw new FormatException("Unknown grid save format.");
         int format = (int)obj["format"];
         // Format 1 knows no shapes (every layer is a square); format 2 names them.
         if (format == PNGridSaveLimits.LegacyFormat && obj["shapes"] != null) throw new FormatException("A format 1 grid save has no shapes.");
-        if (format == PNGridSaveLimits.Format && !(obj["shapes"] is JArray)) throw new FormatException("A format 2 grid save names its shapes.");
+        if (format != PNGridSaveLimits.LegacyFormat && !(obj["shapes"] is JArray)) throw new FormatException("A format " + format + " grid save names its shapes.");
         JArray Items(string name) => obj[name] as JArray ?? throw new FormatException("Grid save field " + name + " must be an array.");
         var palette = Items("palette").Select(x => x.Type == JTokenType.String ? (string)x : throw new FormatException("A palette entry is a string.")).ToList();
         var shapes = format == PNGridSaveLimits.LegacyFormat ? null : Items("shapes").Select(x => x.Type == JTokenType.String ? (string)x : throw new FormatException("A shape entry is a string.")).ToList();
@@ -368,8 +431,8 @@ public sealed class PNGridWorldSnapshot
             data = sections.Properties().ToDictionary(p => p.Name, p => p.Value as JObject ?? throw new FormatException("A saved data section is an object."));
         }
         var snapshot = new PNGridWorldSnapshot(descriptor, palette, blobs, placed, players, meta, shapes, data);
-        // A format 1 save holds format 1 chunks only; a format 2 save holds format 2 chunks only.
-        byte chunkFormat = format == PNGridSaveLimits.LegacyFormat ? PNGridChunkCopy.LegacyFormat : PNGridChunkCopy.Format;
+        // A save holds chunks of its own format only (1, 2 or 3).
+        byte chunkFormat = format == PNGridSaveLimits.LegacyFormat ? PNGridChunkCopy.LegacyFormat : format == PNGridSaveLimits.StackFormat ? PNGridChunkCopy.StackFormat : PNGridChunkCopy.Format;
         if (snapshot.Blobs.Any(x => x[0] != chunkFormat)) throw new FormatException("A format " + format + " grid save holds a chunk of another format.");
         return snapshot;
     }

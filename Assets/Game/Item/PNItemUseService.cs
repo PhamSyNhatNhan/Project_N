@@ -36,6 +36,7 @@ public sealed class PNItemUseService : IDisposable
     // Evidence for checks.
     public int Used { get; private set; }
     public int Placed { get; private set; }
+    public int Hammered { get; private set; }
     public string LastRefusal { get; private set; }
 
     public PNItemUseService(EveSessionContext session, PNContainerService containers)
@@ -293,6 +294,14 @@ public sealed class PNItemUseService : IDisposable
             if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, PNItemPlacing.GroundCell(data, x, z), ground.Reach)) return PNRefusalCodes.TooFar;
             return PNItemPlacing.CanPlaceGround(Session.Registry, data, ground.Ground, x, z, out _, out var why) ? null : why;
         }
+        if (part is PNShapeHammerItemPart hammer)
+        {
+            if (!request.HasCell) return PNRefusalCodes.NeedsCell;
+            int x = request.X.Value, z = request.Z.Value; if (!data.InBounds(x, z)) return PNPlacementReasons.Outside;
+            if (request.Shape == null) return PNRefusalCodes.ShapeNotAllowed;
+            if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, PNItemPlacing.GroundCell(data, x, z), hammer.Reach)) return PNRefusalCodes.TooFar;
+            return PNItemPlacing.CanHammer(Session.Registry, data, x, z, request.Shape, request.Variant, out _, out var why) ? null : why;
+        }
         return PNRefusalCodes.NotPlaced;
     }
 
@@ -309,7 +318,14 @@ public sealed class PNItemUseService : IDisposable
                 : controller.Placements.TryPlace(definition, request.X.Value, request.Z.Value, request.Direction, null, request.Style, out _, out why);
             if (!ok) return PNRefusalCodes.Of(why);
         }
-        else if (!PNItemPlacing.PlaceGround(Session.Registry, controller.Data, controller.Editor, ((PNPlaceGroundItemPart)part).Ground, request.X.Value, request.Z.Value, out var why)) return PNRefusalCodes.Of(why);
+        else if (part is PNShapeHammerItemPart)
+        {
+            // the hammer stays in the bag
+            if (!PNItemPlacing.HammerShape(Session.Registry, controller.Data, controller.Editor, request.X.Value, request.Z.Value, request.Shape, request.Variant, out var hammered)) return PNRefusalCodes.Of(hammered);
+            Hammered++;
+            return null;
+        }
+        else if (!PNItemPlacing.PlaceGround(Session.Registry, controller.Data, controller.Editor, ((PNPlaceGroundItemPart)part).Ground, request.X.Value, request.Z.Value, out var why, request.Plain)) return PNRefusalCodes.Of(why);
         containers.World.Apply(new PNItemTransaction(new PNItemRemove(bag, slot, 1)));
         Placed++;
         return null;

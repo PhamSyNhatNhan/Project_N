@@ -43,6 +43,9 @@ public sealed class PNGroundDefinition : EveIIdentified
     public PNGroundLook Look { get; }
     // Placement tags the ground provides (registry `placementTags`, Docs/PlaceablePlan.md PL1): what `project_n:ground_tag` asks for (soil for a sapling). Empty by default.
     public IReadOnlyList<EveId> Provides { get; private set; } = Array.Empty<EveId>();
+    // PL6 (Docs/PlaceablePlan.md 3.8, decision 21): a player who puts this ground down has it (and the same material around it) rounded by its `rules` right after, on the host; needs `rules`.
+    // Grass, dirt and sand say yes; a floor of planks or paving stones does not. Default false.
+    public bool AutoShape { get; private set; }
 
     public PNGroundDefinition(EveId id, EveId terrain, byte red, byte green, byte blue, string description = "", bool visible = true)
         : this(id, terrain, red, green, blue, description, visible, default, false, null, null, default, 0, null) { }
@@ -86,7 +89,7 @@ public sealed class PNGroundDefinition : EveIIdentified
     }
 
     // ---- JSON (4.4) ----
-    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible", "provides" };
+    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible", "provides", "autoShape" };
 
     // The effective fields of this definition (what a material that extends it starts from).
     public JObject ToJson()
@@ -96,6 +99,7 @@ public sealed class PNGroundDefinition : EveIIdentified
         if (Rules.IsValid) json["rules"] = Rules.ToString();
         if (Look != null) json["look"] = Look.ToJson();
         if (Provides.Count > 0) json["provides"] = new JArray(Provides.Select(x => x.ToString()));
+        if (AutoShape) json["autoShape"] = true;
         return json;
     }
 
@@ -129,10 +133,12 @@ public sealed class PNGroundDefinition : EveIIdentified
         if (provides.Length > PNPlacementLimits.MaxProvides || provides.Distinct().Count() != provides.Length) throw new FormatException(what + ": provides lists at most " + PNPlacementLimits.MaxProvides + " distinct placement tags.");
         bool visible = json["visible"] == null || (json["visible"].Type == JTokenType.Boolean ? (bool)json["visible"] : throw new FormatException(what + ": visible is true or false."));
         var look = json["look"] == null || json["look"].Type == JTokenType.Null ? null : PNGroundLook.Parse(json["look"] as JObject ?? throw new FormatException(what + ": look is an object."), what);
+        bool autoShape = Flag("autoShape");
+        if (autoShape && rulesText == null) throw new FormatException(what + ": autoShape needs rules (the shaping rules it rounds with).");
         try
         {
             return new PNGroundDefinition(id, terrain, rgb[0], rgb[1], rgb[2], Text("description", false) ?? "", visible, extends, Flag("indestructible"), below, shapes,
-                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth, Provides = provides };
+                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth, Provides = provides, AutoShape = autoShape };
         }
         catch (ArgumentException error) { throw new FormatException(what + ": " + error.Message); }
     }

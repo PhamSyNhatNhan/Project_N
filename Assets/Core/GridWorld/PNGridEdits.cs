@@ -20,22 +20,23 @@ public enum PNGridEditKind : byte { Solid = 0, Ground = 1, Height = 2, GroundSta
 //   Ground       Value is a palette index: the stack becomes one full square of it (empty for the void). The old single-material edit.
 //   GroundStack  Layers is the new stack (0..8 layers, bottom first; single-cell shapes only).
 //   GroundLayer  Index is the layer; Layers is { the layer } to put there (replace, or add on top at Index = count) or null to remove it.
-//   GroundShape  Index is the layer; Value is the shape (index into the world's shape palette), Variant/Pinned pick the variant, Surface pins a surface (-1 keeps it). A multi-cell shape makes the cell its anchor.
+//   GroundShape  Index is the layer; Value is the shape (index into the world's shape palette), Variant/Pinned pick the variant, Surface pins a surface (-1 keeps it), Hold sets (1) or clears (0) the layer's held bit (-1 keeps it; PL6). A multi-cell shape makes the cell its anchor.
 public readonly struct PNGridEdit
 {
     public readonly PNGridEditKind Kind;
     public readonly int X, Z, Value;
     public readonly int Index, Variant, Surface;
     public readonly bool Pinned;
+    public readonly int Hold;
     private readonly PNGroundLayer[] layers;
     public IReadOnlyList<PNGroundLayer> Layers => layers;
-    public PNGridEdit(PNGridEditKind kind, int x, int z, int value) { Kind = kind; X = x; Z = z; Value = value; Index = 0; Variant = 0; Surface = -1; Pinned = false; layers = null; }
-    private PNGridEdit(PNGridEditKind kind, int x, int z, int value, int index, PNGroundLayer[] layers, int variant, bool pinned, int surface)
-    { Kind = kind; X = x; Z = z; Value = value; Index = index; this.layers = layers; Variant = variant; Pinned = pinned; Surface = surface; }
+    public PNGridEdit(PNGridEditKind kind, int x, int z, int value) { Kind = kind; X = x; Z = z; Value = value; Index = 0; Variant = 0; Surface = -1; Pinned = false; layers = null; Hold = -1; }
+    private PNGridEdit(PNGridEditKind kind, int x, int z, int value, int index, PNGroundLayer[] layers, int variant, bool pinned, int surface, int hold = -1)
+    { Kind = kind; X = x; Z = z; Value = value; Index = index; this.layers = layers; Variant = variant; Pinned = pinned; Surface = surface; Hold = hold; }
     public static PNGridEdit GroundStack(int x, int z, IEnumerable<PNGroundLayer> stack) => new PNGridEdit(PNGridEditKind.GroundStack, x, z, 0, 0, (stack ?? throw new ArgumentNullException(nameof(stack))).ToArray(), 0, false, -1);
     public static PNGridEdit SetLayer(int x, int z, int index, PNGroundLayer layer) => new PNGridEdit(PNGridEditKind.GroundLayer, x, z, 0, index, new[] { layer }, 0, false, -1);
     public static PNGridEdit RemoveLayer(int x, int z, int index) => new PNGridEdit(PNGridEditKind.GroundLayer, x, z, 0, index, null, 0, false, -1);
-    public static PNGridEdit Shape(int x, int z, int index, int shape, int variant = 0, bool pinned = false, int surface = -1) => new PNGridEdit(PNGridEditKind.GroundShape, x, z, shape, index, null, variant, pinned, surface);
+    public static PNGridEdit Shape(int x, int z, int index, int shape, int variant = 0, bool pinned = false, int surface = -1, int hold = -1) => new PNGridEdit(PNGridEditKind.GroundShape, x, z, shape, index, null, variant, pinned, surface, hold);
     public bool IsGround => Kind == PNGridEditKind.Ground || Kind == PNGridEditKind.GroundStack || Kind == PNGridEditKind.GroundLayer || Kind == PNGridEditKind.GroundShape;
 }
 
@@ -193,6 +194,7 @@ public sealed class PNGridEditor
                     if (e.Value < 0 || e.Value >= data.Shapes.Count) return Refuse("Shape " + e.Value + " is not in the world's shape palette.");
                     if (e.Variant < 0 || e.Variant >= data.Shapes[e.Value].Variants) return Refuse("Shape " + data.Shapes[e.Value].Id + " has " + data.Shapes[e.Value].Variants + " variants.");
                     if (e.Surface < -1 || e.Surface > PNGroundLimits.MaxSurfaces) return Refuse("A pinned surface is -1 (keep), 0 (automatic) or 1 to " + PNGroundLimits.MaxSurfaces + ".");
+                    if (e.Hold < -1 || e.Hold > 1) return Refuse("A hold is -1 (keep), 0 (clear) or 1 (set).");
                     break;
                 case PNGridEditKind.Height:
                     if (!AllowHeight) return Refuse("Height edits are not supported yet (grid navigation is flat only).");
@@ -236,6 +238,7 @@ public sealed class PNGridEditor
                 after = before.ToArray();
                 after[e.Index] = before[e.Index].WithShape((byte)e.Value, (byte)(e.Pinned ? e.Variant : 0), e.Pinned);
                 if (e.Surface >= 0) after[e.Index] = after[e.Index].WithSurface((byte)e.Surface);
+                if (e.Hold >= 0) after[e.Index] = after[e.Index].WithHeld(e.Hold > 0);   // PL6: holding (or freeing) alone is a change too
                 break;
         }
         bool multi = e.Kind == PNGridEditKind.GroundShape && data.Shapes[e.Value].IsMultiCell;
@@ -252,7 +255,7 @@ public sealed class PNGridEditor
                 case PNGridEditKind.Ground: case PNGridEditKind.GroundStack: data.SetStack(gx, gz, after); break;
                 case PNGridEditKind.GroundLayer: if (e.Layers == null) data.RemoveLayer(gx, gz, e.Index); else data.SetLayer(gx, gz, e.Index, e.Layers[0]); break;
                 default:
-                    data.SetShape(gx, gz, e.Index, e.Value, e.Variant, e.Pinned);
+                    data.SetShape(gx, gz, e.Index, e.Value, e.Variant, e.Pinned, e.Hold);
                     if (e.Surface >= 0) data.SetSurface(gx, gz, e.Index, e.Surface);
                     var shape = data.Shapes[e.Value];
                     applied.Add(((gx + shape.SizeX) * data.GroundFactor - 1, (gz + shape.SizeZ) * data.GroundFactor - 1));

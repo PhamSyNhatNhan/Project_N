@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_table", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_table", "cooldown": 0.2}}]},
+        {"id": "project_n:test_chair", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_chair", "cooldown": 0.2}}]},
+        {"id": "project_n:test_cup", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_cup", "cooldown": 0.2}}]},
+        {"id": "project_n:test_candle", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_candle", "cooldown": 0.2}}]},
+        {"id": "project_n:test_rug", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_rug", "cooldown": 0.2}}]},
+        {"id": "project_n:test_frame", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_frame", "cooldown": 0.2}}]},
+        {"id": "project_n:test_wall", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_wall", "cooldown": 0.2}}]},
+        {"id": "project_n:test_pebble", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_pebble", "cooldown": 0.1}}]},
+        {"id": "project_n:test_hammer", "maxStack": 1, "parts": [{"part": "project_n:shape_hammer", "data": {"cooldown": 0.15}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_table", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 1}, "blocksPath": false, "health": 10, "provides": [{"tag": "project_n:surface_top", "at": "top"}], "look": {"pictures": ["things/table.png", "things/table_dark.png"], "size": [1.0, 0.9], "top": 0.7}, "loot": "project_n:loot.test_table"}},
+        {"id": "project_n:placeable_test_chair", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "blocksPath": false, "health": 8, "look": {"pictures": [["things/chair_0.png", "things/chair_1.png", "things/chair_2.png", "things/chair_3.png"]], "rotate": "four", "size": [0.6, 0.9]}, "loot": "project_n:loot.test_chair"}},
+        {"id": "project_n:placeable_test_cup", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.1}, "tier": "top", "health": 2, "requires": [{"rule": "project_n:under_tag", "tag": "project_n:surface_top"}], "look": {"pictures": ["things/cup.png"], "size": [0.2, 0.22]}, "loot": "project_n:loot.test_cup"}},
+        {"id": "project_n:placeable_test_candle", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.06}, "tier": "top", "health": 2, "requires": [{"rule": "project_n:under_tag", "tag": "project_n:surface_top"}], "look": {"pictures": ["things/candle.png"], "size": [0.12, 0.3]}, "loot": "project_n:loot.test_candle"}},
+        {"id": "project_n:placeable_test_rug", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "tier": "floor", "health": 5, "look": {"pictures": ["things/rug.png"], "size": [1.0, 1.0], "flat": true, "pivot": [0, 0]}, "loot": "project_n:loot.test_rug"}},
+        {"id": "project_n:placeable_test_frame", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "tier": "hang", "health": 3, "requires": [{"rule": "project_n:face_tag", "tag": "project_n:hang_face"}], "look": {"pictures": ["things/frame.png"], "size": [0.5, 0.4], "lift": 1.0}, "loot": "project_n:loot.test_frame"}},
+        {"id": "project_n:placeable_test_wall", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "health": 20, "provides": [{"tag": "project_n:hang_face", "at": "faces"}], "loot": "project_n:loot.test_wall"}},
+        {"id": "project_n:placeable_test_pebble", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.15}, "tier": "floor", "decor": true, "health": 1, "look": {"pictures": ["things/cup.png", "things/candle.png"], "size": [0.3, 0.3], "flat": true}, "loot": "project_n:loot.test_pebble"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.test_table", "rolls": 1, "entries": [{"item": "project_n:test_table"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_chair", "rolls": 1, "entries": [{"item": "project_n:test_chair"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_cup", "rolls": 1, "entries": [{"item": "project_n:test_cup"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_candle", "rolls": 1, "entries": [{"item": "project_n:test_candle"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_rug", "rolls": 1, "entries": [{"item": "project_n:test_rug"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_frame", "rolls": 1, "entries": [{"item": "project_n:test_frame"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."},
+        {"id": "project_n:loot.test_pebble", "rolls": 1, "entries": [{"item": "project_n:test_pebble"}], "description": "Temporary decor sample (PlaceablePlan PL7): gives itself back."},
+        {"id": "project_n:loot.test_wall", "rolls": 1, "entries": [{"item": "project_n:test_wall"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."}
+      ]
+    }
+  }
+}

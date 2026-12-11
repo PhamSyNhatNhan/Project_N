@@ -19,6 +19,8 @@ public static class PNRefusalCodes
         TooFar = Prefix + "too_far", ItemGone = Prefix + "item_gone", NotPlaced = Prefix + "not_placed", Style = Prefix + "style", NoGrid = Prefix + "no_grid";
     // Laying a ground (PNItemPlacing).
     public const string GroundThere = Prefix + "ground_there", NoSuchGround = Prefix + "no_such_ground";
+    // The shape hammer (PNItemPlacing.HammerShape, PL6).
+    public const string NothingToShape = Prefix + "nothing_to_shape", ShapeNotAllowed = Prefix + "shape_not_allowed", ShapeLocked = Prefix + "shape_locked";
     // Crafting and forging (PNCraftService, PNForgeService).
     public const string NotHost = Prefix + "not_host", Count = Prefix + "count", UnknownRecipe = Prefix + "unknown_recipe", UnknownStation = Prefix + "unknown_station", InStation = Prefix + "in_station",
         StationFar = Prefix + "station_far", NoBag = Prefix + "no_bag", MissingIngredients = Prefix + "missing_ingredients", TooManyStacks = Prefix + "too_many_stacks",
@@ -28,7 +30,7 @@ public static class PNRefusalCodes
     // Every base code (these and the placement reasons): each has a text in the base language tables (smoke checks it).
     public static IReadOnlyList<string> Base { get; } = Array.AsReadOnly(new[]
     {
-        Refused, NotHere, NoPlayer, HandsBusy, SlotEmpty, UnknownItem, NotUsed, NotReady, CannotUseNow, NoBuilding, NeedsCell, TooFar, ItemGone, NotPlaced, Style, NoGrid, GroundThere, NoSuchGround,
+        Refused, NotHere, NoPlayer, HandsBusy, SlotEmpty, UnknownItem, NotUsed, NotReady, CannotUseNow, NoBuilding, NeedsCell, TooFar, ItemGone, NotPlaced, Style, NoGrid, GroundThere, NoSuchGround, NothingToShape, ShapeNotAllowed, ShapeLocked,
         NotHost, Count, UnknownRecipe, UnknownStation, InStation, StationFar, NoBag, MissingIngredients, TooManyStacks, NotUpgraded, NoSocket, GemSlotEmpty, SocketTaken, SocketEmpty, NoStationOpen,
         NothingInStation, MaxLevel, BagFull,
         PNPlacementReasons.NoPlaceable, PNPlacementReasons.Direction, PNPlacementReasons.WorldFull, PNPlacementReasons.Outside, PNPlacementReasons.Solid, PNPlacementReasons.Taken, PNPlacementReasons.Ground,

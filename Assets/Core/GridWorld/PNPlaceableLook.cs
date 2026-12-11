@@ -163,6 +163,8 @@ public sealed class PNPlaceableLook
         else Ink = inkId;
     }
 
+    // A picture path as a look, an ambience kind or another picture list names it: "path.png" in `pack`, or "pack:path.png".
+    public static PNLookPicture ParsePicture(JToken token, string pack) => Picture(token, pack);
     private static PNLookPicture Picture(JToken token, string pack)
     {
         if (token?.Type != JTokenType.String) throw new FormatException("a look picture is a PNG path.");

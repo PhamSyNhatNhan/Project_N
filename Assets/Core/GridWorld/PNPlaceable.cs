@@ -24,6 +24,9 @@ public static class PNPlaceableLimits
 //     hanging thing needs at least one; without it a floor or standing thing needs buildable ground), origin ([x, z]: the footprint cell under the pointer, unturned; default the centre).
 //     PL3: dislodge ("drop" default: broken like any break when its requires no longer hold; "vanish": taken away).
 //     PL2: small ({"circle": r} or {"box": [w, d]} in metres, instead of footprint; tier floor (default) or top; never blocks the way; placed by a fine position), a top's area ([x0, z0, x1, z1] metres).
+//     PL8: ambience ([zones] around the thing, at most 2, rect or circle relative to its centre; see PNAmbienceZone).
+//     PL7: decor (false; true = only to look at: small, floor, none of interactable/work/station/requires/provides/dislodge/blocks*/spawn*; see Decor). A decor may name health and loot (breakable then
+//     defaults to true): they apply to a player's placed copy only, so a player can break what they put down; map decor has no id and is never hit.
 //     blocksSight, spawnBlock, spawnRateScale and safetyRadius are data for the spawner and the sight rules of later steps; this step only stores and validates them.
 public sealed class PNPlaceableSettings
 {
@@ -56,6 +59,12 @@ public sealed class PNPlaceableSettings
     public PNDislodge Dislodge { get; }
     // PL4: its 2D picture (Docs/PlaceablePlan.md 3.6); null = the placeholder marker as before.
     [JsonIgnore] public PNPlaceableLook Look { get; }
+    // PL7 (Docs/PlaceablePlan.md 3.9): only to look at. A decor is small (placed by a fine position), lies on the floor, takes no room (other things and decor overlap it), blocks nothing, has no
+    // conditions; it has no interactable, work or station. From a map or a scatter step it goes into the chunk's decor list (PNGridWorldData, no id, no code, never broken); a player's goes
+    // into the placed list like any thing, needs only reach and room in the world's count, and breaks by its health (and drops its loot) like any thing when the decor names them.
+    public bool Decor { get; }
+    // PL8 (Docs/PlaceablePlan.md 3.10): ambience zones around the thing; empty when it has none. A map decor does not show them (only a placed copy).
+    [JsonIgnore] public IReadOnlyList<PNAmbienceZone> Ambience { get; }
 
     // `pack`: the namespace a look picture without a pack is read from (the definition id's namespace).
     public PNPlaceableSettings(JToken data, string pack = "project_n")
@@ -63,6 +72,15 @@ public sealed class PNPlaceableSettings
         var obj = data as JObject ?? throw new FormatException("A placeable's data is an object.");
         foreach (var property in obj.Properties())
             if (Array.IndexOf(Fields, property.Name) < 0) throw new FormatException("Unknown placeable field: " + property.Name);
+        if (obj["decor"] != null && obj["decor"].Type != JTokenType.Boolean) throw new FormatException("placeable decor must be a boolean.");
+        Decor = obj["decor"] != null && (bool)obj["decor"];
+        if (Decor)
+        {
+            if (obj["small"] == null) throw new FormatException("a decor placeable is small ({\"circle\": r} or {\"box\": [w, d]} in metres): it is placed by a fine position.");
+            foreach (var field in new[] { "interactable", "work", "station", "requires", "provides", "dislodge", "blocksPath", "blocksSight", "spawnBlock", "spawnRateScale", "safetyRadius" })
+                if (obj[field] != null) throw new FormatException("a decor placeable has no " + field + " (it is only to look at).");
+            if (obj["tier"] != null && (string)obj["tier"] != "floor") throw new FormatException("a decor placeable lies on the floor tier.");
+        }
         if (obj["small"] != null)
         {
             if (obj["footprint"] != null) throw new FormatException("a placeable has a footprint (cells) or small (metres), not both.");
@@ -83,7 +101,7 @@ public sealed class PNPlaceableSettings
         if (Tier == PNPlaceTier.Hang && Depth != 1) throw new FormatException("a hanging placeable is one cell deep (footprint.depth 1).");
         BlocksPath = Bool(obj, "blocksPath", Tier == PNPlaceTier.Stand);
         if (BlocksPath && Tier != PNPlaceTier.Stand) throw new FormatException("only a standing placeable blocks the way.");
-        BlocksSight = Bool(obj, "blocksSight", false); Breakable = Bool(obj, "breakable", true); SpawnBlock = Bool(obj, "spawnBlock", false);
+        BlocksSight = Bool(obj, "blocksSight", false); Breakable = Bool(obj, "breakable", !Decor || obj["health"] != null); SpawnBlock = Bool(obj, "spawnBlock", false);
         Health = obj["health"] == null ? 10 : Int(obj, "health", "health");
         if (Health < 1 || Health > PNPlaceableLimits.MaxHealth) throw new FormatException("placeable health is 1 to " + PNPlaceableLimits.MaxHealth + ".");
         if (!Breakable && obj["health"] != null) throw new FormatException("placeable health needs breakable.");
@@ -92,6 +110,8 @@ public sealed class PNPlaceableSettings
         SafetyRadius = obj["safetyRadius"] == null ? 0 : Number(obj, "safetyRadius");
         if (SafetyRadius < 0 || SafetyRadius > PNPlaceableLimits.MaxSafetyRadius) throw new FormatException("placeable safetyRadius is 0 to " + PNPlaceableLimits.MaxSafetyRadius + " metres.");
         if (obj["work"] != null) Work = new PNPlaceableWork(obj["work"]);
+        // PL8: ambience zones around the thing (rect or circle relative to its centre, at most 2); drawn by each machine while the thing stands.
+        Ambience = obj["ambience"] == null ? (IReadOnlyList<PNAmbienceZone>)Array.Empty<PNAmbienceZone>() : PNAmbienceZone.ParseList(obj["ambience"], true);
         if (obj["interactable"] != null)
         {
             if (obj["interactable"].Type != JTokenType.String || !EveId.TryParse((string)obj["interactable"], out var interactableId)) throw new FormatException("placeable interactable must be a registered interactable definition id.");
@@ -169,7 +189,7 @@ public sealed class PNPlaceableSettings
         }
         return result.AsReadOnly();
     }
-    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params", "tier", "provides", "requires", "origin", "small", "dislodge", "look" };
+    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params", "tier", "provides", "requires", "origin", "small", "dislodge", "look", "decor", "ambience" };
     private static int Int(JObject obj, string field, string name)
         => obj[field]?.Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable " + name + " must be an integer.");
     private static bool Bool(JObject obj, string field, bool fallback)
@@ -266,6 +286,8 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
             if (loot != null) context.Require<PNLootTableDefinition>(loot, "placeable loot");
             var station = (data as JObject)?["station"];
             if (station != null) context.Require<PNStationDefinition>(station, "placeable station");
+            var ambience = (data as JObject)?["ambience"];
+            if (ambience != null) foreach (var zone in PNAmbienceZone.ParseList(ambience, true)) zone.ValidateReferences(context);
             // PL4b: a look that names an ink names a registered placeable ink (no field = PNPlaceableLook.DefaultInk, checked by the smoke suite for the base content; null = none).
             var lookInk = ((data as JObject)?["look"] as JObject)?["ink"];
             if (lookInk != null && lookInk.Type == JTokenType.String) context.Require<PNPlaceableInkDefinition>(lookInk, "placeable look ink");
@@ -389,6 +411,8 @@ public sealed class PNGridPlacements : IPNPlacementView
     private readonly Dictionary<int, IReadOnlyList<EveId>> groundTags = new Dictionary<int, IReadOnlyList<EveId>>();
     // PL2: the small things whose bounds overlap each cell (key: cell).
     private readonly Dictionary<long, List<int>> smalls = new Dictionary<long, List<int>>();
+    // PL7: a player's decor per cell, only to find it (a break, a pointer); it is never asked for room.
+    private readonly Dictionary<long, List<int>> decors = new Dictionary<long, List<int>>();
     // PL3: the LEANING TABLE: the things with `requires`, by block of BlockCells x BlockCells cells their cells reach into. A change asks only the blocks near it, never the whole list.
     private readonly Dictionary<long, List<int>> leaning = new Dictionary<long, List<int>>();
     public const int BlockCells = 16;
@@ -453,11 +477,19 @@ public sealed class PNGridPlacements : IPNPlacementView
     private PNPlacedObject Find(Dictionary<long, int> slots, long key) => slots.TryGetValue(key, out var id) ? byId[id] : null;
     public PNPlacedObject Get(int id) => byId.TryGetValue(id, out var value) ? value : null;
     public PNPlacedObject ByKey(string key) => key != null && byKey.TryGetValue(key, out var id) ? byId[id] : null;
-    // The thing a cell shows first: what stands on a top (on cells, then small), else the standing thing, else a small thing on the floor, else the floor thing (a hanging thing is found with HangAt).
+    // The thing a cell shows first: what stands on a top (on cells, then small), else the standing thing, else a small thing on the floor, else the floor thing, else a player's decor (the latest
+    // placed first; a hanging thing is found with HangAt).
     public PNPlacedObject At(int x, int z)
     {
         long key = Key(x, z);
-        return Find(top, key) ?? SmallIn(x, z, PNPlaceTier.Top) ?? Find(stand, key) ?? SmallIn(x, z, PNPlaceTier.Floor) ?? Find(floor, key);
+        return Find(top, key) ?? SmallIn(x, z, PNPlaceTier.Top) ?? Find(stand, key) ?? SmallIn(x, z, PNPlaceTier.Floor) ?? Find(floor, key) ?? DecorIn(x, z);
+    }
+    private PNPlacedObject DecorIn(int x, int z)
+    {
+        if (!data.InBounds(x, z) || !decors.TryGetValue(Key(x, z), out var ids)) return null;
+        var cell = PNPlacementFine.CellRect(x, z);
+        for (int i = ids.Count - 1; i >= 0; i--) { var o = byId[ids[i]]; if (PNPlacementFine.OverlapsRect(o.Shape, cell)) return o; }
+        return null;
     }
     // PL2: the small things whose shape reaches into a cell, and the one under a fine point (the latest placed first).
     public IEnumerable<PNPlacedObject> SmallsAt(int x, int z)
@@ -548,6 +580,7 @@ public sealed class PNGridPlacements : IPNPlacementView
         var shape = PNPlacementFine.Shape(definition.Settings.Small, px, pz, direction, data.GroundFactor);
         if (shape.X0 < 0 || shape.Z0 < 0 || shape.X1 > data.Width * PNPlacementFine.CellUnits || shape.Z1 > data.Depth * PNPlacementFine.CellUnits)
             return new PNPlacementCheck(PNPlacementReasons.Outside, "The thing leaves the world.");
+        if (definition.Settings.Decor) return PNPlacementCheck.Pass;   // PL7: a decor takes no room and needs nothing (decision 38: only reach, which the caller checks, and the count)
         var tier = definition.Settings.Tier; var cells = PNPlacementFine.Cells(shape); short? level = null;
         for (int cz = cells.Z0; cz <= cells.Z1; cz++) for (int cx = cells.X0; cx <= cells.X1; cx++)
         {
@@ -678,7 +711,8 @@ public sealed class PNGridPlacements : IPNPlacementView
         {
             if (!placed.IsSmall) { slots[SlotKey(settings.Tier, cx, cz, placed.Direction)] = placed.Id; continue; }
             if (!data.InBounds(cx, cz)) continue;
-            if (!smalls.TryGetValue(Key(cx, cz), out var ids)) smalls[Key(cx, cz)] = ids = new List<int>(1);
+            var index = settings.Decor ? decors : smalls;   // a decor takes no room: it has its own index, only to be found
+            if (!index.TryGetValue(Key(cx, cz), out var ids)) index[Key(cx, cz)] = ids = new List<int>(1);
             ids.Add(placed.Id);
         }
         foreach (var provide in settings.Provides) ForProvided(placed, provide, (index, key) =>
@@ -701,7 +735,8 @@ public sealed class PNGridPlacements : IPNPlacementView
         {
             if (placed.IsSmall)
             {
-                if (data.InBounds(cx, cz) && smalls.TryGetValue(Key(cx, cz), out var ids)) { ids.Remove(placed.Id); if (ids.Count == 0) smalls.Remove(Key(cx, cz)); }
+                var index = settings.Decor ? decors : smalls;
+                if (data.InBounds(cx, cz) && index.TryGetValue(Key(cx, cz), out var ids)) { ids.Remove(placed.Id); if (ids.Count == 0) index.Remove(Key(cx, cz)); }
                 continue;
             }
             long key = SlotKey(settings.Tier, cx, cz, placed.Direction);
@@ -784,6 +819,7 @@ public sealed class PNGridPlacements : IPNPlacementView
     private IEnumerable<int> Holders(PNPlacedObject placed)
     {
         var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
+        if (settings.Decor) yield break;   // a decor is in nobody's way and nothing is in its way
         for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
         {
             if (!data.InBounds(cx, cz)) continue;

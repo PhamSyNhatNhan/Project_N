@@ -51,17 +51,79 @@ public static class PNItemPlacing
         return new PNGridRegion(x, z, x + w - 1, z + d - 1);
     }
 
-    public static bool PlaceGround(EveRegistryHub hub, PNGridWorldData data, PNGridEditor editor, EveId ground, int x, int z, out string reason)
+    // PL6 (Docs/PlaceablePlan.md 3.8): a material that declares `autoShape` is rounded (with the same material around it) by its rules once the layer is in, on the host, unless `plain` (the player held
+    // Shift): then the square is put down HELD, so later rounding around it leaves it square too.
+    public static bool PlaceGround(EveRegistryHub hub, PNGridWorldData data, PNGridEditor editor, EveId ground, int x, int z, out string reason, bool plain = false)
     {
         if (!CanPlaceGround(hub, data, ground, x, z, out var edit, out reason)) return false;
+        var definition = hub.Grounds().TryGet(hub.Grounds().ResolveIdentity(ground), out var found) ? found : null;
+        bool shaped = definition != null && definition.AutoShape && definition.Rules.IsValid;
+        if (plain && shaped && edit.Layers != null && edit.Kind == PNGridEditKind.GroundLayer && edit.Index > 0)
+            edit = PNGridEdit.SetLayer(edit.X, edit.Z, edit.Index, edit.Layers[0].WithHeld(true));
         var batch = new PNGridEditBatch(); batch.Add(edit);
         var result = editor.Submit(batch);
-        reason = result.Reason; return result.Accepted;
+        reason = result.Reason;
+        if (result.Accepted && shaped && !plain) PNGroundAutoShaper.For(editor, hub).Request(x / data.GroundFactor, z / data.GroundFactor);
+        return result.Accepted;
+    }
+
+    // ---- the shape hammer (PL6, Docs/PlaceablePlan.md 3.8, decision 36) ----
+    // The last stop of the hammer: the layer is freed and its material's rules round it again.
+    public const string AutomaticShape = "automatic";
+
+    // The hammer's choices for a material: its allowed one-cell shapes, each variant, the square first (the same list as the map tool's hammer), then AutomaticShape.
+    public static List<(string Shape, int Variant)> HammerChoices(EveRegistryHub hub, PNGroundDefinition material)
+    {
+        var list = new List<(string, int)>();
+        if (material == null) return list;
+        foreach (var (id, shape) in PNGridMapContent.Of(hub).Shapes)
+        {
+            if (shape.IsMultiCell || !material.AllowsShape(id)) continue;
+            for (int v = 0; v < shape.Variants; v++) list.Add((id, v));
+        }
+        list.Add((AutomaticShape, 0));
+        return list;
+    }
+
+    // Whether the top layer of the ground cell of (x, z) can take `shape` (variant `variant`); `edit` is what would be submitted.
+    public static bool CanHammer(EveRegistryHub hub, PNGridWorldData data, int x, int z, string shape, int variant, out PNGridEdit edit, out string reason)
+    {
+        edit = default; reason = null;
+        if (!data.InBounds(x, z)) { reason = PNPlacementReasons.Outside; return false; }
+        int gx = x / data.GroundFactor, gz = z / data.GroundFactor, top = data.LayerCount(gx, gz) - 1;
+        // the bottom layer of a cell is always a full square
+        if (top < 1) { reason = PNRefusalCodes.NothingToShape; return false; }
+        var now = data.Layer(gx, gz, top);
+        if (now.InCluster || data.Shapes[now.Shape].IsMultiCell) { reason = PNRefusalCodes.ShapeLocked; return false; }
+        var cells = GroundCell(data, x, z);
+        if (shape == AutomaticShape)
+        {
+            edit = PNGridEdit.Shape(cells.X0, cells.Z0, top, now.Shape, now.Variant, now.Pinned, -1, 0);
+            return true;
+        }
+        var material = hub.Grounds().TryGet(EveId.Parse(data.Palette[now.Material]), out var found) ? found : null;
+        var geometry = shape == null ? null : PNGridMapContent.Of(hub).Shape(shape);
+        int index = geometry == null ? -1 : data.ShapeIndexOf(shape);
+        if (material == null || geometry == null || index < 0 || geometry.IsMultiCell || !material.AllowsShape(shape) || variant < 0 || variant >= geometry.Variants) { reason = PNRefusalCodes.ShapeNotAllowed; return false; }
+        edit = PNGridEdit.Shape(cells.X0, cells.Z0, top, index, variant, geometry.Variants > 1, -1, 1);
+        return true;
+    }
+
+    // Gives the top layer the shape through the edit gateway: a chosen shape is HELD (auto-shaping leaves it); AutomaticShape frees it and asks its material to round it again.
+    public static bool HammerShape(EveRegistryHub hub, PNGridWorldData data, PNGridEditor editor, int x, int z, string shape, int variant, out string reason)
+    {
+        if (!CanHammer(hub, data, x, z, shape, variant, out var edit, out reason)) return false;
+        var batch = new PNGridEditBatch(); batch.Add(edit);
+        var result = editor.Submit(batch);
+        reason = result.Reason;
+        if (result.Accepted && shape == AutomaticShape) PNGroundAutoShaper.For(editor, hub).Request(x / data.GroundFactor, z / data.GroundFactor);
+        return result.Accepted;
     }
 }
 
 // EN: The placing part of `project_n:item_use_slot` (Docs/PlaceablePlan.md 3.5, PL5): the bag slot, the cell (x, z), and optionally the direction `dir` 0..3, the picture style `style` 0..15 and, for a
 //     small thing, its fine position `px`, `pz` in ticks of the ground lattice (instead of the cell's centre). Missing fields keep the old meaning (direction 0, style 0, the cell's centre).
+//     PL6: `plain` true (the player held Shift) puts a ground down without rounding it.
 //     Parse checks the ranges only; the host's placement rules decide the rest.
 // VI: Phần đặt của lệnh dùng ô: ô túi, ô lưới, hướng, kiểu hình và vị trí mịn của đồ nhỏ; thiếu thì như cũ. Chỉ kiểm khoảng; luật đặt ở máy chủ quyết.
 public readonly struct PNPlaceRequest
@@ -70,9 +132,13 @@ public readonly struct PNPlaceRequest
     public readonly int Slot;
     public readonly int? X, Z, Px, Pz;
     public readonly int Direction, Style;
-    public PNPlaceRequest(int slot, int? x = null, int? z = null, int direction = 0, int style = 0, int? px = null, int? pz = null)
+    public readonly bool Plain;
+    // PL6, the shape hammer: the shape id (or PNItemPlacing.AutomaticShape) and its variant for the top layer of the ground cell of (x, z).
+    public readonly string Shape;
+    public readonly int Variant;
+    public PNPlaceRequest(int slot, int? x = null, int? z = null, int direction = 0, int style = 0, int? px = null, int? pz = null, bool plain = false, string shape = null, int variant = 0)
     {
-        Slot = slot; X = x; Z = z; Direction = direction; Style = style; Px = px; Pz = pz;
+        Slot = slot; X = x; Z = z; Direction = direction; Style = style; Px = px; Pz = pz; Plain = plain; Shape = shape; Variant = variant;
     }
     public bool HasCell => X.HasValue && Z.HasValue;
     public (int X, int Z)? Fine => Px.HasValue && Pz.HasValue ? (Px.Value, Pz.Value) : ((int, int)?)null;
@@ -86,6 +152,9 @@ public readonly struct PNPlaceRequest
         if (Direction != 0) o["dir"] = Direction;
         if (Style != 0) o["style"] = Style;
         if (Fine.HasValue) { o["px"] = Px.Value; o["pz"] = Pz.Value; }
+        if (Plain) o["plain"] = true;
+        if (Shape != null) o["shape"] = Shape;
+        if (Variant != 0) o["variant"] = Variant;
         return o;
     }
 
@@ -106,8 +175,17 @@ public readonly struct PNPlaceRequest
         int dir = Whole("dir", 0, 3) ?? 0, style = Whole("style", 0, MaxStyle) ?? 0;
         int? px = Whole("px", 0, MaxTick), pz = Whole("pz", 0, MaxTick);
         if (px.HasValue != pz.HasValue) bad = bad ?? PNPlacementReasons.Outside;
+        bool plain = false;
+        if (p["plain"] != null) { if (p["plain"].Type == JTokenType.Boolean) plain = (bool)p["plain"]; else bad = bad ?? PNPlacementReasons.Outside; }
+        string shape = null;
+        if (p["shape"] != null)
+        {
+            if (p["shape"].Type == JTokenType.String && ((string)p["shape"] == PNItemPlacing.AutomaticShape || ((string)p["shape"]).Length <= PNGridDecorLimits.IdChars && EveId.TryParse((string)p["shape"], out var shapeId) && shapeId.IsValid)) shape = (string)p["shape"];
+            else bad = bad ?? PNRefusalCodes.ShapeNotAllowed;
+        }
+        int variant = Whole("variant", 0, PNGroundLimits.MaxVariants - 1) ?? 0;
         refusal = bad;
-        return new PNPlaceRequest((int)slot, x, z, dir, style, px, pz);
+        return new PNPlaceRequest((int)slot, x, z, dir, style, px, pz, plain, shape, variant);
     }
 }
 
