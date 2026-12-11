@@ -11,7 +11,7 @@ using UnityEngine;
 // The placeables with pictures of the look review (namespace `review`; the pictures are the placeholder art written into a scratch pack that PNVisualPacks maps to `review`).
 public sealed class PNPlaceableLookReviewContent : EveIContentModule
 {
-    public static readonly string[] Ids = { "table", "cup", "candle", "tree", "rock", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing" };
+    public static readonly string[] Ids = { "table", "cup", "candle", "tree", "rock", "rock_plain", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing", "crate3d", "crate3d_bundle", "crate3d_plain", "conveyor3d", "conveyor3d_bundle", "model_missing" };
     private static void Add(EveRegistryHub hub, string name, string json)
     {
         var id = EveId.Parse("review:look_" + name);
@@ -24,6 +24,7 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "candle", "{'small':{'circle':0.06},'tier':'top','dislodge':'vanish','requires':[{'rule':'project_n:under_tag','tag':'project_n:surface_top'}],'look':{'pictures':['things/candle.png'],'size':[0.12,0.3]}}");
         Add(hub, "tree", "{'footprint':{'width':1,'depth':1},'health':30,'look':{'pictures':['things/tree.png'],'size':[1.6,2.6],'pivot':[0,0.25]}}");
         Add(hub, "rock", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/rock.png'],'size':[1.0,0.7],'pivot':[0,0.25]}}");
+        Add(hub, "rock_plain", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/rock.png'],'size':[1.0,0.7],'pivot':[0,0.25],'ink':null}}");   // PL4b: the same picture without ink
         Add(hub, "crate", "{'footprint':{'width':1,'depth':1},'health':20,'look':{'pictures':['things/crate.png'],'size':[0.9,0.9],'pivot':[0,0.05]}}");
         Add(hub, "rug", "{'footprint':{'width':2,'depth':2},'tier':'floor','look':{'pictures':['things/rug.png'],'size':[1.0,1.0],'flat':true,'pivot':[0,0]}}");
         Add(hub, "wall", "{'footprint':{'width':1,'depth':1},'provides':[{'tag':'project_n:hang_face','at':'faces'}]}");
@@ -31,6 +32,13 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "chair", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':[['things/chair_0.png','things/chair_1.png','things/chair_2.png','things/chair_3.png']],'rotate':'four','size':[0.6,0.9]}}");
         Add(hub, "stone", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/stone_floating.png'],'size':[0.9,0.6],'lift':0.8,'bob':{'amplitude':0.15,'period':2.5}}}");
         Add(hub, "pebble", "{'small':{'circle':0.2},'look':{'pictures':['things/rock.png'],'size':[0.4,0.28]}}");
+        // PL4c: 3D models, each shape from a glTF file of the pack and from the Unity bundle `review:pl4c_models` (the same meshes), one without ink, one missing
+        Add(hub, "crate3d", "{'footprint':{'width':2,'depth':2},'health':20,'look':{'models':['models/crate.glb'],'size':[0.9,0.9]}}");
+        Add(hub, "crate3d_bundle", "{'footprint':{'width':2,'depth':2},'look':{'models':[{'bundle':'pl4c_models','asset':'crate'}],'size':[0.9,0.9]}}");
+        Add(hub, "crate3d_plain", "{'footprint':{'width':2,'depth':2},'look':{'models':['models/crate.glb'],'size':[0.9,0.9],'ink':null}}");
+        Add(hub, "conveyor3d", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':['models/conveyor.glb'],'size':[1.0,0.6]}}");
+        Add(hub, "conveyor3d_bundle", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':[{'bundle':'pl4c_models','asset':'conveyor'}],'size':[1.0,0.6]}}");
+        Add(hub, "model_missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'models':['models/none.glb'],'size':[1,1]}}");
         Add(hub, "missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/none.png'],'size':[1,1]}}");
     }
 }
@@ -56,6 +64,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
     private int errors, checks;
     private readonly List<UnityEngine.Object> made = new List<UnityEngine.Object>();
     private int previousFrameRate, previousVSync; private bool previousBackground;
+    private AssetBundle modelBundle;
 
 #if UNITY_EDITOR
     [UnityEditor.InitializeOnLoadMethod] private static void Watch() { UnityEditor.EditorApplication.update += Poll; }
@@ -114,7 +123,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         float deadline = Time.realtimeSinceStartup + 20;
         while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
         try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
-        PNPlaceableLooks.Release();
+        PNPlaceableLooks.DetailOverride = 0; PNPlaceableLooks.MemoryBudgetOverride = 0; PNPlaceableLooks.Invalidate();
+        PNPlaceableModels.Invalidate(); PNPlaceableModels.BundleOverride = null; if (modelBundle != null) modelBundle.Unload(true);
         PNVisualPacks.Clear();   // the packs this review set (the game publishes its own when a session starts)
         Application.logMessageReceived -= Logged;
         Application.targetFrameRate = previousFrameRate; QualitySettings.vSyncCount = previousVSync; Application.runInBackground = previousBackground;
@@ -135,6 +145,11 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         var pack = Path.Combine(output, "pack");
         Check(PNPlaceablePlaceholderArt.WriteAll(pack, t => t.EncodeToPNG()) == PNPlaceablePlaceholderArt.Base.Length, "the placeholder pictures are written into a scratch pack");
         PNVisualPacks.Set("review", pack);
+        Check(PNPlaceablePlaceholderModels.WriteGlb(pack) == 2, "the placeholder models are written as glTF into the scratch pack");
+        var bundlePath = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".utmp", "PL4", "ModelBundle", PNPlaceablePlaceholderModels.BundleName);
+        modelBundle = File.Exists(bundlePath) ? AssetBundle.LoadFromFile(bundlePath) : null;
+        Check(modelBundle != null, "the placeholder model bundle (built in the Editor before Play Mode) loads: " + bundlePath);
+        PNPlaceableModels.BundleOverride = id => id == "review:pl4c_models" ? modelBundle : null;
 
         var documents = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "Mods"), Array.Empty<string>()).ReadDocuments().ToArray();
         runtime = gameObject.AddComponent<PNGridEditReviewRuntime>(); runtime.Documents = documents; runtime.Looks = true;
@@ -151,7 +166,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         Check(world.CanExecute, "the flat sandbox test world is ready");
         controller = PNGridWorldController.Find(world);
         var data = controller.Data; var p = controller.Placements; var host = controller.Host;
-        int lookPictures = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures()).Select(PNPlaceableLooks.Key).Distinct().Count();
+        int lookPictures = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Select(pic => PNPlaceableLooks.Key(pic, d.Settings.Look.Ink))).Distinct().Count();
         Check(PNPlaceableLooks.Ready && PNPlaceableLooks.Atlas != null && PNPlaceableLooks.PictureCount == lookPictures - 1 && PNPlaceableLooks.BrokenCount == 1,
             "the atlas holds every look picture of the session, the missing one is broken (" + PNPlaceableLooks.PictureCount + " pictures, " + PNPlaceableLooks.Atlas?.width + " x " + PNPlaceableLooks.Atlas?.height + ", " + PNPlaceableLooks.LoadMilliseconds.ToString("F1") + " ms)");
         Check(controller.Looks != null && !PNPlaceableLooks.Drawable(Def("missing")) && PNPlaceableLooks.Drawable(Def("table")), "the world has a look view; a definition with a broken picture is not drawable");
@@ -167,19 +182,50 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         var table = Put("table", 30, 26); var table2 = Put("table", 34, 26, 0, 1);
         Check(p.TryPlaceSmall(Def("cup"), PNPlacementFine.CellCentre(30, gf), PNPlacementFine.CellCentre(26, gf), 0, null, 0, out var cup, out var w1), "a cup on the table: " + w1);
         Check(p.TryPlaceSmall(Def("candle"), PNPlacementFine.CellCentre(31, gf), PNPlacementFine.CellCentre(26, gf), 0, null, 0, out var candle, out var w2), "a candle on the table: " + w2);
-        var tree = Put("tree", 26, 32); var rock = Put("rock", 38, 30); var crate = Put("crate", 29, 31);
+        var tree = Put("tree", 26, 32); var rock = Put("rock", 38, 30); var rockPlain = Put("rock_plain", 40, 30); var crate = Put("crate", 29, 31);
         var wall = Put("wall", 36, 33); var frame = Put("frame", 36, 33, 2);
         var chairs = Enumerable.Range(0, 4).Select(d => Put("chair", 30 + d * 2, 22, d)).ToList();
         var stone = Put("stone", 40, 26);
         var plain = Put("missing", 22, 30);
         var marker = p.TryPlace(session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(PNPlaceableIds.Marker), 20, 26, 0, out var m, out _) ? m : null;
         for (int i = 0; i < 8; i++) { controller.Pump(); yield return null; }
-        var shown = new[] { rug, table, table2, cup, candle, tree, rock, crate, frame, stone }.Concat(chairs).ToList();
+        var shown = new[] { rug, table, table2, cup, candle, tree, rock, rockPlain, crate, frame, stone }.Concat(chairs).ToList();
         Check(shown.All(x => controller.Looks.Shows(x.Id)) && !controller.Looks.Shows(wall.Id) && !controller.Looks.Shows(plain.Id), "every thing with a loaded look is drawn as a picture; the wall (no look) and the broken one are not");
         Check(GameObject.Find("marker " + plain.Id) != null && marker != null && GameObject.Find("marker " + marker.Id) != null && GameObject.Find("marker " + cup.Id) == null && GameObject.Find("marker " + table.Id) == null,
             "a thing without a look and one with a broken picture keep the placeholder marker; pictured things have none");
         Check(host.HideWall(26, 32) && host.HideWall(29, 31) && !host.HideWall(36, 33), "the wall blocks of a pictured tree and crate are hidden; a plain wall keeps its block");
         Check(controller.Looks.ChunkMeshes >= 2, "the pictures are gathered into chunk meshes (" + controller.Looks.ChunkMeshes + " meshes, one standing and one flat at least)");
+
+        // ---- PL4b: ink baked into the pictures ----
+        var rockLook = Def("rock").Settings.Look; var plainLook = Def("rock_plain").Settings.Look;
+        Check(rockLook.Ink == PNPlaceableLook.DefaultInk && !plainLook.Ink.IsValid && session.Registry.PlaceableInks().TryGet(PNPlaceableLook.DefaultInk, out _),
+            "a look without `ink` uses the registered default placeable ink; `ink: null` has none");
+        int inkedEntries = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Select(pic => (pic, d.Settings.Look.Ink))).Distinct().Count(e => e.Ink.IsValid) - 1;   // minus the missing picture
+        Check(PNPlaceableLooks.InkedCount == inkedEntries, "every readable picture with an ink is baked (" + PNPlaceableLooks.InkedCount + " of " + inkedEntries + ", " + PNPlaceableLooks.BakeMilliseconds.ToString("F1") + " ms)");
+        var rockPicture = rockLook.AllPictures().First();
+        bool hasInked = PNPlaceableLooks.TryGet(rockLook, rockPicture, out var inkedUv, out var inkedGrow), hasPlain = PNPlaceableLooks.TryGet(plainLook, rockPicture, out var plainUv, out var plainGrow);
+        Check(hasInked && hasPlain && inkedGrow.x > 0 && inkedGrow.y > 0 && plainGrow == Vector2.zero && inkedUv != plainUv,
+            "one picture with and without ink is two atlas entries; the inked one carries a border (" + inkedGrow.x.ToString("F3") + ", " + inkedGrow.y.ToString("F3") + "), the plain one none");
+        {
+            // the baked copy differs from the plain one inside the picture (the marks), read back from the atlas
+            var previous = RenderTexture.active;   // before the Blit, which makes its target active
+            var atlas = PNPlaceableLooks.Atlas; var readable = new RenderTexture(atlas.width, atlas.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); Graphics.Blit(atlas, readable);
+            RenderTexture.active = readable; var copy = new Texture2D(atlas.width, atlas.height, TextureFormat.RGBA32, false); copy.ReadPixels(new Rect(0, 0, atlas.width, atlas.height), 0, 0); copy.Apply(); RenderTexture.active = previous;
+            readable.Release(); Destroy(readable);
+            int samples = 0, differ = 0, outside = 0;
+            for (int i = 0; i < 40; i++) for (int j = 0; j < 40; j++)
+            {
+                float u = (i + .5f) / 40, v = (j + .5f) / 40;
+                var a = copy.GetPixelBilinear(Mathf.Lerp(plainUv.xMin, plainUv.xMax, u), Mathf.Lerp(plainUv.yMin, plainUv.yMax, v));
+                float iu = (inkedGrow.x + u) / (1 + 2 * inkedGrow.x), iv = (inkedGrow.y + v) / (1 + 2 * inkedGrow.y);
+                var b = copy.GetPixelBilinear(Mathf.Lerp(inkedUv.xMin, inkedUv.xMax, iu), Mathf.Lerp(inkedUv.yMin, inkedUv.yMax, iv));
+                if (a.a > .5f) { samples++; if (Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) > .04f) differ++; }
+            }
+            for (int i = 0; i < 40; i++) { var e = copy.GetPixelBilinear(Mathf.Lerp(inkedUv.xMin, inkedUv.xMax, .5f * inkedGrow.x / (1 + 2 * inkedGrow.x)), Mathf.Lerp(inkedUv.yMin, inkedUv.yMax, (i + .5f) / 40)); if (e.a > .1f) outside++; }
+            Destroy(copy);
+            Check(samples > 100 && differ > samples / 5, "the inked picture differs from the plain one inside the silhouette (" + differ + " of " + samples + " samples)");
+            Note("ink marks in the left border column of the inked rock: " + outside + " of 40 samples");
+        }
 
         // ---- a hit shakes a thing out of its chunk mesh and back ----
         p.Damage(crate.Id, 1);
@@ -225,6 +271,80 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         Aim(65, 14); Stand(65);
         yield return Capture(camera, "pitch65_close.png");
         Aim(50, 22);
+        {
+            // PL4b close-ups: the inked rock beside the plain one, then the same at the Low ground sharpness and under a tiny memory budget
+            var rocks = hostPosition + new Vector3(19.75f, 0, 15.25f);
+            void Close(float pitch, float distance) { cameraObject.transform.rotation = Quaternion.Euler(pitch, 0, 0); cameraObject.transform.position = rocks - cameraObject.transform.forward * distance; }
+            Close(50, 6); yield return Capture(camera, "ink_rocks.png");
+            Close(50, 12); cameraObject.transform.position = centre - cameraObject.transform.forward * 12 + new Vector3(-1.5f, 0, -1f); yield return Capture(camera, "ink_table.png");
+            int fullWidth = PNPlaceableLooks.Atlas.width; long fullBytes = PNPlaceableLooks.AtlasBytes;
+            Note("atlas at the device sharpness: " + PNPlaceableLooks.Atlas.width + " x " + PNPlaceableLooks.Atlas.height + ", " + (fullBytes / 1024) + " KB with mips, budget " + (PNPlaceableLooks.MemoryBudget >> 20) + " MB, detail halvings " + PNPlaceableLooks.DetailHalvings);
+            IEnumerator Rebuild()
+            {
+                PNPlaceableLooks.Invalidate();
+                while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null;
+                for (int i = 0; i < 4; i++) { controller.Pump(); yield return null; }
+            }
+            PNPlaceableLooks.DetailOverride = PNGroundDetails.LowPixelsPerMetre;
+            yield return Rebuild();
+            Check(PNPlaceableLooks.DetailHalvings == 1 && PNPlaceableLooks.AtlasBytes < fullBytes && controller.Looks.Shows(rock.Id) && controller.Looks.Shows(rockPlain.Id),
+                "at the Low sharpness every picture is halved once (" + PNPlaceableLooks.Atlas.width + " x " + PNPlaceableLooks.Atlas.height + ", " + (PNPlaceableLooks.AtlasBytes / 1024) + " KB) and the things are drawn again");
+            Close(50, 6); yield return Capture(camera, "ink_rocks_low.png");
+            PNPlaceableLooks.DetailOverride = 0; PNPlaceableLooks.MemoryBudgetOverride = Math.Max(1, fullBytes / 8);
+            yield return Rebuild();
+            Check(PNPlaceableLooks.BudgetHalvings >= 1 && PNPlaceableLooks.AtlasBytes <= PNPlaceableLooks.MemoryBudget && controller.Looks.Shows(rock.Id),
+                "above the memory budget the pictures are halved until the atlas fits (" + PNPlaceableLooks.BudgetHalvings + " halvings, " + (PNPlaceableLooks.AtlasBytes / 1024) + " KB of " + (PNPlaceableLooks.MemoryBudget / 1024) + " KB)");
+            PNPlaceableLooks.MemoryBudgetOverride = 0;
+            yield return Rebuild();
+            Check(PNPlaceableLooks.Atlas.width == fullWidth && PNPlaceableLooks.BudgetHalvings == 0 && PNPlaceableLooks.DetailHalvings == 0, "back at the device sharpness and budget the atlas is full size again");
+            Aim(50, 22);
+        }
+
+        // ---- PL4c: 3D models (glTF and bundle), with and without ink, beside the pictures ----
+        {
+            int modelKeys = PNPlaceableModels.Definitions(session.Registry).SelectMany(d => d.Settings.Look.Models.Select(mm => PNPlaceableModels.Key(mm, d.Settings.Look.Ink))).Distinct().Count();
+            Check(PNPlaceableModels.Ready && PNPlaceableModels.Count == modelKeys - 1 && PNPlaceableModels.BrokenCount == 1,
+                "every model of the session loads, the missing one is broken (" + PNPlaceableModels.Count + " models, " + PNPlaceableModels.LoadMilliseconds.ToString("F1") + " ms, mesh about " + (PNPlaceableModels.MeshBytes / 1024) + " KB, textures " + (PNPlaceableModels.TextureBytes / 1024) + " KB)");
+            Check(PNPlaceableModels.InkedTextures == 4, "the base colour textures of the inked models are baked (" + PNPlaceableModels.InkedTextures + ": crate and belt, glTF and bundle)");
+            Check(PNPlaceableModels.TryGet(Def("crate3d").Settings.Look, Def("crate3d").Settings.Look.Models[0], out var glbCrate) && PNPlaceableModels.TryGet(Def("crate3d_bundle").Settings.Look, Def("crate3d_bundle").Settings.Look.Models[0], out var bundleCrate)
+                && glbCrate.Mesh.vertexCount == bundleCrate.Mesh.vertexCount && Vector3.Distance(glbCrate.BottomCentre, bundleCrate.BottomCentre) < 1e-3f && Mathf.Abs(glbCrate.Bounds.Y1 - bundleCrate.Bounds.Y1) < 1e-3f,
+                "the glTF crate and the bundle crate come out the same (" + glbCrate.Mesh.vertexCount + " vertices, same box)");
+            Check(!PNPlaceableModels.Drawable(Def("model_missing")) && PNPlaceableModels.Drawable(Def("conveyor3d_bundle")) && !PNPlaceableLooks.Drawable(Def("crate3d")), "a definition with a missing model is not drawable; a model look is not a picture");
+            var c1 = Put("crate3d", 44, 28); var c2 = Put("crate3d_bundle", 47, 28); var c3 = Put("crate3d_plain", 50, 28);
+            var belts = Enumerable.Range(0, 4).Select(d => Put("conveyor3d", 44 + d * 3, 24, d)).ToList();
+            var beltB = Put("conveyor3d_bundle", 44, 20, 0);
+            var gone = Put("model_missing", 50, 20);
+            for (int i = 0; i < 4; i++) { controller.Pump(); yield return null; }
+            var models = new[] { c1, c2, c3, beltB }.Concat(belts).ToList();
+            Check(models.All(x => controller.Looks.Shows(x.Id) && controller.Looks.Models.Shows(x.Id)) && !controller.Looks.Shows(gone.Id) && GameObject.Find("marker " + gone.Id) != null,
+                "every thing with a loaded model is drawn as a model; the missing one keeps the marker");
+            Check(host.HideWall(44, 28) && host.HideWall(45, 29), "the wall blocks under a blocking model are hidden");
+            var pose = PNLookPlacement.ModelPose(belts[1], data.CellSize, null);
+            Check(pose.Turns == 1 && PNLookPlacement.ModelPose(belts[0], data.CellSize, null).Turns == 0, "a conveyor turned once is drawn turned a quarter (four real directions)");
+            p.Damage(c1.Id, 1);
+            yield return null; yield return null;
+            Check(controller.Looks.Models.Shows(c1.Id), "a hit model shakes and stays drawn");
+            yield return new WaitForSeconds(PNPlaceableLookView.ShakeSeconds + .2f);
+            Note("model draw calls in the last frame: " + controller.Looks.Models.DrawCallsLastFrame + ", rebuild " + controller.Looks.Models.RebuildMilliseconds.ToString("F2") + " ms");
+            var spot = hostPosition + new Vector3(23f, 0, 13f);
+            void Look(float pitch, float distance) { cameraObject.transform.rotation = Quaternion.Euler(pitch, 0, 0); cameraObject.transform.position = spot - cameraObject.transform.forward * distance; }
+            Look(50, 9); yield return Capture(camera, "models_50.png");
+            Look(30, 8); yield return Capture(camera, "models_30.png");
+            Look(65, 8); yield return Capture(camera, "models_65.png");
+            // beside the pictures (the inked rock, the pictured crate) and the stand-in character
+            body.transform.rotation = Quaternion.Euler(50, 0, 0); body.transform.position = hostPosition + new Vector3(21.25f, 0, 14.25f) + body.transform.up * .8f;
+            var near = hostPosition + new Vector3(20.5f, 0, 14.5f);
+            cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = near - cameraObject.transform.forward * 7;
+            yield return Capture(camera, "models_beside_pictures.png");
+            // the fade: the character just behind a crate
+            var behindCrate = hostPosition + new Vector3(22.5f, 0, 15.2f); var target = new GameObject("model fade target"); made.Add(target); target.transform.position = behindCrate;
+            body.transform.position = behindCrate + body.transform.up * .8f;
+            PNPlaceableLookView.FadeTarget = target.transform; Look(50, 9);
+            yield return Capture(camera, "models_fade.png");
+            PNPlaceableLookView.FadeTarget = null;
+            Stand(50);
+            Aim(50, 22);
+        }
 
         // ---- the table is broken: the cup falls (PL3) and leaves the picture list ----
         p.Break(table.Id);
@@ -241,7 +361,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
     {
         yield return new WaitForEndOfFrame();
         var target = RenderTexture.GetTemporary(1280, 720, 24, RenderTextureFormat.ARGB32);
-        var before = camera.targetTexture; camera.targetTexture = target; camera.Render(); camera.targetTexture = before;
+        var before = camera.targetTexture; camera.targetTexture = target; controller?.Looks?.Models?.Draw(camera); camera.Render(); camera.targetTexture = before;
         var previous = RenderTexture.active; RenderTexture.active = target;
         var image = new Texture2D(1280, 720, TextureFormat.RGB24, false); image.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); image.Apply();
         RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target);
@@ -302,7 +422,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
                 int n = Math.Min(1023, things.Count - start); var matrices = new Matrix4x4[n]; var anchors = new Vector4[n]; var rects = new Vector4[n]; var sizes = new Vector4[n];
                 for (int k = 0; k < n; k++)
                 {
-                    var q = PNLookPlacement.Quad(things[start + k], data.CellSize, null); PNPlaceableLooks.TryGet(q.Picture, out var uv);
+                    var q = PNLookPlacement.Quad(things[start + k], data.CellSize, null); PNPlaceableLooks.TryGet(things[start + k].Definition.Settings.Look, q.Picture, out var uv, out _);
                     anchors[k] = new Vector4(q.X, q.Y, q.Z, q.Phase); rects[k] = new Vector4(q.Mirror ? uv.xMax : uv.xMin, uv.yMin, q.Mirror ? uv.xMin : uv.xMax, uv.yMax); sizes[k] = new Vector4(q.Width, q.Height, q.BobAmplitude, q.BobPeriod);
                     matrices[k] = Matrix4x4.Translate(new Vector3(q.X, q.Y, q.Z));
                 }
@@ -317,6 +437,24 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Note($"COMPARE {count}: chunk meshes draw calls {chunkResult.draws:F0}, batches {chunkResult.batches:F0}, render {chunkResult.ms:F2} ms | instancing draw calls {instResult.draws:F0}, batches {instResult.batches:F0}, render {instResult.ms:F2} ms");
             yield return Capture(camera, "measure_" + count + ".png");
             Destroy(root);
+        }
+        // PL4c: 3D models drawn instanced (the model view), 2 500 and 10 000 crates
+        foreach (int count in new[] { 2500, 10000 })
+        {
+            var data = new PNGridWorldData(new PNGridWorldDescriptor(512, 512, .5f, "project_n:flat", 1), new[] { "project_n:grass" });
+            var editor = new PNGridEditor(data); var list = new PNGridPlacements(data, editor, i => true);
+            var crateDef = Def("crate3d"); int side = (int)Math.Ceiling(Math.Sqrt(count)), step = Math.Max(2, 500 / side);
+            for (int i = 0; i < count; i++) if (!list.TryPlace(crateDef, 4 + (i % side) * step, 4 + (i / side) * step, i & 3, null, 0, out _, out var why)) throw new Exception("crate " + i + ": " + why);
+            var root = new GameObject("Model Measure " + count); made.Add(root);
+            camera.transform.rotation = Quaternion.Euler(50, 0, 0); camera.transform.position = new Vector3(128, 0, 128) - camera.transform.forward * 330; camera.farClipPlane = 800;
+            var view = PNPlaceableLookView.Create(root.transform, data, list);
+            yield return null; yield return null;
+            yield return Sample(camera, 120, () => view.Models.Draw(camera));
+            var r = lastSample;
+            var crate = PNPlaceableModels.TryGet(crateDef.Settings.Look, crateDef.Settings.Look.Models[0], out var mm) ? mm : null;
+            Note($"MODELS {count} crates instanced: rebuild {view.Models.RebuildMilliseconds:F1} ms, draw calls {r.draws:F0}, batches {r.batches:F0}, render {r.ms:F2} ms, model mesh {crate?.Mesh.vertexCount} vertices, per thing 64 + 32 bytes of arrays (about {count * 96 / 1024} KB)");
+            yield return Capture(camera, "measure_models_" + count + ".png");
+            view.Dispose(); Destroy(view.gameObject); Destroy(root);
         }
         camera.farClipPlane = 200;
     }

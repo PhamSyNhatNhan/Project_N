@@ -12,7 +12,8 @@ public static class PNDamagePopupAuthoring
     {
         const string folder = "Assets/Resources/PNUI";
         if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/Resources", "PNUI");
-        var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(AssetDatabase.GUIDToAssetPath("14631e750c35ca24a8c8834f3c45a15c"));
+        // Philosopher Bold (SIL OFL, Assets/Game/PNFont), the face of the game UI; replaced VNF-Comic Sans (unclear licence) 2026-12-11.
+        var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(AssetDatabase.GUIDToAssetPath("e0dbe1f6a2f351849a5812b9e810bd93"));
         if (font == null) font = TMP_Settings.defaultFontAsset;
         if (font == null) throw new System.InvalidOperationException("Popup needs a TMP font.");
         var shader = Shader.Find("ProjectN/DamagePopupSDF");

@@ -23,6 +23,8 @@ public sealed class PNWorldBundleService : IDisposable
     }
     public void BindSession(EveSessionContext session)
     {if(closing)throw new ObjectDisposedException(nameof(PNWorldBundleService));sessions.Add(session,this);session.RegisterCleanup(()=>sessions.Remove(session),afterEntities:true);}
+    // PL4c: the service of a play, or null when none is attached (a session without bundle content).
+    public static PNWorldBundleService TryResolve(EveSessionContext session)=>session!=null&&sessions.TryGetValue(session,out var service)?service:null;
     public static PNWorldBundleService Resolve(EveSessionContext session)=>sessions.TryGetValue(session,out var service)?service:throw new InvalidOperationException("No selected bundle content attached to this play.");
     public PNWorldBundleLease Acquire(string id)
     {

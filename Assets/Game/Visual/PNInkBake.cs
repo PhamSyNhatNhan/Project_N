@@ -98,6 +98,42 @@ public static class PNInkBake
         Graphics.Blit(source, target, m, 0);
     }
     private static Material gpuMaterial;
+
+    // The preset of a registered ink (ground or placeable inks share these numbers; `scale` is read separately by the caller).
+    public static Preset PresetOf(PNInkNumbersDefinition ink)
+    {
+        if (ink == null) throw new System.ArgumentNullException(nameof(ink));
+        float V(string n) => (float)ink.Value(n);
+        return new Preset
+        {
+            Paper = V("paper"), PaperScale = V("paperScale"), Outline = V("outline"), Sketch = V("sketch"), Drawn = V("drawn"), DryInk = V("dryInk"), Hatch = V("hatch"),
+            HatchCoverage = V("hatchCoverage"), Pigment = V("pigment"), Wobble = V("wobble"), Loose = V("loose"), DryFiber = V("dryFiber"),
+            Ink = new Color32(ink.InkRed, ink.InkGreen, ink.InkBlue, ink.InkAlpha)
+        };
+    }
+
+    // CPU copy with marks (Docs/PlaceablePlan.md 3.15, PL4b, placeable pictures): `source` padded by `border` transparent texels on every side, drawn with `preset` at `scale` (source texels per
+    // screen pixel at the reference game scale, as BakeInto) and read back into a new readable texture of (w + 2 border) x (h + 2 border). The source is not modified or destroyed.
+    public static Texture2D BakeCopy(Texture2D source, Preset preset, float scale, int border)
+    {
+        if (source == null) throw new System.ArgumentNullException(nameof(source));
+        if (border < 0) throw new System.ArgumentOutOfRangeException(nameof(border));
+        var padded = Pad(source, border); int W = padded.width, H = padded.height;
+        var rt = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); var previous = RenderTexture.active;
+        try
+        {
+            BakeInto(padded, rt, preset, scale);
+            RenderTexture.active = rt;
+            var baked = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            baked.ReadPixels(new Rect(0, 0, W, H), 0, 0); baked.Apply(false);
+            return baked;
+        }
+        finally
+        {
+            RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt);
+            if (Application.isPlaying) Object.Destroy(padded); else Object.DestroyImmediate(padded);
+        }
+    }
     public static void Release()
     {
         if (material != null) { if (Application.isPlaying) Object.Destroy(material); else Object.DestroyImmediate(material); material = null; }

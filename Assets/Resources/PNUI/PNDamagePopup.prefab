@@ -26,6 +26,7 @@ RectTransform:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6252066475031850917}
+  serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 0.4, y: 0.4, z: 0.4}
@@ -108,8 +109,8 @@ MonoBehaviour:
     m_PersistentCalls:
       m_Calls: []
   m_text: 10
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 14631e750c35ca24a8c8834f3c45a15c, type: 2}
+  m_TextDirection: 0
+  m_fontAsset: {fileID: 11400000, guid: e0dbe1f6a2f351849a5812b9e810bd93, type: 2}
   m_sharedMaterial: {fileID: 2100000, guid: b64426c010d72e54cab32eb835b4483c, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
@@ -162,6 +163,7 @@ MonoBehaviour:
   checkPaddingRequired: 0
   m_isRichText: 1
   m_EmojiFallbackSupport: 1
+  m_EnableAdvancedText: 0
   m_parseCtrlCharacters: 1
   m_isOrthographic: 0
   m_isCullingEnabled: 0
@@ -197,11 +199,11 @@ MonoBehaviour:
   Lifetime: 0.55
   Rise: 0.45
   GlowIntensity: 7
-  ElementIconScale: 0.8
   CriticalGlowIntensity: 7
   CriticalScaleMultiplier: 1.125
   FadeStart: 0.65
   Icons: {fileID: 11400000, guid: bba7275b9aa48844398e9a72158d27e9, type: 2}
+  ElementIconScale: 0.8
   Elements:
   - ElementId: project_n:fire
     SpriteName: fire

@@ -28,6 +28,8 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private readonly Dictionary<int, float> loose = new Dictionary<int, float>();   // id -> time the shake ends
     private Mesh looseMesh; private GameObject looseObject;
     private bool disposed;
+    // PL4c: the things whose look is a 3D model (instanced, same events and fade).
+    public PNPlaceableModelView Models { get; private set; }
 
     private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; }
 
@@ -36,7 +38,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     public int Rebuilds { get; private set; }
     public double RebuildMilliseconds { get; private set; }
     public int LooseCount => loose.Count;
-    public bool Shows(int id) => chunkOf.ContainsKey(id);
+    public bool Shows(int id) => chunkOf.ContainsKey(id) || Models != null && Models.Shows(id);
     public bool IsLoose(int id) => loose.ContainsKey(id);
 
     public static PNPlaceableLookView Create(Transform worldRoot, PNGridWorldData data, PNGridPlacements placements)
@@ -47,12 +49,18 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         view.data = data; view.placements = placements; view.root = go.transform;
         placements.Added += view.OnAdded; placements.Removed += view.OnRemoved; placements.Hit += view.OnHit;
         PNPlaceableLooks.Changed += view.OnAtlas;
+        view.Models = new PNPlaceableModelView(data, placements, go.transform, view.SupportOf);
+        PNPlaceableModels.Changed += view.Models.Reload;
         foreach (var placed in placements.All) view.OnAdded(placed);
         return view;
     }
 
     // True when the thing is drawn as a picture (it has a look and its pictures loaded); the controller then gives it no placeholder marker.
-    public static bool Draws(PNPlacedObject placed) => placed?.Definition.Settings.Look != null && PNPlaceableLooks.Drawable(placed.Definition);
+    public static bool Draws(PNPlacedObject placed)
+    {
+        var look = placed?.Definition.Settings.Look;
+        return look != null && (look.IsModel ? PNPlaceableModels.Drawable(placed.Definition) : PNPlaceableLooks.Drawable(placed.Definition));
+    }
 
     private void OnAtlas() { chunkOf.Clear(); foreach (var c in chunks.Values) { c.Ids.Clear(); } foreach (var p in placements.All) OnAdded(p); foreach (var k in chunks.Keys) dirty.Add(k); }
 
@@ -65,6 +73,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 
     private void OnAdded(PNPlacedObject placed)
     {
+        if (placed.Definition.Settings.Look?.IsModel == true) { Models.Added(placed); return; }
         if (!Draws(placed)) return;
         int index = ChunkIndex(placed);
         if (!chunks.TryGetValue(index, out var chunk)) chunks[index] = chunk = new Chunk();
@@ -74,6 +83,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
     private void OnRemoved(PNPlacedObject placed)
     {
+        Models.Removed(placed);
         loose.Remove(placed.Id);
         if (chunkOf.TryGetValue(placed.Id, out var index)) { chunkOf.Remove(placed.Id); if (chunks.TryGetValue(index, out var chunk)) chunk.Ids.Remove(placed.Id); dirty.Add(index); }
         MarkAround(placed);
@@ -86,6 +96,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
     private void OnHit(PNPlacedObject placed)
     {
+        Models.Hit(placed);
         if (!chunkOf.TryGetValue(placed.Id, out var index)) return;
         bool was = loose.ContainsKey(placed.Id);
         loose[placed.Id] = Time.time + ShakeSeconds;
@@ -126,13 +137,15 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private void AddQuad(PNPlacedObject placed, Vector3 shake)
     {
         var support = SupportOf(placed); var quad = PNLookPlacement.Quad(placed, data.CellSize, support);
-        if (!PNPlaceableLooks.TryGet(quad.Picture, out var uv)) return;
+        if (!PNPlaceableLooks.TryGet(placed.Definition.Settings.Look, quad.Picture, out var uv, out var grow)) return;
         float u0 = quad.Mirror ? uv.xMax : uv.xMin, u1 = quad.Mirror ? uv.xMin : uv.xMax, hw = quad.Width * .5f, h = quad.Height;
+        // PL4b: the baked copy carries an ink border; the quad grows by the same share so the picture keeps its size and place (`size` is the picture without the border).
+        float gx = hw * (1 + 2 * grow.x), gy0 = -h * grow.y, gy1 = h * (1 + grow.y);
         var anchor = new Vector3(quad.X, data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1)) + quad.Y, quad.Z) + shake;
         var extra = new Vector4(quad.Phase, quad.SupportZ - quad.Z, hw, h); float onTop = support != null ? 1f : 0f;
         int b = positions.Count;
         void Corner(float x, float y, float u, float v) { positions.Add(anchor); uvs.Add(new Vector4(u, v, quad.Y, onTop)); corners.Add(new Vector4(x, y, quad.BobAmplitude, quad.BobPeriod)); extras.Add(extra); }
-        Corner(-hw, 0, u0, uv.yMin); Corner(hw, 0, u1, uv.yMin); Corner(hw, h, u1, uv.yMax); Corner(-hw, h, u0, uv.yMax);
+        Corner(-gx, gy0, u0, uv.yMin); Corner(gx, gy0, u1, uv.yMin); Corner(gx, gy1, u1, uv.yMax); Corner(-gx, gy1, u0, uv.yMax);
         indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
     }
 
@@ -220,7 +233,8 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
         }
         RebuildLoose();
-        Drawn = chunkOf.Count;
+        Models.Draw();
+        Drawn = chunkOf.Count + Models.Drawn;
     }
 
     // Whom things fade for when no local actor is followed (a tool's view, the checks); null = the local world context's actor.
@@ -258,6 +272,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         if (disposed) return; disposed = true;
         if (placements != null) { placements.Added -= OnAdded; placements.Removed -= OnRemoved; placements.Hit -= OnHit; }
         PNPlaceableLooks.Changed -= OnAtlas;
+        if (Models != null) { PNPlaceableModels.Changed -= Models.Reload; Models.Dispose(); }
         foreach (var chunk in chunks.Values)
         {
             if (chunk.Solid != null) DestroyImmediate(chunk.Solid); if (chunk.Flat != null) DestroyImmediate(chunk.Flat);

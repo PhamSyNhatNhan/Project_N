@@ -21,7 +21,8 @@ Presentation failures are logged without undoing or retrying committed damage.
 - PNDamagePopup Inspector: Lifetime (.55 seconds), Rise (.45 units), Glow Intensity
   (7), Critical Glow Intensity (7), Fade Start (.65), Scale curve. Base prefab scale
   is .4; Critical Scale Multiplier1.125 makes critical base scale.45. The existing
-  pulse curve multiplies these scales. Edit TMP font size/alignment and the material on the
+  pulse curve multiplies these scales. The font is Philosopher Bold (SIL OFL, TMP asset
+  `Assets/Game/PNFont/Philosopher-Bold SDF.asset`, since 2026-12-11). Edit TMP font size/alignment and the material on the
   prefab. Numbers face Camera.main, rise, shrink and fade. Three alternating lanes
   separate consecutive hits without consuming gameplay random state.
 - Pool API: PNStat.DamagePopupPool exposes active/inactive counts and active

@@ -266,6 +266,9 @@ public sealed class PNPlaceableDefinition : PNInstanceDefinition
             if (loot != null) context.Require<PNLootTableDefinition>(loot, "placeable loot");
             var station = (data as JObject)?["station"];
             if (station != null) context.Require<PNStationDefinition>(station, "placeable station");
+            // PL4b: a look that names an ink names a registered placeable ink (no field = PNPlaceableLook.DefaultInk, checked by the smoke suite for the base content; null = none).
+            var lookInk = ((data as JObject)?["look"] as JObject)?["ink"];
+            if (lookInk != null && lookInk.Type == JTokenType.String) context.Require<PNPlaceableInkDefinition>(lookInk, "placeable look ink");
             // PL1: the tags it provides are registered; each condition names a registered rule that accepts its arguments.
             if ((data as JObject)?["provides"] is JArray provides) foreach (var entry in provides) context.Require<PNPlacementTagDefinition>(entry["tag"], "placeable provides tag");
             if ((data as JObject)?["requires"] is JArray requires)

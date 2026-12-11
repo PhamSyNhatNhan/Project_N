@@ -4,7 +4,7 @@ using EveEngine;
 using UnityEngine;
 
 // EN: Applies a changed ground sharpness to the grid worlds that are loaded. The Settings Save raises PNSettingsService.GroundDetailChanged (only allowed in the Title or the Hall): every view lets its
-//     pictures and baker go, the shared looks are rebuilt at the new picture size in steps, and each view bakes its ring again. It happens behind the opaque Settings screen, so there is no loading cover.
+//     pictures and baker go, the shared looks are rebuilt at the new picture size in steps (the placeable picture atlas too, PL4b), and each view bakes its ring again. It happens behind the opaque Settings screen, so there is no loading cover.
 //     With no grid world loaded there is nothing to do: the next one loads at the new size. Machine-local presentation: nothing is sent, mods are not involved.
 // VI: Đổi độ nét nền thì các thế giới ô đang mở vẽ lại nền: nhả ảnh, dựng lại ảnh vật liệu theo bước, rồi nướng lại.
 public sealed class PNGroundDetailApply : MonoBehaviour
@@ -30,6 +30,8 @@ public sealed class PNGroundDetailApply : MonoBehaviour
         float density = PNGroundView.Density;
         foreach (var view in PNGroundView.Live) view.Suspend();           // before the looks are released: a baker holds them
         while (PNGroundView.Live.Count > 0 && !PNGroundLooks.Prepare(registry, PNGroundLooks.PictureSizeFor(density), 8)) yield return null;
+        // PL4b: the placeable pictures follow the same sharpness (Low halves them once); their views redraw when the new atlas is ready (PNPlaceableLooks.Changed).
+        if (PNPlaceableLooks.Ready) { PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(registry, 8)) yield return null; }
         var views = new System.Collections.Generic.List<PNGroundView>(PNGroundView.Live);
         foreach (var view in views)
         {

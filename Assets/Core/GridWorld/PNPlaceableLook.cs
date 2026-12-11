@@ -5,13 +5,19 @@ using EveEngine;
 using Newtonsoft.Json.Linq;
 
 // EN: The 2D picture of a placeable (Docs/PlaceablePlan.md 3.6, PL4): the `look` block of the payload. Pure data and math (no Unity), so the smoke suite checks parsing and where each picture stands.
-//     {"pictures": [style, ...], "rotate": "none" | "flip" (default) | "four", "size": [w, h], "pivot": [x, z], "lift": m, "top": m, "bob": {"amplitude": m, "period": s}, "flat": bool}
+//     {"pictures": [style, ...], "rotate": "none" | "flip" (default) | "four", "size": [w, h], "pivot": [x, z], "lift": m, "top": m, "bob": {"amplitude": m, "period": s}, "flat": bool, "ink": id | null}
 //     - pictures: one entry per style (the style number a placed thing carries picks one, modulo the count); with rotate "four" an entry is a list of four pictures, one per direction 0..3.
 //       A picture is a PNG path inside a pack: "things/table.png" reads the pack of the definition's id namespace, "project_n:things/table.png" names the pack (a mod reusing a base picture).
 //     - rotate: none (direction never changes the picture), flip (odd directions mirror it), four (a picture per direction).
 //     - size: the picture's width and height in metres (it stands up toward the camera like a puppet); pivot: where its bottom centre stands, metres from the default point (the middle of the
 //       footprint's edge nearest the camera), turned with the thing; lift: raised by so much; top: the height of this thing's top surface in its picture (what stands on its top is lifted by it);
 //       bob: a slow up-and-down in the shader, its phase from the thing's id; flat: lies on the ground instead of standing (a rug), drawn see-through before the puppets.
+//     - ink (PL4b, plan 3.15): the registered placeable ink the pictures are baked with when the atlas is built (always baked, like the ground); without the field DefaultInk, null = no ink.
+//     - models (PL4c, plan 3.16), instead of pictures: one 3D model per style, really turned (rotate none or four, default four; flip is refused; a style is ONE model, not four). A model is
+//       "models/crate.glb" (glTF .glb or .gltf inside a pack, "ns:path" names the pack) or {"bundle": key or "ns:key", "asset": name} (a Unity asset bundle of the pack's asset catalogue, PC only).
+//       Its forward (+Z in glTF and in Unity) is turned toward the camera at direction 0. size [w, h]: the model is scaled uniformly to fit w (its wider ground extent) and h (its height);
+//       pivot: where its bottom centre stands, metres from the MIDDLE of the footprint (a hanging one: the middle of the face it hangs on), turned with the thing. lift, top, bob, ink as for
+//       pictures; flat is refused.
 // VI: Hình 2D của vật đặt (PL4): khối `look`. Dữ liệu và toán thuần, kiểm bằng smoke.
 public enum PNLookRotate : byte { None = 0, Flip = 1, Four = 2 }
 
@@ -21,6 +27,41 @@ public readonly struct PNLookPicture
     public string Path { get; }
     public PNLookPicture(string pack, string path) { Pack = pack; Path = path; }
     public override string ToString() => Pack + ":" + Path;
+}
+
+// PL4c: where a model is read: a glTF file in a pack (Pack + Path) or an asset of a Unity bundle (Bundle id + Asset).
+public readonly struct PNLookModel
+{
+    public string Pack { get; }
+    public string Path { get; }
+    public string Bundle { get; }
+    public string Asset { get; }
+    public bool IsBundle => Bundle != null;
+    private PNLookModel(string pack, string path, string bundle, string asset) { Pack = pack; Path = path; Bundle = bundle; Asset = asset; }
+    public override string ToString() => IsBundle ? "bundle " + Bundle + "/" + Asset : Pack + ":" + Path;
+
+    public static PNLookModel Parse(JToken token, string pack)
+    {
+        if (token?.Type == JTokenType.String)
+        {
+            var text = (string)token; int colon = text.IndexOf(':');
+            string owner = pack, path = text;
+            if (colon >= 0) { owner = text.Substring(0, colon); path = text.Substring(colon + 1); if (!EveId.TryParse(owner + ":x", out _)) throw new FormatException("a look model's pack is a namespace: " + text); }
+            if (path.Length == 0 || path.Length > 256 || !(path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase)) || path.StartsWith("/") || path.StartsWith("\\") || path.Split('/', '\\').Any(part => part == ".." || part.Length == 0))
+                throw new FormatException("a look model is a relative .glb or .gltf path inside its pack: " + text);
+            return new PNLookModel(owner, path.Replace('\\', '/'), null, null);
+        }
+        if (token is JObject obj)
+        {
+            if (obj.Properties().Any(p => p.Name != "bundle" && p.Name != "asset")) throw new FormatException("a bundle look model is {\"bundle\", \"asset\"}.");
+            if (obj["bundle"]?.Type != JTokenType.String || obj["asset"]?.Type != JTokenType.String) throw new FormatException("a bundle look model names its bundle and asset.");
+            var key = (string)obj["bundle"]; var asset = (string)obj["asset"];
+            if (!EveId.TryParse(key.Contains(":") ? key : pack + ":" + key, out var id) || !id.IsValid) throw new FormatException("a look model's bundle is a key or an id: " + key);
+            if (asset.Length == 0 || asset.Length > 256) throw new FormatException("a look model's asset is a name of 1 to 256 characters.");
+            return new PNLookModel(id.Namespace, null, id.ToString(), asset);
+        }
+        throw new FormatException("a look model is a glTF path or {\"bundle\", \"asset\"}.");
+    }
 }
 
 public static class PNLookLimits
@@ -43,19 +84,36 @@ public sealed class PNPlaceableLook
     public double BobAmplitude { get; }
     public double BobPeriod { get; }
     public bool Flat { get; }
+    // PL4c: the models of a 3D look ([style]); empty for a picture look (and Styles is empty for a model look).
+    public IReadOnlyList<PNLookModel> Models { get; }
+    public bool IsModel => Models.Count > 0;
+    // The placeable ink its pictures are baked with; not valid (default) when the look has `"ink": null`.
+    public EveId Ink { get; }
+    public static readonly EveId DefaultInk = EveId.Parse("project_n:ink.placeable");
 
-    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat" };
+    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "models" };
 
     // `pack`: the namespace of the definition's id, where a picture without a pack is read.
     public PNPlaceableLook(JToken token, string pack)
     {
         if (!(token is JObject obj)) throw new FormatException("placeable look is an object.");
         foreach (var property in obj.Properties()) if (!Fields.Contains(property.Name)) throw new FormatException("Unknown look field: " + property.Name);
-        var rotateText = obj["rotate"] == null ? "flip" : obj["rotate"].Type == JTokenType.String ? (string)obj["rotate"] : null;
+        bool model = obj["models"] != null;
+        if (model == (obj["pictures"] != null)) throw new FormatException("a look has pictures or models (one of them).");
+        var rotateText = obj["rotate"] == null ? (model ? "four" : "flip") : obj["rotate"].Type == JTokenType.String ? (string)obj["rotate"] : null;
         Rotate = rotateText == "none" ? PNLookRotate.None : rotateText == "flip" ? PNLookRotate.Flip : rotateText == "four" ? PNLookRotate.Four : throw new FormatException("look rotate is none, flip or four.");
-        if (!(obj["pictures"] is JArray pictures) || pictures.Count == 0 || pictures.Count > PNLookLimits.MaxStyles) throw new FormatException("look pictures is a list of 1 to " + PNLookLimits.MaxStyles + " styles.");
         var styles = new List<IReadOnlyList<PNLookPicture>>();
-        foreach (var entry in pictures)
+        var models = new List<PNLookModel>();
+        if (model)
+        {
+            if (Rotate == PNLookRotate.Flip) throw new FormatException("a model look turns for real: rotate is none or four, not flip.");
+            if (obj["flat"] != null) throw new FormatException("a model look cannot lie flat.");
+            if (!(obj["models"] is JArray list) || list.Count == 0 || list.Count > PNLookLimits.MaxStyles) throw new FormatException("look models is a list of 1 to " + PNLookLimits.MaxStyles + " styles.");
+            foreach (var entry in list) models.Add(PNLookModel.Parse(entry, pack));
+        }
+        var pictures = obj["pictures"] as JArray;
+        if (!model && (pictures == null || pictures.Count == 0 || pictures.Count > PNLookLimits.MaxStyles)) throw new FormatException("look pictures is a list of 1 to " + PNLookLimits.MaxStyles + " styles.");
+        foreach (var entry in pictures ?? new JArray())
         {
             if (Rotate == PNLookRotate.Four)
             {
@@ -65,6 +123,7 @@ public sealed class PNPlaceableLook
             else styles.Add(new[] { Picture(entry, pack) });
         }
         Styles = styles.AsReadOnly();
+        Models = models.AsReadOnly();
         var size = Pair(obj["size"], "look size is [width, height] in metres.");
         if (size == null || !(size.Value.A > 0) || !(size.Value.B > 0) || size.Value.A > PNLookLimits.MaxSize || size.Value.B > PNLookLimits.MaxSize) throw new FormatException("look size is [width, height], each above 0 and at most " + PNLookLimits.MaxSize + " metres.");
         Width = size.Value.A; Height = size.Value.B;
@@ -81,6 +140,11 @@ public sealed class PNPlaceableLook
         }
         if (obj["flat"] != null && obj["flat"].Type != JTokenType.Boolean) throw new FormatException("look flat is true or false.");
         Flat = obj["flat"] != null && (bool)obj["flat"];
+        var ink = obj["ink"];
+        if (ink == null) Ink = DefaultInk;
+        else if (ink.Type == JTokenType.Null) Ink = default;
+        else if (ink.Type != JTokenType.String || !EveId.TryParse((string)ink, out var inkId) || !inkId.IsValid) throw new FormatException("look ink is a placeable ink id or null.");
+        else Ink = inkId;
     }
 
     private static PNLookPicture Picture(JToken token, string pack)
@@ -114,9 +178,13 @@ public sealed class PNPlaceableLook
     // Every picture the look names (for the atlas).
     public IEnumerable<PNLookPicture> AllPictures() => Styles.SelectMany(s => s);
 
+    // The model of a style (a model look).
+    public PNLookModel ModelOf(int style) => Models[((style % Models.Count) + Models.Count) % Models.Count];
+
     // The picture of a style and direction, and whether it is mirrored.
     public (PNLookPicture Picture, bool Mirror) PictureOf(int style, int direction)
     {
+        if (IsModel) throw new InvalidOperationException("a model look has no pictures.");
         var entry = Styles[((style % Styles.Count) + Styles.Count) % Styles.Count];
         direction &= 3;
         if (Rotate == PNLookRotate.Four) return (entry[direction], false);
@@ -145,6 +213,21 @@ public readonly struct PNLookQuad
     {
         X = x; Y = y; Z = z; Width = width; Height = height; Mirror = mirror; Picture = picture; BobAmplitude = bobAmplitude; BobPeriod = bobPeriod; Phase = phase; SupportZ = supportZ; Flat = flat;
     }
+}
+
+// PL4c: where one placed thing's model stands (the world's local metres; Y above the ground under it), its quarter turns (0..3, the same way as Turn) and model.
+public readonly struct PNLookModelPose
+{
+    public float X { get; }
+    public float Y { get; }
+    public float Z { get; }
+    public int Turns { get; }
+    public PNLookModel Model { get; }
+    public float BobAmplitude { get; }
+    public float BobPeriod { get; }
+    public float Phase { get; }
+    public PNLookModelPose(float x, float y, float z, int turns, PNLookModel model, float bobAmplitude, float bobPeriod, float phase)
+    { X = x; Y = y; Z = z; Turns = turns; Model = model; BobAmplitude = bobAmplitude; BobPeriod = bobPeriod; Phase = phase; }
 }
 
 public static class PNLookPlacement
@@ -177,6 +260,21 @@ public static class PNLookPlacement
             }
         }
         return (area.X, area.Z - area.SizeZ * .5f);
+    }
+
+    // PL4c: where a model stands: the middle of the footprint (a hanging thing: the middle of its face), plus the turned pivot; how far it is turned (quarter turns, direction with rotate four);
+    // its bottom at the ground plus lift (plus its support's top for a thing on a top).
+    public static PNLookModelPose ModelPose(PNPlacedObject placed, float cellSize, PNPlacedObject support)
+    {
+        var look = placed.Definition.Settings.Look ?? throw new InvalidOperationException(placed.Definition.Id + " has no look.");
+        if (!look.IsModel) throw new InvalidOperationException(placed.Definition.Id + " has pictures, not models.");
+        var area = placed.Area(cellSize);
+        var point = placed.Definition.Settings.Tier == PNPlaceTier.Hang ? DefaultPoint(placed, cellSize) : (area.X, area.Z);
+        int turns = look.Rotate == PNLookRotate.Four ? placed.Direction & 3 : 0;
+        var turned = Turn(look.PivotX, look.PivotZ, turns);
+        float y = (float)look.Lift;
+        if (support != null && support.Definition.Settings.Look != null) y += (float)support.Definition.Settings.Look.Top;
+        return new PNLookModelPose(point.X + (float)turned.X, y, point.Z + (float)turned.Z, turns, look.ModelOf(placed.Style), (float)look.BobAmplitude, (float)look.BobPeriod, Phase(placed.Id));
     }
 
     // The quad of a placed thing with a look. `support`: what a top thing stands on (null for anything else, or a top thing whose support is gone in a copy that has not been told yet).

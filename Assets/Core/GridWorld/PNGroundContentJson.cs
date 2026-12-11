@@ -7,7 +7,8 @@ using Newtonsoft.Json.Linq;
 // EN: JSON of ground shapes, shaping rules, materials and inks inside `extensions.project_n` (Docs/GroundSurfacePlan.md section 4, GS1):
 //     "groundShapes":     [ { "id", "factoryId", "size": [sx, sz] (default [1,1]), "variants" (default 1), "params", "description" } ]
 //     "groundShapeRules": [ { "id", "factoryId", "params", "description" } ]
-//     "groundInks":       [ { "id", "description", "color", the ink numbers of PNGroundInkDefinition.Numbers } ]
+//     "groundInks":       [ { "id", "description", "color", the ink numbers of PNInkNumbersDefinition.Numbers } ]
+//     "placeableInks":    [ the same fields ]   (Docs/PlaceablePlan.md 3.15, PL4b: the inks placeable pictures are baked with; a look names one in `ink`)
 //     "placementTags":    [ { "id", "description" } ]   (Docs/PlaceablePlan.md PL1: tags placeables and grounds provide and placement rules ask for)
 //     "grounds":          [ { "id", "extends", "terrain", "mapColor", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "description", "visible" } ]
 //     Factories are registered in code (a pack's factoryId names one). Parsed into pending dictionaries without touching the hub, checked with the batch, committed atomically; ids belong to the pack.
@@ -16,21 +17,23 @@ using Newtonsoft.Json.Linq;
 // VI: JSON hình nền, luật tự bo, vật liệu và mực nền. Factory đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placementTags" };
+    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placeableInks", "placementTags" };
     private readonly Dictionary<EveId, PNGroundShapeDefinition> groundShapes = new Dictionary<EveId, PNGroundShapeDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeRulesDefinition> groundRules = new Dictionary<EveId, PNGroundShapeRulesDefinition>();
     private readonly Dictionary<EveId, PNGroundInkDefinition> groundInks = new Dictionary<EveId, PNGroundInkDefinition>();
+    private readonly Dictionary<EveId, PNPlaceableInkDefinition> placeableInks = new Dictionary<EveId, PNPlaceableInkDefinition>();
     private readonly Dictionary<EveId, PNPlacementTagDefinition> placementTags = new Dictionary<EveId, PNPlacementTagDefinition>();
     private readonly Dictionary<EveId, PNGroundDefinition> groundMaterials = new Dictionary<EveId, PNGroundDefinition>();
     private readonly Dictionary<EveId, (JObject entry, EveContentExtensionDocument document)> pendingGrounds = new Dictionary<EveId, (JObject, EveContentExtensionDocument)>();
 
-    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values);
+    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placeableInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values);
 
     private void CommitGrounds()
     {
         foreach (var x in groundShapes.Values) hub.GroundShapes().Register(x);
         foreach (var x in groundRules.Values) hub.GroundShapeRules().Register(x);
         foreach (var x in groundInks.Values) hub.GroundInks().Register(x);
+        foreach (var x in placeableInks.Values) hub.PlaceableInks().Register(x);
         foreach (var x in placementTags.Values) hub.PlacementTags().Register(x);
         foreach (var x in groundMaterials.Values) hub.Grounds().Register(x);
     }
@@ -82,6 +85,12 @@ public sealed partial class PNBuffContentBatch
             var obj = Object(token); var id = Owned(String(obj, "id"), document);
             if (groundInks.ContainsKey(id) || hub.GroundInks().TryGet(id, out _)) throw new FormatException("Duplicate ground ink " + id);
             groundInks.Add(id, new PNGroundInkDefinition(id, obj));
+        }
+        foreach (var token in Array(root["placeableInks"]))
+        {
+            var obj = Object(token); var id = Owned(String(obj, "id"), document);
+            if (placeableInks.ContainsKey(id) || hub.PlaceableInks().TryGet(id, out _)) throw new FormatException("Duplicate placeable ink " + id);
+            placeableInks.Add(id, new PNPlaceableInkDefinition(id, obj));
         }
         foreach (var token in Array(root["grounds"]))
         {

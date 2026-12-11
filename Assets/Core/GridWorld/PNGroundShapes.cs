@@ -403,7 +403,9 @@ public sealed class PNGroundRulesTable : IPNGroundShapeRules, IPNGroundFillRules
 // ---- inks (4.4 look.ink) ----
 
 // The numbers of one ink preset for the ground bake: the fields of PNInkBake.Preset (defaults: its Strong preset) and `scale`, which adapts stroke widths to the ground texel density (GS4 tunes it).
-public sealed class PNGroundInkDefinition : EveIIdentified
+// The numbers of an ink look (PNInkBake.Preset plus `scale`), shared by ground inks and placeable inks (Docs/PlaceablePlan.md 3.15, PL4b): both registries take the same JSON so they can be merged
+// into one later (plan 10.5). `kind` names the registry in messages.
+public abstract class PNInkNumbersDefinition : EveIIdentified
 {
     public static readonly string[] Numbers = { "paper", "paperScale", "outline", "sketch", "drawn", "dryInk", "hatch", "hatchCoverage", "pigment", "wobble", "loose", "dryFiber", "scale" };
     private static readonly double[] Defaults = { .025, 3, .55, .12, 1, .9, .8, 1, .30, .7, .32, .12, 1 };
@@ -417,16 +419,16 @@ public sealed class PNGroundInkDefinition : EveIIdentified
     public byte InkBlue { get; }
     public byte InkAlpha { get; }
 
-    public PNGroundInkDefinition(EveId id, JObject json)
+    protected PNInkNumbersDefinition(EveId id, JObject json, string kind)
     {
-        if (!id.IsValid || id.ToString().Length > PNGroundDefinition.MaxText) throw new FormatException("A ground ink needs a valid id.");
+        if (!id.IsValid || id.ToString().Length > PNGroundDefinition.MaxText) throw new FormatException("A " + kind + " needs a valid id.");
         Id = id; values = (double[])Defaults.Clone();
         json = json ?? new JObject();
         foreach (var p in json.Properties())
         {
             if (p.Name == "id" || p.Name == "description" || p.Name == "color") continue;
             int i = Array.IndexOf(Numbers, p.Name);
-            if (i < 0) throw new FormatException("Unknown ground ink field " + p.Name + ".");
+            if (i < 0) throw new FormatException("Unknown " + kind + " field " + p.Name + ".");
             if (p.Value.Type != JTokenType.Integer && p.Value.Type != JTokenType.Float) throw new FormatException("Ink " + p.Name + " is a number.");
             double v = (double)p.Value;
             bool scaleLike = p.Name == "paperScale" || p.Name == "scale";
@@ -439,6 +441,17 @@ public sealed class PNGroundInkDefinition : EveIIdentified
         var rgba = PNGroundColor.Parse(color, "ink color");
         InkRed = rgba[0]; InkGreen = rgba[1]; InkBlue = rgba[2]; InkAlpha = rgba[3];
     }
+}
+
+public sealed class PNGroundInkDefinition : PNInkNumbersDefinition
+{
+    public PNGroundInkDefinition(EveId id, JObject json) : base(id, json, "ground ink") { }
+}
+
+// An ink of placeable pictures (registry `placeableInks`, JSON field of the same name). A look names one in `ink`; without the field it uses PNPlaceableLook.DefaultInk, with `null` it has none.
+public sealed class PNPlaceableInkDefinition : PNInkNumbersDefinition
+{
+    public PNPlaceableInkDefinition(EveId id, JObject json) : base(id, json, "placeable ink") { }
 }
 
 public static class PNGroundColor

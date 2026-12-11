@@ -894,6 +894,26 @@
      "scale": 1.2
     }
    ],
+   "placeableInks": [
+    {
+     "id": "project_n:ink.placeable",
+     "description": "Default ink of placeable pictures: the puppets' baked ink (PNInkBake.Current, Strong with hatch 0.8), so things and puppets read alike (Docs/PlaceablePlan.md 3.15, PL4b).",
+     "color": "#291f33",
+     "paper": 0.025,
+     "paperScale": 3,
+     "outline": 0.55,
+     "sketch": 0.12,
+     "drawn": 1,
+     "dryInk": 0.9,
+     "hatch": 0.8,
+     "hatchCoverage": 1,
+     "pigment": 0.3,
+     "wobble": 0.7,
+     "loose": 0.32,
+     "dryFiber": 0.12,
+     "scale": 1
+    }
+   ],
    "grounds": [
     {
      "id": "project_n:bedrock",

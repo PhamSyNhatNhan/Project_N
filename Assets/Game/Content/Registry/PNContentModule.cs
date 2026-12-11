@@ -206,6 +206,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNGroundShapeRulesFactoryDefinition>(); hub.NameRegistry<PNGroundShapeRulesFactoryDefinition>("groundShapeRuleFactories");
         hub.GetOrCreate<PNGroundShapeRulesDefinition>(); hub.NameRegistry<PNGroundShapeRulesDefinition>("groundShapeRules");
         hub.GetOrCreate<PNGroundInkDefinition>(); hub.NameRegistry<PNGroundInkDefinition>("groundInks");
+        hub.GetOrCreate<PNPlaceableInkDefinition>(); hub.NameRegistry<PNPlaceableInkDefinition>("placeableInks");
         hub.GroundShapeFactories().Register(new PNGroundShapeFactoryDefinition(PNGroundPolygonShapes.FactoryId, typeof(PNGroundPolygonShapes), () => new PNGroundPolygonShapes(), "Polygons and arcs given as data."));
         hub.GroundShapeRuleFactories().Register(new PNGroundShapeRulesFactoryDefinition(PNGroundRulesTable.FactoryId, typeof(PNGroundRulesTable), parameters => new PNGroundRulesTable(parameters), "A table of neighbour masks; the first match wins."));
         // The full square is shape 0 of every world (the only shape a bottom layer has), so it is part of the engine, not of a pack.
