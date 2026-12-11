@@ -11,11 +11,11 @@ using Newtonsoft.Json.Linq;
 //     declarations before it runs and a step reads its arguments (or the declared default) through PNMapStepArgs, so a default lives in one place. A step runs behind PNGuardedMapStep: whatever it throws stops the
 //     chain as a PNMapStepException naming the step. A chain names steps by full id; a bare name (the old form) is refused with the right id. Pure C#.
 // VI: Bước sinh map thành sổ của phiên: mã có không gian tên, bí danh base:, factory đăng ký trong module nội dung; mỗi bước khai trường có kiểu; chạy qua lớp bảo vệ; chuỗi dùng mã đầy đủ.
-public enum PNMapStepFieldType { Number, Integer, Text, Bool, Id }
+public enum PNMapStepFieldType { Number, Integer, Text, Bool, Id, IdList, NumberList }
 
 public sealed class PNMapStepField
 {
-    public const int MaxFields = 32, MaxText = 128, MaxDescription = 512;
+    public const int MaxFields = 32, MaxText = 128, MaxDescription = 512, MaxList = 32;
     public string Name { get; }
     public PNMapStepFieldType Type { get; }
     public bool Required { get; }
@@ -30,7 +30,7 @@ public sealed class PNMapStepField
         if (string.IsNullOrEmpty(name) || name.Length > 32 || !name.All(c => c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_')) throw new ArgumentException("A step field name is a word of letters, digits and _.", nameof(name));
         if (name == "step") throw new ArgumentException("\"step\" names the step itself.", nameof(name));
         if (min.HasValue && max.HasValue && min > max) throw new ArgumentException("A step field's min is at most its max.");
-        if ((min.HasValue || max.HasValue) && type != PNMapStepFieldType.Number && type != PNMapStepFieldType.Integer) throw new ArgumentException("Only number fields have limits.");
+        if ((min.HasValue || max.HasValue) && type != PNMapStepFieldType.Number && type != PNMapStepFieldType.Integer && type != PNMapStepFieldType.NumberList) throw new ArgumentException("Only number fields have limits.");
         if (required && defaultValue != null) throw new ArgumentException("A required field has no default.");
         if (description != null && description.Length > MaxDescription) throw new ArgumentException("A step field description is at most " + MaxDescription + " characters.");
         Name = name; Type = type; Required = required; Min = min; Max = max; Description = description ?? "";
@@ -41,6 +41,8 @@ public sealed class PNMapStepField
     public static PNMapStepField Integer(string name, int? fallback, int min, int max, string description = "") => new PNMapStepField(name, PNMapStepFieldType.Integer, fallback.HasValue ? new JValue(fallback.Value) : null, min, max, false, description);
     public static PNMapStepField Id(string name, bool required, string description = "") => new PNMapStepField(name, PNMapStepFieldType.Id, null, null, null, required, description);
     public static PNMapStepField Text(string name, bool required, string description = "") => new PNMapStepField(name, PNMapStepFieldType.Text, null, null, null, required, description);
+    public static PNMapStepField Ids(string name, bool required, string description = "") => new PNMapStepField(name, PNMapStepFieldType.IdList, null, null, null, required, description);
+    public static PNMapStepField Numbers(string name, double min, double max, string description = "") => new PNMapStepField(name, PNMapStepFieldType.NumberList, null, min, max, false, description);
     public static PNMapStepField Bool(string name, bool fallback, string description = "") => new PNMapStepField(name, PNMapStepFieldType.Bool, fallback, null, null, false, description);
 
     // A value against the declaration (type and limits). `where` names it in the message. Throws FormatException.
@@ -63,6 +65,13 @@ public sealed class PNMapStepField
                 break;
             case PNMapStepFieldType.Id:
                 if (value.Type != JTokenType.String || ((string)value).Length > MaxText || !EveId.TryParse((string)value, out _)) throw new FormatException(what + " is an id of the form namespace:name.");
+                break;
+            case PNMapStepFieldType.IdList:
+                if (!(value is JArray ids) || ids.Count < 1 || ids.Count > MaxList || ids.Any(x => x.Type != JTokenType.String || ((string)x).Length > MaxText || !EveId.TryParse((string)x, out _))) throw new FormatException(what + " is a list of 1 to " + MaxList + " ids of the form namespace:name.");
+                break;
+            case PNMapStepFieldType.NumberList:
+                if (!(value is JArray numbers) || numbers.Count < 1 || numbers.Count > MaxList || numbers.Any(x => x.Type != JTokenType.Integer && x.Type != JTokenType.Float || double.IsNaN((double)x) || Min.HasValue && (double)x < Min || Max.HasValue && (double)x > Max))
+                    throw new FormatException(what + " is a list of 1 to " + MaxList + " numbers, each " + Format(Min) + " to " + Format(Max) + ".");
                 break;
         }
     }
@@ -96,6 +105,8 @@ public sealed class PNMapStepArgs
     public int Integer(string name, int whenAbsent = -1) { var v = Value(name); return v == null ? whenAbsent : (int)v; }
     public string Text(string name) { var v = Value(name); return v == null ? null : (string)v; }
     public bool Bool(string name) { var v = Value(name); return v != null && (bool)v; }
+    public IReadOnlyList<string> Ids(string name) { var v = Value(name) as JArray; return v == null ? Array.Empty<string>() : v.Select(x => (string)x).ToArray(); }
+    public IReadOnlyList<double> Numbers(string name) { var v = Value(name) as JArray; return v == null ? Array.Empty<double>() : v.Select(x => (double)x).ToArray(); }
 }
 
 public interface IPNMapStep
@@ -105,7 +116,7 @@ public interface IPNMapStep
 }
 
 // Thrown when a step fails: the chain stops, the message names the step id and what went wrong. A FormatException, so callers that refuse a bad chain keep refusing it.
-public sealed class PNMapStepException : FormatException
+public class PNMapStepException : FormatException
 {
     public EveId Step { get; }
     public PNMapStepException(EveId step, string message, Exception inner = null) : base("Map step " + step + ": " + message, inner) { Step = step; }
@@ -173,6 +184,9 @@ public static class PNMapStepIds
     public static readonly EveId AutoShape = EveId.Parse("project_n:auto_shape");
     public static readonly EveId NoiseHeight = EveId.Parse("project_n:noise_height");
     public static readonly EveId Stamp = EveId.Parse("project_n:stamp");
+    public static readonly EveId Scatter = EveId.Parse("project_n:scatter");
+    public static readonly EveId Count = EveId.Parse("project_n:count");
+    public static readonly EveId Cluster = EveId.Parse("project_n:cluster");
 }
 
 // Looking steps up in a session's registry (with `base:` aliases and overrides). A bare name is refused with the id it probably meant.
@@ -299,7 +313,11 @@ public static class PNMapStepRegistries
         steps.Register(new PNMapStepDefinition(PNMapStepIds.AutoShape, typeof(PNAutoShapeStep), () => new PNAutoShapeStep(), PNAutoShapeStep.Declared, "The materials' shaping rules over a rectangle."));
         steps.Register(new PNMapStepDefinition(PNMapStepIds.NoiseHeight, typeof(PNNoiseHeightStep), () => new PNNoiseHeightStep(), PNNoiseHeightStep.Declared, "Smooth hills."));
         steps.Register(new PNMapStepDefinition(PNMapStepIds.Stamp, typeof(PNStampStep), () => new PNStampStep(), PNStampStep.Declared, "A stamp from the chain's library, put down at a cell."));
-        foreach (var id in new[] { PNMapStepIds.NoiseGround, PNMapStepIds.AutoShape, PNMapStepIds.NoiseHeight, PNMapStepIds.Stamp })
+        // PL9: the three scatter steps (PNScatterSteps.cs)
+        steps.Register(new PNMapStepDefinition(PNMapStepIds.Scatter, typeof(PNScatterStep), () => new PNScatterStep(), PNScatterStep.Declared, "Things by density over a rectangle, chosen by weight."));
+        steps.Register(new PNMapStepDefinition(PNMapStepIds.Count, typeof(PNCountStep), () => new PNCountStep(), PNCountStep.Declared, "Exactly N things, or a number in a range, over a rectangle."));
+        steps.Register(new PNMapStepDefinition(PNMapStepIds.Cluster, typeof(PNClusterStep), () => new PNClusterStep(), PNClusterStep.Declared, "Things around points, within a radius and apart from each other."));
+        foreach (var id in new[] { PNMapStepIds.NoiseGround, PNMapStepIds.AutoShape, PNMapStepIds.NoiseHeight, PNMapStepIds.Stamp, PNMapStepIds.Scatter, PNMapStepIds.Count, PNMapStepIds.Cluster })
             steps.RegisterBase(EveId.Parse("base:" + id.Path), id, "project_n", compatible: (a, b) => true);
     }
 }

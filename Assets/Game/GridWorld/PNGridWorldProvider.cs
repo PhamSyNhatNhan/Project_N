@@ -41,6 +41,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         }
         else if (context.LoadDescriptor != null) { ValidateLoadDescriptor(context.LoadDescriptor); descriptor = PNGridWorldDescriptor.Parse(context.LoadDescriptor); }
         else descriptor = defaultDescriptor;
+        // PL9: a creator's seed (a run's room) gives this world its own seed; a load descriptor (a saved or travelling world) already holds the seed it was made with.
+        if (!replica && context.LoadDescriptor == null && context.CreatorSeed.HasValue) descriptor = descriptor.WithSeed(unchecked((long)PNGridRandom.Mix(unchecked((ulong)descriptor.Seed) ^ context.CreatorSeed.Value)));
         // A restored world carries a one-time token; the save it names is taken out of the staging area now, and the world is filled from it instead of from its map (Docs/SandboxPlan.md G7).
         PNGridWorldSnapshot restored = null;
         if (descriptor.Restore != null)
@@ -66,6 +68,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var mapContent = mapEntry == null ? null : PNGridMapContent.From(registry);
         if (!replica && restored == null && mapEntry != null)
         {
+            mapEntry.Meta?.CheckSteps(PNMapSteps.Of(registry));   // PL9: the steps after the build name registered steps with their fields (checked before anything is built)
             var known = context.World.Session.Registry.Instances();
             restored = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(),
                 id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent);
@@ -73,7 +76,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var meta = replica ? mapEntry?.Meta : restored?.Meta ?? mapEntry?.Meta;
         // GS2: the map's surface weights name registered materials and their surfaces (Docs/GroundSurfacePlan.md 4.6).
         meta?.CheckSurfaces(id => definitions.FirstOrDefault(x => x.Id.ToString() == id)?.Look);
-        meta?.CheckAmbience(registry);   // PL8: the map's ambience zones name registered kinds and conditions
+        meta?.CheckAmbience(registry);
         if (replica) { }
         else if (restored == null) PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
         else

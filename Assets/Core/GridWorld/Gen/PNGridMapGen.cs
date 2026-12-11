@@ -38,6 +38,8 @@ public sealed class PNGridGenContext
     public PNGridRandom Random { get; }
     public ulong StepSeed { get; }
     public Func<string, PNGridStamp> Stamps { get; }
+    // PL9 (decision 27): the steps a map runs after it is built (a drawn room's per-run scatter) may only put down decor: nothing that blocks a path or can be broken changes the drawn layout.
+    public bool DecorOnly { get; set; }
     public PNGridGenContext(PNGridMapDoc doc, PNGridRandom random, ulong stepSeed, Func<string, PNGridStamp> stamps) { Doc = doc; Random = random; StepSeed = stepSeed; Stamps = stamps; }
 
     // Smooth value noise in [0, 1) at a point given in metres, `scale` metres per lattice step.
@@ -53,7 +55,7 @@ public sealed class PNGridGenContext
 
 public static class PNGridMapGen
 {
-    public const int MaxSteps = 64;
+    public const int MaxSteps = 64, MaxRuns = 8;
 
     // Checks a step list without running it: each step names a registered step by full id, with only its declared fields, each of its type and within its limits (PL9a). `steps` is PNMapSteps.Of(hub).
     public static void Validate(JArray chain, Func<string, PNMapStepDefinition> steps)
@@ -72,19 +74,33 @@ public static class PNGridMapGen
 
     // Runs the chain on a document as ONE undoable step. The same seed, steps and registered implementations give the same cells. Each step's random stream mixes the seed, its place in the chain and the id of the
     // step that actually runs (after `base:` aliases and overrides), so an override draws its own numbers.
-    public static void Run(PNGridMapDoc doc, JArray chain, long seed, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps = null)
+    // How many runs the last Run took (1 unless a `require` fell short). For checks and the map tool's status line.
+    [ThreadStatic] public static int LastRuns;
+    public static void Run(PNGridMapDoc doc, JArray chain, long seed, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps = null, bool decorOnly = false)
     {
         if (doc == null) throw new ArgumentNullException(nameof(doc));
         Validate(chain, steps);
         var resolved = chain.Select(x => steps((string)x["step"])).ToArray();
-        doc.Compound("generate", () =>
+        // PL9: a step that falls short of its `require` makes the whole chain run again with the next seed (the document rolls back between runs); after MaxRuns the shortfall stands.
+        for (int run = 0; ; run++)
         {
-            for (int i = 0; i < chain.Count; i++)
+            long runSeed = run == 0 ? seed : unchecked((long)PNGridRandom.Mix(unchecked((ulong)seed) + (ulong)run));
+            try
             {
-                var step = resolved[i];
-                ulong stepSeed = PNGridRandom.Mix(unchecked((ulong)seed) ^ PNGridRandom.Fnv(step.Id.ToString()) ^ PNGridRandom.Mix((ulong)(i + 1) * 0xD6E8FEB86659FD93UL));
-                step.Step.Run(new PNGridGenContext(doc, new PNGridRandom(stepSeed), stepSeed, stamps), new PNMapStepArgs(step, (JObject)chain[i]));
+                doc.Compound("generate", () =>
+                {
+                    for (int i = 0; i < chain.Count; i++)
+                    {
+                        var step = resolved[i];
+                        ulong stepSeed = PNGridRandom.Mix(unchecked((ulong)runSeed) ^ PNGridRandom.Fnv(step.Id.ToString()) ^ PNGridRandom.Mix((ulong)(i + 1) * 0xD6E8FEB86659FD93UL));
+                        step.Step.Run(new PNGridGenContext(doc, new PNGridRandom(stepSeed), stepSeed, stamps) { DecorOnly = decorOnly }, new PNMapStepArgs(step, (JObject)chain[i]));
+                    }
+                });
+                LastRuns = run + 1;
+                return;
             }
-        });
+            catch (PNMapShortfallException shortfall) when (run + 1 < MaxRuns) { GC.KeepAlive(shortfall); }
+            catch (PNMapShortfallException shortfall) { LastRuns = run + 1; throw new PNMapStepException(shortfall.Step, "placed " + shortfall.Placed + " of the " + shortfall.Required + " it requires, " + MaxRuns + " runs of the chain with the next seeds.", shortfall); }
+        }
     }
 }

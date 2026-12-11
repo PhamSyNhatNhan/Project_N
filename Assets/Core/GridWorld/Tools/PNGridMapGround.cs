@@ -27,13 +27,15 @@ public sealed class PNGridMapContent
     public IReadOnlyList<PNGroundDefinition> Definitions { get; }
     // The placement rules and ground tags (Docs/PlaceablePlan.md PL1); given by From(hub). Without it a document places only things without `requires`.
     public PNPlacementContent Placement { get; set; }
+    // The session's map steps (PL9a/PL9: a map's steps after the build); given by From(hub).
+    public Func<string, PNMapStepDefinition> Steps { get; set; }
     public PNGroundShape Shape(string id) => id != null && byId.TryGetValue(id, out var s) ? s : null;
 
     // One per registry hub, made on first use (a sealed session's content does not change).
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EveRegistryHub, PNGridMapContent> cached = new System.Runtime.CompilerServices.ConditionalWeakTable<EveRegistryHub, PNGridMapContent>();
     public static PNGridMapContent Of(EveRegistryHub hub) => cached.GetValue(hub ?? throw new ArgumentNullException(nameof(hub)), From);
     public static PNGridMapContent From(EveRegistryHub hub) => new PNGridMapContent(hub.Grounds().Snapshot().Values,
-        id => hub.GroundShapeRules().TryGet(id, out var d) ? d.Rules : null, PNGroundValidation.RegisteredShapes(hub)) { Placement = PNPlacementContent.From(hub) };
+        id => hub.GroundShapeRules().TryGet(id, out var d) ? d.Rules : null, PNGroundValidation.RegisteredShapes(hub)) { Placement = PNPlacementContent.From(hub), Steps = PNMapSteps.Of(hub) };
 }
 
 // What a ground operation did: cells (per layer) changed, and cells it left alone because they could not take the change.

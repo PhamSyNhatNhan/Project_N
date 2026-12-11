@@ -28,9 +28,16 @@ public sealed class PNGridMapEntry
     internal PNGridMapEntry(string id, JArray chain, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps, PNGridMapMeta meta) { Id = id; this.chain = chain; this.steps = steps; this.stamps = stamps; Meta = meta; }
 
     // The cells of the map for a world of this shape. A generated map is made now (same seed, same cells).
+    // PL9: the map block's `steps` run after the build (a file map: after it is read) with the world's seed; they need the session's steps (`content.Steps`).
     public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
     {
-        if (snapshot != null) return snapshot;
+        if (snapshot != null)
+        {
+            if (Meta == null || Meta.Steps.Count == 0) return snapshot;
+            var after = PNGridMapDoc.FromSnapshot(snapshot, walkable, resolve, content, descriptor);   // the world's descriptor: its seed and scatter factors
+            RunAfter(after, descriptor.Seed, content);
+            return after.ToSnapshot();
+        }
         var doc = new PNGridMapDoc(descriptor, palette, walkable, resolve) { Content = content };
         PNGridMapGen.Run(doc, chain, descriptor.Seed, steps, stamps);
         if (Meta != null)
@@ -39,8 +46,17 @@ public sealed class PNGridMapEntry
             foreach (var g in Meta.Gates) doc.SetGate(g.Name, g.Region, g.To);
             foreach (var z in Meta.Zones) doc.SetZone(z.Name, z.Region, z.SpawnBlock, z.RateScale);
             foreach (var g in Meta.Groups) doc.SetGroup(g.Name, g.X, g.Z, g.Entries.Select(e => (e.Entity, e.Count)), g.Radius);
+            RunAfter(doc, descriptor.Seed, content);
         }
         return doc.ToSnapshot();
+    }
+
+    private void RunAfter(PNGridMapDoc doc, long seed, PNGridMapContent content)
+    {
+        if (Meta == null || Meta.Steps.Count == 0) return;
+        var registered = content?.Steps ?? steps ?? throw new InvalidOperationException("Map " + Id + " runs steps after it is built; that needs the session's steps.");
+        // the after-steps draw from their own streams: the world's seed mixed with "after"
+        PNGridMapGen.Run(doc, Meta.Steps, unchecked((long)PNGridRandom.Mix(unchecked((ulong)seed) ^ PNGridRandom.Fnv("after"))), registered, null, decorOnly: true);
     }
 }
 
@@ -61,6 +77,7 @@ public sealed class PNGridMapDefinition : EveEngine.EveIIdentified
     {
         var steps = PNMapSteps.Of(hub);
         PNGridMapGen.Validate(chain ?? throw new ArgumentNullException(nameof(chain)), steps);
+        meta?.CheckSteps(steps);
         return new PNGridMapDefinition(EveEngine.EveId.Parse(PNGridMaps.CheckId(id)), new PNGridMapEntry(id, (JArray)chain.DeepClone(), steps, stamps, meta), description);
     }
 }

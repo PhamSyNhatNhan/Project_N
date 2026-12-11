@@ -76,6 +76,12 @@ public sealed class PNWorldRuntime : IPNWorldRuntime,IPNWorldPopulation
         if(session.Role==EveSessionRole.Client)throw new InvalidOperationException("A client does not choose world features; it is given the host's set.");
         return Create(definition,instance,incarnation,0,false,null,features==null?null:new PNWorldFeatures(features));
     }
+    // PL9: the same, with a seed from the creator (a run's room); a generating provider mixes it into its own (PNWorldBuildContext.CreatorSeed).
+    public EveWorldContext Create(EveId definition,Guid instance,ulong incarnation,IEnumerable<EveId> features,ulong creatorSeed)
+    {
+        if(session.Role==EveSessionRole.Client)throw new InvalidOperationException("A client does not choose world features; it is given the host's set.");
+        return Create(definition,instance,incarnation,0,false,null,features==null?null:new PNWorldFeatures(features),null,false,creatorSeed);
+    }
     // G13: the first world of a play made from its definition (host or offline): it becomes DefaultWorld when it is ready, like an adopted entry scene does at once.
     public EveWorldContext CreateDefault(EveId definition)
     {
@@ -99,7 +105,7 @@ public sealed class PNWorldRuntime : IPNWorldRuntime,IPNWorldPopulation
         var descriptor=portable.CaptureLoadDescriptor(build)??throw new InvalidOperationException("Portable provider omitted its descriptor.");
         portable.ValidateLoadDescriptor(descriptor);return descriptor.DeepClone();
     }
-    private EveWorldContext Create(EveId definition,Guid instance,ulong incarnation,ulong subscription,bool deferReady=false,Newtonsoft.Json.Linq.JToken descriptor=null,PNWorldFeatures creator=null,IEnumerable<EveId> supplied=null,bool makeDefault=false)
+    private EveWorldContext Create(EveId definition,Guid instance,ulong incarnation,ulong subscription,bool deferReady=false,Newtonsoft.Json.Linq.JToken descriptor=null,PNWorldFeatures creator=null,IEnumerable<EveId> supplied=null,bool makeDefault=false,ulong? creatorSeed=null)
     {
         if(instance!=Guid.Empty&&entries.ContainsKey(instance))throw new InvalidOperationException("World runtime still owns that logical identity or its pending callbacks.");
         var selected=session.Registry.Get<PNWorldDefinition>().Get(definition);
@@ -114,7 +120,7 @@ public sealed class PNWorldRuntime : IPNWorldRuntime,IPNWorldPopulation
             var owner=CreateOwner(world);
             world.RegisterCleanup(()=>UnloadScene(owner));
             world.ConfigurePhysics(owner,Application.isPlaying);
-            world.BeginLoading();entry.Build=new PNWorldBuildContext(world,owner,features);if(descriptor!=null)entry.Build.SetLoadDescriptor(descriptor);
+            world.BeginLoading();entry.Build=new PNWorldBuildContext(world,owner,features);if(descriptor!=null)entry.Build.SetLoadDescriptor(descriptor);if(creatorSeed.HasValue)entry.Build.SetCreatorSeed(creatorSeed.Value);
             entry.Job=scheduler.SchedulePreparation(()=>LoadStep(entry,selected),error=>{world.Fail(error);DisposeLoad(entry);});
         }
         catch(Exception error){world.Fail(error);throw;}

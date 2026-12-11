@@ -40,10 +40,17 @@ public sealed class PNGridWorldDescriptor
     public long Seed { get; }
     // Optional, never saved: the token of a decoded save waiting in PNGridRestoreStaging. A world created with it is filled from that save instead of by its map (Docs/SandboxPlan.md G7).
     public string Restore { get; }
-    public PNGridWorldDescriptor WithRestore(string token) => new PNGridWorldDescriptor(Width, Depth, CellSize, Map, Seed, token);
-    public PNGridWorldDescriptor WithoutRestore() => Restore == null ? this : new PNGridWorldDescriptor(Width, Depth, CellSize, Map, Seed);
+    // PL9 (Docs/PlaceablePlan.md 3.11): density factors of the map's scatter steps by group (`scatter`: {"group": factor 0-10}); a group not named has factor 1. Optional; absent from the JSON when empty.
+    public IReadOnlyDictionary<string, double> ScatterScale { get; }
+    public const int MaxScatterGroups = 32;
+    public const double MaxScatterScale = 10;
+    public double ScaleOf(string group) => group != null && ScatterScale.TryGetValue(group, out var v) ? v : 1;
+    public PNGridWorldDescriptor WithRestore(string token) => new PNGridWorldDescriptor(Width, Depth, CellSize, Map, Seed, token, ScatterScale);
+    public PNGridWorldDescriptor WithoutRestore() => Restore == null ? this : new PNGridWorldDescriptor(Width, Depth, CellSize, Map, Seed, null, ScatterScale);
+    // PL9: the same world with another seed (a run's room: the seed comes from the run).
+    public PNGridWorldDescriptor WithSeed(long seed) => new PNGridWorldDescriptor(Width, Depth, CellSize, Map, seed, Restore, ScatterScale);
 
-    public PNGridWorldDescriptor(int width, int depth, float cellSize, string map, long seed, string restore = null)
+    public PNGridWorldDescriptor(int width, int depth, float cellSize, string map, long seed, string restore = null, IReadOnlyDictionary<string, double> scatterScale = null)
     {
         if (width < PNGridWorldLimits.MinCells || width > PNGridWorldLimits.MaxCells || width % PNGridWorldLimits.ChunkCells != 0 ||
             depth < PNGridWorldLimits.MinCells || depth > PNGridWorldLimits.MaxCells || depth % PNGridWorldLimits.ChunkCells != 0)
@@ -54,13 +61,25 @@ public sealed class PNGridWorldDescriptor
         if (Math.Abs(factor - Math.Round(factor)) > 1e-4f) throw new ArgumentException("The cell size must divide the ground cell (" + PNGridWorldLimits.GroundMeters + " m) evenly.");
         if (string.IsNullOrEmpty(map) || map.Length > PNGridWorldLimits.MaxMapIdLength || !EveId.TryParse(map, out _)) throw new ArgumentException("A map id of the form namespace:name is required.");
         if (restore != null && (restore.Length == 0 || restore.Length > 64 || restore.Any(c => !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')))) throw new ArgumentException("A restore token is 1 to 64 lowercase hexadecimal characters.");
-        Width = width; Depth = depth; CellSize = cellSize; Map = map; Seed = seed; Restore = restore;
+        var scale = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        if (scatterScale != null)
+        {
+            if (scatterScale.Count > MaxScatterGroups) throw new ArgumentException("A world scales at most " + MaxScatterGroups + " scatter groups.");
+            foreach (var pair in scatterScale)
+            {
+                if (string.IsNullOrEmpty(pair.Key) || pair.Key.Length > 64) throw new ArgumentException("A scatter group is named (1 to 64 characters).");
+                if (double.IsNaN(pair.Value) || pair.Value < 0 || pair.Value > MaxScatterScale) throw new ArgumentException("A scatter group factor is 0 to " + MaxScatterScale + ".");
+                scale[pair.Key] = pair.Value;
+            }
+        }
+        Width = width; Depth = depth; CellSize = cellSize; Map = map; Seed = seed; Restore = restore; ScatterScale = scale;
     }
 
     public JObject ToJson()
     {
         var json = new JObject { ["width"] = Width, ["depth"] = Depth, ["cell"] = CellSize, ["map"] = Map, ["seed"] = Seed };
         if (Restore != null) json["restore"] = Restore;
+        if (ScatterScale.Count > 0) { var o = new JObject(); foreach (var pair in ScatterScale) o[pair.Key] = pair.Value; json["scatter"] = o; }
         return json;
     }
 
@@ -68,7 +87,7 @@ public sealed class PNGridWorldDescriptor
     {
         if (!(token is JObject obj)) throw new FormatException("A grid world descriptor is a JSON object.");
         foreach (var property in obj.Properties())
-            if (property.Name != "width" && property.Name != "depth" && property.Name != "cell" && property.Name != "map" && property.Name != "seed" && property.Name != "restore")
+            if (property.Name != "width" && property.Name != "depth" && property.Name != "cell" && property.Name != "map" && property.Name != "seed" && property.Name != "restore" && property.Name != "scatter")
                 throw new FormatException("Unknown grid world descriptor field: " + property.Name);
         foreach (var required in new[] { "width", "depth", "cell", "map", "seed" })
             if (obj[required] == null || obj[required].Type == JTokenType.Null) throw new FormatException("Grid world descriptor field missing: " + required);
@@ -76,7 +95,18 @@ public sealed class PNGridWorldDescriptor
             (obj["cell"].Type != JTokenType.Float && obj["cell"].Type != JTokenType.Integer) || obj["map"].Type != JTokenType.String)
             throw new FormatException("Grid world descriptor field has the wrong type.");
         if (obj["restore"] != null && obj["restore"].Type != JTokenType.String) throw new FormatException("Grid world descriptor field has the wrong type.");
-        try { return new PNGridWorldDescriptor((int)obj["width"], (int)obj["depth"], (float)obj["cell"], (string)obj["map"], (long)obj["seed"], (string)obj["restore"]); }
+        Dictionary<string, double> scale = null;
+        if (obj["scatter"] != null)
+        {
+            if (!(obj["scatter"] is JObject groups)) throw new FormatException("Grid world descriptor field scatter is an object of group factors.");
+            scale = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (var g in groups.Properties())
+            {
+                if (g.Value.Type != JTokenType.Integer && g.Value.Type != JTokenType.Float) throw new FormatException("A scatter group factor is a number.");
+                scale[g.Name] = (double)g.Value;
+            }
+        }
+        try { return new PNGridWorldDescriptor((int)obj["width"], (int)obj["depth"], (float)obj["cell"], (string)obj["map"], (long)obj["seed"], (string)obj["restore"], scale); }
         catch (ArgumentException error) { throw new FormatException(error.Message); }
         catch (OverflowException error) { throw new FormatException(error.Message); }
     }

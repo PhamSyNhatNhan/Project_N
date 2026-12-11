@@ -59,7 +59,9 @@ public sealed class PNGridMapMeta
     public SortedDictionary<string, SortedDictionary<string, double>> SurfaceWeights { get; } = new SortedDictionary<string, SortedDictionary<string, double>>(StringComparer.Ordinal);
     // PL8 (Docs/PlaceablePlan.md 3.10): the map's ambience zones, in world metres (room, rect, circle, void_band); optional, at most PNAmbienceLimits.MaxMapZones. Every machine draws them.
     public List<PNAmbienceZone> Ambience { get; } = new List<PNAmbienceZone>();
-    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0 && Ambience.Count == 0;
+    // PL9 (Docs/PlaceablePlan.md 3.11): generator steps run after the map is built (a file map: after it is read), on the host, with the WORLD's seed, so a drawn room gets its scatter per run. Full step ids; at most PNGridMapGen.MaxSteps.
+    public JArray Steps { get; } = new JArray();
+    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0 && Ambience.Count == 0 && Steps.Count == 0;
 
     public PNGridMapMeta Clone()
     {
@@ -70,6 +72,7 @@ public sealed class PNGridMapMeta
         copy.Groups.AddRange(Groups.Select(x => new PNMapGroup { Name = x.Name, X = x.X, Z = x.Z, Radius = x.Radius, Entries = x.Entries.Select(e => new PNMapGroupEntry { Entity = e.Entity, Count = e.Count }).ToList() }));
         foreach (var m in SurfaceWeights) copy.SurfaceWeights[m.Key] = new SortedDictionary<string, double>(m.Value, StringComparer.Ordinal);
         copy.Ambience.AddRange(Ambience);   // zones are immutable
+        foreach (var step in Steps) copy.Steps.Add(step.DeepClone());
         return copy;
     }
 
@@ -115,6 +118,8 @@ public sealed class PNGridMapMeta
             foreach (var e in g.Entries)
                 if (e.Entity == null || e.Entity.Length > 128 || !EveId.TryParse(e.Entity, out _) || e.Count < 1 || e.Count > PNGridMapLimits.MaxCount) throw new FormatException("Group " + g.Name + " has a bad entry.");
         }
+        if (Steps.Count > PNGridMapGen.MaxSteps) throw new FormatException("A map runs at most " + PNGridMapGen.MaxSteps + " steps after it is built.");
+        if (Steps.Any(x => !(x is JObject))) throw new FormatException("A map's steps are generator step objects.");
         if (Ambience.Count > PNAmbienceLimits.MaxMapZones) throw new FormatException("A map has at most " + PNAmbienceLimits.MaxMapZones + " ambience zones.");
         if (SurfaceWeights.Count > PNGridMapLimits.MaxEach) throw new FormatException("A map overrides the surfaces of at most " + PNGridMapLimits.MaxEach + " materials.");
         foreach (var m in SurfaceWeights)
@@ -132,6 +137,8 @@ public sealed class PNGridMapMeta
     // Against the registered materials (a map load): every material named exists and every image named is one of its surfaces, and a material keeps a surface above weight 0. Throws FormatException.
     // PL8: against the registries (a map load): every ambience zone names a registered kind and condition. Throws FormatException.
     public void CheckAmbience(EveRegistryHub hub) { foreach (var zone in Ambience) zone.ValidateReferences(hub); }
+    // PL9: against the session's steps (a map load): every step after the build is registered, with its declared fields.
+    public void CheckSteps(Func<string, PNMapStepDefinition> steps) { if (Steps.Count > 0) PNGridMapGen.Validate(Steps, steps); }
 
     public void CheckSurfaces(Func<string, PNGroundLook> look)
     {
@@ -159,13 +166,14 @@ public sealed class PNGridMapMeta
             json["surfaceWeights"] = weights;
         }
         if (Ambience.Count > 0) json["ambience"] = new JArray(Ambience.Select(x => x.ToJson()));
+        if (Steps.Count > 0) json["steps"] = Steps.DeepClone();
         return json;
     }
 
     public static PNGridMapMeta Parse(JToken token, int width, int depth)
     {
         var obj = token as JObject ?? throw new FormatException("A map block is an object.");
-        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights" && p.Name != "ambience") throw new FormatException("Unknown map field: " + p.Name);
+        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights" && p.Name != "ambience" && p.Name != "steps") throw new FormatException("Unknown map field: " + p.Name);
         JArray Items(string name) => obj[name] == null ? new JArray() : obj[name] as JArray ?? throw new FormatException("Map field " + name + " must be an array.");
         var meta = new PNGridMapMeta();
         foreach (var item in Items("spawns"))
@@ -218,6 +226,7 @@ public sealed class PNGridMapMeta
             }
         }
         if (obj["ambience"] != null) meta.Ambience.AddRange(PNAmbienceZone.ParseList(obj["ambience"], false));
+        if (obj["steps"] != null) { if (!(obj["steps"] is JArray steps)) throw new FormatException("Map field steps must be an array."); foreach (var step in steps) meta.Steps.Add(step.DeepClone()); }
         meta.CheckShape(width, depth);
         return meta;
     }

@@ -53,10 +53,12 @@ public sealed partial class PNGridMapDoc
     }
 
     // Opens a map file (or a saved world): cells, placed things and the map block.
-    public static PNGridMapDoc FromSnapshot(PNGridWorldSnapshot snapshot, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
+    // `world` (optional, PL9): the descriptor of the world the map is built for (same shape), so steps run on it see the world's seed and scatter factors.
+    public static PNGridMapDoc FromSnapshot(PNGridWorldSnapshot snapshot, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null, PNGridWorldDescriptor world = null)
     {
         if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
-        var doc = new PNGridMapDoc(snapshot.Descriptor, snapshot.Palette, walkable, resolve);
+        if (world != null && (world.Width != snapshot.Descriptor.Width || world.Depth != snapshot.Descriptor.Depth || world.CellSize != snapshot.Descriptor.CellSize)) throw new FormatException("The map is " + snapshot.Descriptor.Width + " x " + snapshot.Descriptor.Depth + " cells of " + snapshot.Descriptor.CellSize + " m; the world is not.");
+        var doc = new PNGridMapDoc(world ?? snapshot.Descriptor, snapshot.Palette, walkable, resolve);
         snapshot.ApplyAll(doc.Data, content == null ? (Func<string, PNGroundShape>)null : content.Shape);
         foreach (var item in snapshot.Placed)
         {
@@ -225,6 +227,9 @@ public sealed partial class PNGridMapDoc
     {
         for (int z = r.Z0; z <= r.Z1; z++) for (int x = r.X0; x <= r.X1; x++) yield return make(x, z);
     }
+
+    // The placeable definition of an id (the document's resolver), or null.
+    public PNPlaceableDefinition Definition(string id) => resolve(id);
 
     // ---- placed things ----
     // PL7: a decor (`decor: true`) goes into the map's decor list instead (PlaceDecor, at the cell's centre) and the result is null.

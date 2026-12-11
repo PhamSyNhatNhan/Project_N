@@ -75,6 +75,10 @@ public sealed class PNWorldBuildContext
     public Newtonsoft.Json.Linq.JToken LoadDescriptor => loadDescriptor?.DeepClone();
     public void SetLoadDescriptor(Newtonsoft.Json.Linq.JToken value)
     {if(!IsCurrent||slots.Count!=0)throw new InvalidOperationException("Descriptor must precede content loading.");loadDescriptor=value?.DeepClone();}
+    // PL9 (Docs/PlaceablePlan.md 3.11): a seed the creator gives (a run's room: from the run's seed), or null. A provider that generates mixes it into its own seed; a restored or loaded world ignores it.
+    public ulong? CreatorSeed { get; private set; }
+    public void SetCreatorSeed(ulong value)
+    {if(!IsCurrent||slots.Count!=0||CreatorSeed.HasValue)throw new InvalidOperationException("A creator seed is given once, before content loading.");CreatorSeed=value;}   // the runtime gives it with the load descriptor, when the world begins loading
     public EveWorldContext World { get; }
     public Scene PhysicsScene { get; }
     public PNWorldEnvironment Environment { get; set; }

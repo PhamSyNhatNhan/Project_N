@@ -216,3 +216,11 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - Steps are the session registry `mapSteps` (`PNMapStepDefinition`, code only): a public id (`project_n:noise_ground`, `base:` alias), an `IPNMapStep` made by its factory, and typed field declarations (`PNMapStepField`). A chain is `[{"step": "<full id>", ...fields}]`, checked against the declarations; a step reads its fields (or their declared defaults) through `PNMapStepArgs`. A step runs behind `PNGuardedMapStep`; a throw stops the chain as `PNMapStepException` and the document rolls back.
 - Each step's random stream mixes the world seed, its place in the chain and the resolved step id.
 - Maps are the session registry `gridMaps` (`PNGridMapDefinition.File(id, snapshot)`, `PNGridMapDefinition.Generate(hub, id, chain, stamps, meta)`); look one up with `PNGridMaps.Find(hub, id)`. The built-in test maps (`PNGridTestMaps`) are still filled by code and cannot be taken as ids.
+
+## Scatter (Docs/PlaceablePlan.md PL9; RulesVersion project_n:257)
+
+- Steps `project_n:scatter` (density per 100 m2 of a rectangle), `project_n:count` (exactly `count`, or `min`..`max`) and `project_n:cluster` (around points: `radius`, `spacing`, `count` per cluster), in `Gen/PNScatterSteps.cs`. Shared fields: `things` (ids), `weights`, `group`, `ground`, `turn`, `style`, `x0 z0 x1 z1`, `require`.
+- Every spot goes through the one placement check (`CanPlace` / `CheckSmall`); decor only has to stay inside the world and keeps off walls and placed things.
+- `require`: a step short of it makes the whole chain run again with the next seed, at most 8 runs, then an error naming the step.
+- The world descriptor's optional `scatter` object scales a group's density or count (0 to 10, default 1).
+- A map block's `steps` run after the map is built (a file map: after it is read), on the host, with the world's seed; they may only put down decor. A run's room world gets a seed derived from the run (`PNWorldRuntime.Create(..., creatorSeed)`).

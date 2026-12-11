@@ -196,7 +196,9 @@ public sealed class PNRunDirector : IDisposable
     private void ChangeRoom(PNRoomDefinition room)
     {
         nextRoom = room; phaseStarted = Time.realtimeSinceStartupAsDouble;
-        destination = game.Worlds.Create(room.World, Guid.Empty, 1, PNRunFeatures.Of(Definition).Ids);
+        // PL9: the room's world gets a seed of this run (run seed, floor, room), so its scatter steps differ between runs and repeat when a saved run is continued.
+        ulong roomSeed = PNGridRandom.Mix(State.Random.Seed ^ PNGridRandom.Fnv(room.Id.ToString()) ^ PNGridRandom.Mix((ulong)(State.Floor + 1) * 0x9E3779B97F4A7C15UL));
+        destination = game.Worlds.Create(room.World, Guid.Empty, 1, PNRunFeatures.Of(Definition).Ids, roomSeed);
         Phase = PNRunPhase.CreatingRoom; Raise();
     }
 
