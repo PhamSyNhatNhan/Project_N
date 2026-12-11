@@ -92,12 +92,9 @@ namespace ProjectN.Coop.Tests
         private static readonly EveId Blade = EveId.Parse("project_n:practice_blade"), Charm = EveId.Parse("project_n:practice_charm");
         // Equipment (plan 0.21): 0 head, 1 body, 2 legs, 3-8 accessories; a charm goes to the first free accessory slot.
         private const int AccessorySlot = 3;
-        private static void Use(int slot, int? x = null, int? z = null)
-        {
-            var payload = new JObject { ["slot"] = slot };
-            if (x.HasValue) { payload["x"] = x.Value; payload["z"] = z.Value; }
-            Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, payload);
-        }
+        // PL5: the command as the hand sends it (PNPlaceRequest), with a direction and a style.
+        private static void Use(int slot, int? x = null, int? z = null, int direction = 0, int style = 0)
+            => Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(slot, x, z, direction, style).ToJson());
         private static EveEntityLoader BodyIn(EveWorldContext world, long owner)
             => EveRegistrySession.Context.Entities.Snapshot(world).FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == owner);
         private static double Health(EveEntityLoader body) => PNVitals.TryRead(body.GetComponent<PNStat>(), PNContentIds.Health, out var current, out _, out _) ? current : -1;
@@ -195,7 +192,7 @@ namespace ProjectN.Coop.Tests
             Verdict("A: the client's potion takes effect on the host and one potion leaves its bag", drank && Health(body) > before, N(before) + " -> " + N(Health(body)) + " " + Describe(Get(bagKey)) + " last=" + use.LastRefusal);
             yield return Wait("c1 A", () => Has("c1-A"), 60);
             yield return new WaitForSeconds(1f);
-            Verdict("A: a second use inside the cooldown is refused and keeps the potion", CountOf(Get(bagKey), Potion) == 2 && use.LastRefusal == "not ready yet", Describe(Get(bagKey)) + " last=" + use.LastRefusal);
+            Verdict("A: a second use inside the cooldown is refused and keeps the potion", CountOf(Get(bagKey), Potion) == 2 && use.LastRefusal == PNRefusalCodes.NotReady, Describe(Get(bagKey)) + " last=" + use.LastRefusal);
 
             double attack = Attack(body), max = MaxHealth(body);
             Mark("B", N(attack) + " " + N(max));
@@ -216,9 +213,14 @@ namespace ProjectN.Coop.Tests
             yield return Wait("c1 D", () => Has("c1-D"), 90);
             yield return new WaitForSeconds(1f);
             Verdict("D: the same cell again and a cell out of reach cost nothing", CountOf(Get(bagKey), Stone) == 4, Describe(Get(bagKey)) + " last=" + use.LastRefusal);
+            var hostLog = PNRefusals.Of(body);
+            Verdict("D: the host reports the refusals to the client's body (PL5)", (use.LastRefusal == PNRefusalCodes.TooFar || use.LastRefusal == PNPlacementReasons.Outside) && hostLog != null && hostLog.Sequence >= 2 && hostLog.Latest?.Code == use.LastRefusal,
+                "last=" + use.LastRefusal + " seq=" + hostLog?.Sequence + " reported=" + PNRefusals.Reported + " dropped=" + PNRefusals.Dropped);
             Mark("E", tx + " " + tz);
             bool lit = false; yield return Wait("E placed", () => lit = controller.Placements.At(tx, tz) != null && CountOf(Get(bagKey), Torch) == 2, 20);
             Verdict("E: the client's torch stands on the cell on the host", lit, Describe(Get(bagKey)) + " last=" + use.LastRefusal);
+            Verdict("E: it stands turned the way the command said and the style out of range was refused first (PL5)", lit && controller.Placements.At(tx, tz).Direction == 1 && hostLog.Entries.Any(r => r.Code == PNRefusalCodes.Style),
+                "dir=" + controller.Placements.At(tx, tz)?.Direction + " log=" + string.Join(",", hostLog.Entries.Select(r => r.Code)));
             yield return Wait("c1 E", () => Has("c1-E"), 90);
             var placed = controller.Placements.At(tx, tz);
             var drops = PNDropService.Of(EveRegistrySession.Context);
@@ -376,10 +378,14 @@ namespace ProjectN.Coop.Tests
             bool laid = false; yield return Wait("D laid", () => laid = TopIsStone(controller, sx, sz) && CountOf(Get(bagKey), Stone) == 4, 20);
             Verdict("c1: D: the stone layer shows in its copy of the world", laid, "top=" + TopIsStone(controller, sx, sz) + " " + Describe(Get(bagKey)));
             Use(1, sx, sz); yield return new WaitForSeconds(.5f); Use(1, sx + 40 < controller.Data.Width ? sx + 40 : sx - 40, sz);
+            bool told = false; yield return Wait("D refusals", () => { var log = PNRefusals.Of(mine); return told = log != null && log.Sequence >= 2 && (log.Latest?.Code == PNRefusalCodes.TooFar || log.Latest?.Code == PNPlacementReasons.Outside); }, 20);
+            Verdict("c1: D: its own refusals arrive with their codes (project_n:refusals, PL5)", told, "seq=" + PNRefusals.Of(mine)?.Sequence + " latest=" + PNRefusals.Of(mine)?.Latest?.Code);
+            Verdict("c1: D: the reason has words in the language tables", PNLocalization.Text(PNRefusalCodes.TooFar, null, "") != "");
             Mark("c1-D");
             yield return Wait("E", () => Has("E"), 60);
             var e = Read("E").Trim().Split(' '); int tx = int.Parse(e[0]), tz = int.Parse(e[1]);
-            Use(2, tx, tz);
+            Use(2, tx, tz, 1, PNPlaceRequest.MaxStyle); yield return new WaitForSeconds(.5f);
+            Use(2, tx, tz, 1);
             bool lit = false; yield return Wait("E placed", () => lit = controller.Placements.At(tx, tz) != null && CountOf(Get(bagKey), Torch) == 2, 20);
             Verdict("c1: E: the torch shows in its copy of the world", lit, Describe(Get(bagKey)));
             Mark("c1-E");

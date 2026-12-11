@@ -229,36 +229,36 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     public string Craft(long owner, EveId recipeId, int count)
     {
         var said = TryCraft(owner, recipeId, count);
-        if (said != null) LastRefusal = said;
-        return said;
+        if (said != null) { LastRefusal = PNRefusalCodes.Of(said); PNRefusals.Report(Session, owner, PNRefusals.CraftSource, LastRefusal); return LastRefusal; }
+        return null;
     }
     private string TryCraft(long owner, EveId recipeId, int count)
     {
-        if (containers.World == null) return "not the host";
-        if (count < 1 || count > PNRecipeLimits.MaxBatch) return "count is 1 to " + PNRecipeLimits.MaxBatch;
+        if (containers.World == null) return PNRefusalCodes.NotHost;
+        if (count < 1 || count > PNRecipeLimits.MaxBatch) return PNRefusalCodes.Count;
         var world = containers.WorldOf(owner); string person = PNPlayerDirectories.Current.PlayerIdOf(owner);
-        if (world == null || person == null || !enabled.ContainsKey(world.InstanceId)) return "nothing is crafted here";
+        if (world == null || person == null || !enabled.ContainsKey(world.InstanceId)) return PNRefusalCodes.NotHere;
         var body = Session.Entities.Snapshot(world).FirstOrDefault(x => x != null && x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == owner);
         var stat = body == null ? null : body.GetComponent<PNStat>();
-        if (stat == null || stat.IsDead) return "no living player";
-        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return "the hands are busy";
+        if (stat == null || stat.IsDead) return PNRefusalCodes.NoPlayer;
+        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return PNRefusalCodes.HandsBusy;
         var book = PNRecipeBook.Of(Session.Registry);
-        if (!book.TryGet(recipeId, out var recipe)) return "unknown recipe";
+        if (!book.TryGet(recipeId, out var recipe)) return PNRefusalCodes.UnknownRecipe;
         var station = book.StationOf(recipe);
-        if (recipe.Station.HasValue && station == null) return "unknown station";
-        if (station != null && station.Mode != PNStationMode.Instant) return "made inside the station";
-        if (station != null && !StationsNear(world, body.transform.position).Contains(station.Id)) return "too far from the station";
+        if (recipe.Station.HasValue && station == null) return PNRefusalCodes.UnknownStation;
+        if (station != null && station.Mode != PNStationMode.Instant) return PNRefusalCodes.InStation;
+        if (station != null && !StationsNear(world, body.transform.position).Contains(station.Id)) return PNRefusalCodes.StationFar;
         var bag = PNContainerService.BagOf(person, world);
-        if (!containers.World.TryGet(bag, out var bagContainer)) return "no bag";
+        if (!containers.World.TryGet(bag, out var bagContainer)) return PNRefusalCodes.NoBag;
         var sources = new List<PNContainer> { bagContainer };
         foreach (var key in ChestsNear(world, body.transform.position)) if (containers.World.TryGet(key, out var chest)) sources.Add(chest);
         int times = PNCraft.Possible(Session.Registry, recipe, sources, count);
-        if (times < 1) return "missing ingredients";
+        if (times < 1) return PNRefusalCodes.MissingIngredients;
         PNItemTransaction plan = null;
         for (; times > 0 && plan == null; ) { plan = PNCraft.Plan(Session.Registry, recipe, times, sources, bag); if (plan == null) times--; }
-        if (plan == null) return "too many stacks for one craft";
+        if (plan == null) return PNRefusalCodes.TooManyStacks;
         var result = containers.World.Apply(plan);
-        if (!result.Ok) return result.Refusal;
+        if (!result.Ok) return PNRefusalCodes.Of(result.Refusal);
         Crafted += times;
         return null;
     }

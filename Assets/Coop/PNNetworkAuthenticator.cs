@@ -28,7 +28,7 @@ namespace ProjectN.Coop
     }
     public sealed class PNNetworkAuthenticator : NetworkAuthenticator
     {
-        public const int NetworkVersion = 55;   // 55: PlaceablePlan PL4, a placement Add carries its look style (high bits of the small flag byte); 54: PL2, a small thing's fine position
+        public const int NetworkVersion = 56;   // 56: PlaceablePlan PL5, item_use_slot carries dir/style/px/pz and the owner-only refusals block project_n:refusals; 55: PlaceablePlan PL4, a placement Add carries its look style (high bits of the small flag byte); 54: PL2, a small thing's fine position
         public PNNetworkManager Manager;
         private readonly Dictionary<NetworkConnectionToClient,double> pending=new Dictionary<NetworkConnectionToClient,double>();
         public static string PlatformGroup => Application.platform==RuntimePlatform.Android||Application.platform==RuntimePlatform.IPhonePlayer?"Mobile":"PC";

@@ -244,7 +244,7 @@ namespace ProjectN.Coop.Tests
             bool grabbed = carry.PickUp(grid, ownerId, gear.EffectiveKey);
             yield return new WaitForSeconds(1.2f);
             Verdict("B: picking up cuts a drink and keeps the potion", using0 && grabbed && !SkillOf(body).IsUsingItem && Get(bagKey)[PotionSlot].Count == 3, "using " + using0 + " grabbed " + grabbed + " potions " + Get(bagKey)[PotionSlot]?.Count);
-            Verdict("B: no item is used while carrying", Game.ItemUse.Use(ownerId, PotionSlot, null, null) == "the hands are busy", Game.ItemUse.LastRefusal);
+            Verdict("B: no item is used while carrying", Game.ItemUse.Use(ownerId, PotionSlot, null, null) == PNRefusalCodes.HandsBusy, Game.ItemUse.LastRefusal);
             Verdict("B: a chest stands beside the client", Place(controller, body, PNItemUseIds.ChestPlaceable, GearSpots));
             Mark("B-held");
             yield return Wait("c1 B", () => Has("c1-B"), 60);

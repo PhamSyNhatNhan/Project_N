@@ -355,6 +355,12 @@ public sealed class PNPlacedObject
         var cells = PNPlacementFine.Cells(Shape); X = cells.X0; Z = cells.Z0; CellsX = cells.X1 - cells.X0 + 1; CellsZ = cells.Z1 - cells.Z0 + 1;
         Health = definition.Settings.Health; WorkLeft = definition.Settings.Work?.Left ?? 0;
     }
+    // PL5: a thing that is not in any list (id -1), for the hand's preview picture; a small one at fine (px, pz).
+    public const int PreviewId = -1;
+    public static PNPlacedObject Preview(PNPlaceableDefinition definition, int x, int z, int direction, int style)
+        => new PNPlacedObject(PreviewId, definition ?? throw new ArgumentNullException(nameof(definition)), x, z, direction & 3) { Style = style };
+    public static PNPlacedObject PreviewSmall(PNPlaceableDefinition definition, int px, int pz, int direction, int groundFactor, int style)
+        => new PNPlacedObject(PreviewId, definition ?? throw new ArgumentNullException(nameof(definition)), px, pz, direction & 3, groundFactor) { Style = style };
     public bool Covers(int x, int z) => x >= X && x < X + CellsX && z >= Z && z < Z + CellsZ;
     // Where the thing lies in the world's local metres: its centre and its size (a small thing by its shape, a thing on cells by its footprint).
     public (float X, float Z, float SizeX, float SizeZ) Area(float cellSize)

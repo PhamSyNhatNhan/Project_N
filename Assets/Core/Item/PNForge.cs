@@ -123,19 +123,19 @@ public static class PNUpgrades
         why = null;
         var bag = sources.Count > 0 ? sources[0] : null;
         var stack = bag != null && slot >= 0 && slot < bag.Count ? bag[slot] : null;
-        if (stack == null) { why = "the slot is empty"; return null; }
-        if (!PNItemCatalog.Of(hub).TryGet(stack.Item, out var entry)) { why = "unknown item"; return null; }
+        if (stack == null) { why = PNRefusalCodes.SlotEmpty; return null; }
+        if (!PNItemCatalog.Of(hub).TryGet(stack.Item, out var entry)) { why = PNRefusalCodes.UnknownItem; return null; }
         var rule = RuleFor(hub, entry);
-        if (rule == null) { why = "this item is not upgraded"; return null; }
-        if (stack.Count != 1) { why = "one item at a time"; return null; }
+        if (rule == null) { why = PNRefusalCodes.NotUpgraded; return null; }
+        if (stack.Count != 1) { why = PNRefusalCodes.Count; return null; }
         int next = Level(stack) + 1;
-        if (next > rule.MaxLevel) { why = "already at the highest level"; return null; }
+        if (next > rule.MaxLevel) { why = PNRefusalCodes.MaxLevel; return null; }
         var ops = new List<PNItemOp> { new PNItemReplace(bag.Key, slot, stack, WithLevel(stack, next)) };
         var pay = PNCraft.Withdraw(hub, Price(rule, next), 1, sources);
-        if (pay == null) { why = "missing ingredients"; return null; }
+        if (pay == null) { why = PNRefusalCodes.MissingIngredients; return null; }
         // The item itself is never its own price (it carries state, so it is not a plain stack), but a plain +0 item could be: the gate refuses that through the replace.
         ops.AddRange(pay);
-        if (ops.Count > PNItemTransaction.MaxOps) { why = "the price takes too many stacks"; return null; }
+        if (ops.Count > PNItemTransaction.MaxOps) { why = PNRefusalCodes.TooManyStacks; return null; }
         var expect = new Dictionary<PNContainerKey, ulong>();
         foreach (var c in sources) if (c != null && !expect.ContainsKey(c.Key)) expect[c.Key] = c.Version;
         return new PNItemTransaction(ops, expect);

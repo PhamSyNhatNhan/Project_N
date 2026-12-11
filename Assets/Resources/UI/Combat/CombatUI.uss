@@ -321,6 +321,10 @@
 .pn-quick-bag-icon { width: 30px; height: 30px; }
 .pn-bag-close { position: absolute; right: 200px; top: 24px; }
 .pn-bag-cursor { position: absolute; width: 40px; height: 40px; }
+/* Placing (PlaceablePlan PL5): why a placement cannot go there, or why the host refused, as short words beside the pointer (no backdrop, light red with a tight dark shadow); a phone's turn / picture / place buttons beside the preview. */
+.pn-place-reason { position: absolute; margin: 0; padding: 0; color: rgb(255,196,190); font-size: 16px; white-space: nowrap; text-shadow: 0 0 3px rgba(30,40,52,0.95); }
+.pn-place-buttons { position: absolute; flex-direction: row; }
+.pn-place-buttons > .pn-quick-round { margin: 0 6px 0 0; }
 /* Crafting (IT7): the recipes stand in a column at the left, no backdrop; a recipe that cannot be made now is dimmed. The bar of an open furnace sits under its slots. */
 .pn-bag-craft { position: absolute; left: 28px; top: 28px; bottom: 96px; width: 190px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
 .pn-slot-recipe { border-color: rgba(255,255,255,0.45); }

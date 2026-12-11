@@ -426,6 +426,16 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             puppet.Actor.SetFacingLeft(true); yield return null; yield return Capture(camera, "shade_puppet_left.png"); puppet.Actor.SetFacingLeft(false);
             puppet.Actor.transform.parent.position += Vector3.up * .6f; yield return null; yield return null; yield return Capture(camera, "shade_puppet_jump.png");
             Destroy(puppetObject);
+            // the hand's preview (PlaceablePlan 3.5, PL5): a see-through chair turned once where it may stand (white) and a table over the crate (red); never a placed thing, one at a time
+            int placedBefore = p.All.Count();
+            View(50, 7); cameraObject.transform.position += new Vector3(-1.5f, 0, 0);
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("chair"), 27, 28, 1, 0), new Color(1, 1, 1, .62f)), "the preview of a chair shows its picture");
+            yield return null; yield return Capture(camera, "ghost_allowed.png");
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("table"), 29, 31, 0, 1), new Color(1f, .42f, .38f, .62f)), "the preview moves to a table over the crate, tinted red");
+            yield return null; yield return Capture(camera, "ghost_refused.png");
+            Check(p.All.Count() == placedBefore && !controller.Looks.Shows(PNPlacedObject.PreviewId), "a preview is not a placed thing");
+            Check(!controller.Looks.ShowGhost(null, default), "the preview hides");
+            yield return null; yield return Capture(camera, "ghost_hidden.png");
             Aim(50, 22);
         }
 

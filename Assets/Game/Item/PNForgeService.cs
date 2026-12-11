@@ -36,30 +36,33 @@ public sealed class PNForgeService : IDisposable
     }
     public void Dispose() { if (services.TryGetValue(Session, out var s) && ReferenceEquals(s, this)) services.Remove(Session); }
 
-    private string Refuse(string why) { LastRefusal = why; return why; }
+    // Kept for checks and reported to the person (PNRefusals); a reason that is not a code becomes `refused`.
+    private long refusing;
+    private string Refuse(string why) { LastRefusal = PNRefusalCodes.Of(why); PNRefusals.Report(Session, refusing, PNRefusals.ForgeSource, LastRefusal); return LastRefusal; }
     // The sender's world, person and living body, or why not.
     private string Actor(long owner, out EveWorldContext world, out string person, out EveEntityLoader body)
     {
         world = containers.WorldOf(owner); person = PNPlayerDirectories.Current.PlayerIdOf(owner); body = null;
-        if (containers.World == null) return "not the host";
-        if (world == null || person == null || !craft.IsEnabled(world)) return "nothing is forged here";
+        if (containers.World == null) return PNRefusalCodes.NotHost;
+        if (world == null || person == null || !craft.IsEnabled(world)) return PNRefusalCodes.NotHere;
         body = Session.Entities.Snapshot(world).FirstOrDefault(x => x != null && x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == owner);
         var stat = body == null ? null : body.GetComponent<PNStat>();
-        if (stat == null || stat.IsDead) return "no living player";
-        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return "the hands are busy";
+        if (stat == null || stat.IsDead) return PNRefusalCodes.NoPlayer;
+        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return PNRefusalCodes.HandsBusy;
         return null;
     }
 
     // ---- upgrading ----
     public string Upgrade(long owner, int slot)
     {
+        refusing = owner;
         var said = Actor(owner, out var world, out var person, out var body); if (said != null) return Refuse(said);
         var hub = Session.Registry;
-        if (!containers.World.TryGet(PNContainerService.BagOf(person, world), out var bag)) return Refuse("no bag");
+        if (!containers.World.TryGet(PNContainerService.BagOf(person, world), out var bag)) return Refuse(PNRefusalCodes.NoBag);
         var stack = slot >= 0 && slot < bag.Count ? bag[slot] : null;
-        if (stack == null || !PNItemCatalog.Of(hub).TryGet(stack.Item, out var entry)) return Refuse("the slot is empty");
-        var rule = PNUpgrades.RuleFor(hub, entry); if (rule == null) return Refuse("this item is not upgraded");
-        if (!craft.StationsNear(world, body.transform.position).Contains(hub.Stations().ResolveIdentity(rule.Station))) return Refuse("too far from the station");
+        if (stack == null || !PNItemCatalog.Of(hub).TryGet(stack.Item, out var entry)) return Refuse(PNRefusalCodes.SlotEmpty);
+        var rule = PNUpgrades.RuleFor(hub, entry); if (rule == null) return Refuse(PNRefusalCodes.NotUpgraded);
+        if (!craft.StationsNear(world, body.transform.position).Contains(hub.Stations().ResolveIdentity(rule.Station))) return Refuse(PNRefusalCodes.StationFar);
         var sources = new List<PNContainer> { bag };
         foreach (var key in craft.ChestsNear(world, body.transform.position)) if (containers.World.TryGet(key, out var chest)) sources.Add(chest);
         var plan = PNUpgrades.Plan(hub, sources, slot, out var why);
@@ -82,21 +85,22 @@ public sealed class PNForgeService : IDisposable
             if (definition == null || !containers.World.TryGet(pair.Key, out var c)) continue;
             station = c;
             var held = c.Count > 0 ? c[0] : null;
-            if (held == null || !catalog.TryGet(held.Item, out var entry)) return "nothing lies in the station";
+            if (held == null || !catalog.TryGet(held.Item, out var entry)) return PNRefusalCodes.NothingInStation;
             sockets = entry.PartsOf<PNSocketsItemPart>().FirstOrDefault(p => hub.Stations().ResolveIdentity(p.Station) == hub.Stations().ResolveIdentity(definition.Id));
             return sockets == null ? "this item has no sockets here" : null;
         }
-        return "no station is open";
+        return PNRefusalCodes.NoStationOpen;
     }
 
     public string Socket(long owner, int socket, int? gemSlot)
     {
+        refusing = owner;
         var said = Actor(owner, out var world, out var person, out _); if (said != null) return Refuse(said);
         said = Station(owner, out var station, out var sockets); if (said != null) return Refuse(said);
         var hub = Session.Registry;
         var type = hub.ContainerTypes().GetEffective(hub.ContainerTypes().ResolveIdentity(sockets.Container));
-        if (socket < 0 || socket >= type.Slots) return Refuse("no such socket");
-        if (!containers.World.TryGet(PNContainerService.BagOf(person, world), out var bag)) return Refuse("no bag");
+        if (socket < 0 || socket >= type.Slots) return Refuse(PNRefusalCodes.NoSocket);
+        if (!containers.World.TryGet(PNContainerService.BagOf(person, world), out var bag)) return Refuse(PNRefusalCodes.NoBag);
         var item = station[0];
         PNItemTransaction plan;
         try
@@ -104,15 +108,15 @@ public sealed class PNForgeService : IDisposable
             if (gemSlot.HasValue)
             {
                 var gem = gemSlot.Value >= 0 && gemSlot.Value < bag.Count ? bag[gemSlot.Value] : null;
-                if (gem == null) return Refuse("the gem slot is empty");
-                if (PNSockets.At(item, type.Id, socket) != null) return Refuse("the socket is taken");
+                if (gem == null) return Refuse(PNRefusalCodes.GemSlotEmpty);
+                if (PNSockets.At(item, type.Id, socket) != null) return Refuse(PNRefusalCodes.SocketTaken);
                 var one = gem.WithCount(1);
                 plan = new PNItemTransaction(new PNItemOp[] { new PNItemReplace(station.Key, 0, item, PNSockets.Insert(item, type.Id, socket, one)), new PNItemRemove(bag.Key, gemSlot.Value, 1, gem.Item) },
                     new Dictionary<PNContainerKey, ulong> { [station.Key] = station.Version, [bag.Key] = bag.Version });
             }
             else
             {
-                if (PNSockets.At(item, type.Id, socket) == null) return Refuse("the socket is empty");
+                if (PNSockets.At(item, type.Id, socket) == null) return Refuse(PNRefusalCodes.SocketEmpty);
                 var emptied = PNSockets.Take(item, type.Id, socket, out var gem);
                 plan = new PNItemTransaction(new PNItemOp[] { new PNItemReplace(station.Key, 0, item, emptied), new PNItemAdd(bag.Key, gem) },
                     new Dictionary<PNContainerKey, ulong> { [station.Key] = station.Version, [bag.Key] = bag.Version });

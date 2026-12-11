@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using EveEngine;
+using Newtonsoft.Json.Linq;
 
 // EN: The grid side of placing an item (Docs/ItemFoundationPlan.md IT4b): the reach of a cell and putting a ground as the top layer of a ground cell through the edit gateway. A placed thing goes through
 //     PNGridPlacements.TryPlace, which has its own rules.
@@ -26,15 +28,27 @@ public static class PNItemPlacing
     public static bool CanPlaceGround(EveRegistryHub hub, PNGridWorldData data, EveId ground, int x, int z, out PNGridEdit edit, out string reason)
     {
         edit = default; reason = null;
-        if (!data.InBounds(x, z)) { reason = "Outside the world."; return false; }
-        if (data.IsSolid(x, z)) { reason = "Something solid is there."; return false; }
+        if (!data.InBounds(x, z)) { reason = PNPlacementReasons.Outside; return false; }
+        if (data.IsSolid(x, z)) { reason = PNPlacementReasons.Solid; return false; }
         int index = data.GroundIndexOf(hub.Grounds().ResolveIdentity(ground).ToString());
-        if (index < 0 || index == data.VoidIndex) { reason = "This world has no such ground."; return false; }
+        if (index < 0 || index == data.VoidIndex) { reason = PNRefusalCodes.NoSuchGround; return false; }
         var cells = GroundCell(data, x, z); int gx = x / data.GroundFactor, gz = z / data.GroundFactor;
         int n = data.LayerCount(gx, gz); var square = PNGroundLayer.Square((ushort)index);
-        if (n > 0 && data.Layer(gx, gz, n - 1) == square) { reason = "That ground is already there."; return false; }
+        if (n > 0 && data.Layer(gx, gz, n - 1) == square) { reason = PNRefusalCodes.GroundThere; return false; }
         edit = n == 0 ? PNGridEdit.GroundStack(cells.X0, cells.Z0, new[] { square }) : PNGridEdit.SetLayer(cells.X0, cells.Z0, n < PNGroundLimits.MaxLayers ? n : n - 1, square);
         return true;
+    }
+
+    // The cells a thing covers at (x, z) turned by `direction` (PL5: reach is measured to the turned footprint); a small thing at fine (px, pz): the cells its shape reaches into.
+    public static PNGridRegion Region(PNGridWorldData data, PNPlaceableSettings settings, int x, int z, int direction, (int X, int Z)? fine = null)
+    {
+        if (settings.Small != null)
+        {
+            var at = fine ?? (PNPlacementFine.CellCentre(x, data.GroundFactor), PNPlacementFine.CellCentre(z, data.GroundFactor));
+            return PNPlacementFine.Cells(PNPlacementFine.Shape(settings.Small, at.X, at.Z, direction & 3, data.GroundFactor));
+        }
+        var (w, d) = PNPlacementOrigin.Cells(settings, direction & 3);
+        return new PNGridRegion(x, z, x + w - 1, z + d - 1);
     }
 
     public static bool PlaceGround(EveRegistryHub hub, PNGridWorldData data, PNGridEditor editor, EveId ground, int x, int z, out string reason)
@@ -43,5 +57,127 @@ public static class PNItemPlacing
         var batch = new PNGridEditBatch(); batch.Add(edit);
         var result = editor.Submit(batch);
         reason = result.Reason; return result.Accepted;
+    }
+}
+
+// EN: The placing part of `project_n:item_use_slot` (Docs/PlaceablePlan.md 3.5, PL5): the bag slot, the cell (x, z), and optionally the direction `dir` 0..3, the picture style `style` 0..15 and, for a
+//     small thing, its fine position `px`, `pz` in ticks of the ground lattice (instead of the cell's centre). Missing fields keep the old meaning (direction 0, style 0, the cell's centre).
+//     Parse checks the ranges only; the host's placement rules decide the rest.
+// VI: Phần đặt của lệnh dùng ô: ô túi, ô lưới, hướng, kiểu hình và vị trí mịn của đồ nhỏ; thiếu thì như cũ. Chỉ kiểm khoảng; luật đặt ở máy chủ quyết.
+public readonly struct PNPlaceRequest
+{
+    public const int MaxStyle = 15;
+    public readonly int Slot;
+    public readonly int? X, Z, Px, Pz;
+    public readonly int Direction, Style;
+    public PNPlaceRequest(int slot, int? x = null, int? z = null, int direction = 0, int style = 0, int? px = null, int? pz = null)
+    {
+        Slot = slot; X = x; Z = z; Direction = direction; Style = style; Px = px; Pz = pz;
+    }
+    public bool HasCell => X.HasValue && Z.HasValue;
+    public (int X, int Z)? Fine => Px.HasValue && Pz.HasValue ? (Px.Value, Pz.Value) : ((int, int)?)null;
+    // The highest tick a world can hold (its largest side in ground cells times the lattice).
+    public static int MaxTick => PNGridWorldLimits.MaxCells * PNGroundLimits.Lattice;
+
+    public JObject ToJson()
+    {
+        var o = new JObject { ["slot"] = Slot };
+        if (HasCell) { o["x"] = X.Value; o["z"] = Z.Value; }
+        if (Direction != 0) o["dir"] = Direction;
+        if (Style != 0) o["style"] = Style;
+        if (Fine.HasValue) { o["px"] = Px.Value; o["pz"] = Pz.Value; }
+        return o;
+    }
+
+    // null = not a use command at all (no slot); else the request, and `refusal` a code when a field is out of range (the command is refused with it).
+    public static PNPlaceRequest? Parse(JObject p, out string refusal)
+    {
+        refusal = null;
+        if (p == null || p["slot"]?.Type != JTokenType.Integer) return null;
+        long slot = (long)p["slot"]; if (slot < 0 || slot > PNContainerLimits.MaxSlots) return null;
+        string bad = null;
+        int? Whole(string name, long low, long high)
+        {
+            var t = p[name]; if (t == null) return null;
+            if (t.Type != JTokenType.Integer || (long)t < low || (long)t > high) { bad = bad ?? (name == "dir" ? PNPlacementReasons.Direction : name == "style" ? PNRefusalCodes.Style : PNPlacementReasons.Outside); return null; }
+            return (int)(long)t;
+        }
+        int? x = Whole("x", 0, PNGridWorldLimits.MaxCells - 1), z = Whole("z", 0, PNGridWorldLimits.MaxCells - 1);
+        int dir = Whole("dir", 0, 3) ?? 0, style = Whole("style", 0, MaxStyle) ?? 0;
+        int? px = Whole("px", 0, MaxTick), pz = Whole("pz", 0, MaxTick);
+        if (px.HasValue != pz.HasValue) bad = bad ?? PNPlacementReasons.Outside;
+        refusal = bad;
+        return new PNPlaceRequest((int)slot, x, z, dir, style, px, pz);
+    }
+}
+
+// EN: How a thing turns when the player presses R (plan decisions 12-13, PL5), from its look: `rotate: none` never turns; `flip` mirrors (direction 0 <-> 1) when the footprint is square (or a
+//     small circle), and does not turn a longer footprint (a mirrored picture on a turned footprint would not match it: declare `four` for that); `four`, and a thing without a look (the marker),
+//     turn a quarter at a time. A hanging thing takes its direction from the wall face it is put on, never from R. Styles: the look's picture (or model) count, 1 without a look.
+// VI: Vật xoay ra sao khi bấm R, theo `look`: none không xoay, flip lật khi dấu chân vuông, four và vật không có hình xoay từng phần tư; đồ treo lấy hướng từ mặt tường.
+public static class PNPlaceTurns
+{
+    public static bool Square(PNPlaceableSettings s) => s.Small != null ? s.Small.Circle || Math.Abs(s.Small.Width - s.Small.Depth) < 1e-9 : s.Width == s.Depth;
+    public static bool Allows(PNPlaceableSettings s, int direction)
+    {
+        if (direction < 0 || direction > 3) return false;
+        if (s.Tier == PNPlaceTier.Hang || s.Look == null || s.Look.Rotate == PNLookRotate.Four) return true;
+        if (s.Look.Rotate == PNLookRotate.None) return direction == 0;
+        return direction == 0 || direction == 1 && Square(s);
+    }
+    // The direction after one press of R (the same when the thing does not turn).
+    public static int Next(PNPlaceableSettings s, int direction)
+    {
+        if (s.Tier == PNPlaceTier.Hang) return direction & 3;
+        for (int i = 1; i <= 4; i++) { int next = (direction + i) & 3; if (Allows(s, next)) return next; }
+        return 0;
+    }
+    public static int Styles(PNPlaceableSettings s) => s.Look == null ? 1 : Math.Max(1, s.Look.IsModel ? s.Look.Models.Count : s.Look.Styles.Count);
+}
+
+// EN: Where a pointer puts a thing (plan decisions 17, 19; PL5), for the hand's preview; the host gets only the result. A thing on cells: PNPlacementOrigin.Corner (the footprint's centre, or its
+//     origin, under the pointer). A small thing: its fine position, snapped to `SnapTicks` (12.5 cm) unless the snap is off (Shift). A hanging thing: the wall face nearest the pointer among the
+//     cells around it (a face of a solid cell or of a standing thing whose cell in front is open), the footprint laid along that face around the pointer.
+// VI: Chuột đặt vật vào đâu: vật theo ô lấy tâm dưới chuột; đồ nhỏ hút bước 12,5 cm (giữ Shift để tắt); đồ treo lấy mặt tường gần chuột nhất.
+public static class PNPlaceAim
+{
+    public const int SnapTicks = 16;
+
+    public static (int X, int Z) Fine(double x, double z, bool snap)
+    {
+        if (!snap) return (PNPlacementFine.Ticks(x), PNPlacementFine.Ticks(z));
+        double step = PNPlacementFine.Metres(SnapTicks);
+        return ((int)Math.Round(x / step, MidpointRounding.AwayFromZero) * SnapTicks, (int)Math.Round(z / step, MidpointRounding.AwayFromZero) * SnapTicks);
+    }
+
+    // The face cell (x, z) and direction for a hanging thing whose footprint lies along the face; false when no face is near.
+    public static bool Hang(PNGridWorldData data, PNGridPlacements placements, PNPlaceableSettings settings, double x, double z, out int cx, out int cz, out int direction)
+    {
+        cx = cz = direction = 0;
+        float s = data.CellSize; int mx = (int)Math.Floor(x / s), mz = (int)Math.Floor(z / s);
+        double best = double.MaxValue; bool found = false;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++)
+        {
+            int wx = mx + dx, wz = mz + dz;
+            if (!data.InBounds(wx, wz) || !data.IsSolid(wx, wz) && placements?.AtTier(wx, wz, PNPlaceTier.Stand) == null) continue;
+            for (int face = 0; face < 4; face++)
+            {
+                int fx = wx + PNPlacementLimits.FaceDx(face), fz = wz + PNPlacementLimits.FaceDz(face);
+                if (!data.InBounds(fx, fz) || data.IsSolid(fx, fz)) continue;
+                // the face's edge as a segment (in cells), and the pointer's distance to it
+                double ax, az, bx, bz;
+                if (face == 0 || face == 2) { ax = wx; bx = wx + 1; az = bz = face == 0 ? wz + 1 : wz; } else { az = wz; bz = wz + 1; ax = bx = face == 1 ? wx + 1 : wx; }
+                double px = Math.Max(ax, Math.Min(x / s, bx)), pz = Math.Max(az, Math.Min(z / s, bz));
+                double distance = (px - x / s) * (px - x / s) + (pz - z / s) * (pz - z / s);
+                if (distance < best - 1e-9) { best = distance; found = true; direction = face; cx = wx; cz = wz; }
+            }
+        }
+        if (!found) return false;
+        // lay the footprint along the face around the pointer: the corner of a thing whose middle cell is the pointer's projection on the wall row
+        double along = direction == 0 || direction == 2 ? x : z;
+        double wallX = direction == 0 || direction == 2 ? along : (cx + .5) * s, wallZ = direction == 0 || direction == 2 ? (cz + .5) * s : along;
+        var corner = PNPlacementOrigin.Corner(settings, direction, s, wallX, wallZ);
+        if (direction == 0 || direction == 2) { cx = corner.X; } else { cz = corner.Z; }
+        return true;
     }
 }

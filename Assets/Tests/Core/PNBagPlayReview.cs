@@ -204,6 +204,21 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Click(CellOnScreen(px + 3, pz));
         yield return new WaitForSeconds(.5f);
         Verdict("a left click places the torch there", controller.Placements.At(px + 3, pz) != null && CountOf(Get(bagKey), "torch") == 12, Describe(Get(bagKey)));
+        // PL5 (PlaceablePlan 3.5, 3.13): the taken cell answers with its reason beside the pointer; R turns; a host refusal shows its words for a while
+        yield return Move(CellOnScreen(px + 3, pz)); yield return Frames(4);
+        Verdict("over the taken cell the preview is refused with its reason shown", !ui.Bag.Hand.AimedAllowed && ui.Bag.ReasonShown == PNPlacementReasons.Taken, ui.Bag.ReasonShown);
+        yield return Shot("pc_02b_refused");
+        int turnedFrom = ui.Bag.Hand.Direction;
+        yield return Press(Key.R);
+        Verdict("R turns what is placed while the bag is closed", ui.Bag.Hand.Direction == (turnedFrom + 1) % 4 && !ui.Bag.IsOpen, turnedFrom + " -> " + ui.Bag.Hand.Direction);
+        yield return Move(CellOnScreen(px + 3, pz + 2)); yield return Frames(4);
+        Verdict("on a free cell the preview is allowed and no reason shows", ui.Bag.Hand.AimedAllowed && ui.Bag.ReasonShown == null, ui.Bag.ReasonShown);
+        Game.ItemUse.Use(0, 2, controller.Data.Width - 1, controller.Data.Depth - 1); yield return Frames(4);
+        Verdict("a refusal from the host shows its words beside the pointer", ui.Bag.ReasonShown == PNRefusalCodes.TooFar && PNBagView.ReasonText(PNRefusalCodes.TooFar) != PNBagView.ReasonText(PNRefusalCodes.Refused), ui.Bag.ReasonShown);
+        yield return Shot("pc_02c_host_refused");
+        yield return new WaitForSeconds(PNBagView.HostReasonSeconds + .3f);
+        Verdict("the host's reason goes after a while", ui.Bag.ReasonShown == null, ui.Bag.ReasonShown);
+        yield return Press(Key.R); yield return Press(Key.R); yield return Press(Key.R);
 
         // drink with a click
         var stat = body.GetComponent<PNStat>();

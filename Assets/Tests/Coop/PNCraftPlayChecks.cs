@@ -194,7 +194,7 @@ namespace ProjectN.Coop.Tests
                 "smelted " + craft.Smelted + " crafted " + craft.Crafted + " bag " + Describe(Get(bagKey)) + " furnace " + Describe(Get(furnaceKey)));
             yield return Wait("c1 C", () => Has("c1-C"), 60);
             yield return new WaitForSeconds(1f);
-            Verdict("C: a craft that cannot be paid is refused and takes nothing", craft.Crafted == 8 && craft.LastRefusal == "missing ingredients", "last=" + craft.LastRefusal);
+            Verdict("C: a craft that cannot be paid is refused and takes nothing", craft.Crafted == 8 && craft.LastRefusal == PNRefusalCodes.MissingIngredients, "last=" + craft.LastRefusal);
 
             // D: the save section keeps a furnace's progress; a restored progress is taken up when the same recipe starts again.
             var section = (IPNGridSaveSection)craft;

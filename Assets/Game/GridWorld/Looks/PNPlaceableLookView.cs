@@ -16,7 +16,8 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 {
     public const float ShakeSeconds = .3f, ShakeMetres = .05f;
     private static readonly int FacingId = Shader.PropertyToID("_PNLookFacing"), FadeId = Shader.PropertyToID("_PNLookFade"), FadeDepthId = Shader.PropertyToID("_PNLookFadeDepth");
-    private static Material solidMaterial, flatMaterial, fringeMaterial, shadowMaterial, footMaterial;
+    private static Material solidMaterial, flatMaterial, fringeMaterial, shadowMaterial, footMaterial, ghostMaterial, ghostFlatMaterial;
+    private static readonly int GhostTintId = Shader.PropertyToID("_GhostTint");
     private static int frameSet = -1;
 
     private PNGridWorldData data;
@@ -27,6 +28,8 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private readonly HashSet<int> dirty = new HashSet<int>();
     private readonly Dictionary<int, float> loose = new Dictionary<int, float>();   // id -> time the shake ends
     private Mesh looseMesh; private GameObject looseObject;
+    // PL5: the hand's preview, one see-through picture (its own mesh and material, never in a chunk).
+    private Mesh ghostMesh; private GameObject ghostObject; private MeshRenderer ghostRenderer;
     private bool disposed;
     // PL4c: the things whose look is a 3D model (instanced, same events and fade).
     public PNPlaceableModelView Models { get; private set; }
@@ -132,6 +135,40 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         // The slanted shadow marks the stencil bit and skips pixels already marked (overlapping shadows do not stack); the foot patch stacks.
         shadowMaterial = ShadeMaterial(shader, "PN Placeable Look (shadow)", 1); footMaterial = ShadeMaterial(shader, "PN Placeable Look (foot)", 2);
         shadowMaterial.SetFloat("_StencilRef", PNDrawnShadows.StencilBit); shadowMaterial.SetFloat("_StencilComp", (float)CompareFunction.NotEqual); shadowMaterial.SetFloat("_StencilPass", (float)StencilOp.Replace);
+        // the hand's preview (PL5): the picture blended with a tint, no depth write, after everything in the transparent queue
+        ghostMaterial = GhostMaterial(shader, "PN Placeable Look (preview)", false); ghostFlatMaterial = GhostMaterial(shader, "PN Placeable Look (preview, flat)", true);
+    }
+    private static Material GhostMaterial(Shader shader, string name, bool flat)
+    {
+        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 2 };
+        if (flat) { m.EnableKeyword("_PN_LOOK_FLAT"); m.SetFloat("_Flat", 1); }
+        m.SetFloat("_Ghost", 1); m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); m.SetFloat("_ZWrite", 0); m.SetFloat("_ZTest", (float)CompareFunction.Always);   // drawn over what stands in front, so a refused spot stays readable
+        return m;
+    }
+
+    // ---- the hand's preview (Docs/PlaceablePlan.md 3.5, PL5) ----
+    // Shows `candidate` (a PNPlacedObject.Preview, never placed) see-through with `tint` where it would stand, the same quad a placed one gets (on a top: in its support's picture plane).
+    // null hides it. False when nothing could be shown (no picture, a 3D model, the atlas not ready).
+    public bool ShowGhost(PNPlacedObject candidate, Color tint)
+    {
+        var look = candidate?.Definition.Settings.Look;
+        if (disposed || look == null || look.IsModel) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        EnsureMaterials(); if (ghostMaterial == null || PNPlaceableLooks.Atlas == null) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        Clear(); AddQuad(candidate, Vector3.zero);
+        if (positions.Count == 0) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        if (ghostMesh == null) ghostMesh = new Mesh { name = "looks preview", hideFlags = HideFlags.HideAndDontSave };
+        Fill(ghostMesh, new Bounds(new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 80, data.Depth * data.CellSize + 40)));
+        if (ghostObject == null)
+        {
+            ghostObject = new GameObject("looks preview"); ghostObject.transform.SetParent(root, false);
+            ghostObject.AddComponent<MeshFilter>().sharedMesh = ghostMesh;
+            ghostRenderer = ghostObject.AddComponent<MeshRenderer>(); ghostRenderer.shadowCastingMode = ShadowCastingMode.Off; ghostRenderer.receiveShadows = false;
+        }
+        var material = look.Flat ? ghostFlatMaterial : ghostMaterial; material.mainTexture = PNPlaceableLooks.Atlas;
+        ghostRenderer.sharedMaterial = material; ghostRenderer.sortingOrder = 20;
+        var block = new MaterialPropertyBlock(); block.SetColor(GhostTintId, tint); ghostRenderer.SetPropertyBlock(block);
+        ghostObject.SetActive(true);
+        return true;
     }
     internal static Material ShadeMaterial(Shader shader, string name, int mode)
     {
@@ -308,6 +345,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         }
         chunks.Clear(); chunkOf.Clear(); dirty.Clear(); loose.Clear();
         if (looseMesh != null) DestroyImmediate(looseMesh); if (looseObject != null) DestroyImmediate(looseObject);
+        if (ghostMesh != null) DestroyImmediate(ghostMesh); if (ghostObject != null) DestroyImmediate(ghostObject);
     }
     private void OnDestroy() => Dispose();
 }

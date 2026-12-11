@@ -184,7 +184,7 @@ namespace ProjectN.Coop.Tests
             yield return Wait("c1 A", () => Has("c1-A"), 120);
             yield return new WaitForSeconds(.5f);
             var blade = Get(bagKey)[0];
-            Verdict("A: the host upgraded the blade twice and refused the third", forge.Upgraded == 2 && PNUpgrades.Level(blade) == 2 && forge.LastRefusal == "missing ingredients" && CountOf(Get(bagKey), Ingot) == 0 && CountOf(Get(chestKey), Ingot) == 1,
+            Verdict("A: the host upgraded the blade twice and refused the third", forge.Upgraded == 2 && PNUpgrades.Level(blade) == 2 && forge.LastRefusal == PNRefusalCodes.MissingIngredients && CountOf(Get(bagKey), Ingot) == 0 && CountOf(Get(chestKey), Ingot) == 1,
                 "upgraded " + forge.Upgraded + " last=" + forge.LastRefusal + " bag " + Describe(Get(bagKey)) + " chest " + Describe(Get(chestKey)));
             double raised = 0; bool more = false; yield return Wait("+2 attack", () => more = Math.Abs((raised = stat.Evaluate(Attack)) - bare - 12) < .01, 10);
             Verdict("A: the +2 blade held adds 12 attack", more, raised.ToString(Inv));
@@ -216,7 +216,7 @@ namespace ProjectN.Coop.Tests
             Verdict("B: back in the hand, the +2 blade with a red gem adds 17 attack", gemmed, socketed.ToString(Inv) + " bag " + Describe(Get(bagKey)));
             yield return Wait("c1 B4", () => Has("c1-B4"), 60);
             yield return new WaitForSeconds(1f);
-            Verdict("B: a socket command with no station open is refused", forge.LastRefusal == "no station is open" && forge.Socketed == 2, "last=" + forge.LastRefusal);
+            Verdict("B: a socket command with no station open is refused", forge.LastRefusal == PNRefusalCodes.NoStationOpen && forge.Socketed == 2, "last=" + forge.LastRefusal);
 
             // C: a broken socket station spills the item in its slot, gems and level inside it.
             var spare = PNSockets.Insert(PNUpgrades.WithLevel(PNItems.Create(registry, Blade), 1), Sockets, 1, PNItems.Create(registry, Gem));

@@ -187,6 +187,9 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.PickupCommand,typeof(PNDropPickupCommandHandler),()=>new PNDropPickupCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.ThrowCommand,typeof(PNDropThrowCommandHandler),()=>new PNDropThrowCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.UseCommand,typeof(PNItemUseCommandHandler),()=>new PNItemUseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
+        // Why a player's command was refused (Docs/PlaceablePlan.md 3.13, PL5): the last refusals, to that player only, on every player body in a world with item use.
+        hub.SyncStates().Register(new PNSyncStateDefinition(PNRefusalView.State,1,PNRefusalView.StateBytes,PNSyncTargets.Entity,true));
+        hub.EntityModules().Register(new PNEntityModuleDefinition(EveId.Parse("project_n:refusals_player"),PNEntityModuleRoles.Player,null,new[]{PNItemUseIds.Feature},new[]{typeof(PNSyncEntity),typeof(PNRefusalView)}));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNHeldItemIds.SelectCommand,typeof(PNHeldItemSelectHandler),()=>new PNHeldItemSelectHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.SortCommand,typeof(PNContainerSortCommandHandler),()=>new PNContainerSortCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNItemUseIds.CloseCommand,typeof(PNContainerCloseCommandHandler),()=>new PNContainerCloseCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));

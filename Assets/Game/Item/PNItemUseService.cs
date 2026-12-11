@@ -9,9 +9,11 @@ using UnityEngine;
 // EN: Using items in a play (Docs/ItemFoundationPlan.md 3.8, IT4). One service per play session, host (or offline) only decides:
 //     - For every world with `project_n:item_use`: each living player there has a sandbox bag and an equipment container (kept with the world), and what they wear is a stat source on them
 //       (`project_n:equipment`), rebuilt when the container changes and removed when they leave such a world.
-//     - `project_n:item_use_slot {slot[, x, z]}`: the item in that bag slot is used by its part. Wearing swaps at once. Drinking and placing run as the shared player cast (PNPlayerSkill.TryUseItem), so a
+//     - `project_n:item_use_slot {slot[, x, z, dir, style, px, pz]}` (PNPlaceRequest): the item in that bag slot is used by its part. Wearing swaps at once. Drinking and placing run as the shared player cast (PNPlayerSkill.TryUseItem), so a
 //       dash, a stun, death or another cast cuts them. Everything is checked again when the use completes; an item is taken only when it took effect.
-//     - Placing needs `project_n:item_building` and a cell within the part's reach.
+//     - Placing needs `project_n:item_building` and a cell within the part's reach (measured to the turned footprint, PL5); the direction must be one the thing's look allows (PNPlaceTurns), the
+//       style one of its pictures, a small thing goes to its fine position when one is sent.
+//     - A refused use is reported to that player (PNRefusals, owner-only `project_n:refusals`, Docs/PlaceablePlan.md 3.13) with a public reason code; `LastRefusal` keeps the code for checks.
 //     - The cooldown of an item is per player and counts after a use that took effect.
 // VI: Dùng vật phẩm: máy chủ quyết. World có tính năng thì người chơi có túi và ô trang bị; đồ đang mặc là một nguồn chỉ số. Uống và đặt chạy bằng cast chung nên bị cắt được; chỉ mất đồ khi có tác dụng.
 public sealed class PNItemUseService : IDisposable
@@ -194,53 +196,61 @@ public sealed class PNItemUseService : IDisposable
     private IEnumerable<EveEntityLoader> Players(EveWorldContext world)
         => Session.Entities.Snapshot(world).Where(x => x != null && x.IsReady && PNEntityRoles.IsPlayer(x));
 
-    // The use command of the person behind `owner`. Returns null when it was started (or done), else why not. `x`, `z` name the cell of a placement.
-    public string Use(long owner, int slot, int? x, int? z)
+    // The use command of the person behind `owner`. Returns null when it was started (or done), else the refusal code (also reported to that person). `x`, `z` name the cell of a placement.
+    public string Use(long owner, int slot, int? x, int? z) => Use(owner, new PNPlaceRequest(slot, x, z));
+    public string Use(long owner, PNPlaceRequest request)
     {
-        var said = TryUse(owner, slot, x, z);
-        if (said != null) LastRefusal = said;
+        var said = TryUse(owner, request);
+        if (said != null) Refuse(owner, said);
         return said;
     }
-    private string TryUse(long owner, int slot, int? x, int? z)
+    // A refusal: kept for checks and sent to the person (only the newest of a use that was started and then refused inside its cast too).
+    public void Refuse(long owner, string code)
     {
+        LastRefusal = PNRefusalCodes.Of(code);
+        PNRefusals.Report(Session, owner, PNRefusals.ItemUseSource, LastRefusal);
+    }
+    private string TryUse(long owner, PNPlaceRequest request)
+    {
+        int slot = request.Slot;
         var world = containers.WorldOf(owner); string person = PNPlayerDirectories.Current.PlayerIdOf(owner);
-        if (containers.World == null || world == null || person == null || !worlds.ContainsKey(world.InstanceId)) return "items are not used here";
+        if (containers.World == null || world == null || person == null || !worlds.ContainsKey(world.InstanceId)) return PNRefusalCodes.NotHere;
         var body = Players(world).FirstOrDefault(b => b.LoadContext.Identity.OwnerId == owner);
         var stat = body == null ? null : body.GetComponent<PNStat>(); var skill = body == null ? null : body.GetComponent<PNPlayerSkill>();
-        if (stat == null || stat.IsDead || skill == null) return "no living player";
-        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return "the hands are busy";
+        if (stat == null || stat.IsDead || skill == null) return PNRefusalCodes.NoPlayer;
+        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return PNRefusalCodes.HandsBusy;
         var bag = PNContainerService.BagOf(person, world);
-        if (!containers.World.TryGet(bag, out var c) || slot < 0 || slot >= c.Count || c[slot] == null) return "the slot is empty";
-        if (!PNItemCatalog.Of(Session.Registry).TryGet(c[slot].Item, out var entry)) return "unknown item";
+        if (!containers.World.TryGet(bag, out var c) || slot < 0 || slot >= c.Count || c[slot] == null) return PNRefusalCodes.SlotEmpty;
+        if (!PNItemCatalog.Of(Session.Registry).TryGet(c[slot].Item, out var entry)) return PNRefusalCodes.UnknownItem;
         var item = entry.Identity;
         if (entry.PartsOf<PNEquipItemPart>().Any())
         {
             var r = PNItemEquip.Wear(containers.World, bag, slot, EquipmentOf(person, world));
-            if (!r.Ok) return r.Refusal;
+            if (!r.Ok) return PNRefusalCodes.Of(r.Refusal);
             Used++; sinceSweep = 1f; return null;
         }
         var timed = entry.Parts.Select(p => p.Value).OfType<PNTimedItemPart>().FirstOrDefault();
-        if (timed == null) return "this item is not used";
-        if (CooldownOf(person, item) > 0f) return "not ready yet";
+        if (timed == null) return PNRefusalCodes.NotUsed;
+        if (CooldownOf(person, item) > 0f) return PNRefusalCodes.NotReady;
         Func<PNSkillActionContext, string> act;
         if (timed is PNUsableItemPart usable) act = context => Run(context, usable, bag, slot, item);
         else
         {
-            if (!AllowsBuilding(world)) return "nothing is built here";
-            if (!x.HasValue || !z.HasValue) return "a placement needs a cell";
-            var already = CheckPlace(world, body.transform, timed, x.Value, z.Value); if (already != null) return already;
-            act = context => Place(world, body.transform, timed, bag, slot, item, x.Value, z.Value);
+            if (!AllowsBuilding(world)) return PNRefusalCodes.NoBuilding;
+            if (!request.HasCell && !request.Fine.HasValue) return PNRefusalCodes.NeedsCell;
+            var already = CheckPlace(world, body.transform, timed, request); if (already != null) return already;
+            act = context => Place(world, body.transform, timed, bag, slot, item, request);
         }
         // `complete` runs inside the cast, so a refusal then keeps the item.
         bool started = skill.TryUseItem(timed.Time, context =>
         {
             var why = act(context);
-            if (why != null) { LastRefusal = why; return false; }
+            if (why != null) { Refuse(owner, why); return false; }
             Used++;
             if (timed.Cooldown > 0f) cooldowns[(person, item)] = timed.Cooldown;
             return true;
         });
-        return started ? null : "cannot use now";
+        return started ? null : PNRefusalCodes.CannotUseNow;
     }
 
     private bool Holds(PNContainerKey bag, int slot, EveId item, int count)
@@ -248,43 +258,58 @@ public sealed class PNItemUseService : IDisposable
 
     private string Run(PNSkillActionContext context, PNUsableItemPart part, PNContainerKey bag, int slot, EveId item)
     {
-        if (!Holds(bag, slot, item, Math.Max(1, part.Consume))) return "the item is gone";
+        if (!Holds(bag, slot, item, Math.Max(1, part.Consume))) return PNRefusalCodes.ItemGone;
         foreach (var step in part.Operations)
             using (var operation = Session.Registry.Operations().Get(step.Operation).Create()) operation.Execute(context, step.Data);
         if (part.Consume > 0) containers.World.Apply(new PNItemTransaction(new PNItemRemove(bag, slot, part.Consume)));
         return null;
     }
 
-    // Everything that can be checked without changing the world; null = the placement may go ahead.
-    private string CheckPlace(EveWorldContext world, Transform body, PNTimedItemPart part, int x, int z)
+    // Everything that can be checked without changing the world; null = the placement may go ahead, else a refusal code.
+    private string CheckPlace(EveWorldContext world, Transform body, PNTimedItemPart part, PNPlaceRequest request)
     {
-        var controller = PNGridWorldController.Find(world); if (controller == null) return "no grid here";
-        var data = controller.Data; if (!data.InBounds(x, z)) return "outside the world";
+        var controller = PNGridWorldController.Find(world); if (controller == null) return PNRefusalCodes.NoGrid;
+        var data = controller.Data;
         var position = body.position - controller.Host.transform.position;
         if (part is PNPlaceObjectItemPart thing)
         {
             var definition = Session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(thing.Placeable);
-            if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, new PNGridRegion(x, z, x + definition.Settings.Width - 1, z + definition.Settings.Depth - 1), thing.Reach)) return "too far";
-            return controller.Placements.CanPlace(definition, x, z, 0, out var why) ? null : why;
+            if (definition == null) return PNPlacementReasons.NoPlaceable;
+            var settings = definition.Settings; int dir = request.Direction;
+            if (!PNPlaceTurns.Allows(settings, dir)) return PNPlacementReasons.Direction;
+            if (request.Style >= PNPlaceTurns.Styles(settings)) return PNRefusalCodes.Style;
+            var fine = settings.Small != null ? request.Fine : null;
+            if (fine == null && !request.HasCell) return PNRefusalCodes.NeedsCell;
+            if (fine == null && !data.InBounds(request.X.Value, request.Z.Value)) return PNPlacementReasons.Outside;
+            int x = request.X ?? 0, z = request.Z ?? 0;
+            if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, PNItemPlacing.Region(data, settings, x, z, dir, fine), thing.Reach)) return PNRefusalCodes.TooFar;
+            var check = fine.HasValue ? controller.Placements.CheckSmall(definition, fine.Value.X, fine.Value.Z, dir) : controller.Placements.Check(definition, x, z, dir);
+            return check.Ok ? null : check.Code;
         }
         if (part is PNPlaceGroundItemPart ground)
         {
-            if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, PNItemPlacing.GroundCell(data, x, z), ground.Reach)) return "too far";
+            if (!request.HasCell) return PNRefusalCodes.NeedsCell;
+            int x = request.X.Value, z = request.Z.Value; if (!data.InBounds(x, z)) return PNPlacementReasons.Outside;
+            if (!PNItemPlacing.InReach(data.CellSize, position.x, position.z, PNItemPlacing.GroundCell(data, x, z), ground.Reach)) return PNRefusalCodes.TooFar;
             return PNItemPlacing.CanPlaceGround(Session.Registry, data, ground.Ground, x, z, out _, out var why) ? null : why;
         }
-        return "this item is not placed";
+        return PNRefusalCodes.NotPlaced;
     }
 
-    private string Place(EveWorldContext world, Transform body, PNTimedItemPart part, PNContainerKey bag, int slot, EveId item, int x, int z)
+    private string Place(EveWorldContext world, Transform body, PNTimedItemPart part, PNContainerKey bag, int slot, EveId item, PNPlaceRequest request)
     {
-        if (body == null || !Holds(bag, slot, item, 1)) return "the item is gone";
-        var already = CheckPlace(world, body, part, x, z); if (already != null) return already;
+        if (body == null || !Holds(bag, slot, item, 1)) return PNRefusalCodes.ItemGone;
+        var already = CheckPlace(world, body, part, request); if (already != null) return already;
         var controller = PNGridWorldController.Find(world);
         if (part is PNPlaceObjectItemPart thing)
         {
-            if (!controller.Placements.TryPlace(Session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(thing.Placeable), x, z, 0, out _, out var why)) return why;
+            var definition = Session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(thing.Placeable);
+            var fine = definition.Settings.Small != null ? request.Fine : null;
+            bool ok = fine.HasValue ? controller.Placements.TryPlaceSmall(definition, fine.Value.X, fine.Value.Z, request.Direction, null, request.Style, out _, out var why)
+                : controller.Placements.TryPlace(definition, request.X.Value, request.Z.Value, request.Direction, null, request.Style, out _, out why);
+            if (!ok) return PNRefusalCodes.Of(why);
         }
-        else if (!PNItemPlacing.PlaceGround(Session.Registry, controller.Data, controller.Editor, ((PNPlaceGroundItemPart)part).Ground, x, z, out var why)) return why ?? "refused";
+        else if (!PNItemPlacing.PlaceGround(Session.Registry, controller.Data, controller.Editor, ((PNPlaceGroundItemPart)part).Ground, request.X.Value, request.Z.Value, out var why)) return PNRefusalCodes.Of(why);
         containers.World.Apply(new PNItemTransaction(new PNItemRemove(bag, slot, 1)));
         Placed++;
         return null;
@@ -296,15 +321,11 @@ public sealed class PNItemUseCommandHandler : IPNSyncCommandHandler
     public void Execute(PNSyncCommandContext context)
     {
         var service = PNItemUseService.Of(context.Session);
-        if (service == null || !(context.Payload is JObject p) || p["slot"]?.Type != JTokenType.Integer) return;
-        long slot = (long)p["slot"]; if (slot < 0 || slot > PNContainerLimits.MaxSlots) return;
-        int? x = Cell(p["x"]), z = Cell(p["z"]);
-        service.Use(context.SenderOwnerId, (int)slot, x, z);
-    }
-    private static int? Cell(JToken token)
-    {
-        if (token == null || token.Type != JTokenType.Integer) return null;
-        long value = (long)token; return value < 0 || value >= PNGridWorldLimits.MaxCells ? (int?)null : (int)value;
+        if (service == null) return;
+        var request = PNPlaceRequest.Parse(context.Payload as JObject, out var refusal);
+        if (request == null) return;
+        if (refusal != null) { service.Refuse(context.SenderOwnerId, refusal); return; }
+        service.Use(context.SenderOwnerId, request.Value);
     }
 }
 #endif

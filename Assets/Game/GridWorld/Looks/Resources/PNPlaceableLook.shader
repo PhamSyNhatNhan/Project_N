@@ -16,17 +16,21 @@ Shader "PN/PlaceableLook"
         _SrcBlend ("Src blend", Float) = 1
         _DstBlend ("Dst blend", Float) = 0
         _ZWrite ("Depth write", Float) = 1
+        _ZTest ("Depth test", Float) = 4
         _Fringe ("Edge pass (1: only the smoothed edge, after the ground)", Float) = 0
         _Shade ("Shadow (0 picture, 1 slanted shadow, 2 foot patch)", Float) = 0
         _StencilRef ("Stencil bit", Float) = 0
         _StencilComp ("Stencil compare", Float) = 8
         _StencilPass ("Stencil pass", Float) = 0
+        _Ghost ("Hand preview (1: the picture see-through, tinted)", Float) = 0
+        _GhostTint ("Preview tint", Color) = (1, 1, 1, .6)
     }
     SubShader
     {
         Tags { "Queue"="AlphaTest" "RenderType"="TransparentCutout" "IgnoreProjector"="True" "RenderPipeline"="UniversalPipeline" }
         Cull Off
         ZWrite [_ZWrite]
+        ZTest [_ZTest]
         Blend [_SrcBlend] [_DstBlend]
         Stencil { Ref [_StencilRef] ReadMask [_StencilRef] WriteMask [_StencilRef] Comp [_StencilComp] Pass [_StencilPass] }
         Pass
@@ -45,6 +49,8 @@ Shader "PN/PlaceableLook"
             float _Fringe;
             float _Shade;
             float4 _MainTex_TexelSize;
+            float _Ghost;
+            float4 _GhostTint;
             CBUFFER_END
             // PNDrawnShadows: x, z = lean along the ground per metre of height; z: shadow strength; w: foot patch strength
             float4 _PNShade;
@@ -171,6 +177,8 @@ Shader "PN/PlaceableLook"
                 }
                 #endif
                 half4 colour = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
+                // the hand's preview (PL5): the picture see-through, tinted (white = allowed, red = refused), no cut, no fade
+                if (_Ghost > .5) { if (colour.a <= .02) discard; return half4(colour.rgb * _GhostTint.rgb, colour.a * _GhostTint.a); }
                 #if defined(_PN_LOOK_FLAT)
                 if (colour.a <= .01) discard;
                 #else

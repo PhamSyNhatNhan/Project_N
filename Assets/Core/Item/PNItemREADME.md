@@ -159,7 +159,7 @@ Not yet: pickup mode per item; container expiry does not drop items; no icons; p
 
 Parts (`Assets/Game/Item/PNItemParts.cs`): `project_n:usable` `{time, cooldown, consume, operations}`, `project_n:place_object` `{placeable, time, cooldown, reach}`, `project_n:place_ground`
 `{ground, time, cooldown, reach}`, `project_n:equip` `{modifiers}`. A world with `project_n:item_use` gives each player a bag (40 slots, the first 10 are the quick bar) and an equipment
-container (`project_n:equipment`, plan 0.21: slot 0 head, 1 body, 2 legs by the tags `project_n:armor_head/body/legs`, slots 3-8 accessories; no weapon slot); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z]}` (Session target) does
+container (`project_n:equipment`, plan 0.21: slot 0 head, 1 body, 2 legs by the tags `project_n:armor_head/body/legs`, slots 3-8 accessories; no weapon slot); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z, dir, style, px, pz]}` (PNPlaceRequest, PlaceablePlan PL5) (Session target) does
 the one thing the item in that slot does; a use runs as the shared built-in skill `project_n:player_use_item` on the host, and a cut use costs nothing. Worn modifiers are a stat source
 applied by `PNItemUseService`. A placeable interactable `project_n:open_chest` opens that placement's chest for the one who asked; a broken chest spills its contents.
 
@@ -259,3 +259,7 @@ runner `.utmp/Items/RunForgeCoop.ps1`. A "full bag" in such a check must also fi
 A real save to a file and reload in a second process (containers, bag, drops, a working furnace, the socket station, the held attack): `Assets/Tests/Coop/PNItemSavePlayChecks.cs`
 (`--pn-item-save=<folder> --pn-item-save-phase=<write|read> --pn-auto-start=hall`), runner `.utmp/Items/RunItemSave.ps1`. All runners take `-Player <build folder>`.
 To try it by hand (the game has no way into a sandbox yet): `.utmp/Items/PlayBag.ps1` runs the same Player with `--pn-bag-play`.
+
+## Refusals (Docs/PlaceablePlan.md 3.13, PL5)
+
+A refused item use, craft, upgrade or socket answers with a public code `project_n:refusal.*` (`PNRefusalCodes`, `Assets/Core/Item/PNRefusals.cs`; placement reasons stay `PNPlacementReasons`); any other text from a lower layer becomes `project_n:refusal.refused`. The code is also the text key (vi/en in `Localization/*/items.json`; a code without words shows the general sentence). The host reports each refusal (`PNRefusals.Report`, `Assets/Game/Sync/PNRefusalView.cs`) into the owner-only entity state `project_n:refusals` (`PNRefusalLog`: sequence plus the last 4 entries of source, code and up to 2 short arguments; 1024 bytes) on the person's player body (entity module `project_n:refusals_player`); a person without a body is dropped. The person's screen shows the newest one for 2 s beside the pointer, no backdrop. `LastRefusal` on the services keeps the code for checks.

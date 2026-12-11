@@ -14,6 +14,9 @@ using UnityEngine.UIElements;
 //     moves across, R sorts, right click outside drops what is held, Shift + right on a slot drops the stack, Ctrl + Shift + right drops one.
 //     Pad: Select the bag, LB/RB the slot, RT uses, LT drops one; in the bag the D-pad walks the slots, South takes / puts, West takes half, North uses, East closes.
 //     Phone: five quick slots and a button for the other five; tap the picked slot again to use; the bag button opens; tap takes / puts, the buttons under the details use, split and drop.
+//     Placing (Docs/PlaceablePlan.md 3.5, PL5): R turns, T changes the picture, Shift frees a small thing from its snap, holding the left button places again whenever the aimed spot changes and
+//     the item's use time has passed; a phone gets turn / picture / place buttons beside the preview. Why a placement cannot go there (the preview's reason) and why the host refused a command
+//     (the player's `project_n:refusals`, PNRefusalView) are short words near the pointer, no backdrop; the host's answer stays 2 s.
 //     The details of an item stand to the right with a use button (the box a roguelite bag will reuse, plan decision 0.18). What is "held" exists only on this screen: nothing moves until it is put
 //     down, and every move is a command the host checks.
 // VI: Thanh ô nhanh và màn hình túi. Chỉ hiện nơi người chơi có túi. Không nền bọc. Món "đang cầm" chỉ có trên màn hình; mọi chuyển là lệnh để máy chủ kiểm.
@@ -67,7 +70,15 @@ internal sealed class PNBagView : IDisposable
     public int PageIndex { get; private set; }
     internal bool Available => bag != null && root.style.display.value == DisplayStyle.Flex;
     internal bool HasChest => chest != null;
-    internal (int X, int Z)? Aimed => hand.Aimed;
+    internal (int X, int Z)? Aimed => hand.Aimed.HasValue && hand.Aimed.Value.HasCell ? (hand.Aimed.Value.X.Value, hand.Aimed.Value.Z.Value) : ((int, int)?)null;
+    internal PNItemHand Hand => hand;
+    // PL5: the reason words near the pointer, the phone's placing buttons, holding to place again, the host's last refusal shown.
+    private readonly Label reason;
+    private readonly VisualElement placeButtons;
+    private PNPlaceRequest? lastSent; private float nextHold; private bool placeHeld;
+    private long seenRefusal = -1; private EveEntityLoader refusalActor; private string hostReason; private float hostReasonUntil;
+    public const float HostReasonSeconds = 2f;
+    internal string ReasonShown { get; private set; }
 
     internal PNBagView(PNUiRuntime owner, VisualElement host)
     {
@@ -104,6 +115,11 @@ internal sealed class PNBagView : IDisposable
         var glyph = new PNItemIcon(); glyph.AddToClassList("pn-quick-bag-icon"); glyph.Show(EveId.Parse("project_n:ui_bag"), null); bagButton.Add(glyph);
         bar.Add(bagButton);
         closeButton = Choice("bag-close", "pn-quick-round", Close); closeButton.AddToClassList("pn-bag-close"); closeButton.text = "✕"; screen.Add(closeButton);
+        reason = Text("pn-place-reason"); reason.name = "place-reason"; root.Add(reason);
+        placeButtons = Box("place-buttons", "pn-place-buttons", false); root.Add(placeButtons);
+        foreach (var (buttonName, mark, act) in new (string, string, Action)[] { ("place-turn", "⟳", () => hand.Turn(actor, EntryAt(Where.Bag, Selected))), ("place-style", "✦", () => hand.NextStyle(actor, EntryAt(Where.Bag, Selected))), ("place-do", "✓", UseSelected) })
+        { var button = Choice(buttonName, "pn-quick-round", act); button.text = mark; placeButtons.Add(button); }
+        placeButtons.style.display = DisplayStyle.None;
         cursor = new PNItemIcon(); cursor.AddToClassList("pn-bag-cursor"); root.Add(cursor);
         cursorCount = Text("pn-slot-count"); cursor.Add(cursorCount);
         root.style.display = DisplayStyle.None;
@@ -161,7 +177,7 @@ internal sealed class PNBagView : IDisposable
         {
             if (IsOpen) Close();
             if (skill != null) skill.AimPoint = null;
-            root.style.display = DisplayStyle.None; hand.Show(null, null, null); padLock.Tick(); return;
+            root.style.display = DisplayStyle.None; hand.Hide(); padLock.Tick(); return;
         }
         root.style.display = DisplayStyle.Flex;
         chest = game.Containers.Opened(owner.LocalOwnerId).FirstOrDefault();
@@ -174,6 +190,7 @@ internal sealed class PNBagView : IDisposable
         // What is held follows the selected quick slot (plan 0.21): the host is told once per change or world.
         game.HeldItems?.SelectLocal(Selected, world, game.Sync);
         if (skill != null) skill.AimPoint = IsOpen ? null : aimPoint;
+        Prompts();
         Redraw();
         padLock.Tick();
     }
@@ -187,7 +204,7 @@ internal sealed class PNBagView : IDisposable
             || gamepad.rightTrigger.isPressed || gamepad.dpad.ReadValue().sqrMagnitude > 0f)) pad = true;
         else if (Keyboard.current != null && Keyboard.current.anyKey.isPressed || Mouse.current != null && Mouse.current.leftButton.isPressed) pad = false;
         if (phone) pad = false;
-        if (!(Application.isFocused || IgnoreFocus)) { hand.Show(null, null, null); return; }
+        if (!(Application.isFocused || IgnoreFocus)) { hand.Hide(); return; }
         if (input.Bag.WasPressedThisFrame()) Toggle();
         else if (IsOpen && input.Close.WasPressedThisFrame()) Close();
         int digit = input.Digit(); if (digit >= 0) Pick(digit);
@@ -201,18 +218,29 @@ internal sealed class PNBagView : IDisposable
             if (pad && gamepad != null) Walk(gamepad);
             // A pad's sticks and buttons belong to the screen while it is open; a mouse and keyboard keep walking.
             if (pad) padLock.Acquire(); else padLock.Release();
-            hand.Show(null, null, null);
+            hand.Hide(); placeHeld = false;
             return;
         }
         padLock.Release();
         var entry = EntryAt(Where.Bag, Selected);
         Vector2? mouse = !phone && !pad && Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2?)null;
         aimPoint = mouse.HasValue ? GroundPoint(mouse.Value) : null;
-        bool aimed = hand.Aim(actor, entry, mouse, out int x, out int z);
-        hand.Show(actor, entry, aimed ? (x, z) : ((int, int)?)null);
-        if (!InputAllowed) return;
+        bool placing = PNItemHand.PlacePart(entry) != null;
+        if (placing && InputAllowed && !phone)
+        {
+            if (input.Turn.WasPressedThisFrame()) hand.Turn(actor, entry);
+            if (input.Style.WasPressedThisFrame()) hand.NextStyle(actor, entry);
+        }
+        hand.Update(actor, entry, mouse, PNItemInput.Shift);
+        if (!InputAllowed) { placeHeld = false; return; }
         bool clicked = mouse.HasValue && input.Click.WasPressedThisFrame() && !OverUi(mouse.Value);
-        if (clicked || input.PadUse.WasPressedThisFrame()) UseSelected();
+        if (clicked || input.PadUse.WasPressedThisFrame()) { UseSelected(); placeHeld = clicked && placing; }
+        // Holding the left button places again whenever the aimed spot changes and the item's time has passed (plan decision 15).
+        else if (placeHeld && placing && mouse.HasValue && Mouse.current.leftButton.isPressed)
+        {
+            if (hand.AimedAllowed && !Same(hand.Aimed, lastSent) && Time.unscaledTime >= nextHold) UseSelected();
+        }
+        else placeHeld = false;
         if (input.PadDrop.WasPressedThisFrame()) Throw(Selected, 1);
     }
 
@@ -289,9 +317,62 @@ internal sealed class PNBagView : IDisposable
         var entry = EntryAt(Where.Bag, Selected); if (entry == null) return;
         // A held weapon is swung by its skill slot (the left button through the control layout), not used.
         if (entry.PartsOf<PNHeldItemPart>().Any() && entry.Claiming(PNItemActions.Use) == null && !entry.PartsOf<PNEquipItemPart>().Any() && PNItemHand.PlacePart(entry) == null) return;
-        if (PNItemHand.PlacePart(entry) == null) { PNItemHand.Use(game, Selected, null); return; }
+        var part = PNItemHand.PlacePart(entry);
+        if (part == null) { PNItemHand.Use(game, Selected, null); return; }
         if (!hand.Aimed.HasValue || !hand.AimedAllowed) { refused = Time.unscaledTime; return; }
         PNItemHand.Use(game, Selected, hand.Aimed);
+        lastSent = hand.Aimed; nextHold = Time.unscaledTime + Mathf.Max(.1f, part.Time + part.Cooldown);
+        hand.Placed(actor, entry);
+    }
+    private static bool Same(PNPlaceRequest? a, PNPlaceRequest? b)
+        => a.HasValue && b.HasValue && a.Value.X == b.Value.X && a.Value.Z == b.Value.Z && a.Value.Px == b.Value.Px && a.Value.Pz == b.Value.Pz && a.Value.Direction == b.Value.Direction;
+
+    // The words near the pointer and the phone's buttons (PL5): the host's last refusal for 2 s, else the preview's reason while placing.
+    private void Prompts()
+    {
+        var log = PNRefusals.Of(actor);
+        if (!ReferenceEquals(actor, refusalActor)) { refusalActor = actor; seenRefusal = log?.Sequence ?? 0; hostReason = null; }
+        if (log != null && log.Sequence > seenRefusal)
+        {
+            seenRefusal = log.Sequence;
+            var latest = log.Latest; if (latest.HasValue) { hostReason = latest.Value.Code; hostReasonUntil = Time.unscaledTime + HostReasonSeconds; }
+        }
+        string code = hostReason != null && Time.unscaledTime < hostReasonUntil ? hostReason : !IsOpen && hand.Aiming != PNItemHand.Kind.None && !hand.AimedAllowed ? hand.Reason : null;
+        ReasonShown = code;
+        Vector2? screen = null;
+        var mouse = Mouse.current;
+        if (!phone && !pad && mouse != null) screen = mouse.position.ReadValue();
+        else if (hand.PreviewPoint.HasValue)
+        {
+            var camera = PNViewCamera.Current != null ? PNViewCamera.Current : Camera.main;
+            if (camera != null) { var p = camera.WorldToScreenPoint(hand.PreviewPoint.Value); if (p.z > 0) screen = new Vector2(p.x, p.y); }
+        }
+        var panel = root.panel;
+        Vector2? at = screen.HasValue && panel != null ? root.WorldToLocal(RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.Value.x, Screen.height - screen.Value.y))) : (Vector2?)null;
+        if (code != null && at.HasValue)
+        {
+            reason.text = ReasonText(code); reason.style.display = DisplayStyle.Flex;
+            reason.style.left = at.Value.x + 18; reason.style.top = at.Value.y + 14;
+        }
+        else reason.style.display = DisplayStyle.None;
+        bool buttons = phone && !IsOpen && hand.Aiming != PNItemHand.Kind.None && at.HasValue;
+        placeButtons.style.display = buttons ? DisplayStyle.Flex : DisplayStyle.None;
+        if (buttons)
+        {
+            placeButtons.style.left = at.Value.x + 40; placeButtons.style.top = at.Value.y - 28;
+            placeButtons.Q("place-turn").style.display = hand.CanTurn ? DisplayStyle.Flex : DisplayStyle.None;
+            placeButtons.Q("place-style").style.display = hand.CanRestyle ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+    }
+    // A reason code's words; a code without words shows the general one and is reported once.
+    private static readonly HashSet<string> wordless = new HashSet<string>();
+    internal static string ReasonText(string code)
+    {
+        const string none = "\u0001";
+        var text = PNLocalization.Text(code, null, none);
+        if (text != none) return text;
+        if (wordless.Add(code)) Debug.LogWarning("Refusal " + code + " has no text; the general one is shown.");
+        return PNLocalization.Text(PNRefusalCodes.Refused, null, "×");
     }
 
     private void Press(Where where, int index, bool onBar, int button, bool shift, bool ctrl)
