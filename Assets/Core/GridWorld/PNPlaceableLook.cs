@@ -67,7 +67,7 @@ public readonly struct PNLookModel
 public static class PNLookLimits
 {
     public const int MaxStyles = 16;
-    public const double MaxSize = 16, MaxPivot = 8, MaxLift = 16, MaxBob = 2, MinPeriod = .2, MaxPeriod = 60, MaxTop = 8;
+    public const double MaxSize = 16, MaxPivot = 8, MaxLift = 16, MaxBob = 2, MinPeriod = .2, MaxPeriod = 60, MaxTop = 8, MaxShadow = 2;
 }
 
 public sealed class PNPlaceableLook
@@ -89,9 +89,13 @@ public sealed class PNPlaceableLook
     public bool IsModel => Models.Count > 0;
     // The placeable ink its pictures are baked with; not valid (default) when the look has `"ink": null`.
     public EveId Ink { get; }
+    // The drawn shadow (Docs/PlaceablePlan.md 10.13): multipliers of the global strength for the slanted shadow and the foot patch, 0 = none. `shadow` absent or true = 1 and 1,
+    // false = 0 and 0, {"cast": 0..2, "foot": 0..2} (each defaults to 1). A flat look has no shadow and refuses the field.
+    public double ShadowCast { get; } = 1;
+    public double ShadowFoot { get; } = 1;
     public static readonly EveId DefaultInk = EveId.Parse("project_n:ink.placeable");
 
-    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "models" };
+    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "models", "shadow" };
 
     // `pack`: the namespace of the definition's id, where a picture without a pack is read.
     public PNPlaceableLook(JToken token, string pack)
@@ -140,6 +144,18 @@ public sealed class PNPlaceableLook
         }
         if (obj["flat"] != null && obj["flat"].Type != JTokenType.Boolean) throw new FormatException("look flat is true or false.");
         Flat = obj["flat"] != null && (bool)obj["flat"];
+        var shadow = obj["shadow"];
+        if (shadow != null)
+        {
+            if (Flat) throw new FormatException("a flat look has no shadow.");
+            if (shadow.Type == JTokenType.Boolean) { if (!(bool)shadow) ShadowCast = ShadowFoot = 0; }
+            else if (shadow is JObject parts && parts.Properties().All(p => p.Name == "cast" || p.Name == "foot"))
+            {
+                ShadowCast = Number(parts["cast"], 1, 0, PNLookLimits.MaxShadow, "look shadow cast");
+                ShadowFoot = Number(parts["foot"], 1, 0, PNLookLimits.MaxShadow, "look shadow foot");
+            }
+            else throw new FormatException("look shadow is true, false or {\"cast\", \"foot\"} (0 to " + PNLookLimits.MaxShadow + " each).");
+        }
         var ink = obj["ink"];
         if (ink == null) Ink = DefaultInk;
         else if (ink.Type == JTokenType.Null) Ink = default;

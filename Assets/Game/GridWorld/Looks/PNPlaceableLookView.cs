@@ -16,7 +16,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 {
     public const float ShakeSeconds = .3f, ShakeMetres = .05f;
     private static readonly int FacingId = Shader.PropertyToID("_PNLookFacing"), FadeId = Shader.PropertyToID("_PNLookFade"), FadeDepthId = Shader.PropertyToID("_PNLookFadeDepth");
-    private static Material solidMaterial, flatMaterial, fringeMaterial;
+    private static Material solidMaterial, flatMaterial, fringeMaterial, shadowMaterial, footMaterial;
     private static int frameSet = -1;
 
     private PNGridWorldData data;
@@ -128,14 +128,25 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         fringeMaterial = new Material(shader) { name = "PN Placeable Look (edge)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 1 };
         fringeMaterial.SetFloat("_Fringe", 1); fringeMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); fringeMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); fringeMaterial.SetFloat("_ZWrite", 0);
         flatMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); flatMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); flatMaterial.SetFloat("_ZWrite", 0);
+        // the drawn shadows (PNDrawnShadows): the same meshes again, lying on the ground after the ground surface and the rugs, before the puppets; multiplied into the colour, no depth.
+        // The slanted shadow marks the stencil bit and skips pixels already marked (overlapping shadows do not stack); the foot patch stacks.
+        shadowMaterial = ShadeMaterial(shader, "PN Placeable Look (shadow)", 1); footMaterial = ShadeMaterial(shader, "PN Placeable Look (foot)", 2);
+        shadowMaterial.SetFloat("_StencilRef", PNDrawnShadows.StencilBit); shadowMaterial.SetFloat("_StencilComp", (float)CompareFunction.NotEqual); shadowMaterial.SetFloat("_StencilPass", (float)StencilOp.Replace);
+    }
+    internal static Material ShadeMaterial(Shader shader, string name, int mode)
+    {
+        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
+        if (m.HasProperty("_Shade")) m.SetFloat("_Shade", mode);
+        m.SetFloat("_SrcBlend", (float)BlendMode.DstColor); m.SetFloat("_DstBlend", (float)BlendMode.Zero); m.SetFloat("_ZWrite", 0);
+        return m;
     }
 
     // ---- building ----
     private static readonly List<Vector3> positions = new List<Vector3>();
     private static readonly List<Vector4> uvs = new List<Vector4>();
-    private static readonly List<Vector4> corners = new List<Vector4>(), extras = new List<Vector4>();
+    private static readonly List<Vector4> corners = new List<Vector4>(), extras = new List<Vector4>(), feet = new List<Vector4>(), shades = new List<Vector4>();
     private static readonly List<int> indices = new List<int>();
-    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); indices.Clear(); }
+    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); feet.Clear(); shades.Clear(); indices.Clear(); }
 
     private void AddQuad(PNPlacedObject placed, Vector3 shake)
     {
@@ -146,10 +157,22 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         float gx = hw * (1 + 2 * grow.x), gy0 = -h * grow.y, gy1 = h * (1 + grow.y);
         var anchor = new Vector3(quad.X, data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1)) + quad.Y, quad.Z) + shake;
         var extra = new Vector4(quad.Phase, quad.SupportZ - quad.Z, hw, h); float onTop = support != null ? 1f : 0f;
+        var foot = FootOf(placed, quad.X, quad.Z, support != null);
+        var look = placed.Definition.Settings.Look; var shade = new Vector4((float)look.ShadowCast, (float)look.ShadowFoot, 0, 0);   // the look's `shadow` multipliers
         int b = positions.Count;
-        void Corner(float x, float y, float u, float v) { positions.Add(anchor); uvs.Add(new Vector4(u, v, quad.Y, onTop)); corners.Add(new Vector4(x, y, quad.BobAmplitude, quad.BobPeriod)); extras.Add(extra); }
+        void Corner(float x, float y, float u, float v) { positions.Add(anchor); uvs.Add(new Vector4(u, v, quad.Y, onTop)); corners.Add(new Vector4(x, y, quad.BobAmplitude, quad.BobPeriod)); extras.Add(extra); feet.Add(foot); shades.Add(shade); }
         Corner(-gx, gy0, u0, uv.yMin); Corner(gx, gy0, u1, uv.yMin); Corner(gx, gy1, u1, uv.yMax); Corner(-gx, gy1, u0, uv.yMax);
         indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
+    }
+
+    // The foot patch of the drawn shadow, from the anchor (x, z): across the footprint's width (a little wider), centred on the drawn foot line (a picture stands at the near edge of its
+    // footprint, so a patch over the footprint would be hidden behind it), reaching a little in front; zero (no shadow) for a thing on a top, a hanging thing or a flat one.
+    internal Vector4 FootOf(PNPlacedObject placed, float x, float z, bool onTop)
+    {
+        var settings = placed.Definition.Settings;
+        if (onTop || settings.Tier == PNPlaceTier.Hang || settings.Look == null || settings.Look.Flat) return Vector4.zero;
+        var area = placed.Area(data.CellSize);
+        return new Vector4(area.X - x, -.03f, area.SizeX * .5f * 1.1f, Mathf.Min(area.SizeZ * .5f, .3f));
     }
 
     private void Fill(Mesh mesh, Bounds bounds)
@@ -157,7 +180,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         mesh.Clear();
         if (positions.Count == 0) return;
         mesh.indexFormat = positions.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-        mesh.SetVertices(positions); mesh.SetUVs(0, uvs); mesh.SetUVs(1, corners); mesh.SetUVs(2, extras); mesh.SetTriangles(indices, 0, false);
+        mesh.SetVertices(positions); mesh.SetUVs(0, uvs); mesh.SetUVs(1, corners); mesh.SetUVs(2, extras); mesh.SetUVs(3, feet); mesh.SetUVs(4, shades); mesh.SetTriangles(indices, 0, false);
         mesh.bounds = bounds;   // the shader moves the corners: a generous box instead of the anchors' own
     }
 
@@ -172,7 +195,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         var go = new GameObject(name); go.transform.SetParent(root, false);
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
-        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterials = material == solidMaterial && fringeMaterial != null ? new[] { material, fringeMaterial } : new[] { material }; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
+        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterials = material == solidMaterial && fringeMaterial != null ? new[] { material, fringeMaterial, shadowMaterial, footMaterial } : new[] { material }; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
         return go;
     }
 
@@ -180,7 +203,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         if (!chunks.TryGetValue(index, out var chunk)) return;
         EnsureMaterials(); if (solidMaterial == null) return;
-        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas; fringeMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
+        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas; fringeMaterial.mainTexture = PNPlaceableLooks.Atlas; shadowMaterial.mainTexture = PNPlaceableLooks.Atlas; footMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
         var bounds = ChunkBounds(index);
         foreach (var flat in new[] { false, true })
         {
@@ -251,6 +274,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         var camera = PNViewCamera.Current;
         float pitch = camera != null ? PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z) : 0f;
         Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), Time.time, 0f));
+        PNDrawnShadows.SetGlobals();
         Transform followed = FadeTarget != null ? FadeTarget : PNLocalWorldContext.Current?.Actor != null ? PNLocalWorldContext.Current.Actor.transform : null;
         if (camera == null || followed == null) { Shader.SetGlobalVector(FadeDepthId, Vector4.zero); return; }
         var foot = followed.position;

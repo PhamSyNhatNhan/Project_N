@@ -13,7 +13,9 @@ using UnityEngine.Rendering;
 public sealed class PNPlaceableModelView : IDisposable
 {
     public const int Batch = 1023;
-    private static readonly int BobId = Shader.PropertyToID("_Bob"), BoxId = Shader.PropertyToID("_Box"), ThingId = Shader.PropertyToID("_Thing"), BottomId = Shader.PropertyToID("_BottomCentre");
+    private static readonly int BobId = Shader.PropertyToID("_Bob"), BoxId = Shader.PropertyToID("_Box"), ThingId = Shader.PropertyToID("_Thing"), BottomId = Shader.PropertyToID("_BottomCentre"), ShadeAtId = Shader.PropertyToID("_ShadeAt");
+    // the drawn shadows (PNDrawnShadows): the model flattened on its ground and the foot patch (a shared quad), Hidden/PN/PlaceableModelShade
+    private static Material shadowMaterial, footMaterial; private static Mesh footQuad;
     private readonly PNGridWorldData data;
     private readonly PNGridPlacements placements;
     private readonly Transform root;
@@ -25,6 +27,7 @@ public sealed class PNPlaceableModelView : IDisposable
         public readonly List<Matrix4x4[]> Matrices = new List<Matrix4x4[]>();
         public readonly List<int> Counts = new List<int>();
         public readonly List<MaterialPropertyBlock> Blocks = new List<MaterialPropertyBlock>();
+        public readonly List<Matrix4x4[]> Feet = new List<Matrix4x4[]>();
         public bool Dirty = true;
     }
     internal readonly Dictionary<string, Group> groups = new Dictionary<string, Group>(StringComparer.Ordinal);
@@ -66,10 +69,11 @@ public sealed class PNPlaceableModelView : IDisposable
     }
     public void Reload() { groups.Clear(); groupOf.Clear(); loose.Clear(); foreach (var p in placements.All) Added(p); }
 
-    private Matrix4x4 MatrixOf(PNPlacedObject placed, PNPlaceableModels.Model model, out Vector4 bob, out Vector4 box)
+    private Matrix4x4 MatrixOf(PNPlacedObject placed, PNPlaceableModels.Model model, out Vector4 bob, out Vector4 box, out Vector4 shadeAt, out Matrix4x4 foot)
     {
         var look = placed.Definition.Settings.Look;
-        var pose = PNLookPlacement.ModelPose(placed, data.CellSize, supportOf(placed));
+        var support = supportOf(placed);
+        var pose = PNLookPlacement.ModelPose(placed, data.CellSize, support);
         float scale = PNModelData.FitScale(model.Bounds, look.Width, look.Height);
         float ground = data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1));
         var anchor = new Vector3(pose.X, ground + pose.Y, pose.Z);
@@ -79,6 +83,11 @@ public sealed class PNPlaceableModelView : IDisposable
             anchor.x += Mathf.Sin(Time.time * 70f + placed.Id) * PNPlaceableLookView.ShakeMetres * left;
         }
         bob = new Vector4(pose.BobAmplitude, pose.BobPeriod, pose.Phase, 0);
+        // the drawn shadow: ground height (world), on/off (none on a top or hanging), lift; the foot patch over the footprint, reaching a little beyond it
+        bool shades = support == null && placed.Definition.Settings.Tier != PNPlaceTier.Hang;
+        shadeAt = new Vector4(root.TransformPoint(new Vector3(0, ground, 0)).y, shades ? (float)look.ShadowCast : 0, pose.Y, shades ? (float)look.ShadowFoot : 0);   // y, w: the look's `shadow` multipliers
+        var area = placed.Area(data.CellSize);
+        foot = root.localToWorldMatrix * Matrix4x4.TRS(new Vector3(area.X + anchor.x - pose.X, ground + .015f, area.Z), Quaternion.identity, new Vector3(area.SizeX * .5f * 1.4f, 1, area.SizeZ * .5f * 1.4f));   // a little beyond the footprint: the model covers its own footprint
         var b = model.Bounds;
         box = new Vector4(Mathf.Max(b.X1 - b.X0, b.Z1 - b.Z0) * scale * .5f, (b.Y1 - b.Y0) * scale, 0, 0);
         return root.localToWorldMatrix * Matrix4x4.TRS(anchor, Quaternion.Euler(0, 90f * pose.Turns, 0), Vector3.one * scale) * Matrix4x4.Translate(-model.BottomCentre);
@@ -86,20 +95,21 @@ public sealed class PNPlaceableModelView : IDisposable
 
     private void Rebuild(Group group)
     {
-        group.Matrices.Clear(); group.Counts.Clear(); group.Blocks.Clear();
+        group.Matrices.Clear(); group.Counts.Clear(); group.Blocks.Clear(); group.Feet.Clear();
         var ids = group.Ids.ToList();
         for (int start = 0; start < ids.Count; start += Batch)
         {
             int n = Math.Min(Batch, ids.Count - start);
-            var matrices = new Matrix4x4[n]; var bobs = new Vector4[n]; var boxes = new Vector4[n]; var things = new Vector4[n];
+            var matrices = new Matrix4x4[n]; var bobs = new Vector4[n]; var boxes = new Vector4[n]; var things = new Vector4[n]; var shades = new Vector4[n]; var feet = new Matrix4x4[n];
             for (int i = 0; i < n; i++)
             {
                 var placed = placements.Get(ids[start + i]);
-                if (placed == null) { matrices[i] = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.zero); continue; }
-                matrices[i] = MatrixOf(placed, group.Model, out bobs[i], out boxes[i]);
+                if (placed == null) { matrices[i] = feet[i] = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.zero); continue; }
+                matrices[i] = MatrixOf(placed, group.Model, out bobs[i], out boxes[i], out shades[i], out feet[i]);
                 things[i] = new Vector4(placed.Id + 1, 0, 0, 0);
             }
-            var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes); block.SetVectorArray(ThingId, things);
+            var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes); block.SetVectorArray(ThingId, things); block.SetVectorArray(ShadeAtId, shades);
+            group.Feet.Add(feet);
             group.Matrices.Add(matrices); group.Counts.Add(n); group.Blocks.Add(block);
         }
         group.Dirty = false;
@@ -117,6 +127,7 @@ public sealed class PNPlaceableModelView : IDisposable
         foreach (var group in groups.Values) if (group.Dirty) { Rebuild(group); rebuilt = true; }
         if (rebuilt) RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
         int calls = 0;
+        EnsureShade();
         var bounds = new Bounds(root.position + new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 120, data.Depth * data.CellSize + 40));
         foreach (var group in groups.Values)
         {
@@ -129,10 +140,36 @@ public sealed class PNPlaceableModelView : IDisposable
                     var rp = new RenderParams(material) { worldBounds = bounds, matProps = group.Blocks[b], shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, layer = root.gameObject.layer, camera = camera };
                     Graphics.RenderMeshInstanced(rp, model.Mesh, s, group.Matrices[b], group.Counts[b]);
                     calls++;
+                    if (shadowMaterial == null) continue;
+                    var sp = rp; sp.material = shadowMaterial;
+                    Graphics.RenderMeshInstanced(sp, model.Mesh, s, group.Matrices[b], group.Counts[b]);
+                    calls++;
                 }
             }
+            if (footMaterial != null)
+                for (int b = 0; b < group.Feet.Count; b++)
+                {
+                    var fp = new RenderParams(footMaterial) { worldBounds = bounds, matProps = group.Blocks[b], shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, layer = root.gameObject.layer, camera = camera };
+                    Graphics.RenderMeshInstanced(fp, footQuad, 0, group.Feet[b], group.Counts[b]);
+                    calls++;
+                }
         }
         DrawCallsLastFrame = calls;
+    }
+
+    private static void EnsureShade()
+    {
+        if (shadowMaterial != null) return;
+        var shader = Shader.Find("Hidden/PN/PlaceableModelShade");
+        if (shader == null) { Debug.LogWarning("Hidden/PN/PlaceableModelShade is missing; model shadows are not drawn."); return; }
+        shadowMaterial = new Material(shader) { name = "PN Placeable Model (shadow)", hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
+        shadowMaterial.SetFloat("_Mode", 1); shadowMaterial.SetFloat("_StencilRef", PNDrawnShadows.StencilBit); shadowMaterial.SetFloat("_StencilComp", (float)CompareFunction.NotEqual); shadowMaterial.SetFloat("_StencilPass", (float)StencilOp.Replace);
+        footMaterial = new Material(shader) { name = "PN Placeable Model (foot)", hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
+        footMaterial.SetFloat("_Mode", 2);
+        footQuad = new Mesh { name = "PN shadow foot quad", hideFlags = HideFlags.HideAndDontSave };
+        footQuad.SetVertices(new[] { new Vector3(-1, 0, -1), new Vector3(1, 0, -1), new Vector3(1, 0, 1), new Vector3(-1, 0, 1) });
+        footQuad.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+        footQuad.RecalculateBounds();
     }
 
     public void Dispose() { PNPlaceableModelInk.Remove(this); groups.Clear(); groupOf.Clear(); loose.Clear(); }

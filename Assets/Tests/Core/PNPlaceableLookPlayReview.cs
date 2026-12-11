@@ -26,6 +26,8 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "rock", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/rock.png'],'size':[1.0,0.7],'pivot':[0,0.25]}}");
         Add(hub, "rock_plain", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/rock.png'],'size':[1.0,0.7],'pivot':[0,0.25],'ink':null}}");   // PL4b: the same picture without ink
         Add(hub, "crate", "{'footprint':{'width':1,'depth':1},'health':20,'look':{'pictures':['things/crate.png'],'size':[0.9,0.9],'pivot':[0,0.05]}}");
+        Add(hub, "crate_noshadow", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/crate.png'],'size':[0.9,0.9],'pivot':[0,0.05],'shadow':false}}");   // 10.13: no drawn shadow
+        Add(hub, "rock_half", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/rock.png'],'size':[1.0,0.7],'pivot':[0,0.25],'shadow':{'cast':0.4,'foot':2}}}");
         Add(hub, "rug", "{'footprint':{'width':2,'depth':2},'tier':'floor','look':{'pictures':['things/rug.png'],'size':[1.0,1.0],'flat':true,'pivot':[0,0]}}");
         Add(hub, "wall", "{'footprint':{'width':1,'depth':1},'provides':[{'tag':'project_n:hang_face','at':'faces'}]}");
         Add(hub, "frame", "{'footprint':{'width':1,'depth':1},'tier':'hang','requires':[{'rule':'project_n:face_tag','tag':'project_n:hang_face'}],'look':{'pictures':['things/frame.png'],'size':[0.5,0.4],'lift':1.0}}");
@@ -374,6 +376,52 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Aim(50, 22);
         }
 
+        {
+            // drawn shadows (Docs/PlaceablePlan.md 10.12): on by default; the same views with and without; frames inspected by eye
+            Check(PNDrawnShadows.Enabled, "drawn shadows are on by default");
+            var scene = hostPosition + new Vector3(16f, 0, 14.5f);
+            void View(float pitch, float distance) { cameraObject.transform.rotation = Quaternion.Euler(pitch, 0, 0); cameraObject.transform.position = scene - cameraObject.transform.forward * distance; }
+            View(50, 16);
+            PNDrawnShadows.Enabled = false; yield return Capture(camera, "shade_off.png"); var off = lastImage;
+            PNDrawnShadows.Enabled = true; yield return Capture(camera, "shade_on.png"); var on = lastImage;
+            {
+                var pa = off.GetPixels32(); var pb = on.GetPixels32(); int darker = 0;
+                for (int i = 0; i < pa.Length; i++) if (pa[i].r + pa[i].g + pa[i].b - (pb[i].r + pb[i].g + pb[i].b) > 30) darker++;
+                Destroy(off); Destroy(on); lastImage = null;
+                Check(darker > pa.Length / 100, "the drawn shadows darken the ground (" + (darker * 100f / pa.Length).ToString("F1") + "% of the pixels)");
+            }
+            View(30, 14); yield return Capture(camera, "shade_pitch30.png");
+            View(65, 12); yield return Capture(camera, "shade_pitch65.png");
+            View(50, 7); cameraObject.transform.position += new Vector3(-1.5f, 0, 0); yield return Capture(camera, "shade_close.png");
+            { float st = PNDrawnShadows.Strength, ft = PNDrawnShadows.FootStrength; PNDrawnShadows.Strength = 0; PNDrawnShadows.FootStrength = 1; yield return Capture(camera, "shade_close_foot_only.png"); PNDrawnShadows.Strength = st; PNDrawnShadows.FootStrength = ft; }
+            var models = hostPosition + new Vector3(23f, 0, 13f); cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = models - cameraObject.transform.forward * 9;
+            yield return Capture(camera, "shade_models.png");
+            Note("model draw calls with shadows: " + controller.Looks.Models.DrawCallsLastFrame);
+            // the look's `shadow` (10.13): a crate without and a rock with a light shadow and a strong patch, beside the plain crate
+            var noShadow = Put("crate_noshadow", 32, 31); var half = Put("rock_half", 33, 29);
+            for (int i = 0; i < 3; i++) { controller.Pump(); yield return null; }
+            View(50, 7); cameraObject.transform.position += new Vector3(-0.5f, 0, 0); yield return Capture(camera, "shade_look_field.png");
+            p.Remove(noShadow.Id); p.Remove(half.Id);
+            for (int i = 0; i < 3; i++) { controller.Pump(); yield return null; }
+            // a puppet's slanted shadow (Gura, from its own mesh through PNGroundShadow) beside the tree and the crate; jumping (drawn higher), facing left
+            var puppetObject = new GameObject("shade puppet"); made.Add(puppetObject);
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(puppetObject, host.gameObject.scene);   // the ground ray goes through the world's own physics scene, like a spawned body's
+            puppetObject.transform.position = hostPosition + new Vector3(13.9f, 0, 14.6f);
+            var puppet = puppetObject.AddComponent<PNVisualProp>(); puppet.Build(session.Registry);
+            Check(puppet.Actor != null, "the review puppet is built");
+            var ground = PNGroundShadow.Ensure(puppetObject, null);
+            for (int i = 0; i < 6; i++) yield return null;
+            Check(ground != null && ground.Visible, "the puppet has its foot patch (the ground under it was found)");
+            var puppetSpot = hostPosition + new Vector3(14f, 0, 15f);
+            void PuppetView(float distance) { cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = puppetSpot - cameraObject.transform.forward * distance; }
+            PuppetView(7); yield return Capture(camera, "shade_puppet.png");
+            PNDrawnShadows.Puppets = false; yield return Capture(camera, "shade_puppet_off.png"); PNDrawnShadows.Puppets = true;
+            puppet.Actor.SetFacingLeft(true); yield return null; yield return Capture(camera, "shade_puppet_left.png"); puppet.Actor.SetFacingLeft(false);
+            puppet.Actor.transform.parent.position += Vector3.up * .6f; yield return null; yield return null; yield return Capture(camera, "shade_puppet_jump.png");
+            Destroy(puppetObject);
+            Aim(50, 22);
+        }
+
         // ---- the table is broken: the cup falls (PL3) and leaves the picture list ----
         p.Break(table.Id);
         yield return null; yield return null;
@@ -385,15 +433,18 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         yield return Measure(camera);
     }
 
+    private Texture2D lastImage; private bool keepImage;
     private IEnumerator Capture(Camera camera, string name)
     {
+        keepImage = name.StartsWith("shade_o");
         yield return new WaitForEndOfFrame();
         var target = RenderTexture.GetTemporary(1280, 720, 24, RenderTextureFormat.ARGB32);
-        var before = camera.targetTexture; camera.targetTexture = target; controller?.Looks?.Models?.Draw(camera); camera.Render(); camera.targetTexture = before;
+        var before = camera.targetTexture; camera.targetTexture = target; controller?.Looks?.Models?.Draw(camera); PNGroundShadow.DrawSlantedAll(camera); camera.Render(); camera.targetTexture = before;
         var previous = RenderTexture.active; RenderTexture.active = target;
         var image = new Texture2D(1280, 720, TextureFormat.RGB24, false); image.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0); image.Apply();
         RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target);
-        File.WriteAllBytes(Path.Combine(output, name), image.EncodeToPNG()); Destroy(image);
+        File.WriteAllBytes(Path.Combine(output, name), image.EncodeToPNG());
+        if (keepImage) { lastImage = image; keepImage = false; } else Destroy(image);
         Note("frame " + name);
     }
 
