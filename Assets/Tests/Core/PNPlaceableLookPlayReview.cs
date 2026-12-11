@@ -393,6 +393,11 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             View(30, 14); yield return Capture(camera, "shade_pitch30.png");
             View(65, 12); yield return Capture(camera, "shade_pitch65.png");
             View(50, 7); cameraObject.transform.position += new Vector3(-1.5f, 0, 0); yield return Capture(camera, "shade_close.png");
+            {   // things on a top (10.14): the cup and the candle shadow the drawn table top
+                var tableSpot = hostPosition + new Vector3(15.5f, 0, 13.2f);
+                cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = tableSpot - cameraObject.transform.forward * 3.2f; yield return Capture(camera, "shade_table_top.png");
+                View(50, 7); cameraObject.transform.position += new Vector3(-1.5f, 0, 0);
+            }
             { float st = PNDrawnShadows.Strength, ft = PNDrawnShadows.FootStrength; PNDrawnShadows.Strength = 0; PNDrawnShadows.FootStrength = 1; yield return Capture(camera, "shade_close_foot_only.png"); PNDrawnShadows.Strength = st; PNDrawnShadows.FootStrength = ft; }
             var models = hostPosition + new Vector3(23f, 0, 13f); cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = models - cameraObject.transform.forward * 9;
             yield return Capture(camera, "shade_models.png");
@@ -411,11 +416,13 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Check(puppet.Actor != null, "the review puppet is built");
             var ground = PNGroundShadow.Ensure(puppetObject, null);
             for (int i = 0; i < 6; i++) yield return null;
-            Check(ground != null && ground.Visible, "the puppet has its foot patch (the ground under it was found)");
+            Check(ground != null && ground.Visible && ground.Slanted && !ground.GetComponent<SpriteRenderer>().enabled, "the puppet's shadow shows as the slanted shadow alone (the soft ellipse is hidden, plan 10.14)");
             var puppetSpot = hostPosition + new Vector3(14f, 0, 15f);
             void PuppetView(float distance) { cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = puppetSpot - cameraObject.transform.forward * distance; }
             PuppetView(7); yield return Capture(camera, "shade_puppet.png");
-            PNDrawnShadows.Puppets = false; yield return Capture(camera, "shade_puppet_off.png"); PNDrawnShadows.Puppets = true;
+            PNDrawnShadows.Puppets = false; yield return null; yield return Capture(camera, "shade_puppet_off.png");
+            Check(ground.Visible && !ground.Slanted && ground.GetComponent<SpriteRenderer>().enabled, "with puppet shadows off the soft ellipse comes back");
+            PNDrawnShadows.Puppets = true; yield return null;
             puppet.Actor.SetFacingLeft(true); yield return null; yield return Capture(camera, "shade_puppet_left.png"); puppet.Actor.SetFacingLeft(false);
             puppet.Actor.transform.parent.position += Vector3.up * .6f; yield return null; yield return null; yield return Capture(camera, "shade_puppet_jump.png");
             Destroy(puppetObject);

@@ -62,10 +62,12 @@ Shader "PN/PlaceableLook"
                 float4 uv : TEXCOORD0;         // xy: atlas; z: height of the anchor above the ground under it (a thing on a top: the support's top plus its lift); w: 1 on a top
                 float4 corner : TEXCOORD1;     // x, y: offset in the picture plane (metres); z: bob amplitude; w: bob period
                 float4 extra : TEXCOORD2;      // x: bob phase 0..1; y: support picture depth - anchor depth (on a top); z: half width; w: height
-                float4 foot : TEXCOORD3;       // the foot patch: x, y = its middle from the anchor (x, z); z, w = half size (x, z); z = 0: no shadow (on a top, hanging)
+                float4 foot : TEXCOORD3;       // the foot patch: x, y = its middle from the anchor (x, z); z, w = half size (x, z); z = 0: no shadow (hanging, flat)
                 float4 shadow : TEXCOORD4;     // the look's `shadow`: x = slanted shadow multiplier, y = foot patch multiplier (0 = none)
             };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float fade : TEXCOORD1; float4 screen : TEXCOORD2; float4 shade : TEXCOORD3; };
+            // A thing on a top (10.15) casts like a lifted thing: from where it is drawn (its x, the support's picture plane), at the top's height, onto the ground (TEXCOORD0.z holds that height), so its
+            // shadow continues the support's own (the stencil keeps the overlap from darkening twice); it has no foot patch (the top is seen nearly edge-on in the support's picture).
 
             // The shadow parts (_Shade 1, 2): where the corner lies on the ground; shade = (ellipse x, y, share of the height, strength).
             Varyings Shadow(Attributes input, float bob)
@@ -74,7 +76,8 @@ Shader "PN/PlaceableLook"
                 float3 anchor = TransformObjectToWorld(input.anchor);
                 float ground = anchor.y - input.uv.z;
                 float lift = input.uv.z + bob;
-                bool none = input.foot.z <= 0 || input.uv.w > .5;   // on a top, hanging: no shadow (outside the clip box)
+                if (input.uv.w > .5) anchor.z += input.extra.y;   // on a top: from the support's picture plane, where it is drawn, so its shadow starts on the support's top shadow
+                bool none = input.foot.z <= 0;   // hanging, flat: no shadow (outside the clip box)
                 float3 position = anchor;
                 if (_Shade < 1.5)
                 {
@@ -89,7 +92,7 @@ Shader "PN/PlaceableLook"
                     float grow = 1 + lift * .4;   // a lifted thing's patch spreads and fades
                     position = float3(anchor.x + input.foot.x + e.x * input.foot.z * grow, ground + .015, anchor.z + input.foot.y + e.y * input.foot.w * grow);
                     o.shade = float4(e, 0, _PNShade.w * input.shadow.y / (1 + lift * 2.5));
-                    none = none || input.shadow.y <= 0;
+                    none = none || input.shadow.y <= 0 || input.uv.w > .5;   // on a top: no foot patch
                 }
                 o.positionCS = none ? float4(2, 2, 2, 1) : TransformWorldToHClip(position);
                 o.uv = input.uv.xy;

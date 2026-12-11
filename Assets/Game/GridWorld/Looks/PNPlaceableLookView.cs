@@ -166,11 +166,12 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
 
     // The foot patch of the drawn shadow, from the anchor (x, z): across the footprint's width (a little wider), centred on the drawn foot line (a picture stands at the near edge of its
-    // footprint, so a patch over the footprint would be hidden behind it), reaching a little in front; zero (no shadow) for a thing on a top, a hanging thing or a flat one.
+    // footprint, so a patch over the footprint would be hidden behind it), reaching a little in front; zero (no shadow) for a hanging thing or a flat one. A thing on a top casts
+    // onto the ground like a lifted thing and has no foot patch (the shader drops it).
     internal Vector4 FootOf(PNPlacedObject placed, float x, float z, bool onTop)
     {
         var settings = placed.Definition.Settings;
-        if (onTop || settings.Tier == PNPlaceTier.Hang || settings.Look == null || settings.Look.Flat) return Vector4.zero;
+        if (settings.Tier == PNPlaceTier.Hang || settings.Look == null || settings.Look.Flat) return Vector4.zero;
         var area = placed.Area(data.CellSize);
         return new Vector4(area.X - x, -.03f, area.SizeX * .5f * 1.1f, Mathf.Min(area.SizeZ * .5f, .3f));
     }

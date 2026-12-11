@@ -84,8 +84,9 @@ public sealed class PNPlaceableModelView : IDisposable
         }
         bob = new Vector4(pose.BobAmplitude, pose.BobPeriod, pose.Phase, 0);
         // the drawn shadow: ground height (world), on/off (none on a top or hanging), lift; the foot patch over the footprint, reaching a little beyond it
-        bool shades = support == null && placed.Definition.Settings.Tier != PNPlaceTier.Hang;
-        shadeAt = new Vector4(root.TransformPoint(new Vector3(0, ground, 0)).y, shades ? (float)look.ShadowCast : 0, pose.Y, shades ? (float)look.ShadowFoot : 0);   // y, w: the look's `shadow` multipliers
+        // a model on a top casts onto the ground from its height like a lifted one (continuing its support's shadow), without a foot patch (10.15)
+        bool shades = placed.Definition.Settings.Tier != PNPlaceTier.Hang;
+        shadeAt = new Vector4(root.TransformPoint(new Vector3(0, ground, 0)).y, shades ? (float)look.ShadowCast : 0, pose.Y, shades && support == null ? (float)look.ShadowFoot : 0);   // y, w: the look's `shadow` multipliers
         var area = placed.Area(data.CellSize);
         foot = root.localToWorldMatrix * Matrix4x4.TRS(new Vector3(area.X + anchor.x - pose.X, ground + .015f, area.Z), Quaternion.identity, new Vector3(area.SizeX * .5f * 1.4f, 1, area.SizeZ * .5f * 1.4f));   // a little beyond the footprint: the model covers its own footprint
         var b = model.Bounds;

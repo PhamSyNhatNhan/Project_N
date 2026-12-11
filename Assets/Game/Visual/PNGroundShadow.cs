@@ -7,9 +7,10 @@ using UnityEngine;
 //     (13: scene floors and grid chunks), triggers ignored. The shadow shrinks and fades with the height of the capsule's bottom over the ground, so a body in the air needs no setting.
 //     `PNGroundShadow.Ensure` gives every spawned character one (size from the capsule) unless its prefab has a shadow already or its `body.shadow` is false; `body.shadow` scale/opacity multiply the result.
 //     Serialized names match PNCharacterShadow, so the prefabs that had it keep their values. The sprite is one shared soft ellipse.
-//     Drawn shadows (PNDrawnShadows, Docs/PlaceablePlan.md 10.13): the ellipse is the puppet's foot patch; when `PNDrawnShadows.Puppets` is on, the body's PNVisualActor mesh is also drawn once
-//     more through a matrix that lays it on the found ground from the feet, leaned by the light (Hidden/PN/VisualShade): its slanted shadow, following every pose. Off with `body.shadow` false or
-//     Suppressed like the ellipse; `opacity` scales it; it moves away with the feet's height (a jump). A puppet without an actor (an old sprite body) has only the ellipse.
+//     Drawn shadows (PNDrawnShadows, Docs/PlaceablePlan.md 10.13-10.14): when `PNDrawnShadows.Puppets` is on and the body has a PNVisualActor, its mesh is drawn once more through a matrix that
+//     lays it on the found ground from the feet, leaned by the light (Hidden/PN/VisualShade): its slanted shadow, following every pose, and the soft ellipse is NOT drawn (the user found two
+//     shadows odd, 10.14). A body without an actor (an old sprite body), or with puppet shadows off, keeps the ellipse. Both are off with `body.shadow` false or Suppressed; `opacity` scales
+//     both; the slanted one moves away with the feet's height (a jump). `Visible` = a shadow of either kind shows.
 // VI: Bóng mềm dưới chân (không phải bóng giấy giữa các lớp). Tự dò mặt đất bằng tia trong physics scene của thân (layer 13); collider gắn sẵn (Hall) được thử trước. Thu nhỏ và mờ dần theo độ cao.
 [ExecuteAlways]
 [RequireComponent(typeof(SpriteRenderer))]
@@ -32,14 +33,16 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
     private float scaleMultiplier = 1f, opacityMultiplier = 1f;
     private bool suppressed;
     // the slanted shadow (PNDrawnShadows): the ground found this frame under the drawn feet, the body's puppet
-    private bool hasGround; private Vector3 groundPoint;
+    private bool hasGround, shown; private Vector3 groundPoint;
     private PNVisualActor actor; private bool actorLooked;
     private static Material slantedMaterial; private static MaterialPropertyBlock slantedBlock;
     private static readonly int MainTexId = Shader.PropertyToID("_MainTex"), StrengthId = Shader.PropertyToID("_Strength");
     private static readonly System.Collections.Generic.List<PNGroundShadow> live = new System.Collections.Generic.List<PNGroundShadow>();
 
     public void BindGround(Collider value) { ground = value; UpdateShadow(); }
-    public bool Visible => shadowRenderer != null && shadowRenderer.enabled;
+    public bool Visible => shown;
+    // true when the slanted shadow is drawn instead of the ellipse
+    public bool Slanted => shown && SlantedOn();
     // Local presentation only: set while an effect has taken the body out of sight, cleared by the same effect.
     public bool Suppressed { get => suppressed; set { if (suppressed == value) return; suppressed = value; UpdateShadow(); } }
 
@@ -77,8 +80,18 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
         UpdateShadow();
     }
 
-    private void OnDisable() { live.Remove(this); hasGround = false; if (shadowRenderer != null) shadowRenderer.enabled = false; }
+    private void OnDisable() { live.Remove(this); hasGround = shown = false; if (shadowRenderer != null) shadowRenderer.enabled = false; }
     private void LateUpdate() { UpdateShadow(); DrawSlanted(); }
+
+    // Puppet shadows are on and this body has a drawable puppet with an atlas.
+    private bool SlantedOn()
+    {
+        if (!PNDrawnShadows.Enabled || !PNDrawnShadows.Puppets) return false;
+        if (!actorLooked || !ReferenceEquals(actor, null) && actor == null) { actor = target != null ? target.GetComponentInChildren<PNVisualActor>() : null; actorLooked = true; }   // once (again only when it was destroyed)
+        if (actor == null || actor.Mesh == null || actor.Renderer == null || !actor.Renderer.enabled || !actor.gameObject.activeInHierarchy) return false;
+        var material = actor.Renderer.sharedMaterial;
+        return material != null && material.GetTexture(MainTexId) != null;
+    }
 
     // Draws the slanted shadow of every live body for one camera: a check that renders a camera by hand (draws queued in LateUpdate do not reach a manual Render).
     public static void DrawSlantedAll(Camera camera) { foreach (var shadow in live) if (shadow != null) shadow.DrawSlanted(camera); }
@@ -87,10 +100,8 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
     // plus the feet's own height over it. The mesh origin is the feet (PNVisualActor.Bind). `camera` null: every camera.
     public void DrawSlanted(Camera camera = null)
     {
-        if (!hasGround || !PNDrawnShadows.Enabled || !PNDrawnShadows.Puppets || !Visible) return;
-        if (!actorLooked || !ReferenceEquals(actor, null) && actor == null) { actor = target != null ? target.GetComponentInChildren<PNVisualActor>() : null; actorLooked = true; }   // once (again only when it was destroyed)
-        if (actor == null || actor.Mesh == null || actor.Renderer == null || !actor.Renderer.enabled || !actor.gameObject.activeInHierarchy) return;
-        var atlas = actor.Renderer.sharedMaterial != null ? actor.Renderer.sharedMaterial.GetTexture(MainTexId) : null; if (atlas == null) return;
+        if (!shown || !SlantedOn()) return;
+        var atlas = actor.Renderer.sharedMaterial.GetTexture(MainTexId);
         if (slantedMaterial == null)
         {
             var shader = Shader.Find("Hidden/PN/VisualShade"); if (shader == null) return;
@@ -125,7 +136,7 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
     private void UpdateShadow()
     {
         if (shadowRenderer == null) return;
-        hasGround = false;
+        hasGround = shown = false;
         if (target == null || !bodyEnabled || suppressed) { shadowRenderer.enabled = false; return; }
         if (capsule == null) capsule = target.GetComponent<CapsuleCollider>();
         Vector3 drawn = target.position + PNPhysicsPose.OffsetOf(target);
@@ -145,7 +156,8 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
         transform.localScale = new Vector3(width * size, length * size, 1f);
         shadowRenderer.color = new Color(shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a * opacity);
         shadowRenderer.sortingOrder = 0;
-        shadowRenderer.enabled = true;
+        shown = true;
+        shadowRenderer.enabled = !SlantedOn();   // the slanted shadow replaces the ellipse
     }
 
     // One soft ellipse for every shadow (a texture per body would cost a Texture2D each).
