@@ -16,7 +16,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 {
     public const float ShakeSeconds = .3f, ShakeMetres = .05f;
     private static readonly int FacingId = Shader.PropertyToID("_PNLookFacing"), FadeId = Shader.PropertyToID("_PNLookFade"), FadeDepthId = Shader.PropertyToID("_PNLookFadeDepth");
-    private static Material solidMaterial, flatMaterial;
+    private static Material solidMaterial, flatMaterial, fringeMaterial;
     private static int frameSet = -1;
 
     private PNGridWorldData data;
@@ -124,6 +124,9 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         solidMaterial = new Material(shader) { name = "PN Placeable Look", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.AlphaTest };
         flatMaterial = new Material(shader) { name = "PN Placeable Look (flat)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
         flatMaterial.EnableKeyword("_PN_LOOK_FLAT"); flatMaterial.SetFloat("_Flat", 1);
+        // the smoothed edge of the solid pictures: the same meshes again, after the ground surface (transparent queue), blended, no depth (PN/PlaceableLook _Fringe)
+        fringeMaterial = new Material(shader) { name = "PN Placeable Look (edge)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 1 };
+        fringeMaterial.SetFloat("_Fringe", 1); fringeMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); fringeMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); fringeMaterial.SetFloat("_ZWrite", 0);
         flatMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); flatMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); flatMaterial.SetFloat("_ZWrite", 0);
     }
 
@@ -169,7 +172,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         var go = new GameObject(name); go.transform.SetParent(root, false);
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
-        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
+        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterials = material == solidMaterial && fringeMaterial != null ? new[] { material, fringeMaterial } : new[] { material }; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
         return go;
     }
 
@@ -177,7 +180,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         if (!chunks.TryGetValue(index, out var chunk)) return;
         EnsureMaterials(); if (solidMaterial == null) return;
-        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
+        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas; fringeMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
         var bounds = ChunkBounds(index);
         foreach (var flat in new[] { false, true })
         {

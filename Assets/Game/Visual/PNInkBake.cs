@@ -112,28 +112,40 @@ public static class PNInkBake
         };
     }
 
-    // CPU copy with marks (Docs/PlaceablePlan.md 3.15, PL4b, placeable pictures): `source` padded by `border` transparent texels on every side, drawn with `preset` at `scale` (source texels per
-    // screen pixel at the reference game scale, as BakeInto) and read back into a new readable texture of (w + 2 border) x (h + 2 border). The source is not modified or destroyed.
-    public static Texture2D BakeCopy(Texture2D source, Preset preset, float scale, int border)
+    // CPU copy with marks (Docs/PlaceablePlan.md 3.15, PL4b, placeable pictures): `source` padded by `border` transparent texels on every side, drawn with `preset` at `scale` (texels of the
+    // baked image per screen pixel at the reference game scale, as BakeInto) and read back into a new readable texture of (w + 2 border) x (h + 2 border). The source is not modified or destroyed.
+    // `supersample` (PL4b2, plan 3.16b; 1, 2 or 4): the padded image is enlarged that many times, baked there (`scale` is then stated for the ENLARGED image) and halved back with a 2 x 2 average
+    // per step, so strokes thinner than a texel of the source come out as soft partial texels instead of being forced to a whole texel.
+    public static Texture2D BakeCopy(Texture2D source, Preset preset, float scale, int border, int supersample = 1)
     {
         if (source == null) throw new System.ArgumentNullException(nameof(source));
         if (border < 0) throw new System.ArgumentOutOfRangeException(nameof(border));
+        if (supersample != 1 && supersample != 2 && supersample != 4) throw new System.ArgumentOutOfRangeException(nameof(supersample));
         var padded = Pad(source, border); int W = padded.width, H = padded.height;
-        var rt = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); var previous = RenderTexture.active;
+        padded.filterMode = FilterMode.Bilinear;
+        var previous = RenderTexture.active;
+        var temporaries = new System.Collections.Generic.List<RenderTexture>();
+        RenderTexture Temp(int w, int h) { var t = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); t.filterMode = FilterMode.Bilinear; temporaries.Add(t); return t; }
         try
         {
-            BakeInto(padded, rt, preset, scale);
-            RenderTexture.active = rt;
-            var baked = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            baked.ReadPixels(new Rect(0, 0, W, H), 0, 0); baked.Apply(false);
-            return baked;
+            Texture input = padded;
+            if (supersample > 1) { var big = Temp(W * supersample, H * supersample); Graphics.Blit(padded, big); input = big; }
+            var baked = Temp(W * supersample, H * supersample);
+            BakeInto(input, baked, preset, scale);
+            var current = baked;
+            for (int f = supersample; f > 1; f /= 2) { var half = Temp(current.width / 2, current.height / 2); Graphics.Blit(current, half); current = half; }   // bilinear at the half grid = a 2 x 2 average
+            RenderTexture.active = current;
+            var result = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            result.ReadPixels(new Rect(0, 0, W, H), 0, 0); result.Apply(false);
+            return result;
         }
         finally
         {
-            RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt);
+            RenderTexture.active = previous; foreach (var t in temporaries) RenderTexture.ReleaseTemporary(t);
             if (Application.isPlaying) Object.Destroy(padded); else Object.DestroyImmediate(padded);
         }
     }
+
     public static void Release()
     {
         if (material != null) { if (Application.isPlaying) Object.Destroy(material); else Object.DestroyImmediate(material); material = null; }

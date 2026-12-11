@@ -10,8 +10,8 @@ using UnityEngine.Rendering;
 //     every model a registered `look.models` names, from a glTF file of its pack (PNGltf) or an asset of a Unity bundle of the session (PNWorldBundleService; only meshes, base colours and base
 //     colour textures are taken, shaders and scripts are ignored). Both are copied into one form (PNModelData), checked against PNModelLimits, and made into a Mesh with a smoothed normal in
 //     uv3 (the outline pass pushes along it, so split edges do not open) and one material per part (shader PN/PlaceableModel).
-//     Ink, "bake what can be baked": the look's placeable ink is baked into a copy of each base colour texture (paper, wash, dry ink, hatching; no contour: a texture has no silhouette);
-//     the rest is drawn live by the shader (an outline by an inverted hull, hatching where the model turns from the light). `"ink": null` draws neither.
+//     Ink, "bake what can be baked": the look's placeable ink is baked into a copy of each base colour texture (paper, wash, dry ink; no contour: a texture has no silhouette; PL4c2: no hatching, which the shader draws at one screen angle);
+//     the rest is drawn live (PL4c2: the contour around the silhouette on the screen by PNPlaceableModelInk, hatching at one screen angle where the model turns from the light). `"ink": null` draws neither.
 //     An entry is a model WITH its ink. A model that cannot be read or passes a limit is said once and the things that show it are drawn as the placeholder marker.
 //     Nothing here is sent or saved; every machine loads its own copy.
 // VI: Mô hình 3D của vật đặt cho một phiên nội dung: đọc glTF hoặc gói Unity, kiểm giới hạn, dựng lưới và vật liệu; nướng mực vào ảnh màu, phần còn lại vẽ trực tiếp. Hỏng thì vẽ khối đánh dấu.
@@ -38,7 +38,6 @@ public static class PNPlaceableModels
     public static bool Ready => ready;
     public static int Count => models.Count;
     public static int BrokenCount => broken.Count;
-    public static int InkedTextures { get; private set; }
     public static double LoadMilliseconds { get; private set; }
     public static long MeshBytes { get; private set; }
     public static long TextureBytes { get; private set; }
@@ -208,7 +207,6 @@ public static class PNPlaceableModels
         bool given = data.Normals != null && Enumerable.Range(0, count).All(i => data.Normals[i * 3] != 0 || data.Normals[i * 3 + 1] != 0 || data.Normals[i * 3 + 2] != 0);
         if (given) { var normals = new Vector3[count]; for (int i = 0; i < count; i++) normals[i] = new Vector3(data.Normals[i * 3], data.Normals[i * 3 + 1], data.Normals[i * 3 + 2]); mesh.normals = normals; }
         else mesh.RecalculateNormals();
-        mesh.SetUVs(3, Smoothed(vertices, mesh.normals));
         mesh.RecalculateBounds(); mesh.UploadMeshData(true);
         MeshBytes += (long)count * (12 + 12 + 8 + 12) + data.Parts.Sum(p => (long)p.Indices.Length) * (count > 65000 ? 4 : 2);
         result.Mesh = mesh;
@@ -238,55 +236,28 @@ public static class PNPlaceableModels
             }
             else if (bundleTextures != null && bundleTextures[s] != null) texture = Copy(bundleTextures[s], ink, extent);
             if (texture != null) { result.Textures.Add(texture); material.SetTexture("_MainTex", texture); TextureBytes += (long)texture.width * texture.height * 4 * 4 / 3; }
-            if (ink != null)
-            {
-                var preset = PNInkBake.PresetOf(ink);
-                material.SetColor("_InkColor", preset.Ink);
-                material.SetFloat("_OutlineWidth", OutlinePixels * preset.Outline / PNInkBake.Preset.Strong.Outline * (float)ink.Value("scale"));
-                material.SetFloat("_HatchStrength", preset.Hatch);
-            }
-            else { material.SetFloat("_OutlineWidth", 0); material.SetFloat("_HatchStrength", 0); }
+            // PL4c2 B: the whole ink is the 2D bake run on the screen (PNPlaceableModelInk); the material only names the ink's row in its table (0 = no ink)
+            material.SetFloat("_InkIndex", ink != null ? PNPlaceableModelInk.IndexOf(entry.Ink.ToString(), ink) : 0);
             result.Materials[s] = material;
         }
         return result;
     }
 
-    // Outline width in screen pixels at the Strong ink (the puppets' contour is about this wide on screen at 1080p; measured against the frames of the review).
-    public static float OutlinePixels = 3f;
-
-    // A copy of `source` (any texture, readable or not, from a pack or a bundle) with the ink baked in (paper, wash, dry ink, hatching; no contour), mipmapped, repeating.
+    // A copy of `source` (any texture, readable or not, from a pack or a bundle), mipmapped, repeating. PL4c2 B: no ink is baked into it any more (the screen ink does paper, wash,
+    // dry ink, hatching and the contour over the coarse picture of the model, as for a picture); `ink` and `extentMetres` are kept for the call sites.
     private static Texture2D Copy(Texture source, PNPlaceableInkDefinition ink, float extentMetres)
     {
         int w = source.width, h = source.height;
         var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); var previous = RenderTexture.active;
         try
         {
-            if (ink != null)
-            {
-                var preset = PNInkBake.PresetOf(ink); preset.Outline = 0; preset.Loose = 0; preset.Sketch = 0;
-                float pixelsPerMetre = Mathf.Max(w, h) / extentMetres;
-                float scale = Mathf.Max(PNPlaceableLooks.MinInkScale, PNInkBake.ReferenceScale * pixelsPerMetre / PNPlaceableLooks.PuppetPixelsPerMetre) * (float)ink.Value("scale");
-                PNInkBake.BakeInto(source, rt, preset, scale);
-                InkedTextures++;
-            }
-            else Graphics.Blit(source, rt);
+            Graphics.Blit(source, rt);
             RenderTexture.active = rt;
             var copy = new Texture2D(w, h, TextureFormat.RGBA32, true, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat, name = "PN Placeable Model Texture" };
             copy.ReadPixels(new Rect(0, 0, w, h), 0, 0); copy.Apply(true, true);
             return copy;
         }
         finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); }
-    }
-
-    // For every vertex the average normal of all vertices at the same place (so the outline hull does not split at hard edges).
-    private static List<Vector3> Smoothed(Vector3[] vertices, Vector3[] normals)
-    {
-        var sum = new Dictionary<Vector3Int, Vector3>();
-        Vector3Int Cell(Vector3 v) => new Vector3Int(Mathf.RoundToInt(v.x * 10000), Mathf.RoundToInt(v.y * 10000), Mathf.RoundToInt(v.z * 10000));
-        for (int i = 0; i < vertices.Length; i++) { var c = Cell(vertices[i]); sum.TryGetValue(c, out var s); sum[c] = s + normals[i]; }
-        var result = new List<Vector3>(vertices.Length);
-        for (int i = 0; i < vertices.Length; i++) { var s = sum[Cell(vertices[i])]; result.Add(s.sqrMagnitude > 1e-12f ? s.normalized : normals[i]); }
-        return result;
     }
 
     public static bool TryGet(PNPlaceableLook look, PNLookModel model, out Model result)
@@ -308,6 +279,7 @@ public static class PNPlaceableModels
 
     public static void Release()
     {
+        PNPlaceableModelInk.ResetInks();
         foreach (var entry in pending) { try { entry.Lease?.Dispose(); } catch (Exception error) { Debug.LogWarning("Placeable model bundle release: " + error.Message); } entry.Lease = null; }
         foreach (var model in models.Values)
         {
@@ -315,7 +287,7 @@ public static class PNPlaceableModels
             foreach (var m in model.Materials ?? new Material[0]) if (m != null) UnityEngine.Object.DestroyImmediate(m);
             foreach (var t in model.Textures) if (t != null) UnityEngine.Object.DestroyImmediate(t);
         }
-        models.Clear(); broken.Clear(); pending.Clear(); next = 0; ready = false; LoadMilliseconds = 0; InkedTextures = 0; MeshBytes = 0; TextureBytes = 0;
+        models.Clear(); broken.Clear(); pending.Clear(); next = 0; ready = false; LoadMilliseconds = 0; MeshBytes = 0; TextureBytes = 0;
     }
 }
 #endif

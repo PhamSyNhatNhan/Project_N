@@ -13,12 +13,12 @@ using UnityEngine.Rendering;
 public sealed class PNPlaceableModelView : IDisposable
 {
     public const int Batch = 1023;
-    private static readonly int BobId = Shader.PropertyToID("_Bob"), BoxId = Shader.PropertyToID("_Box"), BottomId = Shader.PropertyToID("_BottomCentre");
+    private static readonly int BobId = Shader.PropertyToID("_Bob"), BoxId = Shader.PropertyToID("_Box"), ThingId = Shader.PropertyToID("_Thing"), BottomId = Shader.PropertyToID("_BottomCentre");
     private readonly PNGridWorldData data;
     private readonly PNGridPlacements placements;
     private readonly Transform root;
     private readonly Func<PNPlacedObject, PNPlacedObject> supportOf;
-    private sealed class Group
+    internal sealed class Group
     {
         public PNPlaceableModels.Model Model;
         public readonly SortedSet<int> Ids = new SortedSet<int>();
@@ -27,7 +27,7 @@ public sealed class PNPlaceableModelView : IDisposable
         public readonly List<MaterialPropertyBlock> Blocks = new List<MaterialPropertyBlock>();
         public bool Dirty = true;
     }
-    private readonly Dictionary<string, Group> groups = new Dictionary<string, Group>(StringComparer.Ordinal);
+    internal readonly Dictionary<string, Group> groups = new Dictionary<string, Group>(StringComparer.Ordinal);
     private readonly Dictionary<int, string> groupOf = new Dictionary<int, string>();
     private readonly Dictionary<int, float> loose = new Dictionary<int, float>();
     public int Drawn => groupOf.Count;
@@ -36,7 +36,8 @@ public sealed class PNPlaceableModelView : IDisposable
     public bool Shows(int id) => groupOf.ContainsKey(id);
 
     public PNPlaceableModelView(PNGridWorldData data, PNGridPlacements placements, Transform root, Func<PNPlacedObject, PNPlacedObject> supportOf)
-    { this.data = data; this.placements = placements; this.root = root; this.supportOf = supportOf; }
+    { this.data = data; this.placements = placements; this.root = root; this.supportOf = supportOf; PNPlaceableModelInk.Add(this); }
+    internal Transform Root => root;
 
     public static bool Draws(PNPlacedObject placed) => placed?.Definition.Settings.Look != null && placed.Definition.Settings.Look.IsModel && PNPlaceableModels.Drawable(placed.Definition);
 
@@ -90,14 +91,15 @@ public sealed class PNPlaceableModelView : IDisposable
         for (int start = 0; start < ids.Count; start += Batch)
         {
             int n = Math.Min(Batch, ids.Count - start);
-            var matrices = new Matrix4x4[n]; var bobs = new Vector4[n]; var boxes = new Vector4[n];
+            var matrices = new Matrix4x4[n]; var bobs = new Vector4[n]; var boxes = new Vector4[n]; var things = new Vector4[n];
             for (int i = 0; i < n; i++)
             {
                 var placed = placements.Get(ids[start + i]);
                 if (placed == null) { matrices[i] = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.zero); continue; }
                 matrices[i] = MatrixOf(placed, group.Model, out bobs[i], out boxes[i]);
+                things[i] = new Vector4(placed.Id + 1, 0, 0, 0);
             }
-            var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes);
+            var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes); block.SetVectorArray(ThingId, things);
             group.Matrices.Add(matrices); group.Counts.Add(n); group.Blocks.Add(block);
         }
         group.Dirty = false;
@@ -133,6 +135,6 @@ public sealed class PNPlaceableModelView : IDisposable
         DrawCallsLastFrame = calls;
     }
 
-    public void Dispose() { groups.Clear(); groupOf.Clear(); loose.Clear(); }
+    public void Dispose() { PNPlaceableModelInk.Remove(this); groups.Clear(); groupOf.Clear(); loose.Clear(); }
 }
 #endif

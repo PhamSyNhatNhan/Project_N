@@ -14,6 +14,7 @@ Shader "PN/PlaceableLook"
         _SrcBlend ("Src blend", Float) = 1
         _DstBlend ("Dst blend", Float) = 0
         _ZWrite ("Depth write", Float) = 1
+        _Fringe ("Edge pass (1: only the smoothed edge, after the ground)", Float) = 0
     }
     SubShader
     {
@@ -34,6 +35,7 @@ Shader "PN/PlaceableLook"
             CBUFFER_START(UnityPerMaterial)
             float4 _MainTex_ST;
             float _Cutoff;
+            float _Fringe;
             CBUFFER_END
             // x = cos(pitch), y = sin(pitch), z = display time (seconds), w unused
             float4 _PNLookFacing;
@@ -99,8 +101,13 @@ Shader "PN/PlaceableLook"
                 #if defined(_PN_LOOK_FLAT)
                 if (colour.a <= .01) discard;
                 #else
-                clip(colour.a - _Cutoff);
-                colour.a = 1;
+                // a smoothed cut (PL4c2 follow-up): instead of a hard step at _Cutoff, the edge fades over about one screen pixel (the slope of the alpha on the screen). Two materials
+                // on the same mesh: the core (soft = 1) is opaque and writes depth as before; the edge (0 < soft < 1) is drawn by the fringe material after the ground surface (which is in the
+                // transparent queue), blended, without depth, so it mixes with the ground actually under it. Without it the cut traces the texels of a coarse picture in steps.
+                float slope = max(fwidth(colour.a), 1e-4);
+                float soft = saturate((colour.a - _Cutoff) / slope + .5);
+                if (_Fringe > .5) { if (soft <= .02 || soft >= .98) discard; colour.a = soft; }
+                else { clip(soft - .98); colour.a = 1; }
                 #endif
                 if (input.fade > .5)
                 {

@@ -13,6 +13,7 @@ using UnityEngine;
 //     ground, never live): PNInkBake.BakeCopy with the look's registered placeable ink, its strokes sized like the puppets' (the picture's pixels per metre against the puppet art's, times the ink's
 //     `scale`). The baked copy is larger by a border on every side so the marks can leave the silhouette; TryGet returns how much (Grow) so the quad grows by the same share. A look with
 //     `"ink": null` is packed as it is. An ink that is not registered is said once and the picture is packed without ink.
+//     PL4b2 (plan 3.16b): a picture under StrokePixelsPerMetre is enlarged 2 or 4 times for the bake and halved back, so its strokes are puppet-thin (no whole-texel minimum).
 //     Sharpness and memory: at the Low ground sharpness every picture is halved once before baking; when the packed atlas (with mips) would pass the device's budget (PC 64 MB, phone 16 MB)
 //     every picture is halved again and the atlas packed anew (at most MaxBudgetHalvings times). Invalidate drops everything so the next Prepare rebuilds (a changed sharpness).
 // VI: Bảng ảnh của vật đặt cho một phiên nội dung. PL4b: mỗi hình nướng mực theo bộ mực của `look` khi nạp (luôn nướng sẵn như nền), nới viền cho nét ra ngoài; độ nét thấp thì thu nhỏ một lần;
@@ -21,7 +22,8 @@ public static class PNPlaceableLooks
 {
     public const int MaxSize = 4096, Padding = 4, MaxBudgetHalvings = 3;
     public const float PuppetPixelsPerMetre = 1630f;   // the puppet art density PNInkBake.ReferenceScale is stated at (PNInkBake: 1630 px/m art)
-    public const float MinInkScale = 1f;               // texels per reference screen pixel at least: a picture coarser than that is baked as if it had one texel per screen pixel (strokes stay a texel wide)
+    public const float StrokePixelsPerMetre = 256f;    // PL4b2: a picture thinner than this is enlarged (2 or 4 times) for the bake and halved back, so its strokes are as thin as the puppets'
+    public const float MinInkScale = 1f;               // the models' texture bake still keeps strokes at a texel at least (PL4c2 replaces their contour)
     public static long PcMemoryBudget = 64L << 20, PhoneMemoryBudget = 16L << 20;   // bytes of the atlas with mips
     private static EveRegistryHub hub;
     private sealed class Entry { public PNLookPicture Picture; public EveId Ink; public float Width; public string Key; }
@@ -41,6 +43,7 @@ public static class PNPlaceableLooks
     public static int InkedCount { get; private set; }
     public static int BudgetHalvings { get; private set; }
     public static int DetailHalvings { get; private set; }
+    public static int LastSupersample { get; private set; } = 1;
     public static long AtlasBytes => Atlas == null ? 0 : (long)Atlas.width * Atlas.height * 4 * 4 / 3;
     public static double LoadMilliseconds { get; private set; }
     public static double BakeMilliseconds { get; private set; }
@@ -119,9 +122,12 @@ public static class PNPlaceableLooks
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         float pixelsPerMetre = texture.width / Mathf.Max(entry.Width, .001f);
-        float scale = Mathf.Max(MinInkScale, PNInkBake.ReferenceScale * pixelsPerMetre / PuppetPixelsPerMetre) * (float)ink.Value("scale");
-        int border = Mathf.Clamp(Mathf.CeilToInt(PNInkBake.Border * scale / PNInkBake.ReferenceScale), 2, PNInkBake.Border);
-        var baked = PNInkBake.BakeCopy(texture, PNInkBake.PresetOf(ink), scale, border);
+        // PL4b2: enlarge a thin picture for the bake (strokes sized like the puppets' even when they are below a texel of the picture), then halve it back
+        int supersample = pixelsPerMetre * 2 > StrokePixelsPerMetre ? 1 : pixelsPerMetre * 4 > StrokePixelsPerMetre ? 2 : 4;
+        float scale = PNInkBake.ReferenceScale * pixelsPerMetre * supersample / PuppetPixelsPerMetre * (float)ink.Value("scale");
+        int border = Mathf.Clamp(Mathf.CeilToInt(PNInkBake.Border * scale / PNInkBake.ReferenceScale / supersample), 2, PNInkBake.Border);
+        LastSupersample = supersample;
+        var baked = PNInkBake.BakeCopy(texture, PNInkBake.PresetOf(ink), scale, border, supersample);
         grows[entry.Key] = new Vector2((float)border / texture.width, (float)border / texture.height);
         UnityEngine.Object.DestroyImmediate(texture);
         InkedCount++; BakeMilliseconds += clock.Elapsed.TotalMilliseconds;
@@ -138,6 +144,7 @@ public static class PNPlaceableLooks
         var keys = loaded.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
         if (keys.Count == 0) return;
         var textures = keys.Select(k => loaded[k]).ToArray();
+        foreach (var t in textures) Bleed(t, BleedTexels);
         long budget = MemoryBudget;
         for (int attempt = 0; ; attempt++)
         {
@@ -168,6 +175,37 @@ public static class PNPlaceableLooks
         }
     }
 
+    // Colour bleed (PL4c2 follow-up, the smoothed cut of PN/PlaceableLook): every fully transparent texel within `texels` of a visible one takes the average colour of its visible
+    // neighbours, alpha kept 0, so bilinear filtering and the mip levels blend the edge with the edge's own colour instead of whatever the transparent texels held (a light halo).
+    public const int BleedTexels = 4;
+    public static void Bleed(Texture2D texture, int texels)
+    {
+        int w = texture.width, h = texture.height;
+        var pixels = texture.GetPixels32();
+        var filled = new bool[pixels.Length];
+        for (int i = 0; i < pixels.Length; i++) filled[i] = pixels[i].a > 0;
+        var next = new List<(int index, Color32 colour)>();
+        for (int pass = 0; pass < texels; pass++)
+        {
+            next.Clear();
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                int i = y * w + x; if (filled[i]) continue;
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                {
+                    int nx = x + dx, ny = y + dy; if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int j = ny * w + nx; if (!filled[j]) continue;
+                    r += pixels[j].r; g += pixels[j].g; b += pixels[j].b; n++;
+                }
+                if (n > 0) next.Add((i, new Color32((byte)(r / n), (byte)(g / n), (byte)(b / n), 0)));
+            }
+            if (next.Count == 0) break;
+            foreach (var (index, colour) in next) { pixels[index] = colour; filled[index] = true; }
+        }
+        texture.SetPixels32(pixels); texture.Apply(false);
+    }
+
     // A half-size copy (2x2 box average, alpha-weighted colour so transparent texels do not darken the edge); the source is destroyed.
     private static Texture2D Half(Texture2D source)
     {
@@ -184,7 +222,7 @@ public static class PNPlaceableLooks
             to[y * W + x] = a == 0 ? new Color32(0, 0, 0, 0) : new Color32((byte)(r / a), (byte)(g / a), (byte)(b / a), (byte)((a + 2) / 4));
         }
         var half = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-        half.SetPixels32(to); half.Apply(false);
+        half.SetPixels32(to); half.Apply(false); Bleed(half, BleedTexels);
         UnityEngine.Object.DestroyImmediate(source);
         return half;
     }
