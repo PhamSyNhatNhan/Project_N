@@ -70,7 +70,7 @@ internal sealed class PNScatter
         double pick = c.Random.NextDouble() * cumulative[cumulative.Length - 1];
         int dir = turn ? c.Random.NextInt(4) : 0;
         var thing = things[Array.FindIndex(cumulative, w => pick < w) is int i && i >= 0 ? i : things.Length - 1];
-        int styles = Styles(thing);
+        int styles = PNPlaceTurns.Styles(thing.Settings);
         int chosenStyle = style >= 0 ? style : c.Random.NextInt(styles);
         if (x < 0 || z < 0) return false;
         int cx = (int)Math.Floor(x / cellSize), cz = (int)Math.Floor(z / cellSize);
@@ -93,13 +93,6 @@ internal sealed class PNScatter
             c.Doc.Place(id, cx, cz, dir, chosenStyle);
         }
         placed.Add((x, z)); return true;
-    }
-
-    private static int Styles(PNPlaceableDefinition thing)
-    {
-        var look = thing.Settings.Look;
-        int n = look == null ? 1 : Math.Max(look.Styles.Count, look.Models?.Count ?? 0);
-        return Math.Max(1, Math.Min(n, PNLookLimits.MaxStyles));
     }
 
     // Common fields of the three steps.

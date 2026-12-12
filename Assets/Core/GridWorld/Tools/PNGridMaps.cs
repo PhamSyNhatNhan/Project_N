@@ -46,17 +46,21 @@ public sealed class PNGridMapEntry
             foreach (var g in Meta.Gates) doc.SetGate(g.Name, g.Region, g.To);
             foreach (var z in Meta.Zones) doc.SetZone(z.Name, z.Region, z.SpawnBlock, z.RateScale);
             foreach (var g in Meta.Groups) doc.SetGroup(g.Name, g.X, g.Z, g.Entries.Select(e => (e.Entity, e.Count)), g.Radius);
+            foreach (var a in Meta.Ambience) doc.Meta.Ambience.Add(a);   // PL11: the world takes its meta from this snapshot, so the ambience zones go with it (they are read-only data)
             RunAfter(doc, descriptor.Seed, content);
         }
         return doc.ToSnapshot();
     }
+
+    // The seed the steps after the build run with, from the world's seed (the map tool's preview uses the same).
+    public static long AfterSeed(long worldSeed) => unchecked((long)PNGridRandom.Mix(unchecked((ulong)worldSeed) ^ PNGridRandom.Fnv("after")));
 
     private void RunAfter(PNGridMapDoc doc, long seed, PNGridMapContent content)
     {
         if (Meta == null || Meta.Steps.Count == 0) return;
         var registered = content?.Steps ?? steps ?? throw new InvalidOperationException("Map " + Id + " runs steps after it is built; that needs the session's steps.");
         // the after-steps draw from their own streams: the world's seed mixed with "after"
-        PNGridMapGen.Run(doc, Meta.Steps, unchecked((long)PNGridRandom.Mix(unchecked((ulong)seed) ^ PNGridRandom.Fnv("after"))), registered, null, decorOnly: true);
+        PNGridMapGen.Run(doc, Meta.Steps, AfterSeed(seed), registered, null, decorOnly: true);
     }
 }
 

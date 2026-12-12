@@ -124,6 +124,14 @@ namespace ProjectN.Coop.Tests
             return data.Shapes[top.Shape].Id == head[2] && top.Held.ToString() == head[3] && parts[1].Split(';').All(all.Contains) && data.AllDecor.All(d => d.Definition == Pebble.ToString());
         }
 
+        // How many test_star stones a world holds and a sum over their places (the same decor in the same places gives the same text).
+        private static string StoneSignature(PNGridWorldData data)
+        {
+            long sum = 0; int n = 0;
+            foreach (var d in data.AllDecor) { if (d.Definition != "project_n:placeable_test_star_stone") continue; n++; sum += (long)d.Px * 73856093L ^ (long)d.Pz * 19349663L ^ (d.Style * 83492791L + d.Direction * 2654435761L + d.Lift); }
+            return n + " " + sum;
+        }
+
         private string PlaceSet(PNGridWorldController controller, int cx, int cz)
         {
             var table = DefOf(Table); var cup = DefOf(Cup); var p = controller.Placements;
@@ -269,6 +277,34 @@ namespace ProjectN.Coop.Tests
             bool broken = false; yield return Wait("pebble broken", () => controller.Placements.Get(pebbleId) == null, 10, v => broken = v);
             Verdict("R: the client's break command breaks its own decor, and its loot is rolled once", broken && (Drops == null || Drops.Rolled == rolledBefore + 1), "rolled " + ((Drops?.Rolled ?? 0) - rolledBefore));
             Mark("R-done");
+
+            // T (PL11): the test_star world's scattered stones (decor from the map's steps, seeded on the host) and its petal zone reach the client
+            EveWorldContext star = null;
+            try { star = Manager.Worlds.Create(EveId.Parse(PNRoomMaps.TestStarWorldId)); }
+            catch (Exception error) { Verdict("T: the host creates the test_star world", false, error.Message); yield break; }
+            yield return Wait("test_star world ready", () => star.State == EveWorldState.Ready, 60);
+            var starController = Grid(star);
+            // c1's player goes there too (a world is only copied to the machines that have a player in it)
+            EveEntityLoader mover = null;
+            yield return Wait("c1's body", () => (mover = EveRegistrySession.Context.Entities.Snapshot().FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == ownerId)) != null, 30);
+            if (mover == null) { Verdict("T: the host has c1's body", false); yield break; }
+            var starEntry = Manager.Worlds.Get(star).Slots[0].Roots[0].GetComponentsInChildren<PNPlayerSpawnPoint>(true).Single(x => x.SpawnEntry == PNGridWorldProvider.PlayerSpawnEntry);
+            starEntry.Character = mover.LoadContext.Identity.CharacterId.IsValid ? mover.LoadContext.Identity.CharacterId.ToString() : mover.GetComponent<PNStat>().CharacterId.ToString(); starEntry.Prefab = mover.GetComponent<PNFactoryEntity>()?.Prototype;
+            PNWorldTransferReceipt starReceipt = null;
+            foreach (var template in new[] { null, PNRunDirector.PlayerRole })
+            {
+                starReceipt = Game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), new[] { mover }, star, "main", PNGridWorldProvider.PlayerSpawnEntry, template));
+                yield return Wait("star transfer finished", () => starReceipt.IsTerminal && !starReceipt.CleanupPending, 120);
+                if (starReceipt.State == PNWorldTransferState.Completed || starReceipt.Error == null || !starReceipt.Error.ToString().Contains("explicit replacement")) break;
+            }
+            Verdict("T: c1's player is transferred into the test_star world", starReceipt.State == PNWorldTransferState.Completed, starReceipt.State + " " + starReceipt.Error);
+            yield return new WaitForSeconds(1.5f);   // the ambience view looks for its zones every quarter second
+            string hostSig = starController == null ? null : StoneSignature(starController.Data);
+            Verdict("T: the host's test_star world has its stones and one petal zone", starController != null && hostSig != null && !hostSig.StartsWith("0 ") && starController.Ambience != null && starController.Ambience.ZonesKnown == 1, hostSig + " zones " + starController?.Ambience?.ZonesKnown);
+            if (starController == null) yield break;
+            Mark("T", star.InstanceId + "|" + hostSig);
+            yield return Wait("c1 T", () => Has("c1-T-seen"), 90);
+            Verdict("T: the client saw the same stones and the zone", Has("c1-T-seen") && Read("c1-T-seen") == "same", Has("c1-T-seen") ? Read("c1-T-seen") : "no answer");
             yield return Wait("c1 finished", () => Has("c1-finished"), 120);
             Mark("host-done");
             yield return new WaitForSeconds(1f);
@@ -380,6 +416,17 @@ namespace ProjectN.Coop.Tests
             yield return Wait("R done", () => Has("R-done"), 30);
             gone = false; yield return Wait("R gone", () => Copy?.Get(rp[0]) == null, 30, v => gone = v);
             Verdict("c1: R: the broken pebble leaves its copy", gone);
+            yield return Wait("T", () => Has("T"), 60);
+            var tParts = Read("T").Split('|'); var starId = Guid.Parse(tParts[0]);
+            bool starReady = false; yield return Wait("test_star replica ready", () => Manager.ClientWorldReady(starId), 120, v => starReady = v);
+            Verdict("c1: T: the test_star world copy becomes ready", starReady);
+            EveWorldContext starCopy = null; PNGridWorldController starView = null;
+            yield return Wait("test_star replica controller", () => (starCopy = EveRegistrySession.Context.Worlds.Snapshot().FirstOrDefault(x => x.InstanceId == starId)) != null && (starView = Grid(starCopy)) != null, 30);
+            yield return new WaitForSeconds(1.5f);   // the ambience view looks for its zones every quarter second
+            string mineSig = starView == null ? "none" : StoneSignature(starView.Data);
+            Verdict("c1: T: the scattered stones are the host's, the same decor in the same places", mineSig == tParts[1], mineSig + " host " + tParts[1]);
+            Verdict("c1: T: the petal zone is known on the client too", starView != null && starView.Ambience != null && starView.Ambience.ZonesKnown == 1, starView?.Ambience?.ZonesKnown.ToString());
+            Mark("c1-T-seen", mineSig == tParts[1] && starView != null && starView.Ambience != null && starView.Ambience.ZonesKnown == 1 ? "same" : "different");
             Mark("c1-finished");
             yield return Wait("host done", () => Has("host-done"), 60);
         }

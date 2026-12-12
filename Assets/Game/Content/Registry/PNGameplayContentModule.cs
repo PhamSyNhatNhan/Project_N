@@ -74,6 +74,13 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_test_01"),PNWorldDefinition.HashContent("project_n:map_star_test_01/v2/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
         worlds.RegisterBase(EveId.Parse("base:map_star_test_01"),EveId.Parse("project_n:map_star_test_01"),"project_n",compatible:(a,b)=>true);
+        // The test_star room (PlaceablePlan PL11): a trial world beside the real star room, with scattered floating decor and petals; the real room is untouched.
+        {
+            var testStar=PNRoomMaps.TestStarDescriptor();var testStarId=EveId.Parse(PNRoomMaps.TestStarWorldId);
+            worlds.Register(new PNWorldDefinition(testStarId,PNWorldDefinition.HashContent(PNRoomMaps.TestStarWorldId+"/v1/"+testStar.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(testStar),
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
+            worlds.RegisterBase(EveId.Parse("base:map_test_star_room"),testStarId,"project_n",compatible:(a,b)=>true);
+        }
         // The Star Trial run's temporary room maps (combat arena, shop room, boss arena): grid data like the star room, the real maps replace them later by id.
         PNTrialMaps.Register(hub);
         foreach(var (worldName,trialMap) in new[]{("map_trial_arena",PNTrialMaps.ArenaMapId),("map_trial_shop",PNTrialMaps.ShopMapId),("map_trial_boss",PNTrialMaps.BossMapId)})

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "instances": [
+        {"id": "project_n:placeable_test_star_stone", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.3}, "tier": "floor", "decor": true, "health": 1, "look": {"pictures": ["things/test_star_stone.png"], "size": [0.9, 0.6], "lift": 0.6, "bob": {"amplitude": 0.08, "period": 4}}}}
+      ]
+    }
+  }
+}

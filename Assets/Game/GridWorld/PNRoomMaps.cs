@@ -43,6 +43,20 @@ public static class PNRoomMaps
 
     public static PNGridWorldDescriptor Descriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, StarRoomMapId, 1);
 
+    // The test_star room (PlaceablePlan PL11, a trial: NOT the real star room): the star room's floor and things, plus floating decor stones scattered in the void band around it on every run and a
+    // petal ambience zone over the floor. Its own map and world ids keep it apart from the real room, which stays as it was.
+    public const string TestStarMapId = "project_n:test_star_room", TestStarWorldId = "project_n:map_test_star_room";
+    public static PNGridWorldDescriptor TestStarDescriptor() => new PNGridWorldDescriptor(Cells, Cells, CellSize, TestStarMapId, 1);
+    public static PNGridMapMeta TestStarMeta()
+    {
+        var meta = Meta();
+        // four strips of void, 12 cells (6 m) wide, around the ring cells 23 and 72 (cells; x0 z0 x1 z1)
+        foreach (var (x0, z0, x1, z1) in new[] { (9, 9, 20, 86), (75, 9, 86, 86), (21, 9, 74, 20), (21, 75, 74, 86) })
+            meta.Steps.Add(new JObject { ["step"] = "project_n:scatter", ["things"] = new JArray("project_n:placeable_test_star_stone"), ["density"] = 3, ["x0"] = x0, ["z0"] = z0, ["x1"] = x1, ["z1"] = z1 });
+        meta.Ambience.Add(new PNAmbienceZone(new JObject { ["kind"] = "project_n:test_star_petals", ["shape"] = "rect", ["rect"] = new JArray(12, 12, 36, 36), ["density"] = 6 }, false));
+        return meta;
+    }
+
     // PL9a: the step and the map(s) go into the session's registries (once per session; nothing static).
     public static readonly EveId StepId = EveId.Parse("project_n:star_room");
     public sealed class StarRoomStep : IPNMapStep { public void Run(PNGridGenContext context, PNMapStepArgs args) => BuildRoom(context, args.Raw); }
@@ -51,6 +65,7 @@ public static class PNRoomMaps
         hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(StarRoomStep), () => new StarRoomStep(), Array.Empty<PNMapStepField>(), "The star room of the roguelite (a fixed layout)."));
         hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
         hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, StarRoomMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, Meta()));
+        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, TestStarMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, TestStarMeta()));
     }
 
     private static void BuildRoom(PNGridGenContext context, JObject args)

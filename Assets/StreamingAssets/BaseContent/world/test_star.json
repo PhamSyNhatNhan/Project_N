@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "extensions": {
+    "project_n": {
+      "ambience": [
+        {"id": "project_n:test_star_petals", "description": "Temporary sample (PlaceablePlan PL11): pink petals falling slowly.", "pictures": ["things/test_star_petal.png"], "size": [0.08, 0.14], "motion": "fall", "speed": 0.4, "depth": [0.3, 2.5], "spin": 120, "alpha": 0.85}
+      ]
+    }
+  }
+}

@@ -224,3 +224,11 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 - `require`: a step short of it makes the whole chain run again with the next seed, at most 8 runs, then an error naming the step.
 - The world descriptor's optional `scatter` object scales a group's density or count (0 to 10, default 1).
 - A map block's `steps` run after the map is built (a file map: after it is read), on the host, with the world's seed; they may only put down decor. A run's room world gets a seed derived from the run (`PNWorldRuntime.Create(..., creatorSeed)`).
+
+## Map tool (Docs/PlaceablePlan.md PL10)
+
+- The tool's logic is pure C# in `Tools/` (`PNGridMapThings.cs`, `PNMapStepList.cs`); `Game/Editor/PNGridMapEditor*.cs` is only its face, so an in-game editor can reuse it.
+- Placing aims through `PNPlaceAim.Thing`, the same call as the game's hand. Moves and copies of things and decor are one undo step each and use the running world's checks; a refused move changes nothing.
+- `PNMapStepList` turns a chain into editable entries (a copy of the source) and back; the tool's own text keeps switched-off steps with `"enabled": false`, the chain it runs never does.
+- The map block's steps after the build are previewed with `PreviewAfterSteps(steps, worldSeed)` on a copy, using `PNGridMapEntry.AfterSeed` (the same mix a world uses); the preview is never saved.
+- `Validate(entityKnown, steps)` also lists things that lost their support and steps after the build that fail.

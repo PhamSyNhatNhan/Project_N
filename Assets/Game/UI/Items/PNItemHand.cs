@@ -193,32 +193,12 @@ internal sealed class PNItemHand : IDisposable
             if (!PNPlaceTurns.Allows(settings, Direction)) Direction = 0;
             if (Style >= PNPlaceTurns.Styles(settings)) Style = 0;
             CanTurn = settings.Tier != PNPlaceTier.Hang && PNPlaceTurns.Next(settings, Direction) != Direction; CanRestyle = PNPlaceTurns.Styles(settings) > 1;
-            PNPlacementCheck check;
-            if (settings.Tier == PNPlaceTier.Hang)
-            {
-                if (!PNPlaceAim.Hang(data, controller.Placements, settings, local.x, local.z, out int hx, out int hz, out int face)) { Hide(); return; }
-                Direction = face; Aiming = Kind.Hang;
-                Aimed = new PNPlaceRequest(0, hx, hz, face, Style); region = PNItemPlacing.Region(data, settings, hx, hz, face);
-                check = controller.Placements.Check(definition, hx, hz, face);
-                ghost = PNPlacedObject.Preview(definition, hx, hz, face, Style);
-            }
-            else if (settings.Small != null)
-            {
-                var fine = PNPlaceAim.Fine(local.x, local.z, !free);
-                int x = Mathf.Clamp(Mathf.FloorToInt(local.x / data.CellSize), 0, data.Width - 1), z = Mathf.Clamp(Mathf.FloorToInt(local.z / data.CellSize), 0, data.Depth - 1);
-                Aiming = Kind.Small; Aimed = new PNPlaceRequest(0, x, z, Direction, Style, fine.X, fine.Z);
-                region = PNItemPlacing.Region(data, settings, x, z, Direction, fine);
-                check = controller.Placements.CheckSmall(definition, fine.X, fine.Z, Direction);
-                ghost = PNPlacedObject.PreviewSmall(definition, fine.X, fine.Z, Direction, data.GroundFactor, Style);
-            }
-            else
-            {
-                var corner = PNPlacementOrigin.Corner(settings, Direction, data.CellSize, local.x, local.z);
-                Aiming = Kind.Thing; Aimed = new PNPlaceRequest(0, corner.X, corner.Z, Direction, Style);
-                region = PNItemPlacing.Region(data, settings, corner.X, corner.Z, Direction);
-                check = controller.Placements.Check(definition, corner.X, corner.Z, Direction);
-                ghost = PNPlacedObject.Preview(definition, corner.X, corner.Z, Direction, Style);
-            }
+            // PL10: the same aim as the map tool's (PNPlaceAim.Thing)
+            var aim = PNPlaceAim.Thing(data, controller.Placements, definition, local.x, local.z, Direction, Style, free);
+            if (aim.Kind == PNAimKind.None) { Hide(); return; }
+            Direction = aim.Direction; region = aim.Region; ghost = aim.Ghost; var check = aim.Check;
+            Aiming = aim.Kind == PNAimKind.Hang ? Kind.Hang : aim.Kind == PNAimKind.Small ? Kind.Small : Kind.Thing;
+            Aimed = aim.Fine.HasValue ? new PNPlaceRequest(0, aim.X, aim.Z, aim.Direction, Style, aim.Fine.Value.X, aim.Fine.Value.Z) : new PNPlaceRequest(0, aim.X, aim.Z, aim.Direction, Style);
             code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, thing.Reach) ? PNRefusalCodes.TooFar : check.Ok ? null : check.Code;
         }
         AimedRegion = region; AimedAllowed = code == null; Reason = code;

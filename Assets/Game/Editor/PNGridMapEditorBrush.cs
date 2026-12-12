@@ -463,12 +463,16 @@ public sealed partial class PNGridMapEditorWindow
     private void ThingList(VisualElement c)
     {
         if (things.Length == 0) { c.Add(Text("No placeable things are registered.", true)); return; }
-        var grid = Row(); grid.style.flexWrap = Wrap.Wrap; grid.style.alignItems = Align.FlexStart; c.Add(grid);
+        ThingFilterBar(c);   // PL10: kind, tier, tag (the search box above filters by name)
+        var grid = Row(); grid.style.flexWrap = Wrap.Wrap; grid.style.alignItems = Align.FlexStart; grid.style.marginTop = 4; c.Add(grid);
+        int shown = 0;
         for (int i = 0; i < things.Length; i++)
         {
             int at = i; var def = things[i]; bool chosen = i == ThingIndex;
-            grid.Add(PaletteTile(() => { ThingIndex = at; Current = Tool.Place; optionsKey = ""; bodyKey = ""; RefreshUi(); }, chosen, Pretty(thingNames[i]) + "  (" + thingNames[i] + ")\n" + ThingTip(def), ThingPicture(def, 48), ThingShort(thingNames[i])));
+            if (!ThingFilter.Matches(def)) continue; shown++;
+            grid.Add(PaletteTile(() => { ThingIndex = at; ThingStyle = 0; Current = Tool.Place; optionsKey = ""; bodyKey = ""; RefreshUi(); }, chosen, Pretty(thingNames[i]) + "  (" + thingNames[i] + ")\n" + ThingTip(def), ThingTile(def, 48), ThingShort(thingNames[i])));
         }
+        if (shown == 0) c.Add(Text("Nothing matches the filter.", true));
     }
 
     // The card for the Thing tool: the chosen thing, its footprint and what it does.
@@ -476,10 +480,12 @@ public sealed partial class PNGridMapEditorWindow
     {
         if (things.Length == 0) { c.Add(Text("No placeable things are registered.", true)); return; }
         int i = Mathf.Clamp(ThingIndex, 0, things.Length - 1); var def = things[i];
-        var head = Row(); c.Add(head); var pic = ThingPicture(def, 44); pic.style.marginRight = 8; head.Add(pic);
+        var head = Row(); c.Add(head); var pic = ThingTile(def, 44); pic.style.marginRight = 8; head.Add(pic);
         var col = new VisualElement(); col.style.flexGrow = 1; col.style.flexShrink = 1; head.Add(col);
         col.Add(Text(ThingShort(thingNames[i]), bold: true)); var tip = Text(ThingTip(def), true); tip.style.fontSize = 11; col.Add(tip);
-        var hint2 = Text("R turns it (direction " + ThingDirection + ").", true); hint2.style.marginTop = 4; c.Add(hint2);
+        int styles = PNPlaceTurns.Styles(def.Settings);
+        var hint2 = Text("R turns it (direction " + ThingDirection + ")" + (styles > 1 ? ", T the next style (" + (ThingStyle + 1) + " of " + styles + ")" : "") + (def.Settings.Small != null || def.Settings.Decor ? ", Shift places it freely (no 12.5 cm snap)" : "") + ".", true); hint2.style.marginTop = 4; c.Add(hint2);
+        if (def.Settings.Decor) { var lift = new SliderInt("Lift (cm)", -200, 400) { value = DecorLift, showInputField = true }; Skin(lift); lift.RegisterValueChangedCallback(e => DecorLift = e.newValue); c.Add(lift); }
     }
 
     // The Layers section of the dock: the paint mode, one row per layer index (eye, lock, picture, main ground; click = paint only on it), the dim slider, hiding by ground.

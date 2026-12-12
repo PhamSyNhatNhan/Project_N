@@ -20,7 +20,7 @@ public sealed partial class PNGridMapEditorWindow
     private VisualElement dock, cardHost, paletteHead, layersHead, dialog, dialogBody;
     private ScrollView cardScroll, paletteScroll, layersScroll, dialogScroll;
     private Label layersTitle; private Button layersFold; private TextField searchField;
-    private readonly Button[] paletteTabs = new Button[2];
+    private readonly Button[] paletteTabs = new Button[3];
     private string cardKey = "", paletteKey = "", layersKey = "", dialogKey = "";
     private Tool lastTool = (Tool)(-1);
     private bool dialogOpen, dialogToNew;
@@ -106,14 +106,14 @@ public sealed partial class PNGridMapEditorWindow
         cardHost = cardScroll.contentContainer; Pad(cardHost.style, 10); inner.Add(cardScroll);
 
         paletteHead = Row(); var ph = paletteHead.style; ph.flexShrink = 0; ph.paddingLeft = 10; ph.paddingRight = 10; ph.paddingTop = 6; ph.paddingBottom = 4;
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < 3; i++)
         {
-            int at = i; var b = new Button(() => { PaletteTab = at; paletteKey = ""; RefreshUi(); }) { text = i == 0 ? "Ground" : "Things" }; var bs = b.style;
+            int at = i; var b = new Button(() => { PaletteTab = at; paletteKey = ""; issuesKey = ""; RefreshUi(); }) { text = i == 0 ? "Ground" : i == 1 ? "Things" : "Issues" }; var bs = b.style;
             bs.marginLeft = 0; bs.marginRight = 2; bs.paddingLeft = 10; bs.paddingRight = 10; bs.height = 24; Radius(bs, 5); Border(bs, 0, Color.clear); bs.color = TextColor; bs.fontSize = 12;
             paletteTabs[i] = b; paletteHead.Add(b);
         }
         searchField = new TextField { value = MaterialFilter, tooltip = "Search grounds by id or description" }; Skin(searchField); searchField.style.flexGrow = 1; searchField.style.marginLeft = 8;
-        searchField.RegisterValueChangedCallback(e => { MaterialFilter = e.newValue; paletteKey = ""; RefreshUi(); });
+        searchField.RegisterValueChangedCallback(e => { if (PaletteTab == 1) ThingFilter.Text = e.newValue; else MaterialFilter = e.newValue; paletteKey = ""; RefreshUi(); });
         paletteHead.Add(searchField); inner.Add(paletteHead);
 
         paletteScroll = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden }; var ps = paletteScroll.style; ps.flexGrow = 1; ps.flexShrink = 1; ps.minHeight = 70;
@@ -171,14 +171,17 @@ public sealed partial class PNGridMapEditorWindow
     private void RefreshCard()
     {
         bool selection = Current == Tool.Inspect;
-        string key = Current + "|" + (hub == null ? 0 : grounds.Length) + "|" + GroundIndex + "," + BrushShape + "," + BrushVariant + "," + BrushSurface + "|" + ThingIndex + "," + ThingDirection
+        string key = Current + "|" + (hub == null ? 0 : grounds.Length) + "|" + GroundIndex + "," + BrushShape + "," + BrushVariant + "," + BrushSurface + "|" + ThingIndex + "," + ThingDirection + "," + ThingStyle + "|" + (Doc == null ? 0 : Doc.Meta.Ambience.Count) + "," + AmbiencePlaying
             + (selection ? "|" + selKind + selName + selA + selB + selC + selD + "," + selCellX + "," + selCellZ + "|" + (Doc == null ? "" : Doc.GetHashCode() + "," + Doc.UndoCount + "," + Doc.RedoCount) : "");
         if (key == cardKey) return;
         cardKey = key; cardHost.Clear();
         if (hub == null) LoadContent();
         void H(string t) { var l = Text(t, bold: true); l.style.marginTop = 6; l.style.marginBottom = 4; cardHost.Add(l); }
         var info = Tools.FirstOrDefault(t => t.tool == Current);
-        if (selection) { if (Doc != null && (selArea.HasValue || groundClip != null || Stamps.ContainsKey("clip"))) AreaCard(cardHost); SelectionBody(cardHost, H); }
+        if (selection && selKind == "decor" && Doc != null) DecorCard(cardHost);
+        else if (Current == Tool.DecorBrush) DecorBrushCard(cardHost);
+        else if (Current == Tool.Ambience) AmbienceCard(cardHost);
+        else if (selection) { if (Doc != null && (selArea.HasValue || groundClip != null || Stamps.ContainsKey("clip"))) AreaCard(cardHost); SelectionBody(cardHost, H); }
         else if (Current == Tool.Place) ThingCard(cardHost);
         else if (IsGroundTool(Current) && Current != Tool.Eraser || Current == Tool.Picker) BrushCard(cardHost);
         else { cardHost.Add(Text(info.label ?? Current.ToString(), bold: true)); var tip = Text(info.tip ?? "", true); tip.style.marginTop = 2; cardHost.Add(tip); }
@@ -186,13 +189,16 @@ public sealed partial class PNGridMapEditorWindow
 
     private void RefreshPalette()
     {
-        for (int i = 0; i < 2; i++) paletteTabs[i].style.backgroundColor = PaletteTab == i ? Accent : FieldColor;
-        searchField.style.display = PaletteTab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
-        string key = PaletteTab + "|" + (hub == null ? 0 : grounds.Length) + "|" + GroundIndex + "|" + ThingIndex + "|" + MaterialFilter + "|" + string.Join(",", RecentGrounds);
+        for (int i = 0; i < 3; i++) paletteTabs[i].style.backgroundColor = PaletteTab == i ? Accent : FieldColor;
+        paletteTabs[2].text = Issues.Count == 0 ? "Issues" : "Issues " + Issues.Count;
+        searchField.style.display = PaletteTab < 2 ? DisplayStyle.Flex : DisplayStyle.None;
+        if (searchField.value != (PaletteTab == 1 ? ThingFilter.Text : MaterialFilter)) searchField.SetValueWithoutNotify(PaletteTab == 1 ? ThingFilter.Text : MaterialFilter);
+        KeepIssuesFresh();
+        string key = PaletteTab + "|" + ThingFilter.Kind + ThingFilter.Tier + ThingFilter.Tag + ThingFilter.Text + "|" + (PaletteTab == 2 ? string.Join("/", Issues.Select(i => i.Message)) : "") + "|" + (hub == null ? 0 : grounds.Length) + "|" + GroundIndex + "|" + ThingIndex + "|" + MaterialFilter + "|" + string.Join(",", RecentGrounds);
         if (key == paletteKey) return;
         paletteKey = key; var c = paletteScroll.contentContainer; c.Clear();
         if (hub == null) LoadContent();
-        if (PaletteTab == 0) GroundPalette(c); else ThingList(c);
+        if (PaletteTab == 0) GroundPalette(c); else if (PaletteTab == 1) ThingList(c); else IssuesList(c);
     }
 
     private void RefreshLayers()

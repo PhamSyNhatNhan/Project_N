@@ -217,9 +217,46 @@ public static class PNPlaceTurns
 //     origin, under the pointer). A small thing: its fine position, snapped to `SnapTicks` (12.5 cm) unless the snap is off (Shift). A hanging thing: the wall face nearest the pointer among the
 //     cells around it (a face of a solid cell or of a standing thing whose cell in front is open), the footprint laid along that face around the pointer.
 // VI: Chuột đặt vật vào đâu: vật theo ô lấy tâm dưới chuột; đồ nhỏ hút bước 12,5 cm (giữ Shift để tắt); đồ treo lấy mặt tường gần chuột nhất.
+public enum PNAimKind { None, Thing, Small, Hang }
+
+// PL10 (plan 3.12 part 1): one aimed placement, the same for the hand in the game and for the map tool: where the thing goes, the region it covers, the ONE rule check and the ghost to draw.
+public readonly struct PNAimedThing
+{
+    public readonly PNAimKind Kind;
+    public readonly int X, Z, Direction, Style;
+    public readonly (int X, int Z)? Fine;
+    public readonly PNGridRegion Region;
+    public readonly PNPlacementCheck Check;
+    public readonly PNPlacedObject Ghost;
+    public PNAimedThing(PNAimKind kind, int x, int z, int direction, int style, (int X, int Z)? fine, PNGridRegion region, PNPlacementCheck check, PNPlacedObject ghost)
+    { Kind = kind; X = x; Z = z; Direction = direction; Style = style; Fine = fine; Region = region; Check = check; Ghost = ghost; }
+}
+
 public static class PNPlaceAim
 {
     public const int SnapTicks = 16;
+
+    // Where a pointer at (x, z) metres (world-local) puts `definition` with `direction` and `style`: a hanging thing on the nearest wall face (its direction is the face's), a small thing at its
+    // fine position (snapped unless `free`), a thing on cells by PNPlacementOrigin.Corner. Kind None when a hanging thing finds no face. The check is the placements' own (Check / CheckSmall).
+    public static PNAimedThing Thing(PNGridWorldData data, PNGridPlacements placements, PNPlaceableDefinition definition, double x, double z, int direction, int style, bool free)
+    {
+        var settings = definition.Settings;
+        if (settings.Tier == PNPlaceTier.Hang)
+        {
+            if (!Hang(data, placements, settings, x, z, out int hx, out int hz, out int face)) return default;
+            return new PNAimedThing(PNAimKind.Hang, hx, hz, face, style, null, PNItemPlacing.Region(data, settings, hx, hz, face), placements.Check(definition, hx, hz, face), PNPlacedObject.Preview(definition, hx, hz, face, style));
+        }
+        if (settings.Small != null)
+        {
+            var fine = Fine(x, z, !free);
+            int cx = Math.Max(0, Math.Min(data.Width - 1, (int)Math.Floor(x / data.CellSize))), cz = Math.Max(0, Math.Min(data.Depth - 1, (int)Math.Floor(z / data.CellSize)));
+            return new PNAimedThing(PNAimKind.Small, cx, cz, direction, style, fine, PNItemPlacing.Region(data, settings, cx, cz, direction, fine), placements.CheckSmall(definition, fine.X, fine.Z, direction),
+                PNPlacedObject.PreviewSmall(definition, fine.X, fine.Z, direction, data.GroundFactor, style));
+        }
+        var corner = PNPlacementOrigin.Corner(settings, direction, data.CellSize, x, z);
+        return new PNAimedThing(PNAimKind.Thing, corner.X, corner.Z, direction, style, null, PNItemPlacing.Region(data, settings, corner.X, corner.Z, direction), placements.Check(definition, corner.X, corner.Z, direction),
+            PNPlacedObject.Preview(definition, corner.X, corner.Z, direction, style));
+    }
 
     public static (int X, int Z) Fine(double x, double z, bool snap)
     {

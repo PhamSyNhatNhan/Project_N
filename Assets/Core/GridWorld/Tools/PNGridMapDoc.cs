@@ -455,7 +455,8 @@ public sealed partial class PNGridMapDoc
     public const int MaxIssues = 200;
 
     // The checks a map must pass before it is exported: a way in for players, every spawn and gate standing on room to walk in and connected to where players enter, things on solid ground, no height yet.
-    public List<PNMapIssue> Validate(Func<string, bool> entityKnown = null)
+    // PL10 (part 5): `steps` given = the steps the map runs after it is built are tried on a copy with the world's seed (a shortfall or an error is an issue).
+    public List<PNMapIssue> Validate(Func<string, bool> entityKnown = null, Func<string, PNMapStepDefinition> steps = null)
     {
         var issues = new List<PNMapIssue>();
         void Add(PNMapIssueLevel level, string code, string message, int x = -1, int z = -1)
@@ -495,6 +496,18 @@ public sealed partial class PNGridMapDoc
             if (thing.Definition.Settings.BlocksPath)
                 for (int z = thing.Z; z < thing.Z + thing.CellsZ; z++) for (int x = thing.X; x < thing.X + thing.CellsX; x++)
                     if (!Data.IsSolid(x, z)) { Add(PNMapIssueLevel.Error, "thing-cells", "A " + thing.Definition.Id + " stands on a cell that is not solid.", x, z); z = thing.Z + thing.CellsZ; break; }
+        // PL10: things that lost what holds them (a cup without its table, a frame without its wall); in a running world they would fall
+        foreach (var thing in Placements.All)
+        {
+            string why = Placements.HeldReason(thing);
+            if (why != null) Add(PNMapIssueLevel.Warning, "thing-unsupported", "A " + thing.Definition.Id + " has lost what holds it (" + why + ").", thing.X, thing.Z);
+        }
+        if (steps != null && Meta.Steps.Count > 0)
+        {
+            try { PreviewAfterSteps(steps, Descriptor.Seed); }
+            catch (Exception error) when (error is FormatException || error is ArgumentException || error is InvalidOperationException)
+            { Add(PNMapIssueLevel.Error, "after-steps", "The steps after the build fail: " + error.Message); }
+        }
         return issues;
     }
 

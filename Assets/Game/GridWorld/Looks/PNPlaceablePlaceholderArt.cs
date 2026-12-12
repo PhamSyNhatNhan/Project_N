@@ -51,6 +51,9 @@ public static class PNPlaceablePlaceholderArt
         new Recipe { Name = "rug", Width = 1.0f, Height = 1.0f, Draw = c => { c.Box(.02f, .02f, .98f, .98f, 170, 70, 80); c.Box(.18f, .18f, .82f, .82f, 220, 190, 120); } },
         new Recipe { Name = "frame", Width = .5f, Height = .4f, Draw = c => { c.Box(0, 0, .5f, .4f, 150, 110, 60); c.Box(.06f, .06f, .44f, .34f, 120, 170, 210); } },
         new Recipe { Name = "stone_floating", Width = .9f, Height = .6f, Draw = c => { c.Disc(.45f, .32f, .42f, .22f, 150, 150, 170); c.Disc(.45f, .2f, .22f, .16f, 120, 120, 140); } },
+        // the test_star sample (a trial of floating decor and falling petals; not the real star room)
+        new Recipe { Name = "test_star_stone", Width = .9f, Height = .6f, Draw = c => { c.Disc(.45f, .34f, .42f, .22f, 156, 150, 190); c.Disc(.45f, .2f, .22f, .16f, 118, 112, 160); } },
+        new Recipe { Name = "test_star_petal", Width = .12f, Height = .12f, Draw = c => c.Disc(.06f, .06f, .045f, .03f, 255, 183, 213) },
         // four directions of a chair: front, side, back, other side
         new Recipe { Name = "chair_0", Width = .6f, Height = .9f, Draw = c => { c.Box(.06f, 0, .14f, .45f, 120, 82, 52); c.Box(.46f, 0, .54f, .45f, 120, 82, 52); c.Box(0, .4f, .6f, .5f, 168, 118, 74); c.Box(.06f, .5f, .54f, .86f, 150, 104, 66); } },
         new Recipe { Name = "chair_1", Width = .6f, Height = .9f, Draw = c => { c.Box(.1f, 0, .18f, .45f, 120, 82, 52); c.Box(.42f, 0, .5f, .45f, 120, 82, 52); c.Box(.05f, .4f, .55f, .5f, 168, 118, 74); c.Box(.45f, .5f, .55f, .86f, 150, 104, 66); } },
