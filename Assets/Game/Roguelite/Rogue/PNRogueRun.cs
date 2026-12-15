@@ -38,8 +38,8 @@ public sealed class PNRogueRun
         Set = new PNRogueSet(catalog, state.Loadout);
     }
 
-    // The default answer to "may an item of this availability appear": default always, forbidden only with the testing switch, locked never (nothing unlocks yet).
-    public static bool DefaultAllows(PNRogueAvailability availability) => availability == PNRogueAvailability.Default || availability == PNRogueAvailability.Forbidden && PNForbiddenSwitch.Allowed;
+    // The default answer to "may an item of this availability appear": default always, locked never (nothing unlocks yet), forbidden never.
+    public static bool DefaultAllows(PNRogueAvailability availability) => availability == PNRogueAvailability.Default;
 
     // ---- events from the run ----
     // A room was entered (the run is already saved for it): the offer of the room before is gone, a shop room gets its stock.

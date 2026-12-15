@@ -31,7 +31,7 @@ public sealed class PNGridWorldHost : MonoBehaviour
     public int WallObjectCount { get { int n = 0; foreach (var go in wallObjects) if (go != null) n++; return n; } }
     private Color32[] groundColors;
     // The terrain of every palette entry and the barrier layer each terrain besides land has (Docs/SandboxPlan.md G12). Where two cells of different terrain meet, a thin barrier is built inside the cell of each terrain
-    // that has a layer, on that layer: a body is stopped by the barrier of every terrain its locomotion cannot stand on (it lists the layers it ignores). Nothing is built at the edge of the world.
+    // that has a layer, on that layer: a body is stopped by the barrier of every terrain its locomotion cannot stand on (it lists the layers it ignores). The edge of the world is not a border between terrains: BuildEdge closes it.
     private EveId[] paletteTerrain;
     private IReadOnlyDictionary<EveId, int> barrierLayers;
     private readonly Dictionary<(int chunk, int layer), GameObject> barrierObjects = new Dictionary<(int, int), GameObject>();
@@ -74,11 +74,31 @@ public sealed class PNGridWorldHost : MonoBehaviour
         int n = data.ChunkCount;
         host.chunkObjects = new GameObject[n]; host.wallObjects = new GameObject[n]; host.groundMeshes = new Mesh[n]; host.wallMeshes = new Mesh[n]; host.built = new int[n];
         for (int i = 0; i < n; i++) host.built[i] = -1;
+        host.BuildEdge();
         var shader = Shader.Find("Sprites/Default") ?? Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
         if (shader != null) host.material = new Material(shader) { name = "PN Grid World (placeholder)" };
         var ground = Resources.Load<Shader>("PNGroundSurface"); if (ground == null) ground = Shader.Find("PN/GroundSurface");
         if (ground != null && ground.isSupported) host.groundMaterial = new Material(ground) { name = "PN Grid World ground" };
         return host;
+    }
+
+    // ---- the edge of the world (Docs/ToolWorkPlan.md TW0) ----
+    // Four invisible walls just outside the world, on the `Boundary` layer (PNLayers: it never lets a body pass): they stop walkers and flyers alike, dashes too (the motion sweep sees every layer), while a projectile
+    // (its environment is `Wall`) flies on as before. They depend on the size of the world only, so an edit never rebuilds them and a client builds the same ones.
+    public const float EdgeThickness = 4f, EdgeHeight = 60f, EdgeDepth = 20f;
+    public const string EdgeName = "world edge";
+    public GameObject Edge { get; private set; }
+    private void BuildEdge()
+    {
+        Edge = new GameObject(EdgeName) { layer = PNLayers.Boundary }; Edge.transform.SetParent(transform, false);
+        float width = Data.Width * Data.CellSize, depth = Data.Depth * Data.CellSize, t = EdgeThickness;
+        void Side(float x, float z, float sizeX, float sizeZ)
+        {
+            var box = Edge.AddComponent<BoxCollider>(); box.sharedMaterial = BarrierSurface;
+            box.center = new Vector3(x, (EdgeHeight - EdgeDepth) * .5f, z); box.size = new Vector3(sizeX, EdgeHeight + EdgeDepth, sizeZ);
+        }
+        Side(-t * .5f, depth * .5f, t, depth + 2 * t); Side(width + t * .5f, depth * .5f, t, depth + 2 * t);   // the corners belong to these two
+        Side(width * .5f, -t * .5f, width, t); Side(width * .5f, depth + t * .5f, width, t);
     }
 
     // Builds every chunk, yielding every `chunksPerStep` chunks so a big world does not stall one frame.

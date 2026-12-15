@@ -97,7 +97,7 @@ public sealed class PNRogueShop
     {
         if (!catalog.TryItem(from, out var held) || !(held is PNRogueLodestarDefinition) || !set.Has(from)) return new List<PNRogueLodestarDefinition>();
         return catalog.ItemsOf(held.Constellation).OfType<PNRogueLodestarDefinition>()
-            .Where(x => x.Id != from && allows(x.Availability) && allows(catalog.Constellation(x.Constellation).Availability)).ToList();
+            .Where(x => x.Id != from && catalog.Offers(x) && allows(x.Availability) && allows(catalog.Constellation(x.Constellation).Availability)).ToList();
     }
 
     // Pays the exchange cost (the new Lodestar's price times the exchange ratio) and swaps the two in place.
@@ -107,7 +107,7 @@ public sealed class PNRogueShop
         if (!(held is PNRogueLodestarDefinition)) return PNRogueShopResult.NotLodestar;
         if (!catalog.TryItem(to, out var target) || !(target is PNRogueLodestarDefinition) || target.Constellation != held.Constellation) return PNRogueShopResult.WrongConstellation;
         if (set.Has(to)) return PNRogueShopResult.AlreadyOwned;
-        if (!allows(target.Availability) || !allows(catalog.Constellation(target.Constellation).Availability)) return PNRogueShopResult.Unavailable;
+        if (!catalog.Offers(target) || !allows(target.Availability) || !allows(catalog.Constellation(target.Constellation).Availability)) return PNRogueShopResult.Unavailable;
         if (!state.TrySpendShards(ExchangeCost(target), "rogue_exchange")) return PNRogueShopResult.NoMoney;
         set.Exchange(from, to);
         return PNRogueShopResult.Ok;

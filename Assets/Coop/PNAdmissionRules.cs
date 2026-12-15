@@ -16,8 +16,9 @@ namespace ProjectN.Coop
             try{local.Validate(remote);}
             catch(InvalidOperationException error)
             {
-                // Test content on one side only explains every other difference: say that, not the packs.
-                if(local.TestContent!=remote.TestContent)throw;
+                // Test content on one side only explains every other difference: say that, not the packs. Both people read this line, so it names the sides.
+                if(local.ProtocolVersion==remote.ProtocolVersion&&local.RulesVersion==remote.RulesVersion&&local.TestContent!=remote.TestContent)
+                    throw new InvalidOperationException("Test content differs: the host has "+(local.TestContent??"none")+", the joining player has "+(remote.TestContent??"none")+".",error);
                 var packs=local.ContentHashes.Keys.Union(remote.ContentHashes.Keys).Where(key=>(key.StartsWith("pack:",StringComparison.Ordinal)||key.StartsWith("dll:",StringComparison.Ordinal))&&(!local.ContentHashes.TryGetValue(key,out var a)||!remote.ContentHashes.TryGetValue(key,out var b)||a!=b)).OrderBy(x=>x,StringComparer.Ordinal).Take(8).ToArray();
                 if(packs.Length>0)throw new InvalidOperationException("Content pack/mod mismatch: "+string.Join(", ",packs),error);
                 throw;

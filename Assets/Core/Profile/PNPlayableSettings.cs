@@ -2,11 +2,11 @@ using System;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 
-public enum PNPlayableAvailability { Default, Locked, Forbidden }
+public enum PNPlayableAvailability { Default, Locked }
 
 // EN: The `data.playable` block of a character (Docs/ModeMenuPlan.md section 7). A character without the block is not selectable.
 //     Fields: name (required, 1..32), description (0..240), accent ([r,g,b] 0..255, default grey), art (resource path, optional),
-//     availability ("default" | "locked" | "forbidden", default "default"), prefab (catalog key of the player prefab, optional). Unknown fields are rejected.
+//     availability ("default" | "locked", default "default"; a character only for testing is `stage: "test"`), prefab (catalog key of the player prefab, optional). Unknown fields are rejected.
 // VI: Khối `data.playable` của nhân vật; không có khối thì nhân vật không chọn được.
 public sealed class PNPlayableSettings
 {
@@ -38,9 +38,6 @@ public sealed class PNPlayableSettings
         Availability = availability;
     }
 
-    // Whether a host accepts this character in a room: Forbidden ones only with the testing switch.
-    public bool HostAllows(bool allowForbidden) => Availability != PNPlayableAvailability.Forbidden || allowForbidden;
-
     // data is the character's game-owned data object; null when the character has no `playable` block.
     public static PNPlayableSettings Parse(object data)
     {
@@ -69,8 +66,7 @@ public sealed class PNPlayableSettings
             {
                 case "default": break;
                 case "locked": availability = PNPlayableAvailability.Locked; break;
-                case "forbidden": availability = PNPlayableAvailability.Forbidden; break;
-                default: throw new FormatException("playable availability must be default, locked or forbidden.");
+                default: throw new FormatException("playable availability must be default or locked.");
             }
         }
         return new PNPlayableSettings(PNBuffContentBatch.String(obj, "name"), PNBuffContentBatch.OptionalString(obj, "description"), rgb,

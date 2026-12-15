@@ -1,4 +1,4 @@
-// EN: The fragments of the "Ink" and "InkRim" passes of Hidden/PN/PlaceableModelInk (PL4c2 B): the marks inside the models (the 2D ink bake, PNInkCore.hlsl, per screen pixel over the
+// EN: The fragments of the "Ink" pass of Hidden/PN/PlaceableModelInk and of Hidden/PN/PlaceableModelInkRim (PL4c2 B): the marks inside the models (the 2D ink bake, PNInkCore.hlsl, per screen pixel over the
 //     surface colour mask) and the contour around them (PN_INK_RIM), a thin line; both on the full-resolution masks.
 // VI: Phần tô của hai lượt mực mô hình: nét trong lòng vật và đường viền mảnh quanh vật.
 #ifndef PN_PLACEABLE_MODEL_INK_PASS
@@ -45,6 +45,36 @@ bool Dotted(half4 c, int2 pixel) { return c.y > .5 && fmod(pixel.x + pixel.y, 2)
 
 // both passes blend One OneMinusSrcAlpha, so returning 0 draws nothing; a real branch and not `discard`, after which the card still runs the lookups below (2 to 3 ms on an empty screen)
 #ifndef PN_INK_RIM
+#include "PNPlaceableModelSolid.hlsl"
+#define PN_CREASE_TAPS 8
+static const float2 CreaseTaps[PN_CREASE_TAPS] = { float2(1, 0), float2(.707, .707), float2(0, 1), float2(-.707, .707), float2(-1, 0), float2(-.707, -.707), float2(0, -1), float2(.707, -.707) };
+float3 FaceNormal(half4 c) { float2 n = c.zw * 2 - 1; return float3(n, sqrt(saturate(1 - dot(n, n)))); }
+// The pixel q shows another face of the same thing than `centre` does: it points another way, or lies off the centre face's plane (a step, one part in front of another). Smooth round shapes
+// change too little from pixel to pixel to count.
+bool OtherFace(int2 q, float4 centre, float3 normal)
+{
+    q = ClampPixel(q); float4 a = LOAD_TEXTURE2D(_PNModelMaskA, q);
+    if (abs(a.x - centre.x) > .5) return false;
+    if (dot(FaceNormal(LOAD_TEXTURE2D(_PNModelMaskC, q)), normal) < .85) return true;
+    return abs(dot(normal, float3((a.zw - centre.zw) / 1630, centre.y - a.y))) > .03;
+}
+// the line where two faces of one thing meet, thinner and lighter than the contour, drawn by the same unsteady hand
+float CreaseCover(float2 at, float2 art, float thing, float pixelsPerReference, float scale, PNInkParams p)
+{
+    at += (float2(PNInkNoise(art / 17), PNInkNoise(art / 19 + 31)) - .5) * (p.Wobble * p.Drawn * 2 * pixelsPerReference * scale);
+    int2 pixel = ClampPixel(int2(floor(at))); float4 centre = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
+    if (abs(centre.x - thing) > .5) return 0;
+    float3 normal = FaceNormal(LOAD_TEXTURE2D(_PNModelMaskC, pixel));
+    float wide = _PNModelSolid.z * .5 * pixelsPerReference * lerp(.6, 1.35, PNInkNoise(art / 60 + 5)), radius = max(.6, wide), cover = 0;
+    [loop] for (int ring = 2; ring >= 0; ring--)
+    {
+        float r = max(.35, radius + (ring - 1) * .4); bool other = false;
+        [unroll] for (int k = 0; k < PN_CREASE_TAPS; k++) other = other || OtherFace(int2(floor(at + CreaseTaps[k] * r)), centre, normal);
+        [branch] if (!other) break;   // no other face within the widest ring: none within the smaller ones
+        cover += 1;
+    }
+    return cover / 3 * saturate(wide / .6) * (1 - p.Sketch * PNInkNoise(art / 28)) * .85;   // far away the line thins out instead of filling the thing
+}
 half4 frag(Varyings input) : SV_Target
 {
     float2 uv = input.texcoord; int2 pixel = int2(uv * _PNModelMaskSize.xy);
@@ -60,6 +90,8 @@ half4 frag(Varyings input) : SV_Target
     float footprint = _PNInkReferenceScale / pixelsPerReference;             // art pixels per screen pixel (6.17 at the reference zoom)
     PNInkOwnColour = LOAD_TEXTURE2D(_PNModelMaskD, pixel).rgb;
     float4 marked = PNInkShade(uv, dx, dy, here.zw, footprint, 1, p);
+    [branch] if (_PNModelSolid.z > 0)
+        marked.rgb = lerp(marked.rgb, lerp(PNInkOwnColour * .35, p.OutlineColor.rgb, .7), CreaseCover(pixel + .5, here.zw, here.x, pixelsPerReference, scale, p));
     return half4(marked.rgb, 1);
 }
 #else
@@ -85,11 +117,24 @@ float LineCover(float2 at, float radius, float4 owner)
     }
     return cover / 3;
 }
-half4 frag(Varyings input) : SV_Target
+// the raw depth of an eye depth, the opposite of SceneEyeDepth
+float RawDepth(float eye)
 {
-    float2 uv = input.texcoord; float2 at = uv * _PNModelMaskSize.xy; int2 pixel = int2(at);
+    if (unity_OrthoParams.w < .5) return (1 / eye - _ZBufferParams.w) / _ZBufferParams.z;
+    float raw = (eye - _ProjectionParams.y) / (_ProjectionParams.z - _ProjectionParams.y);
+    #if UNITY_REVERSED_Z
+    raw = 1 - raw;
+    #endif
+    return raw;
+}
+// nothing is drawn here; the return ends the work (a discard alone would still run the lookups below)
+#define PN_NO_LINE { discard; return 0; }
+half4 frag(RimVaryings input, out float depth : SV_Depth) : SV_Target
+{
+    depth = 0;
+    float2 at = input.positionCS.xy, uv = at / _PNModelMaskSize.xy; int2 pixel = int2(at);
     // away from the inked models there is nothing to draw: the rest of the screen ends here
-    [branch] if (LOAD_TEXTURE2D(_PNModelReach, min(int2(uv * _PNModelReachSize.xy), int2(_PNModelReachSize.xy) - 1)).r < .5) return 0;
+    [branch] if (LOAD_TEXTURE2D(_PNModelReach, min(int2(uv * _PNModelReachSize.xy), int2(_PNModelReachSize.xy) - 1)).r < .5) PN_NO_LINE
     float4 here = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
     float selfDepth = here.x > .5 ? here.y : 1e9;   // any model (inked or not) hides the line of a model behind it
     float scene = SceneEyeDepth(pixel);
@@ -106,12 +151,15 @@ half4 frag(Varyings input) : SV_Target
         if (n.x < .5 || n.y >= ownerDepth || LOAD_TEXTURE2D(_PNModelMaskC, q).x <= 0) continue;
         owner = n; ownerAt = q; ownerDepth = n.y;
     }
-    [branch] if (!edge || owner.x < .5) return 0;
+    [branch] if (!edge || owner.x < .5) PN_NO_LINE
     half4 c = LOAD_TEXTURE2D(_PNModelMaskC, ownerAt);
-    [branch] if (Dotted(c, pixel)) return 0;
+    [branch] if (Dotted(c, pixel)) PN_NO_LINE
     // hidden where something stands in front; the ground just in front of the thing's foot is nearer than the thing by a few centimetres, and the line is drawn over it there, as a
     // picture's drawn edge runs along its foot too (.3 m of slack)
-    [branch] if (scene < owner.y - .3) return 0;
+    [branch] if (scene < owner.y - .3) PN_NO_LINE
+    // and where the thing itself is hidden at the pixel the line is carried from: there the models' own depth is in the scene, so no slack is needed. Without this, something standing less
+    // than the slack in front of the thing let its whole contour through.
+    [branch] if (SceneEyeDepth(ownerAt) < owner.y - .05) PN_NO_LINE
     float scale; PNInkParams p = InkOf(min(InkIndex(c), 31), scale);
     float pixelsPerReference = PixelsPerReference(owner.y);
     float2 art = owner.zw + (at - ownerAt - .5) * (_PNInkReferenceScale / pixelsPerReference);   // carried from the owner's pixel: 1630 art pixels per metre
@@ -126,6 +174,14 @@ half4 frag(Varyings input) : SV_Target
         float2 shift = (float2(PNInkNoise(art / 83 + 13), PNInkNoise(art / 79 + 47)) - .5) * (4 * pixelsPerReference * scale);
         alpha = max(alpha, LineCover(at + wobble + shift, radius, owner) * dash);
     }
+    [branch] if (alpha < .01) PN_NO_LINE
+    // the line's body takes the thing's depth, its soft edge leaves the depth as it is; never farther than what is there (the ground at the foot)
+    float there = LOAD_TEXTURE2D_X(_CameraDepthTexture, pixel).r, own = RawDepth(owner.y);
+    #if UNITY_REVERSED_Z
+    depth = alpha < .5 ? there : max(there, own);
+    #else
+    depth = alpha < .5 ? there : min(there, own);
+    #endif
     half3 rgb = lerp(LOAD_TEXTURE2D(_PNModelMaskD, ownerAt).rgb * .35, p.OutlineColor.rgb, .8);   // the ink's colour with a little of the thing's own
     return half4(rgb * alpha, alpha);
 }

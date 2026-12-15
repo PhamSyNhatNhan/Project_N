@@ -44,6 +44,7 @@ namespace EveEngine
     {
         public static readonly EveTestPacks None = new EveTestPacks("");
         private readonly HashSet<string> packs;
+        private readonly HashSet<string> listed = new HashSet<string>(StringComparer.Ordinal);
         public string Game { get; }
         public EveTestPacks(string game, params string[] packs)
         {
@@ -52,6 +53,24 @@ namespace EveEngine
             this.packs = new HashSet<string>(packs, StringComparer.Ordinal);
         }
         public bool Allows(string pack) => packs.Contains(pack ?? Game);
+        // Whether lists offer this pack's test content without being asked to: a mod author who turned it on wants to pick it.
+        public bool Lists(string pack) => listed.Contains(pack ?? Game);
+
+        // EN: The game's own switch together with the mods a person named in `testPacks` of the mod selection file. The game cannot be named there (a release Player has no way to turn its test
+        //     content on), and a name that is not an enabled mod is an error: it would silently do nothing.
+        // VI: Công tắc của game cộng các mod được nêu ở `testPacks` trong tệp chọn mod. Không nêu được game ở đó; nêu một gói không bật là lỗi, vì nếu không sẽ im lặng không làm gì.
+        public static EveTestPacks ForMods(string game, bool gameOn, IEnumerable<string> testPacks, IEnumerable<string> enabledPacks)
+        {
+            var asked = (testPacks ?? throw new ArgumentNullException(nameof(testPacks))).ToArray();
+            var enabled = new HashSet<string>(enabledPacks ?? throw new ArgumentNullException(nameof(enabledPacks)), StringComparer.Ordinal);
+            if (asked.Contains(game) || asked.Contains("base")) throw new FormatException("testPacks of the mod selection cannot name the game itself ('" + game + "'): only mods turn their test content on there.");
+            foreach (string pack in asked)
+                if (string.IsNullOrWhiteSpace(pack) || !enabled.Contains(pack)) throw new FormatException("testPacks of the mod selection names '" + pack + "', which is not the namespace of an enabled mod.");
+            if (asked.Distinct(StringComparer.Ordinal).Count() != asked.Length) throw new FormatException("testPacks of the mod selection names a mod twice.");
+            var result = new EveTestPacks(game, gameOn ? asked.Append(game).ToArray() : asked);
+            result.listed.UnionWith(asked);
+            return result;
+        }
     }
 
     public sealed partial class EveRegistryHub

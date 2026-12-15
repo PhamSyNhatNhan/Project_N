@@ -8,9 +8,8 @@
       "data": {
         "playable": {
           "name": "Visual test",
-          "description": "Rig puppet test body (Docs/VisualPlan.md). Movement only; hidden unless the testing switch allows forbidden characters.",
+          "description": "Rig puppet test body (Docs/VisualPlan.md). Movement only; test content.",
           "accent": [255, 237, 219],
-          "availability": "forbidden",
           "prefab": "visual_test"
         },
         "body": {

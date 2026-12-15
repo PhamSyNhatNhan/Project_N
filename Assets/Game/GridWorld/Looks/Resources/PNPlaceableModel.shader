@@ -1,12 +1,14 @@
 // The 3D models of placed things (Docs/PlaceablePlan.md 3.16, PL4c; ink PL4c2 B, 3.16b). Drawn instanced (one draw per model part and batch); per thing the matrix, _Bob (amplitude,
-// period, phase), _Box (world half width and height, for the fade) and _Thing (x = thing id + 1). The ink that a texture can hold (paper, wash, dry ink) is baked into a copy of the
+// period, phase), _Box (world half width and height, for the fade) and _Thing (x = thing id + 1, y = 1 keeps its own perspective, PNPlaceableModelSolid.hlsl). The ink that a texture can hold (paper, wash, dry ink) is baked into a copy of the
 // base colour texture when the model is loaded; everything else comes from the 2D ink bake run on the screen:
-//   - pass "Model" (UniversalForward): flat base colour x texture (paper: no shading light), alpha cut, depth. It is what shows for `ink: null` and under the screen ink (whose contour is a thin line drawn over the silhouette);
+//   - pass "Model" (UniversalForward): base colour x texture x the flat tone of the face (paper: three steps, no shading light, PNPlaceableModelSolid.hlsl), alpha cut, depth. It is what shows for `ink: null` and under the screen ink (whose contour is a thin line drawn over the silhouette);
 //   - pass "Mask" (LightMode PNModelMask, drawn only by PNPlaceableModelInk): into three screen masks the thing id and eye depth with the art coordinate (view-space offset from the
 //     thing's origin x the puppets' 1630 art pixels per metre: patterns at one screen angle, riding on the thing), the ink's table index and the fade, and the surface colour.
 //     PNPlaceableModelInk runs PNInkCore.hlsl (the same code as the 2D bake) over these masks.
 // The dot grid of the pictures cuts the "Model" pass when the thing covers the followed character from nearer the camera (_PNLookFade*, set by PNPlaceableLookView); the mask carries the
 // fade so the ink is dotted the same way. A custom shader, not VFX (the All In 1 default for VFX does not apply).
+// Its materials are made at run time, so a Player build saw no material with instancing and dropped the instanced variants: no model was drawn, without an error. PNPlaceableModelKeep.mat and
+// PNPlaceableModelShadeKeep.mat (instancing on, used by nobody) keep them; do not delete them.
 Shader "PN/PlaceableModel"
 {
     Properties
@@ -24,6 +26,7 @@ Shader "PN/PlaceableModel"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "PNPlaceableModelSolid.hlsl"
         TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
         CBUFFER_START(UnityPerMaterial)
         float4 _MainTex_ST;
@@ -96,7 +99,7 @@ Shader "PN/PlaceableModel"
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input);
                 float3 world = Bobbed(TransformObjectToWorld(input.position));
                 float3 origin = Bobbed(TransformObjectToWorld(_BottomCentre.xyz));
-                o.positionCS = TransformWorldToHClip(world);
+                o.positionCS = SolidClip(world, origin, UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).y);
                 o.uv = input.uv; o.normal = TransformObjectToWorldNormal(input.normal);
                 o.art = (TransformWorldToView(world) - TransformWorldToView(origin)) * 1630;   // screen-aligned art pixels from the thing's origin
                 o.screen = ComputeScreenPos(o.positionCS); o.fade = Fade();
@@ -107,6 +110,7 @@ Shader "PN/PlaceableModel"
                 half4 colour = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _BaseColor;
                 if (_Cutoff > 0) clip(colour.a - _Cutoff);
                 DotGrid(input.fade, input.screen);
+                colour.rgb *= SolidTone(input.normal);
                 colour.a = 1;
                 return colour;
             }
@@ -124,18 +128,18 @@ Shader "PN/PlaceableModel"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
-            struct Attributes { float3 position : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float2 art : TEXCOORD1; float eye : TEXCOORD2; nointerpolation float2 thing : TEXCOORD3; };
+            struct Attributes { float3 position : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float2 art : TEXCOORD1; float eye : TEXCOORD2; nointerpolation float2 thing : TEXCOORD3; float3 normal : TEXCOORD4; };
             struct Masks { float4 a : SV_Target0; half4 c : SV_Target1; half4 d : SV_Target2; };
             Varyings vert(Attributes input)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input);
                 float3 world = Bobbed(TransformObjectToWorld(input.position));
                 float3 origin = Bobbed(TransformObjectToWorld(_BottomCentre.xyz));
-                o.positionCS = TransformWorldToHClip(world);
+                o.positionCS = SolidClip(world, origin, UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).y);
                 o.uv = input.uv;
                 o.art = (TransformWorldToView(world).xy - TransformWorldToView(origin).xy) * 1630;   // screen-aligned art pixels from the thing's origin
-                o.eye = -TransformWorldToView(world).z;
+                o.eye = -TransformWorldToView(world).z; o.normal = TransformObjectToWorldNormal(input.normal);
                 o.thing = float2(UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).x, Fade());
                 return o;
             }
@@ -144,9 +148,9 @@ Shader "PN/PlaceableModel"
                 half4 surface = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _BaseColor;
                 if (_Cutoff > 0) clip(surface.a - _Cutoff);
                 Masks m;
-                m.a = float4(input.thing.x, input.eye, input.art);
-                m.c = half4(_InkIndex / 255.0, input.thing.y > .5 ? 1 : 0, 0, 0);
-                m.d = half4(surface.rgb, 1);
+                m.a = float4(input.thing.x, SolidEye(input.positionCS, input.eye), input.art);
+                m.c = half4(_InkIndex / 255.0, input.thing.y > .5 ? 1 : 0, normalize(TransformWorldToViewNormal(input.normal)).xy * .5 + .5);   // z, w: the face's direction, for the line between faces
+                m.d = half4(surface.rgb * SolidTone(input.normal), 1);
                 return m;
             }
             ENDHLSL

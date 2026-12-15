@@ -21,8 +21,8 @@ public static class PNEntityRoles
 // VI: Lối vào duy nhất để bắt đầu sinh một entity qua scheduler chuẩn bị, gắn với world của nó.
 public static class PNEntitySpawner
 {
-    // For a host or offline spawn of a runtime entity whose prefab does not name its character (an enemy): gives it a fresh entity id and the request's
-    // character. Restores, the coop client and world transfers assign their own identity.
+    // For a host or offline spawn: gives the entity a fresh id and the request's character. Every such spawn needs it, players too: without it the body loads the
+    // character its prefab was authored with, which is another one when characters share a prefab. Restores, the coop client and world transfers assign their own identity.
     public static void AssignNew(EveSessionContext session, EveEntityLoader loader, PNEntityRequest request)
     {
         if (session.Role == EveSessionRole.Client) throw new InvalidOperationException("A client receives its entity ids from the host.");

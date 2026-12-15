@@ -8,13 +8,12 @@
       "data": {
         "playable": {
           "name": "Starweaver (visual test)",
-          "description": "Starweaver drawn as a rig puppet (Docs/VisualPlan.md): low build, flies. Movement only; hidden unless the testing switch allows forbidden characters.",
+          "description": "Starweaver drawn as a rig puppet (Docs/VisualPlan.md): low build, flies. Movement only; test content.",
           "accent": [
             97,
             90,
             135
           ],
-          "availability": "forbidden",
           "prefab": "visual_test"
         },
         "body": {

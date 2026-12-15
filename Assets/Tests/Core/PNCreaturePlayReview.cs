@@ -8,7 +8,7 @@ using EveEngine;
 using UnityEngine;
 
 // Opt-in Player review of a rig puppet that does NOT extend the humanoid (Docs/VisualRigRuntimeImplementationPlan.md R0): the Flow Player is started by PNMenuPlayReview solo with
-// -pn-menu-play-creature and --pn-allow-forbidden and -pn-menu-play-character=project_n:visual_creature_test, so the player's own body is the test creature (prefab visual_test, body.visual
+// -pn-menu-play-creature and --pn-content-test (the character is test content) and --pn-list-test (so the menu offers it) and -pn-menu-play-character=project_n:visual_creature_test, so the player's own body is the test creature (prefab visual_test, body.visual
 // project_n:creature_test). The probe watches what the real run does with it: it is drawn (visible, quad count, drawing box), it idles, moves (the walk and run states), is hurt and dies.
 // Not production code. Results: <output>/creature.txt and PNG frames.
 public static class PNCreaturePlayReview
@@ -25,7 +25,7 @@ public static class PNCreaturePlayReview
             body = UnityEngine.Object.FindObjectsByType<PNVisualBody>(FindObjectsSortMode.None).FirstOrDefault(b => b.Actor != null && b.Actor.Appearance != null && b.Actor.Appearance.Id.ToString() == "project_n:creature_test");
             yield return null;
         }
-        if (body == null) { File.WriteAllLines(path, lines); fail(new Exception("The creature body never appeared (is --pn-allow-forbidden passed?)")); yield break; }
+        if (body == null) { File.WriteAllLines(path, lines); fail(new Exception("The creature body never appeared (is --pn-content-test passed?)")); yield break; }
         var actor = body.Actor; var stat = body.GetComponent<PNStat>(); var playerStat = UnityEngine.Object.FindFirstObjectByType<PNPlayerStat>();
         Log("stats: body stat " + (stat != null ? stat.GetType().Name + " hp=" + stat.GetCurrent(PNContentIds.Health) : "none") + "; PNPlayerStat " + (playerStat != null ? "hp=" + playerStat.GetCurrent(PNContentIds.Health) + " sameObject=" + (playerStat.gameObject == body.gameObject) : "none"));
         if (playerStat != null) stat = playerStat;

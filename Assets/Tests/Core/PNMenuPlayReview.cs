@@ -145,6 +145,11 @@ public sealed class PNMenuPlayReview : MonoBehaviour
             yield return Until("run started (phase Run, session ready)", () => PNGameFlow.Phase == PNFlowPhase.Run && EveRegistrySession.IsReady && !PNGameFlow.Busy, 60, Fail); if (failed) yield break;
             yield return Seconds(3f); yield return Shot("run");
             Log("run: role=" + EveRegistrySession.Context.Role + " timeScale=" + Time.timeScale + " players=" + EveRegistrySession.Context.Entities.Snapshot().Count(x => PNEntityRoles.IsPlayer(x)));
+            // The body in the run is the character that was picked, also when it shares its prefab with another one.
+            string picked = PNPlayerProfileService.Current.LastCharacter;
+            string played = string.Join(",", EveRegistrySession.Context.Entities.Snapshot().Where(x => PNEntityRoles.IsPlayer(x)).Select(x => x.GetComponent<PNStat>().CharacterId.ToString()));
+            Log("run character: picked=" + picked + " played=" + played);
+            if (played != picked) { Fail(new Exception("Picked " + picked + " but the run plays " + played + ".")); yield break; }
             if (Arg("-pn-menu-play-pet") != null) yield return PetCase(Fail, () => failed);
             if (Arg("-pn-menu-play-starkeeper") != null) yield return PNStarkeeperPlayReview.Case(output, Fail, () => failed);
             if (Arg("-pn-menu-play-starchanter") != null) yield return PNStarchanterPlayReview.Case(output, Fail, () => failed);

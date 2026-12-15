@@ -40,11 +40,11 @@ namespace ProjectN.Coop
             if(stopping||!IsPlaying||RunStarted||!(conn.authenticationData is PNPeer peer)||peer.Owner<=0)return;
             lobbyReady[peer.Owner]=intent.Ready;
         }
-        // Playable = registered, carries a data.playable block and is not Forbidden (unless the host runs with --pn-allow-forbidden in an Editor/Development build).
+        // Playable = registered here and carries a data.playable block. Which ones are offered on a machine (its lists) does not matter to the host.
         public static bool AcceptCharacter(string id)
         {
             if(string.IsNullOrEmpty(id)||id.Length>128||!EveId.TryParse(id,out var parsed)||!EveRegistrySession.IsReady)return false;
-            try{var playable=PNPlayableSettings.Parse(EveRegistrySession.Current.Characters.Get(parsed).Data);return playable!=null&&playable.HostAllows(PNForbiddenSwitch.Allowed);}
+            try{return PNPlayableSettings.Parse(EveRegistrySession.Current.Characters.Get(parsed).Data)!=null;}
             catch(Exception e) when(e is KeyNotFoundException||e is FormatException){return false;}
         }
         // A continued run: a person joins as the character of the seat that person holds (set at admission, before the actor spawns), and the pick is locked.

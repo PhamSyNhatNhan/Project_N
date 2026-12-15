@@ -98,7 +98,7 @@ internal sealed class PNMenuController
 
     private void ChooseMap(PNListedMode mode, PNModeStartOption start, Color tint)
     {
-        var runs = EveRegistrySession.Current.RogueliteRuns().Snapshot().Values.Where(x => !x.Hidden).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList();
+        var runs = EveRegistrySession.Current.List<PNRunDefinition>(PNContentLists.Runs).Select(x => x.Definition).ToList();
         if (runs.Count == 0) { Debug.LogWarning("There is no map to play."); return; }
         Flow.Push(new PNRunMapScreen(runs, PNPlayerProfileService.LastRun, tint, run =>
         {
@@ -125,7 +125,7 @@ internal sealed class PNMenuController
     private PNCharacterScreen CharacterScreen(Action<PNPlayableEntry> onContinue)
     {
         var profile = PNPlayerProfileService.Current;
-        var entries = PNPlayableCatalog.Playable(EveRegistrySession.Current.Characters.Snapshot().Values, profile, PNPlayerProfileService.AllowForbidden);
+        var entries = PNPlayableCatalog.Playable(EveRegistrySession.Current, profile);
         return new PNCharacterScreen(entries, profile.LastCharacter, EveRegistrySession.Current, onContinue);
     }
 

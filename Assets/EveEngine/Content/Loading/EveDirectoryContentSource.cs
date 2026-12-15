@@ -16,6 +16,7 @@ namespace EveEngine
         {
             public int schemaVersion { get; set; }
             public string[] enabledMods { get; set; }
+            public string[] testPacks { get; set; }
         }
 
         // EN: Manifest declares the namespace, version and exact dependency versions of a pack.
@@ -57,26 +58,32 @@ namespace EveEngine
             this.enabledMods = (enabledMods ?? throw new ArgumentNullException(nameof(enabledMods))).ToArray();
         }
 
-        public static string[] ReadEnabledMods(string selectionFile)
+        public static string[] ReadEnabledMods(string selectionFile) => ReadSelection(selectionFile).EnabledMods;
+
+        // EN: The mods to load (folder names) and the packs whose test content is asked for (namespaces, checked by EveTestPacks.ForMods once the packs are read).
+        // VI: Các mod cần nạp (tên thư mục) và các gói được yêu cầu bật nội dung thử (namespace, EveTestPacks.ForMods kiểm sau khi đọc gói).
+        public static (string[] EnabledMods, string[] TestPacks) ReadSelection(string selectionFile)
         {
             // EN: Dropping a manifest pack into Mods is enough when no selection exists.
             // VI: Chỉ cần chép gói có manifest vào Mods khi chưa có file chọn mod.
             if (!File.Exists(selectionFile))
             {
                 string directory = Path.GetDirectoryName(selectionFile);
-                if (!Directory.Exists(directory)) return Array.Empty<string>();
-                return Directory.EnumerateDirectories(directory)
+                if (!Directory.Exists(directory)) return (Array.Empty<string>(), Array.Empty<string>());
+                return (Directory.EnumerateDirectories(directory)
                     .Where(folder => File.Exists(Path.Combine(folder, "manifest.json")))
                     .Select(Path.GetFileName)
                     .OrderBy(name => name, StringComparer.Ordinal)
-                    .ToArray();
+                    .ToArray(), Array.Empty<string>());
             }
             try
             {
-                var selection = JsonConvert.DeserializeObject<EveModSelection>(File.ReadAllText(selectionFile));
+                // A misspelled field would silently turn nothing on, so it is an error.
+                var selection = JsonConvert.DeserializeObject<EveModSelection>(File.ReadAllText(selectionFile),
+                    new JsonSerializerSettings { MissingMemberHandling = MissingMemberHandling.Error });
                 if (selection == null || selection.schemaVersion != 1 || selection.enabledMods == null)
                     throw new FormatException("Expected schemaVersion 1 and an enabledMods array.");
-                return selection.enabledMods;
+                return (selection.enabledMods, selection.testPacks ?? Array.Empty<string>());
             }
             catch (Exception ex) when (ex is JsonException || ex is FormatException)
             {

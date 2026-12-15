@@ -11,7 +11,7 @@ using UnityEngine;
 // The placeables with pictures of the look review (namespace `review`; the pictures are the placeholder art written into a scratch pack that PNVisualPacks maps to `review`).
 public sealed class PNPlaceableLookReviewContent : EveIContentModule
 {
-    public static readonly string[] Ids = { "table", "cup", "candle", "tree", "rock", "rock_plain", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing", "crate3d", "crate3d_bundle", "crate3d_plain", "conveyor3d", "conveyor3d_bundle", "model_missing" };
+    public static readonly string[] Ids = { "table", "cup", "candle", "tree", "rock", "rock_plain", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing", "crate3d", "crate3d_bundle", "crate3d_plain", "crate3d_hand", "conveyor3d", "conveyor3d_bundle", "model_missing" };
     private static void Add(EveRegistryHub hub, string name, string json)
     {
         var id = EveId.Parse("review:look_" + name);
@@ -38,12 +38,14 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "pebble", "{'small':{'circle':0.2},'look':{'pictures':['things/rock.png'],'size':[0.4,0.28]}}");
         // PL7: decor (no id, in the chunk's decor list), standing and flat
         Add(hub, "decor", "{'small':{'circle':0.15},'tier':'floor','decor':true,'look':{'pictures':['things/rock.png','things/candle.png'],'size':[0.3,0.21]}}");
+        Add(hub, "decor_model", "{'small':{'box':[0.4,0.4]},'tier':'floor','decor':true,'look':{'models':['models/crate.glb'],'size':[0.4,0.4],'rotate':'four'}}");   // 10.32
         Add(hub, "decor_flat", "{'small':{'circle':0.3},'tier':'floor','decor':true,'look':{'pictures':['things/rug.png'],'size':[0.6,0.6],'flat':true}}");
         // PL4c: 3D models, each shape from a glTF file of the pack and from the Unity bundle `review:pl4c_models` (the same meshes), one without ink, one missing
         Add(hub, "crate3d", "{'footprint':{'width':2,'depth':2},'health':20,'look':{'models':['models/crate.glb'],'size':[0.9,0.9]}}");
         Add(hub, "crate3d_bundle", "{'footprint':{'width':2,'depth':2},'look':{'models':[{'bundle':'pl4c_models','asset':'crate'}],'size':[0.9,0.9],'hatch':true}}");   // 10.28: hatched, beside the glTF one which is not
+        Add(hub, "crate3d_hand", "{'footprint':{'width':2,'depth':2},'look':{'models':['models/crate_hand.glb'],'size':[0.95,0.95]}}");   // 10.31: the crate by the drawing rules for models
         Add(hub, "crate3d_plain", "{'footprint':{'width':2,'depth':2},'look':{'models':['models/crate.glb'],'size':[0.9,0.9],'ink':null}}");
-        Add(hub, "conveyor3d", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':['models/conveyor.glb'],'size':[1.0,0.6]}}");
+        Add(hub, "conveyor3d", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':['models/conveyor.glb'],'size':[1.0,0.6],'perspective':true}}");
         Add(hub, "conveyor3d_bundle", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':[{'bundle':'pl4c_models','asset':'conveyor'}],'size':[1.0,0.6]}}");
         Add(hub, "model_missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'models':['models/none.glb'],'size':[1,1]}}");
         Add(hub, "missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/none.png'],'size':[1,1]}}");
@@ -97,6 +99,20 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
     }
 #endif
 
+    // In a Player: `--pn-look-review=<output folder>` (a folder whose name starts with "Solid" runs only the steps of 10.31). The model bundle is read from `.utmp/PL4/ModelBundle` beside the exe.
+#if !UNITY_EDITOR
+    private static string PlayerFolder => Environment.GetCommandLineArgs().Where(x => x.StartsWith("--pn-look-review=")).Select(x => x.Substring("--pn-look-review=".Length)).FirstOrDefault();
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void PlayerBegin()
+    {
+        var folder = PlayerFolder; if (folder == null) return;
+        Directory.CreateDirectory(folder); PNPlayerProfileService.Load(new PNProfileStore(Path.Combine(folder, "profile")));   // the real profile is not touched
+        var old = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        UnityEngine.SceneManagement.SceneManager.SetActiveScene(UnityEngine.SceneManagement.SceneManager.CreateScene("Look Review")); UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(old);
+        var root = new GameObject("Look Review"); DontDestroyOnLoad(root); root.AddComponent<PNPlaceableLookPlayReview>().Go(folder);
+    }
+#endif
+
     private void Go(string directory)
     {
         output = directory; Directory.CreateDirectory(output);
@@ -145,6 +161,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         Destroy(gameObject);
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;   // leave Play Mode; the caller reopens the authored scene
+#else
+        Application.Quit(pass ? 0 : 1);
 #endif
     }
 
@@ -156,7 +174,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         var pack = Path.Combine(output, "pack");
         Check(PNPlaceablePlaceholderArt.WriteAll(pack, t => t.EncodeToPNG()) == PNPlaceablePlaceholderArt.Base.Length, "the placeholder pictures are written into a scratch pack");
         PNVisualPacks.Set("review", pack);
-        Check(PNPlaceablePlaceholderModels.WriteGlb(pack) == 2, "the placeholder models are written as glTF into the scratch pack");
+        Check(PNPlaceablePlaceholderModels.WriteGlb(pack) == 3, "the placeholder models are written as glTF into the scratch pack");
         var bundlePath = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".utmp", "PL4", "ModelBundle", PNPlaceablePlaceholderModels.BundleName);
         modelBundle = File.Exists(bundlePath) ? AssetBundle.LoadFromFile(bundlePath) : null;
         Check(modelBundle != null, "the placeholder model bundle (built in the Editor before Play Mode) loads: " + bundlePath);
@@ -266,7 +284,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         Aim(50, 22);
         // a stand-in character right behind the tree, the fade target: a 0.6 x 1.6 m red card standing up to the camera pitch like a puppet
         var body = GameObject.CreatePrimitive(PrimitiveType.Quad); made.Add(body); Destroy(body.GetComponent<Collider>());
-        var unlit = new Material(Shader.Find("Universal Render Pipeline/Unlit")); unlit.SetColor("_BaseColor", new Color(.95f, .25f, .2f)); made.Add(unlit); body.GetComponent<Renderer>().sharedMaterial = unlit;
+        var unlit = new Material(Plain); unlit.SetColor("_BaseColor", new Color(.95f, .25f, .2f)); made.Add(unlit); body.GetComponent<Renderer>().sharedMaterial = unlit;
         var behindTree = hostPosition + new Vector3(13.25f, 0, 16.9f);
         void Stand(float pitch) { body.transform.rotation = Quaternion.Euler(pitch, 0, 0); body.transform.localScale = new Vector3(.6f, 1.6f, 1); body.transform.position = behindTree + body.transform.up * .8f; }
         Stand(50);
@@ -283,6 +301,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Check(cover >= .9f, "the ground under the pictures is baked (chunk 0 covers " + cover.ToString("P0") + " after " + waited + " s)");
         }
         var foot = new GameObject("foot"); made.Add(foot); foot.transform.position = behindTree;
+        if (Path.GetFileName(output.TrimEnd('/', '\\')).StartsWith("Solid")) { yield return Solid(camera, hostPosition, Put); yield break; }   // only the steps of 10.31
         yield return Capture(camera, "overview.png");
         PNPlaceableLookView.FadeTarget = foot.transform;
         yield return Capture(camera, "fade.png");
@@ -364,6 +383,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Check(models.All(x => controller.Looks.Shows(x.Id) && controller.Looks.Models.Shows(x.Id)) && !controller.Looks.Shows(gone.Id) && GameObject.Find("marker " + gone.Id) != null,
                 "every thing with a loaded model is drawn as a model; the missing one keeps the marker");
             Check(host.HideWall(44, 28) && host.HideWall(45, 29), "the wall blocks under a blocking model are hidden");
+            Check(PNPlaceableModelInk.Flatness == 1 && PNPlaceableModelInk.Tones == 1 && PNPlaceableModelInk.CreaseWidth == 2 && Def("conveyor3d").Settings.Look.Perspective && !Def("crate3d").Settings.Look.Perspective,
+                "models are drawn flattened, with face tones and lines between faces; the conveyor keeps its perspective (10.31)");
             var pose = PNLookPlacement.ModelPose(belts[1], data.CellSize, null);
             Check(pose.Turns == 1 && PNLookPlacement.ModelPose(belts[0], data.CellSize, null).Turns == 0, "a conveyor turned once is drawn turned a quarter (four real directions)");
             p.Damage(c1.Id, 1);
@@ -373,6 +394,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Note("model draw calls in the last frame: " + controller.Looks.Models.DrawCallsLastFrame + ", rebuild " + controller.Looks.Models.RebuildMilliseconds.ToString("F2") + " ms");
             var spot = hostPosition + new Vector3(23f, 0, 13f);
             void Look(float pitch, float distance) { cameraObject.transform.rotation = Quaternion.Euler(pitch, 0, 0); cameraObject.transform.position = spot - cameraObject.transform.forward * distance; }
+            yield return Drawn(camera, hostPosition + new Vector3(22.5f, .45f, 14.5f), "the inked crate"); yield return Drawn(camera, hostPosition + new Vector3(25.5f, .45f, 14.5f), "the crate without ink");
             Look(50, 9); yield return Capture(camera, "models_50.png");
             Look(30, 8); yield return Capture(camera, "models_30.png");
             Look(65, 8); yield return Capture(camera, "models_65.png");
@@ -386,6 +408,12 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
                 cameraObject.transform.position = overlapSpot - cameraObject.transform.forward * 3.5f; yield return Capture(camera, "models_overlap_close.png");
                 Note("model contour: mask draws " + PNPlaceableModelInk.MaskDrawsLastFrame + ", coverage " + PNPlaceableModelInk.ReachSizeLastFrame);
                 PNPlaceableModelInk.Enabled = false; yield return Capture(camera, "models_overlap_close_nocontour.png"); PNPlaceableModelInk.Enabled = true;
+                // a thing (it writes depth) 15 cm in front, and a character's kind of picture (transparent queue, no depth) half a metre in front
+                yield return Through(camera, "model_solid", hostPosition, front, .15f, false); yield return Through(camera, "model_character", hostPosition, front, .5f, true);
+                var chair2d = Put("chair", 45, 37, 1); for (int i = 0; i < 3; i++) { controller.Pump(); yield return null; }
+                cameraObject.transform.position = hostPosition + new Vector3(22.7f, 0, 18.7f) - cameraObject.transform.forward * 3.5f;
+                yield return Through(camera, "picture_solid", hostPosition, chair2d, .15f, false); yield return Through(camera, "picture_character", hostPosition, chair2d, .5f, true);
+                p.Remove(chair2d.Id);
                 p.Remove(front.Id); p.Remove(back.Id); p.Remove(plainNear.Id);
                 for (int i = 0; i < 3; i++) { controller.Pump(); yield return null; }
             }
@@ -498,7 +526,17 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("table"), 29, 31, 0, 1), new Color(1f, .42f, .38f, .62f)), "the preview moves to a table over the crate, tinted red");
             yield return null; yield return Capture(camera, "ghost_refused.png");
             Check(p.All.Count() == placedBefore && !controller.Looks.Shows(PNPlacedObject.PreviewId), "a preview is not a placed thing");
-            Check(!controller.Looks.ShowGhost(null, default), "the preview hides");
+            // 10.32: the preview of 3D things, over a crate that stands in front, refused, and a joined belt that turns
+            bool ModelGhost() => GameObject.Find("model preview") != null;
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("crate3d"), 27, 28, 1, 0), new Color(1, 1, 1, .62f)) && ModelGhost(), "the preview of a 3D crate shows its model");
+            yield return null; yield return Capture(camera, "ghost_model_allowed.png");
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("crate3d"), 29, 31, 0, 0), new Color(1f, .42f, .38f, .62f)), "it moves over the crate, tinted red");
+            yield return null; yield return Capture(camera, "ghost_model_refused.png");
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("conveyor3d_bundle"), 27, 28, 1, 0), new Color(1, 1, 1, .62f)), "the preview of a bundle's conveyor, turned");
+            yield return null; yield return Capture(camera, "ghost_model_belt.png");
+            Check(!controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("model_missing"), 27, 28, 0, 0), Color.white) && !ModelGhost(), "a model that did not load has no preview");
+            Check(controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("crate3d"), 27, 28, 0, 0), Color.white) && controller.Looks.ShowGhost(PNPlacedObject.Preview(Def("chair"), 27, 28, 0, 0), Color.white) && !ModelGhost(), "a picture's preview replaces a model's");
+            Check(!controller.Looks.ShowGhost(null, default) && !ModelGhost(), "the preview hides");
             yield return null; yield return Capture(camera, "ghost_hidden.png");
             Aim(50, 22);
         }
@@ -513,14 +551,21 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             var flat = new PNGridDecor("review:look_decor_flat", Tick(26f), Tick(24.6f));
             foreach (var d in standing) Check(grid.AddDecor(d, out _), "decor goes into the chunk's list");
             Check(grid.AddDecor(flat, out _), "a flat decor too");
+            // 10.32: decor with a 3D model, one turned, one lifted
+            var solid = new List<PNGridDecor>(); for (int i = 0; i < 4; i++) solid.Add(new PNGridDecor("review:look_decor_model", Tick(24.5f + i * 1.6f), Tick(28.2f), 0, i, i == 3 ? 40 : 0));
+            foreach (var d in solid) Check(grid.AddDecor(d, out var why), "a 3D decor goes into the chunk's list" + why);
             yield return null; yield return null;
-            Check(controller.Looks.DecorDrawn == drawnBefore + 7, "the seven decor are drawn (" + controller.Looks.DecorDrawn + ")");
+            Check(controller.Looks.DecorDrawn == drawnBefore + 11 && controller.Looks.Models.DecorDrawn == 4, "the seven decor and the four 3D ones are drawn (" + controller.Looks.DecorDrawn + ")");
             var decorSpot = hostPosition + new Vector3(13.5f * grid.CellSize * 2f, 0, 13f * grid.CellSize * 2f);
             cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = decorSpot - cameraObject.transform.forward * 5f;
             yield return Capture(camera, "decor.png");
             Check(grid.RemoveDecor(standing[5]), "a decor comes out again");
             yield return null; yield return null;
-            Check(controller.Looks.DecorDrawn == drawnBefore + 6, "and is no longer drawn");
+            Check(controller.Looks.DecorDrawn == drawnBefore + 10, "and is no longer drawn");
+            controller.Looks.Models.Reload(); yield return null;
+            Check(controller.Looks.Models.DecorDrawn == 4, "the 3D decor stay when the models are loaded again");
+            Check(grid.RemoveDecor(solid[3]), "a 3D decor comes out again"); yield return null; yield return null;
+            Check(controller.Looks.DecorDrawn == drawnBefore + 9 && controller.Looks.Models.DecorDrawn == 3, "and is no longer drawn");
             yield return Capture(camera, "decor_removed.png");
             Aim(50, 22);
         }
@@ -557,7 +602,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = lanternSpot - cameraObject.transform.forward * 7f;
             yield return null; yield return Capture(camera, "ambience_lantern.png");
             yield return new WaitForSeconds(1f); yield return Capture(camera, "ambience_lantern_later.png");
-            // pieces passing in front of pictures: the pictures' smoothed edges (Transparent + 1, no depth) must not lay over them
+            // pieces passing in front of pictures: the pictures' smoothed edges (no depth) must not lay over them
             var chairSpot = hostPosition + new Vector3(33f * data.CellSize, .4f, 22.5f * data.CellSize);
             cameraObject.transform.rotation = Quaternion.Euler(50, 0, 0); cameraObject.transform.position = chairSpot - cameraObject.transform.forward * 3.2f;
             for (int i = 0; i < 4; i++) { yield return new WaitForSeconds(.35f); yield return Capture(camera, "ambience_chairs_" + i + ".png"); }
@@ -578,13 +623,102 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         yield return null; yield return null;
         Check(!controller.Looks.Shows(table.Id) && !controller.Looks.Shows(cup.Id) && !controller.Looks.Shows(candle.Id), "breaking the table takes its picture and the cup's and candle's");
         yield return Capture(camera, "after_break.png");
+        Check(throughLines.Count == 0, "no line of a placed thing is drawn over what stands in front of it (" + string.Join(", ", throughLines) + ")");
         Destroy(body); Destroy(foot);
 
         // ---- measurement: chunk meshes against GPU instancing ----
-        yield return Measure(camera);
+        if (Application.isEditor) yield return Measure(camera); else Note("the draw measurements need the Editor's probe shader; not run in a Player");
     }
 
+    // Something stands in front of `thing` (a block of its size, moved towards the camera): no line of the thing may be drawn over it. Every pixel well inside the
+    // cover must have the cover's plain colour.
+    private readonly List<string> throughLines = new List<string>();
+    private IEnumerator Through(Camera camera, string name, Vector3 origin, PNPlacedObject thing, float ahead, bool character)
+    {
+        var cover = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(cover.GetComponent<Collider>()); made.Add(cover);
+        var material = new Material(character ? Shader.Find("Sprites/Default") : Plain); made.Add(material);
+        if (character) material.color = new Color(1, 0, 1); else material.SetColor("_BaseColor", new Color(1, 0, 1));
+        cover.GetComponent<Renderer>().sharedMaterial = material;
+        float cell = controller.Data.CellSize, side = thing.CellsX * cell, size = side * 1.6f; cover.transform.localScale = Vector3.one * size;
+        cover.transform.position = origin + new Vector3((thing.X + thing.CellsX * .5f) * cell, size * .5f, (thing.Z + thing.CellsZ * .5f) * cell) - camera.transform.forward * (ahead + size * .5f);
+        yield return Capture(camera, "shade_o_" + name + ".png"); var image = lastImage;
+        var pixels = image.GetPixels32(); int wide = shotWidth, high = shotHeight, inside = 0, through = 0;
+        bool Cover(int x, int y) { var c = pixels[y * wide + x]; return c.r > 200 && c.b > 200 && c.g < 60; }
+        // well inside: covered pixels far on all four sides
+        const int Far = 24;
+        for (int y = Far; y < high - Far; y++) for (int x = Far; x < wide - Far; x++)
+        {
+            int near = 0; for (int d = Far - 4; d <= Far; d += 2) near += (Cover(x - d, y) ? 1 : 0) + (Cover(x + d, y) ? 1 : 0) + (Cover(x, y - d) ? 1 : 0) + (Cover(x, y + d) ? 1 : 0);
+            if (near < 10) continue;
+            inside++; if (!Cover(x, y)) through++;
+        }
+        Destroy(image); cover.SetActive(false);
+        Note("lines through a cover, " + name + ": " + through + " of " + inside + " pixels");
+        if (through > 0 || inside < 5000) throughLines.Add(name + " " + through + "/" + inside);
+    }
     private Texture2D lastImage; private bool keepImage; private int shotWidth = 1280, shotHeight = 720;
+    // The steps of plan 10.31, a run of its own (an output folder whose name starts with "Solid"): the same views with each step added, the crates seen from all round, belts joined end to end
+    // away from the middle of the screen (their look keeps its perspective, or the joints would open), and the GPU time.
+    private IEnumerator Solid(Camera camera, Vector3 origin, Func<string, int, int, int, int, PNPlacedObject> put)
+    {
+        foreach (var t in new[] { ("crate3d", 41, 28, 0), ("crate3d_hand", 44, 28, 0), ("crate", 47, 28, 0), ("chair", 50, 28, 0), ("conveyor3d", 41, 24, 0), ("conveyor3d", 44, 24, 1), ("rock", 50, 24, 0) }) put(t.Item1, t.Item2, t.Item3, t.Item4, 0);
+        for (int i = 0; i < 5; i++) { put("conveyor3d", 52 + i * 2, 33, 0, 0); put("conveyor3d", 56, 20 + i * 2, 1, 0); }
+        var puppet = new GameObject("Solid Puppet"); made.Add(puppet); puppet.transform.position = origin + new Vector3(24.1f, 0, 12.9f);
+        try { puppet.AddComponent<PNVisualProp>().Build(session.Registry); } catch (Exception e) { Note("puppet could not be built: " + e.Message); }
+        for (int i = 0; i < 20; i++) { controller.Pump(); yield return null; }
+        void View(Vector3 spot, float yaw, float distance) { camera.transform.rotation = Quaternion.Euler(50, yaw, 0); camera.transform.position = origin + spot - camera.transform.forward * distance; }
+        void Set(float flat, float tones, float crease) { PNPlaceableModelInk.Flatness = flat; PNPlaceableModelInk.Tones = tones; PNPlaceableModelInk.CreaseWidth = crease; }
+        yield return Drawn(camera, origin + new Vector3(21f, .45f, 14.5f), "the crate");
+        shotWidth = 1920; shotHeight = 1080;
+        var steps = new[] { ("0_now", 0f, 0f, 0f), ("1_flat", 1f, 0f, 0f), ("2_tones", 1f, 1f, 0f), ("3_creases", 1f, 1f, 2f), ("only_tones", 0f, 1f, 0f), ("only_creases", 0f, 0f, 2f), ("half_flat", .5f, 1f, 2f) };
+        foreach (var s in steps)
+        {
+            Set(s.Item2, s.Item3, s.Item4);
+            View(new Vector3(22.9f, 0, 13.6f), 0, 6.5f); yield return Capture(camera, "solid_" + s.Item1 + ".png");
+            View(new Vector3(22f, 0, 13.5f), 0, 14f); yield return Capture(camera, "far_" + s.Item1 + ".png");
+        }
+        Set(1, 1, 2);
+        View(new Vector3(22.9f, 0, 13.6f), 0, 6.5f); yield return Capture(camera, "solid_4_default.png");
+        View(new Vector3(22f, 0, 13.5f), 0, 14f); yield return Capture(camera, "far_4_default.png");
+        View(new Vector3(26f, 0, 13.5f), 0, 14f); yield return Capture(camera, "far_belts_mid.png");
+        foreach (bool on in new[] { false, true })
+        {
+            Set(on ? 1 : 0, on ? 1 : 0, on ? 2 : 0);
+            for (int yaw = 0; yaw < 360; yaw += 45) { View(new Vector3(21.6f, 0, 14.4f), yaw, 4.5f); yield return Capture(camera, "turn_" + (on ? "new_" : "now_") + yaw + ".png"); }
+        }
+        shotWidth = 1280; shotHeight = 720;
+        foreach (int count in new[] { 50, 2500 })
+        {
+            var data = new PNGridWorldData(new PNGridWorldDescriptor(512, 512, .5f, "project_n:flat", 1), new[] { "project_n:grass" });
+            var editor = new PNGridEditor(data); var list = new PNGridPlacements(data, editor, i => true); int side = (int)Math.Ceiling(Math.Sqrt(count));
+            for (int i = 0; i < count; i++) if (!list.TryPlace(Def("crate3d"), 4 + (i % side) * 3, 4 + (i / side) * 3, i & 3, null, 0, out _, out var why)) throw new Exception("crate " + i + ": " + why);
+            var root = new GameObject("Solid Measure " + count); made.Add(root); root.transform.position = new Vector3(0, 0, 400);
+            camera.transform.rotation = Quaternion.Euler(50, 0, 0); camera.transform.position = new Vector3(8, 0, 408) - camera.transform.forward * 14;
+            var view = PNPlaceableLookView.Create(root.transform, data, list); yield return null; yield return null;
+            sampleWidth = 1920; sampleHeight = 1080;
+            foreach (var s in new[] { ("now", 0f, 0f, 0f), ("flat + tones", 1f, 1f, 0f), ("flat + tones + creases", 1f, 1f, 2f), ("now again", 0f, 0f, 0f) })
+            {
+                Set(s.Item2, s.Item3, s.Item4); yield return Sample(camera, 120, () => view.Models.Draw(camera));
+                Note($"SOLID {count} crates, 14 m, 1920 x 1080, {s.Item1}: {lastPasses}, CPU render {lastSample.ms:F2} ms");
+            }
+            sampleWidth = 1280; sampleHeight = 720; view.Dispose(); Destroy(view.gameObject); Destroy(root);
+        }
+        Set(PNPlaceableModelInk.DefaultFlatness, PNPlaceableModelInk.DefaultTones, PNPlaceableModelInk.DefaultCreaseWidth);
+    }
+
+    // A model really is on the screen: the middle of the picture, aimed at a wooden crate, is brown (the ground is green or purple). In a Player a model whose shader lost its instancing variants
+    // draws nothing, with no error (PNPlaceableModelKeep.mat).
+    private IEnumerator Drawn(Camera camera, Vector3 at, string what)
+    {
+        camera.transform.rotation = Quaternion.Euler(50, 0, 0); camera.transform.position = at - camera.transform.forward * 5;
+        yield return Capture(camera, "shade_o_drawn.png"); var image = lastImage; int brown = 0;
+        for (int y = -20; y <= 20; y += 4) for (int x = -20; x <= 20; x += 4) { Color32 c = image.GetPixel(image.width / 2 + x, image.height / 2 + y); if (c.r > c.g + 15 && c.g > c.b + 10) brown++; }
+        Destroy(image); lastImage = null;
+        Check(brown > 100, what + " is drawn on the screen (" + brown + " of 121 samples are wood)");
+    }
+
+    // a plain solid colour that writes depth; a Player does not contain the pipeline's Unlit, the models' own shader does the same there
+    private static Shader Plain => Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("PN/PlaceableModel") ?? Resources.Load<Shader>("PNPlaceableModel");
     private IEnumerator Capture(Camera camera, string name)
     {
         keepImage = name.StartsWith("shade_o");
@@ -704,7 +838,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
     }
 
     private (double draws, double batches, double ms) lastSample; private double lastGpu = -1; private string lastPasses = ""; private int sampleWidth = 1280, sampleHeight = 720;
-    private static readonly string[] contourPasses = { "Project_N Placeable Model Mask", "Project_N Placeable Model Reach", "Project_N Placeable Model Ink", "Project_N Placeable Model Ink Rim" };
+    private static readonly string[] contourPasses = { "Project_N Placeable Model Mask", "Project_N Placeable Model Reach", "Project_N Placeable Model Ink" };
     // Renders the camera `frames` times (each in its own frame), averaging the Draw Calls and Batches counters and the CPU time of the Render call.
     private IEnumerator Sample(Camera camera, int frames, Action before = null)
     {

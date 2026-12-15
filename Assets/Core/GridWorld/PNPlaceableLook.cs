@@ -5,7 +5,7 @@ using EveEngine;
 using Newtonsoft.Json.Linq;
 
 // EN: The 2D picture of a placeable (Docs/PlaceablePlan.md 3.6, PL4): the `look` block of the payload. Pure data and math (no Unity), so the smoke suite checks parsing and where each picture stands.
-//     {"pictures": [style, ...], "rotate": "none" | "flip" (default) | "four", "size": [w, h], "pivot": [x, z], "lift": m, "top": m, "bob": {"amplitude": m, "period": s}, "flat": bool, "ink": id | null, "hatch": bool}
+//     {"pictures": [style, ...], "rotate": "none" | "flip" (default) | "four", "size": [w, h], "pivot": [x, z], "lift": m, "top": m, "bob": {"amplitude": m, "period": s}, "flat": bool, "ink": id | null, "hatch": bool}; a model look also "perspective": bool
 //     - pictures: one entry per style (the style number a placed thing carries picks one, modulo the count); with rotate "four" an entry is a list of four pictures, one per direction 0..3.
 //       A picture is a PNG path inside a pack: "things/table.png" reads the pack of the definition's id namespace, "project_n:things/table.png" names the pack (a mod reusing a base picture).
 //     - rotate: none (direction never changes the picture), flip (odd directions mirror it), four (a picture per direction).
@@ -19,6 +19,8 @@ using Newtonsoft.Json.Linq;
 //       Its forward (+Z in glTF and in Unity) is turned toward the camera at direction 0. size [w, h]: the model is scaled uniformly to fit w (its wider ground extent) and h (its height);
 //       pivot: where its bottom centre stands, metres from the MIDDLE of the footprint (a hanging one: the middle of the face it hangs on), turned with the thing. lift, top, bob, ink, hatch as
 //       for pictures; flat is refused.
+//     - perspective (models only, plan 10.31): a model is drawn without the perspective INSIDE it, so its parallel edges stay parallel like a drawing's. true = it keeps its own perspective: for
+//       things joined end to end (a conveyor, rails), whose joints would otherwise open away from the middle of the screen. Absent or false = none inside it.
 // VI: Hình 2D của vật đặt (PL4): khối `look`. Dữ liệu và toán thuần, kiểm bằng smoke.
 public enum PNLookRotate : byte { None = 0, Flip = 1, Four = 2 }
 
@@ -92,13 +94,15 @@ public sealed class PNPlaceableLook
     public EveId Ink { get; }
     // Whether the ink's hatching lines are drawn on it (default no: large plain things look busy with them).
     public bool Hatch { get; }
+    // Whether a model keeps the perspective inside it (default no); true for things joined end to end.
+    public bool Perspective { get; }
     // The drawn shadow (Docs/PlaceablePlan.md 10.13): multipliers of the global strength for the slanted shadow and the foot patch, 0 = none. `shadow` absent or true = 1 and 0
     // (only the slanted shadow, like a puppet: the user found two shadows odd, plan 10.29), false = 0 and 0, {"cast": 0..2 (default 1), "foot": 0..2 (default 0)}. A flat look has no shadow and refuses the field.
     public double ShadowCast { get; } = 1;
     public double ShadowFoot { get; }
     public static readonly EveId DefaultInk = EveId.Parse("project_n:ink.placeable");
 
-    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "hatch", "models", "shadow" };
+    private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "hatch", "models", "shadow", "perspective" };
 
     // `pack`: the namespace of the definition's id, where a picture without a pack is read.
     public PNPlaceableLook(JToken token, string pack)
@@ -166,6 +170,9 @@ public sealed class PNPlaceableLook
         else Ink = inkId;
         if (obj["hatch"] != null && obj["hatch"].Type != JTokenType.Boolean) throw new FormatException("look hatch is true or false.");
         Hatch = obj["hatch"] != null && (bool)obj["hatch"];
+        if (obj["perspective"] != null && !model) throw new FormatException("only a model look has perspective; pictures have none inside them.");
+        if (obj["perspective"] != null && obj["perspective"].Type != JTokenType.Boolean) throw new FormatException("look perspective is true or false.");
+        Perspective = obj["perspective"] != null && (bool)obj["perspective"];
         if (Hatch && !Ink.IsValid) throw new FormatException("a look without ink has no hatching (hatch true with ink null).");
     }
 

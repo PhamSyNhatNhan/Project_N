@@ -24,6 +24,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
     public virtual void Register(EveRegistryHub hub)
     {
         PNSkillBindingContent.RegisterRegistries(hub);
+        PNContentLists.Register(hub);
         hub.GetOrCreate<PNBuffDefinition>(); hub.NameRegistry<PNBuffDefinition>("buffs");
         hub.GetOrCreate<PNBuffPresenterDefinition>(); hub.NameRegistry<PNBuffPresenterDefinition>("buff_presenters");
         var buffTags = hub.GetOrCreate<PNBuffTagDefinition>(); hub.NameRegistry<PNBuffTagDefinition>("buff_tags");
@@ -247,6 +248,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
     public virtual void ValidateContent(EveRegistryHub hub)
     {
         foreach (var display in hub.Displays().Snapshot().Values) display.Validate(hub);
+        PNContentLists.Validate(hub);
         PNTerrainLayers.Validate(hub);
         PNGroundValidation.Validate(hub);
         // Building the catalog checks every item: tags, part data, one part per action, no part twice.

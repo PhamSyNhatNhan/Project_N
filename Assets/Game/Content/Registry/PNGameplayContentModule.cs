@@ -74,6 +74,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             worlds.RegisterBase(EveId.Parse("base:"+worldName),worldId,"project_n",compatible:(a,b)=>true);
         }
         var modes=hub.GetOrCreate<PNModeDefinition>();
+        hub.Lists().Register(new EveListDefinition(PNContentLists.Modes,typeof(PNModeDefinition)));
         var rogueliteListing=new PNModeListing("Roguelite","Vượt qua các căn phòng, một mình hoặc cùng bạn bè trong mạng LAN.",new[]{231,185,143},"UI/Gates/mode_roguelite",0,
             new[]{new PNModeStartOption("solo","Chơi đơn",PNModeStart.Offline),new PNModeStartOption("host","Tạo phòng LAN",PNModeStart.Host),new PNModeStartOption("join","Vào phòng LAN",PNModeStart.Join)});
         modes.Register(new PNModeDefinition(EveId.Parse("project_n:roguelite"),typeof(PNRoguelitePolicy),profile=>new PNRoguelitePolicy(profile),rogueliteListing));
@@ -351,6 +352,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNRogueValidation.Validate(hub);
         PNEntityModuleValidation.Validate(hub);
 #if UNITY_5_3_OR_NEWER
+        PNModeCatalog.Validate(hub);
         // A control layout's button sends a registered command to the session (IT6).
         foreach(var layout in hub.ControlLayouts().Snapshot().Values)
             foreach(var button in layout.Buttons)

@@ -10,7 +10,7 @@ public sealed class PNModeDefinition : EveIIdentified
     public string Implementation => ImplementationType.FullName;
     [JsonIgnore] public Type ImplementationType { get; }
     private readonly Func<PNNetworkProfile, IPNSessionPolicy> factory;
-    // Menu presentation only (null = not listed, like the Hall); it never takes part in selection or compatibility.
+    // Menu presentation only; a mode offered in `project_n:list.modes` needs it, the Hall has none. It never takes part in selection or compatibility.
     [JsonIgnore] public PNModeListing Listing { get; }
     // The camera look this mode asks for (Docs/CameraSinglePathPlan.md, layer Mode); null = the game default. Presentation only.
     [JsonIgnore] public PNCameraViewLayer CameraView { get; set; }

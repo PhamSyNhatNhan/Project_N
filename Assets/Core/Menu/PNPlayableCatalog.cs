@@ -14,13 +14,13 @@ public sealed class PNPlayableEntry
 
 public struct PNStatRow { public string Label, Value, LocalizationKey; }
 
-// EN: The characters the character screen lists (Docs/ModeMenuPlan.md M7): those with a `data.playable` block whose effective state is Owned
-//     (NotOwned and Forbidden stay hidden; the allow switch turns Forbidden into Owned), shipped content first, then by name. Also the
+// EN: The characters the character screen lists (Docs/ModeMenuPlan.md M7): of the offered ones (`project_n:list.characters`), those with a `data.playable` block whose
+//     effective state is Owned, shipped content first, then by name. Also the
 //     base-stat rows shown on the right of that screen (numbers only, taken from the character's own base values).
 // VI: Danh sách nhân vật màn nhân vật hiện (có khối playable và đang Owned) và các dòng chỉ số gốc.
 public static class PNPlayableCatalog
 {
-    public static IReadOnlyList<PNPlayableEntry> Playable(IEnumerable<EveCharacterDefinition> definitions, PNPlayerProfile profile, bool allowForbidden)
+    public static IReadOnlyList<PNPlayableEntry> Playable(IEnumerable<EveCharacterDefinition> definitions, PNPlayerProfile profile)
     {
         if (definitions == null) throw new ArgumentNullException(nameof(definitions));
         if (profile == null) throw new ArgumentNullException(nameof(profile));
@@ -30,12 +30,15 @@ public static class PNPlayableCatalog
             var settings = PNPlayableSettings.Parse(definition.Data);
             if (settings == null) continue;
             string id = definition.Id.ToString();
-            if (profile.Effective(id, settings, allowForbidden) != PNCharacterState.Owned) continue;
+            if (profile.Effective(id, settings) != PNCharacterState.Owned) continue;
             list.Add(new PNPlayableEntry(id, settings, definition));
         }
         return list.OrderBy(e => e.Id.StartsWith("project_n:", StringComparison.Ordinal) || e.Id.StartsWith("base:", StringComparison.Ordinal) ? 0 : 1)
             .ThenBy(e => e.Settings.Name, StringComparer.Ordinal).ThenBy(e => e.Id, StringComparer.Ordinal).ToList().AsReadOnly();
     }
+
+    public static IReadOnlyList<PNPlayableEntry> Playable(EveRegistryHub hub, PNPlayerProfile profile)
+        => Playable((hub ?? throw new ArgumentNullException(nameof(hub))).List<EveCharacterDefinition>(PNContentLists.Characters).Select(x => x.Definition), profile);
 
     // Which entry the screen starts on: the last character when it is still listed, otherwise the first.
     public static int StartIndex(IReadOnlyList<PNPlayableEntry> list, string lastCharacter)

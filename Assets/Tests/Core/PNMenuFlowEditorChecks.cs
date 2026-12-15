@@ -190,7 +190,7 @@ public static class PNMenuFlowEditorChecks
 
             // ---- profile filtering ----
             PNPlayerProfileService.SetState("project_n:eve", PNCharacterState.NotOwned); PNPlayerProfileService.SetState("project_n:eve_2", PNCharacterState.NotOwned); PNPlayerProfileService.SetState("project_n:gura", PNCharacterState.NotOwned);
-            var empty = PNPlayableCatalog.Playable(hub.Characters.Snapshot().Values, PNPlayerProfileService.Current, false);
+            var empty = PNPlayableCatalog.Playable(hub, PNPlayerProfileService.Current);
             var none = new PNCharacterScreen(empty, "", null, null);
             Check(empty.Count == 0 && none.SelectedIndex == -1 && !none.Root.Q<Button>("pn-char-continue").enabledSelf, "with no usable character the screen has no selection and Continue is disabled");
             none.Dispose();

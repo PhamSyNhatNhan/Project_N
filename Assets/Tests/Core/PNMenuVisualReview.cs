@@ -102,7 +102,7 @@ public sealed class PNMenuVisualReview : MonoBehaviour
         yield return Cost("ring (6 gates)", 120);
         ring.Turn(2); yield return Frames(6); yield return Shot("ring_turning"); yield return Frames(60); yield return Shot("ring_after_turn");
 
-        var mapRuns = EveRegistrySession.Current.RogueliteRuns().Snapshot().Values.Where(x => !x.Hidden).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList();
+        var mapRuns = EveRegistrySession.Current.List<PNRunDefinition>(PNContentLists.Runs).Select(x => x.Definition).ToList();
         var mapRing = new PNRunMapScreen(mapRuns, "", new Color(.7f, .75f, .85f), r => { });
         flow.Push(mapRing); yield return Frames(120); yield return Shot("map_ring_a"); mapRing.Turn(1); yield return Frames(80); yield return Shot("map_ring_b"); flow.RequestBack();
         yield return Frames(30);

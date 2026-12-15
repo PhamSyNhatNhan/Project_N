@@ -37,6 +37,8 @@ public sealed partial class PNGridMapEditorWindow
     {
         if (Doc == null) { Status = "Open or make a map first."; RefreshUi(); return false; }
         if (EditorApplication.isPlayingOrWillChangePlaymode) { Status = "Stop the current play first."; RefreshUi(); return false; }
+        // The arena shell starts a world that is test content.
+        if (!EveGameRuntime.EditorLoadsTestContent) { Status = "Play test: turn on Tools/Project N/Test Content/Load In Play first."; RefreshUi(); return false; }
         bool fromHere = x >= 0;
         if (fromHere && (!Doc.Data.InBounds(x, z) || Doc.Data.IsSolid(x, z))) { Status = "Cell (" + x + "," + z + ") is a wall: choose a cell to stand on."; RefreshUi(); return false; }
         Validate();

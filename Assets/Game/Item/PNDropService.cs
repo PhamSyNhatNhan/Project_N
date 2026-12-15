@@ -91,17 +91,25 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
         else foreach (var stack in PNLoot.Roll(Session.Registry, table, n => w.Random.NextInt(n))) { Place(w, stack, at, cause, cause == null ? 0 : definition.OwnerSeconds, false); made++; }
         return made;
     }
-    // Puts a stack on the ground of a world (a container that ended, a mechanism). False when the world keeps no drops.
+    // Puts a stack on the ground of a world (a container that ended, a mechanism). False when the world keeps no drops or the loaded content does not know the item (the caller keeps it).
     public bool Spawn(EveWorldContext world, PNItemStack stack, Vector3 at, string owner = null, double ownerSeconds = 0)
     {
-        if (world == null || !worlds.TryGetValue(world.InstanceId, out var w)) return false;
+        if (world == null || !worlds.TryGetValue(world.InstanceId, out var w) || !PNItemCatalog.Of(Session.Registry).TryGet(stack.Item, out _)) return false;
         Place(w, stack, at, owner, ownerSeconds, false); return true;
     }
     private void Place(WorldDrops w, PNItemStack stack, Vector3 at, string owner, double ownerSeconds, bool isPrivate)
     {
         // Spread a little around the place so a heap does not stand in one point (from the world stream, so it is the same for a seed).
         double angle = w.Random.NextDouble() * Math.PI * 2, radius = 0.25 + w.Random.NextDouble() * 0.5;
-        w.List.Add(stack, at.x + (float)(Math.Cos(angle) * radius), at.y, at.z + (float)(Math.Sin(angle) * radius), Now, owner, ownerSeconds, isPrivate);
+        at = Inside(w, new Vector3(at.x + (float)(Math.Cos(angle) * radius), at.y, at.z + (float)(Math.Sin(angle) * radius)));
+        w.List.Add(stack, at.x, at.y, at.z, Now, owner, ownerSeconds, isPrivate);
+    }
+    // TW0: nothing lies outside a grid world, where nobody can walk to it (its edge is closed): a place past the edge is moved just inside.
+    private static Vector3 Inside(WorldDrops w, Vector3 at)
+    {
+        var data = w.Placements?.Data; if (data == null) return at;
+        float width = data.Width * data.CellSize, depth = data.Depth * data.CellSize, margin = PNDropLimits.EdgeMargin;
+        return new Vector3(Mathf.Clamp(at.x, margin, width - margin), at.y, Mathf.Clamp(at.z, margin, depth - margin));
     }
 
     // An enemy with PNLootSource died on the host.
@@ -126,11 +134,14 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
         if (world == null || person == null || !worlds.TryGetValue(world.InstanceId, out var w) || containers.World == null) return PNItemResult.Refuse("no drops here");
         var bag = PNContainerService.BagOf(person, world);
         if (!containers.World.TryGet(bag, out var c) || slot < 0 || slot >= c.Count || c[slot] == null || count < 1 || count > c[slot].Count) return PNItemResult.Refuse("nothing to throw");
+        // An item this content does not know stays where it is: the ground cannot hold it, and it must not be lost.
+        if (!PNItemCatalog.Of(Session.Registry).TryGet(c[slot].Item, out _)) return PNItemResult.Refuse(PNRefusalCodes.UnknownItem);
         var stack = c[slot].WithCount(count);
         var r = containers.World.Apply(new PNItemTransaction(new PNItemRemove(bag, slot, count)));
         if (!r.Ok) return r;
         var body = PlayerBody(owner, world);
         var at = body == null ? Vector3.zero : body.position + body.forward * 1.5f;
+        at = Inside(w, at);
         // A thrown stack waits longer before anyone (the thrower too) can take it again.
         w.List.Add(stack, at.x, at.y, at.z, Now, null, 0, false, PNDropLimits.LifetimeSeconds, 1.5);
         Thrown += count;

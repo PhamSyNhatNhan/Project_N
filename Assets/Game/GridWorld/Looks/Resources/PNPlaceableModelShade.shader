@@ -28,15 +28,17 @@ Shader "Hidden/PN/PlaceableModelShade"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "PNPlaceableModelSolid.hlsl"
             CBUFFER_START(UnityPerMaterial)
             float _Mode;
             CBUFFER_END
             UNITY_INSTANCING_BUFFER_START(PerThing)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _Bob)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _ShadeAt)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _Thing)
             UNITY_INSTANCING_BUFFER_END(PerThing)
             float4 _PNLookFacing;   // z = display time
-            float4 _PNShade;        // x, y = lean per metre of height (x, z); z = shadow strength; w = foot strength
+            float4 _ShadeBottom;    // the model's bottom centre (object space)
             float4 _PNShadeTint;
 
             struct Attributes { float3 position : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -60,7 +62,7 @@ Shader "Hidden/PN/PlaceableModelShade"
                 {
                     o.shade = float3(input.position.xz, _PNShade.w * at.w / (1 + max(0, lift) * 2.5));
                 }
-                o.positionCS = o.shade.z <= 0 ? float4(2, 2, 2, 1) : TransformWorldToHClip(world);   // none: outside the clip box
+                o.positionCS = o.shade.z <= 0 ? float4(2, 2, 2, 1) : (_Mode < 1.5 ? SolidClip(world, TransformObjectToWorld(_ShadeBottom.xyz), UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).y) : TransformWorldToHClip(world));   // none: outside the clip box
                 return o;
             }
 

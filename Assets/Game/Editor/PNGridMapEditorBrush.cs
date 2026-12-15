@@ -324,7 +324,7 @@ public sealed partial class PNGridMapEditorWindow
     private const float TileWidth = 56, TileStep = 60;
 
     // A palette tile: a picture (or a drawn mark) with a short name under it.
-    private Button PaletteTile(Action click, bool chosen, string tip, VisualElement picture, string name)
+    private Button PaletteTile(Action click, bool chosen, string tip, VisualElement picture, string name, bool test = false)
     {
         var b = new Button(click) { tooltip = tip }; var s = b.style;
         s.width = TileWidth; s.height = 72; s.marginLeft = 0; s.marginRight = TileStep - TileWidth; s.marginTop = 0; s.marginBottom = 4; Pad(s, 3); Radius(s, 6);
@@ -333,7 +333,13 @@ public sealed partial class PNGridMapEditorWindow
         b.Add(picture);
         var label = Text(name, true); var ls = label.style; ls.fontSize = 11; ls.whiteSpace = WhiteSpace.NoWrap; ls.overflow = Overflow.Hidden; ls.textOverflow = TextOverflow.Ellipsis; ls.width = TileWidth - 4; ls.unityTextAlign = TextAnchor.MiddleCenter; ls.marginTop = 3; label.pickingMode = PickingMode.Ignore;
         if (chosen) label.style.color = TextColor;
-        b.Add(label); return b;
+        b.Add(label);
+        if (test)
+        {
+            var mark = Text("test"); var ms = mark.style; ms.position = Position.Absolute; ms.right = 2; ms.top = 2; ms.fontSize = 9; ms.paddingLeft = 3; ms.paddingRight = 3; Radius(ms, 3);
+            ms.backgroundColor = new Color(.85f, .55f, .15f, .95f); ms.color = Color.white; mark.pickingMode = PickingMode.Ignore; b.Add(mark);
+        }
+        return b;
     }
 
     private Image GroundPicture(int i, float size)
@@ -357,7 +363,7 @@ public sealed partial class PNGridMapEditorWindow
                 b.Add(GroundPicture(i, 24)); strip.Add(b);
             }
         }
-        var shown = Enumerable.Range(0, grounds.Length).Where(i => MaterialFilter.Length == 0 || groundNames[i].IndexOf(MaterialFilter, StringComparison.OrdinalIgnoreCase) >= 0 || (grounds[i].Description ?? "").IndexOf(MaterialFilter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        var shown = Enumerable.Range(0, grounds.Length).Where(i => offered.Contains(groundNames[i]) && (MaterialFilter.Length == 0 || groundNames[i].IndexOf(MaterialFilter, StringComparison.OrdinalIgnoreCase) >= 0 || (grounds[i].Description ?? "").IndexOf(MaterialFilter, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
         if (shown.Count == 0) { c.Add(Text("No ground matches \"" + MaterialFilter + "\".", true)); return; }
         foreach (var group in shown.GroupBy(i => ShortName(grounds[i].Terrain.ToString())).OrderBy(g => g.Key == "land" ? 0 : g.Key == "water" ? 1 : g.Key == "rock" ? 2 : 3).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -366,7 +372,7 @@ public sealed partial class PNGridMapEditorWindow
             foreach (int i in group)
             {
                 int at = i; var g = grounds[i];
-                grid.Add(PaletteTile(() => ChooseMaterial(at), i == GroundIndex, Pretty(groundNames[i]) + "  (" + groundNames[i] + ")\n" + GroundTags(g) + (string.IsNullOrEmpty(g.Description) ? "" : "\n" + g.Description), GroundPicture(i, 48), Pretty(groundNames[i])));
+                grid.Add(PaletteTile(() => ChooseMaterial(at), i == GroundIndex, Pretty(groundNames[i]) + "  (" + groundNames[i] + ")\n" + GroundTags(g) + (string.IsNullOrEmpty(g.Description) ? "" : "\n" + g.Description) + TestNote(groundNames[i]), GroundPicture(i, 48), Pretty(groundNames[i]), testIds.Contains(groundNames[i])));
             }
         }
     }
@@ -469,8 +475,8 @@ public sealed partial class PNGridMapEditorWindow
         for (int i = 0; i < things.Length; i++)
         {
             int at = i; var def = things[i]; bool chosen = i == ThingIndex;
-            if (!ThingFilter.Matches(def)) continue; shown++;
-            grid.Add(PaletteTile(() => { ThingIndex = at; ThingStyle = 0; Current = Tool.Place; optionsKey = ""; bodyKey = ""; RefreshUi(); }, chosen, Pretty(thingNames[i]) + "  (" + thingNames[i] + ")\n" + ThingTip(def), ThingTile(def, 48), ThingShort(thingNames[i])));
+            if (!offered.Contains(thingNames[i]) || !ThingFilter.Matches(def)) continue; shown++;
+            grid.Add(PaletteTile(() => { ThingIndex = at; ThingStyle = 0; Current = Tool.Place; optionsKey = ""; bodyKey = ""; RefreshUi(); }, chosen, Pretty(thingNames[i]) + "  (" + thingNames[i] + ")\n" + ThingTip(def) + TestNote(thingNames[i]), ThingTile(def, 48), ThingShort(thingNames[i]), testIds.Contains(thingNames[i])));
         }
         if (shown == 0) c.Add(Text("Nothing matches the filter.", true));
     }

@@ -13,8 +13,7 @@ Khung run (run/tầng/phòng, lưu, đồng bộ run) ở `Assets/Core/Roguelite
 
 Khai báo trong `extensions.project_n`: `rogueConstellations`, `rogueSparks`, `rogueLodestars` (mẫu: `Assets/StreamingAssets/BaseContent/roguelite/rogue_base.json`). Run có khối `rogue`
 (`offer`, `emptyOfferShards`, `shop`) và phòng có `reward.rogue: true` thì có Roguelite Buff; không có khối `rogue` = run không có (khung chạy như trước).
-Trường lạ bị từ chối, mọi số có giới hạn, id Spark và Lodestar không trùng nhau. `availability`: `default` xuất hiện, `locked` không xuất hiện (chưa có nguồn mở khoá), `forbidden` chỉ xuất hiện với cờ thử
-`--pn-allow-forbidden`; chỉ chặn việc xuất hiện, mục đã sở hữu vẫn chạy.
+Trường lạ bị từ chối, mọi số có giới hạn, id Spark và Lodestar không trùng nhau. `availability`: `default` xuất hiện, `locked` không xuất hiện (chưa có nguồn mở khoá), `forbidden` không bao giờ xuất hiện. Mục còn phải có trong danh sách `project_n:list.rogue_offers` (cùng chòm của nó); chỉ chặn việc xuất hiện, mục đã sở hữu vẫn chạy.
 
 ## Viết một lớp hiện thực
 

@@ -117,6 +117,16 @@ public sealed class PNBagPlayReview : MonoBehaviour
         return new Vector2(c.x / size.x * Screen.width, Screen.height - c.y / size.y * Screen.height);
     }
 
+    // No recipe lies over or under the portrait, the health bar or the Buffs of the same corner.
+    private void CraftClear(string where)
+    {
+        var root = FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude).Select(d => d.rootVisualElement).First(r => r != null && r.Q("bag-root") != null);
+        var documents = FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude).Select(d => d.rootVisualElement).Where(r => r != null).ToList();
+        var recipes = root.Q("bag-craft").Children().Where(x => x.resolvedStyle.display != DisplayStyle.None).Select(x => x.worldBound).ToList();
+        var hud = new[] { "portrait-host", "player-hp" }.Select(n => documents.Select(d => d.Q(n)).First(x => x != null)).Concat(documents.Select(d => d.Q("player-buffs")).First(x => x != null).Children()).Select(x => x.worldBound).ToList();
+        Verdict(where + ": the recipes stand clear of the character HUD", recipes.Count > 0 && !recipes.Any(a => hud.Any(b => a.Overlaps(b))) && recipes.All(a => a.yMax < root.worldBound.yMax - 90), recipes.Count + " recipes from y " + recipes.Min(x => x.yMin).ToString("0") + " to " + recipes.Max(x => x.yMax).ToString("0") + ", HUD to y " + hud.Max(x => x.yMax).ToString("0"));
+    }
+
     private static int CountOf(PNContainer c, string item)
     {
         if (c == null) return -1; int n = 0;
@@ -399,6 +409,7 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Shot("pc_09_upgraded");
         yield return Move(At("recipe-recipe.anvil"));
         yield return Shot("pc_10_recipe");
+        CraftClear("PC");
         // plan 3.13 (PL5): a craft the host refuses answers inside the panel, under the details, not beside the pointer
         craft.Craft(0, EveId.Parse("project_n:recipe.anvil"), PNRecipeLimits.MaxBatch + 1); yield return Frames(4);
         Verdict("a refused craft shows its reason in the panel", ui.Bag.PanelReasonShown == PNRefusalCodes.Count && ui.Bag.ReasonShown == null, ui.Bag.PanelReasonShown + " / " + ui.Bag.ReasonShown);
@@ -429,6 +440,21 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Press(Key.B);
         yield return new WaitForSeconds(.5f);
 
+        // Docs/ContentStagePlan.md section 7: an item the loaded content does not know (as a save would bring it) is seen, named and kept; nothing done to it here loses it
+        const string gone = "gone_mod:relic"; int oddSlot = Enumerable.Range(0, Get(bagKey).Count).First(i => Get(bagKey)[i] == null);
+        var saved = PNContainerSave.ToJson(containers.World, k => k == bagKey.ToString(), _ => false, false);
+        var savedBag = (Newtonsoft.Json.Linq.JObject)saved["containers"][0]; savedBag["version"] = (long)savedBag["version"] + 1;
+        ((Newtonsoft.Json.Linq.JArray)savedBag["items"]).Add(Newtonsoft.Json.Linq.JObject.Parse("{\"slot\":" + oddSlot + ",\"stack\":{\"item\":\"" + gone + "\",\"count\":3}}"));
+        PNContainerSave.Merge(containers.World, saved, out _);
+        yield return Press(Key.B); yield return new WaitForSeconds(.4f);
+        ui.Bag.Look("bag", oddSlot); yield return Frames(4);
+        Verdict("an unknown item is named as such, with its id", ui.Bag.DetailName == PNLocalization.Text("project_n:refusal.unknown_item") && ui.Bag.DetailText == gone, ui.Bag.DetailName + " / " + ui.Bag.DetailText);
+        yield return Shot("pc_13_unknown");
+        ui.Bag.Click("bag", oddSlot); ui.Bag.ClickOutside(); yield return new WaitForSeconds(.6f);
+        var thrown = PNDropService.Of(session).Throw(0, oddSlot, 3);
+        Verdict("it cannot be thrown away and stays in its slot", !thrown.Ok && Get(bagKey)[oddSlot]?.Item.ToString() == gone && Get(bagKey)[oddSlot].Count == 3, thrown.Refusal + " " + Get(bagKey)[oddSlot]);
+        yield return Press(Key.B); yield return new WaitForSeconds(.5f);
+
         // phone layout, simulated
         ui.ShowMobileControls = true; ui.Bag.Pick(0);
         yield return new WaitForSeconds(1f);
@@ -443,6 +469,7 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Click(At("quick-6"));
         yield return Click(At("quick-0"));
         yield return Shot("phone_03_bag");
+        CraftClear("phone");
         yield return Click(At("bag-close"));
         Verdict("phone: the close button closes", !ui.Bag.IsOpen);
         ui.Bag.Pick(1);
@@ -457,6 +484,13 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Wait("phone furnace screen", () => ui.Bag.IsOpen && ui.Bag.HasChest, 5);
         yield return new WaitForSeconds(1f);
         yield return Shot("phone_06_furnace");
+        // two rows of Buffs under the health bar push the recipes further down
+        var buffs = body.GetComponent<PNBuffManager>().Buffs; int tried = 0;
+        foreach (var id in registry.Buffs().Snapshot().Keys) { if (ui.HudBuffsHeight > 40) break; tried++; try { buffs.Apply(new PNBuffApplyRequest(id, PNCombatSource.Capture(body.GetComponent<PNStat>()))); } catch (Exception) { } yield return Frames(); }
+        yield return new WaitForSeconds(.3f);
+        Verdict("more than one row of Buffs is shown", ui.HudBuffsHeight > 40, ui.HudBuffsHeight + " after " + tried);
+        CraftClear("phone, two rows of Buffs");
+        yield return Shot("phone_07_buffs");
         yield return Click(At("bag-close"));
         ui.ShowMobileControls = false;
         InputSystem.RemoveDevice(keyboard); InputSystem.RemoveDevice(mouse);

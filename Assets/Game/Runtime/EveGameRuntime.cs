@@ -12,6 +12,7 @@ public class EveGameRuntime : EveRuntime
     [SerializeField] private string modsFolder = "Mods";
     [SerializeField] private string enabledModsFile = "enabled.json";
     private IReadOnlyList<EveContentPack> packs;
+    private string[] modTestPacks = System.Array.Empty<string>();
 #if UNITY_5_3_OR_NEWER
     private PNLocalizationCatalog localizationCandidate;
     private PNWorldBundleService bundleService;
@@ -29,7 +30,7 @@ public class EveGameRuntime : EveRuntime
 #endif
     // EN: Bump when executable gameplay rules change, even if JSON stays the same.
     // VI: TÄƒng phiÃªn báº£n khi luáº­t gameplay trong code Ä‘á»•i dÃ¹ JSON váº«n giá»¯ nguyÃªn.
-    public const string CurrentRulesVersion = "project_n:262";
+    public const string CurrentRulesVersion = "project_n:265";
     public override string RulesVersion => CurrentRulesVersion;
 #if UNITY_5_3_OR_NEWER
     internal bool IsBootstrapOwner { get; set; }
@@ -77,9 +78,11 @@ public class EveGameRuntime : EveRuntime
     protected override IEnumerable<EveContentDocument> ReadContentDocuments()
     {
         string modsDirectory = ModsDirectory;
+        var selection = ModsAllowed ? EveDirectoryContentSource.ReadSelection(Path.Combine(modsDirectory, enabledModsFile)) : (System.Array.Empty<string>(), System.Array.Empty<string>());
+        modTestPacks = selection.Item2;
         var source = new PNGameContentSource(
             Path.Combine(Application.streamingAssetsPath, baseContentFolder),
-            modsDirectory, ModsAllowed ? EveDirectoryContentSource.ReadEnabledMods(Path.Combine(modsDirectory, enabledModsFile)) : System.Array.Empty<string>());
+            modsDirectory, selection.Item1);
         packs = source.ReadPacks();
 #if UNITY_5_3_OR_NEWER
         localizationCandidate=PNLocalization.PreparePacks(packs);
@@ -90,6 +93,7 @@ public class EveGameRuntime : EveRuntime
     protected override void OnContentPublished(EveContentContext content)
     {
 #if UNITY_5_3_OR_NEWER
+        content.Registry.ListTestContent = ListsTestContent;
         // Existing memory-document runtimes override ReadContentDocuments without pack I/O.
         PNMobileStyleCatalog.Publish(content);
         PNVisualPacks.Publish(packs);   // where the PNG of every Visual part is read from
@@ -108,13 +112,27 @@ public class EveGameRuntime : EveRuntime
 #endif
     }
 
-    // EN: Where the game's test content is loaded (Docs/ContentStagePlan.md 2.1): the Editor, and a development Player started with --pn-content-test. A release Player has no way.
-    // VI: Nơi nội dung thử của game được nạp: Editor, và bản phát triển chạy với --pn-content-test. Bản phát hành không có cách bật.
-    public const string ContentNamespace = "project_n", TestContentFlag = "--pn-content-test";
+    // EN: Where the game's test content is loaded (Docs/ContentStagePlan.md 2.1): the Editor (menu "Tools/Project N/Test Content"), and a development Player started with --pn-content-test.
+    //     A release Player has no way. A mod's test content is on where `testPacks` of Mods/enabled.json names the mod, in every build.
+    // VI: Nơi nội dung thử của game được nạp: Editor (menu "Tools/Project N/Test Content"), và bản phát triển chạy với --pn-content-test. Bản phát hành không có cách bật.
+    //     Nội dung thử của mod bật khi `testPacks` trong Mods/enabled.json nêu tên mod đó, ở mọi bản.
+    public const string ContentNamespace = "project_n", TestContentFlag = "--pn-content-test", ListTestFlag = "--pn-list-test";
     public static readonly EveTestPacks TestContentOn = new EveTestPacks(ContentNamespace, ContentNamespace), TestContentOff = new EveTestPacks(ContentNamespace);
-#if UNITY_5_3_OR_NEWER
     protected override EveTestPacks ReadTestPacks()
-        => Application.isEditor || Debug.isDebugBuild && System.Environment.GetCommandLineArgs().Contains(TestContentFlag) ? TestContentOn : TestContentOff;
+        => EveTestPacks.ForMods(ContentNamespace, LoadsTestContent, modTestPacks, (packs ?? System.Array.Empty<EveContentPack>()).Where(x => x.Namespace != ContentNamespace).Select(x => x.Namespace));
+#if UNITY_EDITOR
+    // The two Editor switches, kept per project and person (UserSettings); they apply from the next content load (the next Play).
+    private static bool EditorSwitch(string key, bool fallback) => bool.TryParse(UnityEditor.EditorUserSettings.GetConfigValue(key), out var value) ? value : fallback;
+    public static bool EditorLoadsTestContent { get => EditorSwitch("PN.TestContent.Load", true); set => UnityEditor.EditorUserSettings.SetConfigValue("PN.TestContent.Load", value.ToString()); }
+    public static bool EditorListsTestContent { get => EditorSwitch("PN.TestContent.List", false); set => UnityEditor.EditorUserSettings.SetConfigValue("PN.TestContent.List", value.ToString()); }
+    private static bool LoadsTestContent => EditorLoadsTestContent;
+    private static bool ListsTestContent => EditorListsTestContent || System.Environment.GetCommandLineArgs().Contains(ListTestFlag);
+#elif UNITY_5_3_OR_NEWER
+    private static bool LoadsTestContent => Debug.isDebugBuild && System.Environment.GetCommandLineArgs().Contains(TestContentFlag);
+    // Whether this machine's screens also offer the test content that is loaded (plan 3.4): only when asked for, so the Editor looks like the released game.
+    private static bool ListsTestContent => Debug.isDebugBuild && System.Environment.GetCommandLineArgs().Contains(ListTestFlag);
+#else
+    private static bool LoadsTestContent => false;
 #endif
 
     protected override EveCodeModSession LoadCodeMods() => ModsAllowed ? new EveCodeModLoader("project_n").Load(packs) : EveCodeModSession.Empty();

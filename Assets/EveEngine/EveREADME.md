@@ -149,6 +149,8 @@ To install a mod, copy its folder into `Mods`. The optional `enabled.json` can s
 {"schemaVersion": 1, "enabledMods": ["example_mod"]}
 ```
 
+An optional `testPacks` array names the enabled mods (by namespace) whose test content is loaded; see `Assets/EveEngine/Mods/EveModsREADME.md`. Unknown fields in this file are errors.
+
 Example mod `manifest.json`:
 
 ```json

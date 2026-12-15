@@ -292,7 +292,7 @@ public static class PNAmbienceLooks
         if (materials.TryGetValue(texture, out var material)) return material;
         if (shader == null) shader = Shader.Find("AllIn1Vfx/AllIn1VfxURP");
         if (shader == null) { PNAmbienceView.Warn("The All In 1 shader is missing; ambience is not drawn."); return null; }
-        material = new Material(shader) { name = "Ambience " + texture.name, renderQueue = 3002 };   // after the ground surface and the smoothed edges of placeable pictures (Transparent + 1, no depth), which would otherwise lay over a piece passing in front; the hand's preview stays last (+3)
+        material = new Material(shader) { name = "Ambience " + texture.name, renderQueue = 3002 };   // after the ground surface, the smoothed edges of placeable pictures and the characters; the hand's preview stays last (+3)
         material.SetTexture("_MainTex", texture);
         material.SetFloat("_SrcMode", 5); material.SetFloat("_DstMode", 10);   // alpha blend
         material.SetFloat("_ZWrite", 0); material.SetFloat("_ZTestMode", 4); material.SetFloat("_CullingOption", 0);

@@ -3,7 +3,7 @@ using UnityEngine;
 
 // EN: The drawn shadows (Docs/PlaceablePlan.md 10.12-10.13; they replace the PL4d real-shadow trial, which the user dropped after the frames). Global look settings shared by placed things and
 //     puppets, not content: a day-night clock will drive Direction / Tint / Strength later. Only drawing: every machine draws its own, nothing is sent. Everything lies on the ground and
-//     multiplies its colour toward `Tint`, after the ground surface and rugs, before the puppets (queue Transparent - 1), without depth:
+//     multiplies its colour toward `Tint`, after the ground surface and rugs, before the puppets (queue Transparent - 2), without depth:
 //       - the slanted shadow: the thing's own silhouette laid down on the ground from its foot and leaned by `Direction` (metres along the ground per metre of height: x right, z away from the
 //         camera). A picture's is its picture's alpha (PN/PlaceableLook `_Shade` 1), a model's the model flattened (Hidden/PN/PlaceableModelShade), a puppet's its own mesh drawn again through a
 //         flattening matrix (Hidden/PN/VisualShade, from PNGroundShadow). Each screen pixel is shadowed once (stencil bit `StencilBit`), so overlapping shadows do not stack;

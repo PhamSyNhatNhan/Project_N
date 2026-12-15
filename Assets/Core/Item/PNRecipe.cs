@@ -161,7 +161,9 @@ public sealed class PNRecipeBook
     private static readonly ConditionalWeakTable<EveRegistryHub, PNRecipeBook> books = new ConditionalWeakTable<EveRegistryHub, PNRecipeBook>();
     private readonly EveRegistryHub hub;
     private readonly PNItemCatalog catalog;
+    // Every recipe: what can be made. `Offered` is what a screen shows (`project_n:list.recipes`).
     public IReadOnlyList<PNRecipeDefinition> All { get; }
+    public IEnumerable<PNRecipeDefinition> Offered => hub.List<PNRecipeDefinition>(PNContentLists.Recipes).Select(x => x.Definition);
     public static PNRecipeBook Of(EveRegistryHub hub)
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));

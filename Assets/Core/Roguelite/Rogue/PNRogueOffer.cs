@@ -4,12 +4,12 @@ using System.Linq;
 using EveEngine;
 
 // EN: Which items may be offered and how three are drawn (Docs/RogueBuffPlan.md section 4). Pure: the same set, catalog and random stream give the same offer on every machine, which is why a
-//     continued run offers the same three again without saving them. `allows` is the game's answer to "may an item of this availability appear" (default yes, locked no, forbidden only with the
-//     testing switch); Core does not know the switch. `weightFactor` is the hook for rate-raising items (1 = unchanged, 0 = never drawn).
+//     continued run offers the same three again without saving them. `allows` is the game's answer to "may an item of this availability appear" (default yes, locked and forbidden no).
+//     `weightFactor` is the hook for rate-raising items (1 = unchanged, 0 = never drawn).
 // VI: Mục nào được đề xuất và cách rút. Thuần: cùng tập, catalog, luồng ngẫu nhiên thì cùng kết quả trên mọi máy, nên tiếp tục run ra lại đúng ba mục đó mà không cần lưu.
 public static class PNRogueOffer
 {
-    // Everything that may be offered now, sorted by id: not owned; a Lodestar only while its constellation has none; a Spark only when the Lodestar it requires is owned; the item and its
+    // Everything that may be offered now, sorted by id: in the offer list; not owned; a Lodestar only while its constellation has none; a Spark only when the Lodestar it requires is owned; the item and its
     // constellation both allowed to appear. `exclude` removes ids already in play (the other slots of a shop).
     public static List<PNRogueItemDefinition> Eligible(PNRogueCatalog catalog, PNRogueSet set, Func<PNRogueAvailability, bool> allows, IEnumerable<EveId> exclude = null)
     {
@@ -23,6 +23,7 @@ public static class PNRogueOffer
         foreach (var item in catalog.Items)
         {
             if (owned.Contains(item.Id) || skipped.Contains(item.Id)) continue;
+            if (!catalog.Offers(item)) continue;
             if (!allows(item.Availability) || !allows(catalog.Constellation(item.Constellation).Availability)) continue;
             if (item is PNRogueLodestarDefinition && lodestars.Contains(item.Constellation)) continue;
             if (item is PNRogueSparkDefinition spark && spark.Requires.HasValue && !owned.Contains(spark.Requires.Value)) continue;

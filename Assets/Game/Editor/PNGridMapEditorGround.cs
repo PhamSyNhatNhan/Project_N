@@ -162,7 +162,7 @@ public sealed partial class PNGridMapEditorWindow
     private void StartingGroundField(VisualElement c)
     {
         var choices = new List<string> { "(bedrock only)" };
-        choices.AddRange(grounds.Where(g => g.Visible && g.Walkable).Select(g => g.Id.ToString()));
+        choices.AddRange(grounds.Where(g => g.Visible && g.Walkable && offered.Contains(g.Id.ToString())).Select(g => g.Id.ToString()));
         int at = Mathf.Max(0, choices.IndexOf(NewGround));
         var field = new DropdownField("Starting ground", choices, at) { tooltip = "Laid as a full layer over the bedrock of a new map (the bedrock cannot be walked on)." };
         Skin(field); field.RegisterValueChangedCallback(e => NewGround = choices.IndexOf(e.newValue) == 0 ? "" : e.newValue); c.Add(field);

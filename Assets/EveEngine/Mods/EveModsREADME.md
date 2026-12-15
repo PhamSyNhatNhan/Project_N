@@ -80,16 +80,26 @@ Every content JSON of a pack states `"stage": "release"` or `"stage": "test"` be
 players get and `RegisterTest` the samples; `EveCodeMod` asks for both, empty is fine.
 Test content of a pack is not registered unless that pack's test content is on, so
 released content cannot name it: a release entry (or another pack) that names a test id in
-its JSON is refused at load, with the file, the entry and the id, even when test content is on. How a mod turns it on comes with plan stage S4.
+its JSON is refused at load, with the file, the entry and the id, even when test content is on.
+
+To try your own test content, in any PC build including the released game, name the mod in `Mods/enabled.json`:
+
+```json
+{ "schemaVersion": 1, "enabledMods": ["example_combat"], "testPacks": ["example_combat"] }
+```
+
+`testPacks` holds namespaces of enabled mods. Their test entries are loaded and offered in the game's lists.
+Naming the game itself, a mod that is not enabled, or a misspelled field is a load error. Everyone in a room needs the
+same `testPacks`. Example: `ExampleCombatMod` (`TestFighter.json` and `RegisterTest`).
 
 `show` on an entry (or `context.Register(definition, show)`) names the lists that offer
 it: absent = every list, `"none"` = no list but still usable, or an array of list ids.
-S1 stores it; the lists themselves come with stage S3. Plan: `Docs/ContentStagePlan.md`.
+The lists are the `lists` registry (`project_n:list.characters`, ...); an unknown list or a wrong kind is an error. Plan: `Docs/ContentStagePlan.md`.
 
 Mỗi tệp JSON của gói phải khai `stage`; thiếu thì báo lỗi kèm tên tệp. Đồ thử của gói
-không được đăng ký nếu gói đó chưa bật nội dung thử. Mục phát hành nhắc tới id đồ thử thì bị
-từ chối lúc nạp, kể cả khi đang bật. `show` đã được đọc và lưu, nhưng
-chưa danh sách nào dùng tới nó trước bước S3.
+không được đăng ký nếu gói đó chưa bật nội dung thử. Bật bằng `testPacks` trong `Mods/enabled.json` (mẫu ở trên), dùng được
+cả trên bản phát hành; đồ thử khi đó có mặt trong các danh sách của game. Mọi người trong phòng phải khai giống nhau. Mục phát hành nhắc tới id đồ thử thì bị
+từ chối lúc nạp, kể cả khi đang bật. `show` nêu danh sách lạ hoặc sai loại là lỗi khi nạp.
 
 ## SDK and example / SDK và ví dụ
 

@@ -11,24 +11,25 @@ public sealed class PNListedMode
     internal PNListedMode(EveId id, PNModeListing listing) { Id = id; Listing = listing; }
 }
 
-// EN: The modes the menu shows: registered modes with a listing (the Hall has none), the effective definition's listing winning over the
-//     original's, mobile builds limited to shipped content, ordered by Order then id. Mods register modes in code with a listing.
-// VI: Danh sách chế độ menu hiện: chế độ có listing, theo thứ tự; mobile chỉ nội dung gốc.
+// EN: The modes the menu shows: those offered in `project_n:list.modes` (the Hall is not), the effective definition's listing winning over the
+//     original's, mobile builds limited to shipped content, ordered by Order then id. The listing is only how a mode looks; an offered mode must have one.
+// VI: Danh sách chế độ menu hiện: chế độ có trong `project_n:list.modes`, theo thứ tự; mobile chỉ nội dung gốc.
 public static class PNModeCatalog
 {
     public static IReadOnlyList<PNListedMode> Listed(EveRegistryHub hub, bool mobile)
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));
-        var registry = hub.Get<PNModeDefinition>();
         var result = new List<PNListedMode>();
-        foreach (var original in registry.Snapshot().Values)
-        {
-            if (!PNModeListing.VisibleOn(original.Id, mobile)) continue;
-            var effective = registry.GetEffective(registry.ResolveIdentity(original.Id));
-            var listing = effective.Listing ?? original.Listing;
-            if (listing != null) result.Add(new PNListedMode(original.Id, listing));
-        }
+        foreach (var row in hub.List<PNModeDefinition>(PNContentLists.Modes))
+            if (PNModeListing.VisibleOn(row.Id, mobile)) result.Add(new PNListedMode(row.Id, ListingOf(hub, row)));
         return result.OrderBy(x => x.Listing.Order).ThenBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList().AsReadOnly();
     }
+
+    private static PNModeListing ListingOf(EveRegistryHub hub, EveListRow<PNModeDefinition> row)
+        => row.Definition.Listing ?? hub.Get<PNModeDefinition>().Get(row.Id).Listing
+            ?? throw new FormatException("Mode " + row.Id + " is offered in the menu and needs a listing (or register it with EveShow.Nowhere).");
+
+    // Run after sealing: every offered mode, test ones too, can be shown.
+    public static void Validate(EveRegistryHub hub) { foreach (var row in hub.List<PNModeDefinition>(PNContentLists.Modes, true)) ListingOf(hub, row); }
 }
 #endif

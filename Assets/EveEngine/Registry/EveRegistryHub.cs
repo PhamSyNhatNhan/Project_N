@@ -73,6 +73,7 @@ namespace EveEngine
             if (IsSealed) return;
             foreach (EveIRegistry registry in registries.Values)
                 if (registry is EveIBindingRegistry bindings) bindings.ValidateBindings();
+            ValidateShownLists();
             foreach (EveIRegistry registry in registries.Values) registry.Seal();
             IsSealed = true;
         }

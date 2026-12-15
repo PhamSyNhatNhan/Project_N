@@ -11,12 +11,14 @@ public sealed class PNRogueCatalog
     private readonly Dictionary<EveId, PNRogueConstellationDefinition> constellations = new Dictionary<EveId, PNRogueConstellationDefinition>();
     private readonly Dictionary<EveId, PNRogueItemDefinition> items = new Dictionary<EveId, PNRogueItemDefinition>();
     private readonly Dictionary<EveId, List<PNRogueItemDefinition>> byConstellation = new Dictionary<EveId, List<PNRogueItemDefinition>>();
+    private readonly HashSet<EveId> offered;
     private static readonly IReadOnlyList<PNRogueItemDefinition> none = Array.AsReadOnly(new PNRogueItemDefinition[0]);
     public IReadOnlyList<PNRogueConstellationDefinition> Constellations { get; }
     public IReadOnlyList<PNRogueItemDefinition> Items { get; }
 
-    private PNRogueCatalog(IEnumerable<PNRogueConstellationDefinition> allConstellations, IEnumerable<PNRogueItemDefinition> allItems)
+    private PNRogueCatalog(IEnumerable<PNRogueConstellationDefinition> allConstellations, IEnumerable<PNRogueItemDefinition> allItems, HashSet<EveId> offeredIds)
     {
+        offered = offeredIds;
         Constellations = Array.AsReadOnly(allConstellations.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray());
         Items = Array.AsReadOnly(allItems.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray());
         foreach (var c in Constellations) constellations.Add(c.Id, c);
@@ -34,8 +36,12 @@ public sealed class PNRogueCatalog
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));
         return new PNRogueCatalog(hub.RogueConstellations().Snapshot().Values,
-            hub.RogueSparks().Snapshot().Values.Cast<PNRogueItemDefinition>().Concat(hub.RogueLodestars().Snapshot().Values));
+            hub.RogueSparks().Snapshot().Values.Cast<PNRogueItemDefinition>().Concat(hub.RogueLodestars().Snapshot().Values),
+            new HashSet<EveId>(hub.List<PNRogueDefinition>(PNContentLists.RogueOffers).Select(x => x.Id)));
     }
+
+    // Whether this item may be drawn, sold or exchanged for: it and its constellation are in `project_n:list.rogue_offers`. An item that is not offered is still found, owned and loaded by id.
+    public bool Offers(PNRogueItemDefinition item) => item != null && offered.Contains(item.Id) && offered.Contains(item.Constellation);
 
     public bool TryConstellation(EveId id, out PNRogueConstellationDefinition constellation) => constellations.TryGetValue(id, out constellation);
     public PNRogueConstellationDefinition Constellation(EveId id) => constellations.TryGetValue(id, out var c) ? c : throw new KeyNotFoundException("Unknown constellation " + id);

@@ -602,7 +602,7 @@ internal sealed class PNBagView : IDisposable
         if (carrying)
         {
             var entry = EntryAt(held.Value.Where, held.Value.Index);
-            cursor.Show(entry?.Identity, entry?.Definition); cursor.style.visibility = Visibility.Visible;
+            cursor.Show(entry?.Identity ?? StackAt(held.Value.Where, held.Value.Index)?.Item, entry?.Definition, entry == null); cursor.style.visibility = Visibility.Visible;
             cursorCount.text = held.Value.Count > 1 ? held.Value.Count.ToString() : "";
         }
         Details();
@@ -620,7 +620,7 @@ internal sealed class PNBagView : IDisposable
         int count = stack?.Count ?? 0;
         bool taken = held.HasValue && held.Value.Where == slot.Where && held.Value.Index == slot.Index;
         if (taken) count -= held.Value.Count;
-        slot.Icon.Show(entry?.Identity, entry?.Definition);
+        slot.Icon.Show(entry?.Identity ?? stack?.Item, entry?.Definition, entry == null && stack != null);
         slot.Count.text = count > 1 ? count.ToString() : "";
         slot.Icon.style.opacity = taken && count <= 0 ? .35f : 1f;
         slot.Number.style.display = onBar && !phone ? DisplayStyle.Flex : DisplayStyle.None;
@@ -638,7 +638,16 @@ internal sealed class PNBagView : IDisposable
         if (IsOpen && lookedRecipe != null && RecipeDetails(lookedRecipe)) return;
         var at = looked ?? (Where.Bag, Selected);
         var entry = IsOpen ? EntryAt(at.Where, at.Index) : null;
-        details.style.visibility = entry == null ? Visibility.Hidden : Visibility.Visible;
+        var strange = IsOpen && entry == null ? StackAt(at.Where, at.Index) : null;
+        details.style.visibility = entry == null && strange == null ? Visibility.Hidden : Visibility.Visible;
+        if (strange != null)
+        {
+            // Kept as it is until content that knows it is loaded again; nothing can be done with it here.
+            detailIcon.Show(strange.Item, null, true);
+            detailName.text = PNLocalization.Text("project_n:refusal.unknown_item"); detailText.text = strange.Item.ToString();
+            upgradeButton.style.display = useButton.style.display = splitButton.style.display = dropButton.style.display = DisplayStyle.None;
+            return;
+        }
         if (entry == null) return;
         detailIcon.Show(entry.Identity, entry.Definition);
         var stack = StackAt(at.Where, at.Index);
@@ -695,6 +704,9 @@ internal sealed class PNBagView : IDisposable
     }
 
     // ---- crafting (IT7) ----
+    // The recipes stand under the character HUD of the same corner: portrait and bar end at 83, the Buff rows start at 48 (.player-hud, .hud-buffs).
+    internal static float CraftTop(float buffsHeight) => Math.Max(100f, 48f + buffsHeight + 14f);
+    private float craftTopShown = -1;
     private void Crafting(EveWorldContext world)
     {
         var craft = game.Crafting; var hub = game.Session.Registry;
@@ -717,7 +729,7 @@ internal sealed class PNBagView : IDisposable
         {
             craftSignature = key2;
             var book = PNRecipeBook.Of(hub);
-            var shown = book.All.Where(r =>
+            var shown = book.Offered.Where(r =>
             {
                 if (!r.Station.HasValue) return true;
                 var station = book.StationOf(r);
@@ -742,6 +754,7 @@ internal sealed class PNBagView : IDisposable
             signature = "";
         }
         craftColumn.style.display = IsOpen && recipeSlots.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+        float craftTop = CraftTop(owner.HudBuffsHeight); if (craftTop != craftTopShown) craftColumn.style.top = craftTopShown = craftTop;
         // Holding the button repeats, faster the longer it is held (Terraria's rhythm).
         if (holding != null)
         {

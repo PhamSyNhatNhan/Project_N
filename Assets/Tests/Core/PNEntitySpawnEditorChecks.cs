@@ -31,6 +31,8 @@ public sealed class PNEntitySpawnFixtureModule : EveIContentModule
         Crate = new GameObject("crate prefab"); Crate.SetActive(false); Crate.hideFlags = HideFlags.HideAndDontSave;
         Crate.AddComponent<EveEntityIdentity>(); Crate.AddComponent<PNCrateStat>(); Crate.AddComponent<EveEntityLoader>(); Crate.AddComponent<BoxCollider>();
         PNEntityPrefabs.Register("mymod:crate", Crate, "mymod");
+        // The table the crate's body names must exist (checked at content load); no rolls, so it gives nothing.
+        hub.LootTables().Register(new PNLootTableDefinition(EveId.Parse("mymod:crate_loot"), 0, 0, new[] { new PNLootEntry(null, EveId.Parse("project_n:loot.gem")) }));
         hub.GetOrCreate<EveCharacterDefinition>().Register(new EveCharacterDefinition(EveId.Parse("test:crate"), new[] { new EveInitialStat(PNContentIds.AttackPower, 1d) }, null, "", JObject.Parse("{'body':{'prefab':'mymod:crate','loot':'mymod:crate_loot'}}")));
         // An enemy body without skill or movement (those need prepared world navigation): the stat, the loader and a collider, for the pool reuse checks.
         if (Dummy != null) UnityEngine.Object.DestroyImmediate(Dummy);

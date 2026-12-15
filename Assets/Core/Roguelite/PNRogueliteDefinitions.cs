@@ -308,10 +308,9 @@ public sealed class PNRunDefinition : EveIIdentified
     public double ReviveHealth { get; }
     public PNRunVictory Victory { get; }
     // How the map is shown where it is chosen (Docs/RunSavePlan.md 5.2): `Art` is a Resources path like a playable character's art, `Description` a localization key; both may be empty.
-    // A hidden run is not offered on the map screen (an internal or test run); every other run needs a name.
+    // A run offered on the map screen (`project_n:list.runs`) needs a name; an internal one says `show: "none"` and may have none.
     public string Art { get; }
     public string Description { get; }
-    public bool Hidden { get; }
     // What a run of this map pays in stella when it is summed up (Docs/StellaPlan.md); null = nothing.
     public PNStellaRule Stella { get; }
     // The numbers of the Roguelite Buff of this run; null = the run has none (Docs/RogueBuffPlan.md).
@@ -320,7 +319,7 @@ public sealed class PNRunDefinition : EveIIdentified
     public IReadOnlyList<EveId> Features { get; }
     // The colour of the map's gate where it is chosen (red, green, blue, 0-255); null = the screen uses the mode's colour.
     public IReadOnlyList<int> Accent { get; }
-    public PNRunDefinition(EveId id, string name, IEnumerable<EveId> floors, int startShards, double reviveHealth, PNRunVictory victory, string art = "", string description = "", bool hidden = false, PNStellaRule stella = null, PNRogueRunRules rogue = null, IEnumerable<EveId> features = null, IReadOnlyList<int> accent = null)
+    public PNRunDefinition(EveId id, string name, IEnumerable<EveId> floors, int startShards, double reviveHealth, PNRunVictory victory, string art = "", string description = "", PNStellaRule stella = null, PNRogueRunRules rogue = null, IEnumerable<EveId> features = null, IReadOnlyList<int> accent = null)
     {
         var declared = (features ?? Array.Empty<EveId>()).ToArray();
         if (declared.Length > PNRunFeatures.MaxDeclared || declared.Any(x => !x.IsValid || x.ToString().Length > PNRogueliteLimits.MaxText) || declared.Distinct().Count() != declared.Length) throw new FormatException("run features are at most " + PNRunFeatures.MaxDeclared + " valid, different ids.");
@@ -336,22 +335,20 @@ public sealed class PNRunDefinition : EveIIdentified
         if (!System.Enum.IsDefined(typeof(PNRunVictory), victory)) throw new FormatException("run victory is unknown.");
         description = description ?? "";
         if (description.Length > PNRogueliteLimits.MaxText || description.Length > 0 && !EveId.TryParse(description, out _)) throw new FormatException("a run description is a namespaced localization key of at most " + PNRogueliteLimits.MaxText + " characters.");
-        if (!hidden && name.Length == 0) throw new FormatException("a run that is not hidden needs a name (it is offered on the map screen).");
         Id = id; Name = name; Floors = list.AsReadOnly(); StartShards = startShards; ReviveHealth = reviveHealth; Victory = victory;
         if (accent != null && (accent.Count != 3 || accent.Any(x => x < 0 || x > 255))) throw new FormatException("a run accent is three integers from 0 to 255.");
         Accent = accent == null ? null : Array.AsReadOnly(accent.ToArray());
-        Art = string.IsNullOrEmpty(art) ? "" : EveResourcePath.Validate(art); Description = description; Hidden = hidden; Stella = stella; Rogue = rogue; Features = Array.AsReadOnly(declared);
+        Art = string.IsNullOrEmpty(art) ? "" : EveResourcePath.Validate(art); Description = description; Stella = stella; Rogue = rogue; Features = Array.AsReadOnly(declared);
     }
     public static PNRunDefinition Parse(JObject obj, EveId id)
     {
-        PNBuffContentBatch.Fields(obj, "id", "name", "floors", "startShards", "reviveHealth", "victory", "art", "description", "hidden", "stella", "rogue", "features", "accent");
-        if (obj["hidden"] != null && obj["hidden"].Type != JTokenType.Boolean) throw new FormatException("run hidden must be true or false.");
+        PNBuffContentBatch.Fields(obj, "id", "name", "floors", "startShards", "reviveHealth", "victory", "art", "description", "stella", "rogue", "features", "accent");
         if (obj["stella"] != null && !(obj["stella"] is JObject)) throw new FormatException("run stella must be an object.");
         foreach (var required in new[] { "floors", "startShards", "reviveHealth", "victory" }) if (obj[required] == null) throw new FormatException("run " + required + " is required.");
         return new PNRunDefinition(id, PNBuffContentBatch.OptionalString(obj, "name"), PNRogueliteParse.ArrayIn(obj, "floors", 1, PNRogueliteLimits.RunFloors).Select(x => PNRogueliteParse.Id(x, "run floor")),
             PNRogueliteParse.IntegerIn(obj, "startShards", 0, PNRogueliteLimits.MaxShards), PNBuffContentBatch.Number(obj, "reviveHealth"),
             PNRogueliteParse.Enum(obj, "victory", ("last_room_cleared", PNRunVictory.LastRoomCleared)),
-            PNBuffContentBatch.OptionalString(obj, "art"), PNBuffContentBatch.OptionalString(obj, "description"), obj["hidden"] != null && obj.Value<bool>("hidden"),
+            PNBuffContentBatch.OptionalString(obj, "art"), PNBuffContentBatch.OptionalString(obj, "description"),
             obj["stella"] is JObject stella ? PNStellaRule.Parse(stella) : null, obj["rogue"] != null ? PNRogueRunRules.Parse(obj["rogue"]) : null,
             obj["features"] != null ? PNRogueliteParse.ArrayIn(obj, "features", 0, PNRunFeatures.MaxDeclared).Select(x => PNRogueliteParse.Id(x, "run feature")) : null,
             obj["accent"] != null ? PNRogueliteParse.ArrayIn(obj, "accent", 3, 3).Select(x => x.Type == JTokenType.Integer ? (int)x : throw new FormatException("run accent holds integers.")).ToList() : null);

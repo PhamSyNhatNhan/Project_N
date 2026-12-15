@@ -16,11 +16,12 @@ internal sealed class PNItemIcon : VisualElement
         style.display = DisplayStyle.None;
         generateVisualContent += Draw;
     }
-    public void Show(EveId? item, PNItemDefinition definition)
+    // An item the loaded content does not know (a save made with other content) shows the plain ring, whatever its id says: the slot is not empty.
+    public void Show(EveId? item, PNItemDefinition definition, bool unknown = false)
     {
         string id = item.HasValue ? item.Value.ToString() : null;
         if (id == shown) return;
-        shown = id; shape = item.HasValue ? item.Value.Path : "";
+        shown = id; shape = unknown ? "?" : item.HasValue ? item.Value.Path : "";
         var texture = definition != null && !string.IsNullOrEmpty(definition.Icon) ? Resources.Load<Texture2D>(definition.Icon) : null;
         style.backgroundImage = texture != null ? new StyleBackground(texture) : new StyleBackground(StyleKeyword.None);
         if (texture != null) shape = "";

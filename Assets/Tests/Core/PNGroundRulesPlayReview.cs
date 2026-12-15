@@ -273,6 +273,66 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
             Kill(body);
         }
 
+        // ---- the edge of the world (Docs/ToolWorkPlan.md TW0): this map is land up to its rim ----
+        yield return Edge("a walker going west", new Vector3(1, .02f, 20), Vector3.left, 3f, false);
+        yield return Edge("a walker going south", new Vector3(20, .02f, 1), Vector3.back, 3f, false);
+        yield return Edge("a walker going east", new Vector3(31, .02f, 12), Vector3.right, 3f, false);
+        yield return Edge("a walker going north", new Vector3(12, .02f, 31), Vector3.forward, 3f, false);
+        yield return Edge("a walker going into the corner", new Vector3(31, .02f, 31), new Vector3(1, 0, 1).normalized, 3f, false);
+        yield return Edge("a flyer", new Vector3(31, .02f, 20), Vector3.right, 3f, true);
+        yield return Edge("a body thrown at 60 m/s", new Vector3(26, .02f, 20), Vector3.right, 60f, false);
+        {
+            bool shot = physics.Raycast(new Vector3(30, 1, 20), Vector3.right, out _, 10, 1 << PNLayers.Wall, QueryTriggerInteraction.Ignore);
+            Check(!shot, "a ray that looks for walls only (projectiles) does not meet the edge");
+            var body = Body("put outside", new Vector3(30, .02f, 20), out var traversal, out var rigidbody);
+            yield return Settle(10);
+            Teleport(rigidbody, new Vector3(45, -6, 20));
+            yield return Until(() => traversal.Falls > 0, 2, "a body put outside the world comes back");
+            yield return Settle(10);
+            var back = rigidbody.position;
+            Check(Mathf.Abs(back.x - 30.25f) < .3f && Mathf.Abs(back.z - 20.25f) < .3f && back.y > -.1f && back.y < .5f, "to its last safe cell, on the floor: " + back.ToString("F2"));
+            Kill(body);
+            body = Body("born outside", new Vector3(-9, -3, 20), out traversal, out rigidbody);
+            yield return Until(() => traversal.Falls > 0, 2, "a body that never stood inside is brought in");
+            yield return Settle(10); back = rigidbody.position;
+            Check(back.x > 0 && back.x < 1.5f && Mathf.Abs(back.z - 20) < 1.5f && back.y > -.1f, "to the nearest standable cell: " + back.ToString("F2"));
+            Kill(body);
+        }
+        {
+            // The same for a real enemy: its Move carries it back.
+            var root = Enemy(new Vector3(30, .02f, 20), out _, out var traversal, out var loader);
+            yield return Until(() => loader.IsReady, 20, "the enemy at the edge is loaded");
+            yield return Settle(10);
+            var rigidbody = root.GetComponent<Rigidbody>();
+            Teleport(rigidbody, new Vector3(45, -6, 20));
+            yield return Until(() => traversal.Falls > 0, 2, "a real enemy put outside the world comes back");
+            yield return Settle(10);
+            var back = rigidbody.position;
+            Check(traversal.Falls == 1 && back.x > 29 && back.x < 31.8f && Mathf.Abs(back.z - 20) < 1 && back.y > -.1f && back.y < .5f, "once, to its last safe cell on the floor: " + back.ToString("F2"));
+            loader.Unload(); Kill(root);
+        }
+        {
+            // Dashes and every other skill motion are stopped by this sweep, whoever they are told to pass through.
+            var body = Body("dash", new Vector3(30, .02f, 20), out _, out _);
+            yield return Settle(3);
+            var hits = new RaycastHit[16];
+            float way = PNBodyMotion.Clip(body.scene, body.GetComponent<CapsuleCollider>(), body.transform, Vector3.right, 8f, PNMotionActorCollision.IgnoreAllActors, .03f, ref hits, out _);
+            Check(way > 1.5f && way < 1.85f, "an 8 m dash from 2 m before the edge is cut to " + way.ToString("F2") + " m");
+            Kill(body);
+        }
+        {
+            var containers = new PNContainerService(session, Path.Combine(output, "profile")); var drops = new PNDropService(session, containers);
+            try
+            {
+                var list = drops.Enable(world, controller.Placements, false, false, 1);
+                var item = new PNItemStack(EveId.Parse("project_n:wood"), 1); bool inside = true;
+                for (int k = 0; k < 20; k++) drops.Spawn(world, item, new Vector3(k % 2 == 0 ? 31.95f : .05f, 0, k % 3 == 0 ? 31.95f : .05f));
+                foreach (var d in list.All) inside &= d.X >= .29f && d.Z >= .29f && d.X <= 31.71f && d.Z <= 31.71f;
+                Check(inside && list.All.Any(), "what drops at the corners lies inside the world (" + list.All.Count() + " heaps)");
+            }
+            finally { drops.Dispose(); containers.Dispose(); }
+        }
+
         // ---- a real enemy walks around the lake and along the river bank ----
         var lease = PNWorldNavigation.Find(world);
         Check(lease != null && !lease.TryProject(lakeCentre, .1f, out _) && lease.TryProject(new Vector3(16, 0, 9), .3f, out _), "the navigation has the lake as rock");
@@ -322,6 +382,23 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Kill(body);
     }
 
+    // Drives a body at the edge of the world for 2 s: it stays inside, on the floor, and the fall rule has nothing to do.
+    private IEnumerator Edge(string name, Vector3 from, Vector3 direction, float speed, bool fly)
+    {
+        var body = Body(name, from, out var traversal, out var rigidbody);
+        yield return Settle(5);
+        if (fly) traversal.Push(PNTerrainIds.Air);
+        bool outside = false; float lowest = 0, reached = 0;
+        for (float t = 0; t < 2; t += Time.fixedDeltaTime)
+        {
+            Drive(rigidbody, direction, speed); yield return new WaitForFixedUpdate();
+            var p = rigidbody.position; lowest = Mathf.Min(lowest, p.y); reached = Mathf.Max(reached, Vector3.Dot(p - from, direction));
+            if (p.x < 0 || p.z < 0 || p.x > data.Width * data.CellSize || p.z > data.Depth * data.CellSize) outside = true;
+        }
+        Check(!outside && lowest > -.1f && reached > .5f && traversal.Falls == 0, name + " reaches the edge of the world and stays inside at " + rigidbody.position.ToString("F2") + " (lowest " + lowest.ToString("F2") + ")");
+        Kill(body);
+    }
+
     // Drives a body at a slant into a bank for 2.5 s: it must slide along it (`moved`), never come closer than its radius minus a little, never stand on stone and never fall.
     private IEnumerator Slide(string name, Vector3 from, Vector3 direction, Func<Vector3, float> edgeDistance, float radius, Func<Vector3, Vector3, bool> moved, bool frictionless = false)
     {
@@ -343,8 +420,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Kill(body); if (slippery != null) Destroy(slippery);
     }
 
-    // A real enemy (production stat, Move, Seeker and its base-content character) goes to a goal; it must arrive and never stand on a stone point. `longer` > 0: the route must be at least that long (a detour).
-    private IEnumerator Walk(Vector3 from, Vector3 to, string name, float longer)
+    private GameObject Enemy(Vector3 from, out PNEnemyMove move, out PNTraversal traversal, out EveEntityLoader loader)
     {
         var root = new GameObject("Ground rules enemy") { layer = 7 }; root.SetActive(false); actors.Add(root);
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, world.PhysicsOwner); root.transform.position = from;
@@ -352,9 +428,16 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         root.AddComponent<PNEnemyStat>(); var rigidbody = root.AddComponent<Rigidbody>(); rigidbody.constraints = RigidbodyConstraints.FreezeRotation;
         var capsule = root.AddComponent<CapsuleCollider>(); capsule.radius = BodyRadius; capsule.height = 1.4f; capsule.center = Vector3.up * .7f;
         root.AddComponent<EveTimeScale>().MinScale = 0;
-        var traversal = PNTraversal.Begin(root, session.Registry, PNTerrainIds.Ground);
-        var move = root.AddComponent<PNEnemyMove>(); move.GroundLayers = 1 << 13; move.CanJump = false;
-        var loader = root.AddComponent<EveEntityLoader>(); loader.Load(session.Registry); root.SetActive(true);
+        traversal = PNTraversal.Begin(root, session.Registry, PNTerrainIds.Ground);
+        move = root.AddComponent<PNEnemyMove>(); move.GroundLayers = 1 << 13; move.CanJump = false;
+        loader = root.AddComponent<EveEntityLoader>(); loader.Load(session.Registry); root.SetActive(true);
+        return root;
+    }
+
+    // A real enemy (production stat, Move, Seeker and its base-content character) goes to a goal; it must arrive and never stand on a stone point. `longer` > 0: the route must be at least that long (a detour).
+    private IEnumerator Walk(Vector3 from, Vector3 to, string name, float longer)
+    {
+        var root = Enemy(from, out var move, out var traversal, out var loader);
         yield return Until(() => loader.IsReady, 20, "the enemy for " + name + " is loaded");
         yield return null; yield return null;
         var navigation = move.GoTo(to, .15f); float t0 = Time.time; Vector3[] route = null; bool onStone = false; float closest = float.MaxValue;
@@ -370,7 +453,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         float distance = Vector2.Distance(new Vector2(move.Body.position.x, move.Body.position.z), new Vector2(to.x, to.z));
         Note("enemy " + name + ": " + navigation.Status + " " + navigation.EndReason + " in " + (Time.time - t0).ToString("F1") + " s, route " + length.ToString("F1") + " m, closest to a bank " + closest.ToString("F3") + " m, ends " + distance.ToString("F2") + " m from the goal");
         Check(navigation.Status == PNEnemyNavigationStatus.Arrived && distance <= .5f && !onStone && traversal.Falls == 0 && (longer <= 0 || length >= longer), "a real enemy goes " + name + ", arrives, never stands on stone and never falls" + (longer > 0 ? " (route " + length.ToString("F1") + " m, a detour)" : ""));
-        loader.Unload(); identity.ResetIdentity(); actors.Remove(root); Destroy(root);
+        loader.Unload(); Kill(root);
         yield return null;
     }
 }

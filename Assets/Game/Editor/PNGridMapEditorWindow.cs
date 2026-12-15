@@ -51,6 +51,11 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
     private PNPlaceableDefinition[] things = new PNPlaceableDefinition[0];
     private bool[] walkable = new bool[0];
     private string[] groundNames = new string[0], thingNames = new string[0];
+    // What the palettes and pickers offer: the ids the map lists allow, test content always among them (it carries a label). The arrays above hold everything a map may already use.
+    private readonly HashSet<string> offered = new HashSet<string>(StringComparer.Ordinal), testIds = new HashSet<string>(StringComparer.Ordinal);
+    private IEnumerable<string> Offer<T>(EveId list) where T : class, EveIIdentified
+        => hub.List<T>(list, true).Select(row => { string id = row.Id.ToString(); offered.Add(id); if (row.IsTest) testIds.Add(id); return id; });
+    private string TestNote(string id) => testIds.Contains(id) ? "\nTest content: not in the released game" : "";
 
     public PNGridMapDoc Doc { get; private set; }
     public string FilePath { get; private set; }
@@ -124,6 +129,8 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             groundContent = PNGridMapContent.From(hub);
             FreeGroundPreview();
             grounds = hub.Grounds().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
+            offered.Clear(); testIds.Clear();
+            _ = Offer<PNGroundDefinition>(PNContentLists.MapGrounds).Count() + Offer<PNPlaceableDefinition>(PNContentLists.MapThings).Count();
             walkable = grounds.Select(x => x.Walkable).ToArray();
             groundNames = grounds.Select(x => x.Id.ToString()).ToArray();
             FreeThumbs();
@@ -131,10 +138,11 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
             if (GroundIndex <= 0 || GroundIndex >= grounds.Length || !grounds[GroundIndex].Walkable)
             {
                 int start = Array.IndexOf(groundNames, NewGround);
-                GroundIndex = start >= 0 ? start : Math.Max(0, Array.FindIndex(grounds, g => g.Visible && g.Walkable));
+                GroundIndex = start >= 0 ? start : Math.Max(0, Array.FindIndex(grounds, g => g.Visible && g.Walkable && offered.Contains(g.Id.ToString())));
             }
             things = hub.Instances().Snapshot().Values.OfType<PNPlaceableDefinition>().OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
             thingNames = things.Select(x => x.Id.ToString()).ToArray();
+            if (ThingIndex < 0 || ThingIndex >= things.Length || !offered.Contains(thingNames[ThingIndex])) ThingIndex = Math.Max(0, Array.FindIndex(thingNames, offered.Contains));
             bodyKey = "";   // the dock's cards and palette are built again with the new content
             return true;
         }

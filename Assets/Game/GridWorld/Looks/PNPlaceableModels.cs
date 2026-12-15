@@ -275,18 +275,60 @@ public static class PNPlaceableModels
         return true;
     }
 
+    // A tool's small picture of a pack's model (glTF; null for a bundle's model, which the Editor does not load): `size` pixels square, seen like the game's camera sees it (parallel, pitch 50),
+    // turned by `turns` quarters, its flat face tones but no ink. The session's loaded models are not touched. The caller owns the texture.
+    public static Texture2D Picture(PNLookModel source, int turns, int size)
+    {
+        if (source.IsBundle) return null;
+        string folder = source.Path.Contains("/") ? source.Path.Substring(0, source.Path.LastIndexOf('/') + 1) : "";
+        long meshBytes = MeshBytes, textureBytes = TextureBytes;
+        var model = Make(new Entry { Source = source }, PNGltf.Read(PNVisualPacks.Read(source.Pack, source.Path), relative => PNVisualPacks.Read(source.Pack, folder + relative), source.ToString()), null, null);
+        MeshBytes = meshBytes; TextureBytes = textureBytes;
+        int solid = Shader.PropertyToID("_PNModelSolid"), shade = Shader.PropertyToID("_PNShade"), fade = Shader.PropertyToID("_PNLookFadeDepth");
+        Vector4 solidWas = Shader.GetGlobalVector(solid), shadeWas = Shader.GetGlobalVector(shade), fadeWas = Shader.GetGlobalVector(fade);
+        var previous = RenderTexture.active; var target = RenderTexture.GetTemporary(size, size, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, 4); var commands = new CommandBuffer { name = "PN model picture" };
+        try
+        {
+            var turn = Quaternion.Euler(0, 90f * turns, 0); var tilt = Quaternion.Euler(50, 0, 0); var b = model.Bounds; var middle = new Vector3(b.X0 + b.X1, b.Y0 + b.Y1, b.Z0 + b.Z1) * .5f;
+            var box = new Bounds(); // of the turned model, as the tilted camera sees it
+            for (int i = 0; i < 8; i++) box.Encapsulate(Quaternion.Inverse(tilt) * (turn * (new Vector3((i & 1) == 0 ? b.X0 : b.X1, (i & 2) == 0 ? b.Y0 : b.Y1, (i & 4) == 0 ? b.Z0 : b.Z1) - middle)));
+            float half = Mathf.Max(box.extents.x, box.extents.y, .01f) * 1.04f, reach = box.extents.z + 1f;
+            var view = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(tilt * new Vector3(0, 0, -reach), tilt, Vector3.one).inverse;
+            commands.SetRenderTarget(target); commands.ClearRenderTarget(true, true, Color.clear);
+            commands.SetViewProjectionMatrices(view, Matrix4x4.Ortho(-half, half, -half, half, 0, reach * 2));
+            commands.SetGlobalVector(solid, new Vector4(0, 1, 0, 0)); commands.SetGlobalVector(shade, new Vector4(PNDrawnShadows.Direction.x, PNDrawnShadows.Direction.y, 0, 0)); commands.SetGlobalVector(fade, Vector4.zero);
+            for (int s = 0; s < model.Materials.Length; s++) commands.DrawMesh(model.Mesh, Matrix4x4.Rotate(turn) * Matrix4x4.Translate(-middle), model.Materials[s], s, model.Materials[s].FindPass("Model"));
+            Graphics.ExecuteCommandBuffer(commands);
+            var plain = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            try
+            {
+                Graphics.Blit(target, plain); RenderTexture.active = plain;
+                var picture = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, name = "picture of " + source };
+                picture.ReadPixels(new Rect(0, 0, size, size), 0, 0); picture.Apply(false, false); return picture;
+            }
+            finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(plain); }
+        }
+        finally
+        {
+            RenderTexture.active = previous; RenderTexture.ReleaseTemporary(target); commands.Release(); Free(model);
+            Shader.SetGlobalVector(solid, solidWas); Shader.SetGlobalVector(shade, shadeWas); Shader.SetGlobalVector(fade, fadeWas);
+        }
+    }
+
     public static void Invalidate() { Release(); hub = null; }
+
+    private static void Free(Model model)
+    {
+        if (model.Mesh != null) UnityEngine.Object.DestroyImmediate(model.Mesh);
+        foreach (var m in model.Materials ?? new Material[0]) if (m != null) UnityEngine.Object.DestroyImmediate(m);
+        foreach (var t in model.Textures) if (t != null) UnityEngine.Object.DestroyImmediate(t);
+    }
 
     public static void Release()
     {
         PNPlaceableModelInk.ResetInks();
         foreach (var entry in pending) { try { entry.Lease?.Dispose(); } catch (Exception error) { Debug.LogWarning("Placeable model bundle release: " + error.Message); } entry.Lease = null; }
-        foreach (var model in models.Values)
-        {
-            if (model.Mesh != null) UnityEngine.Object.DestroyImmediate(model.Mesh);
-            foreach (var m in model.Materials ?? new Material[0]) if (m != null) UnityEngine.Object.DestroyImmediate(m);
-            foreach (var t in model.Textures) if (t != null) UnityEngine.Object.DestroyImmediate(t);
-        }
+        foreach (var model in models.Values) Free(model);
         models.Clear(); broken.Clear(); pending.Clear(); next = 0; ready = false; LoadMilliseconds = 0; MeshBytes = 0; TextureBytes = 0;
     }
 }

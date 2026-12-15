@@ -34,6 +34,8 @@ public static class PNDropLimits
     public const float InterestRadius = 32f;
     public const float LeaveRadius = 36f;
     public const float MaxCoordinate = 100000f;
+    // Metres a drop keeps from the edge of a grid world.
+    public const float EdgeMargin = 0.3f;
     public const int MaxEntriesPerPacket = 32;
     public const int MaxPacketBytes = 8192;
     public const int PacketsPerFrame = 4;

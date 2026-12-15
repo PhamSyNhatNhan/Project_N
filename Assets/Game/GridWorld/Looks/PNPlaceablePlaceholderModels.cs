@@ -45,6 +45,52 @@ public static class PNPlaceablePlaceholderModels
         return new Piece { Name = name, Positions = b.Positions, Normals = b.Normals, Uvs = b.Uvs, Indices = b.Indices, Colour = colour, Texture = texture };
     }
 
+    // One side of the hand-drawn crate: four big plain boards of slightly different brown, uneven gaps, a few long strokes of grain; no fine regular pattern.
+    public static Texture2D HandBoards()
+    {
+        const int n = 256; var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "crate_hand_boards" }; var px = new Color32[n * n];
+        var tones = new[] { new Color(.74f, .54f, .34f), new Color(.79f, .59f, .38f), new Color(.71f, .51f, .32f), new Color(.77f, .57f, .35f) };
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+        {
+            float bend = (Mathf.PerlinNoise(x * .018f, 3.1f) - .5f) * 9f, at = (y + bend) / 64f; int board = Mathf.Clamp(Mathf.FloorToInt(at), 0, 3); float inside = at - board;
+            var c = tones[board];
+            if (board > 0 && inside < .055f + .03f * Mathf.PerlinNoise(x * .05f, board * 7f)) c = new Color(.33f, .22f, .15f);
+            else for (int k = 0; k < 2; k++)
+            {
+                float start = Mathf.PerlinNoise(board * 5.3f, k * 3.7f) * 150f, line = .3f + .36f * k + .05f * Mathf.Sin(x * .03f + board * 2f + k);
+                if (x > start && x < start + 90f && Mathf.Abs(inside - line) < .02f) c = Color.Lerp(c, new Color(.45f, .3f, .19f), .75f);
+            }
+            c.a = 1; px[y * n + x] = c;
+        }
+        t.SetPixels32(px); t.Apply(); return t;
+    }
+
+    // A box whose corners are a little off, as a hand would draw it.
+    private static Piece HandBox(string name, int seed, float w, float h, float d, float x, float y0, float z, Color colour, Texture2D texture, float off)
+    {
+        var piece = Box(name, w, h, d, x, y0, z, colour, texture); var p = piece.Positions;
+        for (int i = 0; i < p.Length; i += 3)
+        {
+            int corner = seed * 8 + (p[i] > x ? 1 : 0) + (p[i + 1] > y0 + h * .5f ? 2 : 0) + (p[i + 2] > z ? 4 : 0);
+            float Off(int axis) => (Mathf.Repeat(Mathf.Sin(corner * 12.9898f + axis * 78.233f) * 43758.547f, 1f) - .5f) * 2f * off;
+            p[i] += Off(0); if (p[i + 1] > y0 + .001f || y0 > .05f) p[i + 1] += Off(1); p[i + 2] += Off(2);
+        }
+        return piece;
+    }
+
+    // The same crate by the drawing rules for models (Docs/PlaceablePlan.md 10.31): real beams around plain boards, uneven corners.
+    private static List<Piece> HandCrate()
+    {
+        var beam = new Color(.56f, .37f, .22f); var list = new List<Piece> { HandBox("boards", 1, .8f, .8f, .8f, 0, .05f, 0, Color.white, HandBoards(), .008f) }; int seed = 2;
+        foreach (int sx in new[] { -1, 1 }) foreach (int sz in new[] { -1, 1 }) list.Add(HandBox("post", seed++, .14f, .9f, .14f, sx * .38f, 0, sz * .38f, beam, null, .012f));
+        foreach (float y in new[] { .015f, .755f }) foreach (int s in new[] { -1, 1 })
+        {
+            list.Add(HandBox("beam_x", seed++, .66f, .125f, .11f, 0, y, s * .38f, beam, null, .012f));
+            list.Add(HandBox("beam_z", seed++, .11f, .125f, .66f, s * .38f, y, 0, beam, null, .012f));
+        }
+        return list;
+    }
+
     // name -> parts (game coordinates, bottom at 0, forward toward -z)
     public static Dictionary<string, List<Piece>> All()
     {
@@ -60,6 +106,7 @@ public static class PNPlaceablePlaceholderModels
                 Box("rail_r", 1f, .45f, .08f, 0, 0, .39f, new Color(.42f, .55f, .7f), null),
                 Box("arrow", .16f, .1f, .16f, .3f, .42f, 0, new Color(.9f, .75f, .25f), null),
             },
+            ["crate_hand"] = HandCrate(),
         };
     }
 
@@ -131,7 +178,7 @@ public static class PNPlaceablePlaceholderModels
                 names.Add(path);
             }
             Directory.CreateDirectory(outputDirectory);
-            var build = new UnityEditor.AssetBundleBuild { assetBundleName = BundleName, assetNames = names.ToArray(), addressableNames = new[] { "crate", "conveyor" } };
+            var build = new UnityEditor.AssetBundleBuild { assetBundleName = BundleName, assetNames = names.ToArray(), addressableNames = new List<string>(All().Keys).ToArray() };
             UnityEditor.BuildPipeline.BuildAssetBundles(outputDirectory, new[] { build }, UnityEditor.BuildAssetBundleOptions.None, UnityEditor.BuildTarget.StandaloneWindows64);
             return Path.Combine(outputDirectory, BundleName);
         }

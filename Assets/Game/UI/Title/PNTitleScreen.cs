@@ -17,7 +17,7 @@ internal sealed class PNTitleScreen : MonoBehaviour
     private PNTitleLoadingVisual artwork;
     private VisualElement column;
     private Button start, settingsButton, quit;
-    private Label error;
+    private Label error, errorReason;
     private bool started;
     private bool preparing;
     private PNSettingsView settingsView;
@@ -64,9 +64,18 @@ internal sealed class PNTitleScreen : MonoBehaviour
         navigation=new PNTitleButtonFeedback.Navigation(column,new[]{start,settingsButton,quit});
         error = new Label { name = "pn-title-error", pickingMode = PickingMode.Ignore };
         error.style.color = new Color(.55f, .27f, .27f); error.style.fontSize = 15; error.style.whiteSpace = WhiteSpace.Normal;
-        error.style.unityTextAlign = TextAnchor.MiddleCenter; error.style.marginTop = 14; error.style.display = DisplayStyle.None;
+        error.style.unityTextAlign = TextAnchor.MiddleCenter; error.style.display = DisplayStyle.None;
         PNTitleLoadingFonts.Apply(error);
-        column.Add(error);
+        // Above the buttons and wider than them: below there is no room left for a reason of several lines. It is laid over the column, so the buttons never move.
+        var errors = new VisualElement { name = "pn-title-errors", pickingMode = PickingMode.Ignore };
+        errors.style.position = Position.Absolute; errors.style.bottom = Length.Percent(100); errors.style.left = -270; errors.style.right = -270;
+        errors.Add(error); column.Add(errors);
+        // Why the content did not load (the first line, as it was reported): a wrong mod or enabled.json can only be put right when it is named.
+        errorReason = new Label { name = "pn-title-error-reason", pickingMode = PickingMode.Ignore, enableRichText = false };
+        errorReason.style.color = new Color(.45f, .32f, .32f); errorReason.style.fontSize = 13; errorReason.style.whiteSpace = WhiteSpace.Normal;
+        errorReason.style.unityTextAlign = TextAnchor.MiddleCenter; errorReason.style.marginTop = 4; errorReason.style.display = DisplayStyle.None;
+        PNTitleLoadingFonts.Apply(errorReason);
+        errors.Add(errorReason);
         backdrop.Root.Add(column);
         start.schedule.Execute(() => start.Focus());
         PNLocalizationUI.Bind(start,"project_n:ui.start");
@@ -107,7 +116,7 @@ internal sealed class PNTitleScreen : MonoBehaviour
     {
         if(!PNLocalization.IsReady){if(!preparing)StartCoroutine(InitializeLanguage());return;}
         if (started) return;
-        started = true; error.style.display = DisplayStyle.None;
+        started = true; error.style.display = DisplayStyle.None; errorReason.style.display = DisplayStyle.None;
         // The buttons stay out of reach while the loading screen is up: it only draws, it does not take input.
         column.SetEnabled(false);
         PNGameFlow.StartBoot(PNGameBootstrap.PendingTarget ?? PNGameBootstrap.AutoStart ?? PNBootTarget.Hall);
@@ -125,6 +134,8 @@ internal sealed class PNTitleScreen : MonoBehaviour
         {
             started = false; column.SetEnabled(true);
             PNLocalizationUI.Bind(error,"project_n:error.boot_failed"); error.style.display = DisplayStyle.Flex;
+            string reason = PNGameFlow.BootFailure.Split('\n')[0].Trim();
+            errorReason.text = reason.Length > 260 ? reason.Substring(0, 260) + "..." : reason; errorReason.style.display = DisplayStyle.Flex;
             PNLocalizationUI.Bind(start,"project_n:ui.retry"); start.Focus();
         }
     }

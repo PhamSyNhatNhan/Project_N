@@ -8,13 +8,12 @@
       "data": {
         "playable": {
           "name": "Rig creature test",
-          "description": "A free rig (does not extend the humanoid) drawn by the rig puppet (Docs/VisualRigRuntimeImplementationPlan.md R0). Movement only; hidden unless the testing switch allows forbidden characters.",
+          "description": "A free rig (does not extend the humanoid) drawn by the rig puppet (Docs/VisualRigRuntimeImplementationPlan.md R0). Movement only; test content.",
           "accent": [
             111,
             184,
             168
           ],
-          "availability": "forbidden",
           "prefab": "visual_test"
         },
         "body": {

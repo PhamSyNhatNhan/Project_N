@@ -11,7 +11,7 @@ using UnityEngine.Rendering;
 //     chunk mesh for a short shake in the LOOSE mesh (rebuilt every frame, a handful of things) and goes back. Lying-flat things (rugs) have their own see-through mesh per chunk, drawn before the
 //     puppets. The followed character's screen rectangle and distance go to the shader each frame (the dot-grid fade); the camera pitch too. Every machine draws its own copy; nothing is sent.
 //     Which way was chosen and why (chunk meshes, not GPU instancing): Docs/PlaceablePlan.md 10.4.
-//     PL7: the map's decor (PNGridWorldData.DecorOf, no id) goes into the same chunk meshes, rebuilt when the chunk's decor changes; a decor whose look is a 3D model is not drawn yet.
+//     PL7: the map's decor (PNGridWorldData.DecorOf, no id) goes into the same chunk meshes, rebuilt when the chunk's decor changes; a decor whose look is a 3D model goes to the model view (10.32).
 // VI: Vẽ vật đặt có `look` trong một world lưới: tĩnh gom một lưới mỗi chunk, vật bị đánh tách ra vẽ riêng một lúc; thảm vẽ trong suốt trước con rối. Mỗi máy tự vẽ.
 public sealed class PNPlaceableLookView : MonoBehaviour
 {
@@ -113,15 +113,19 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private void AddDecor(int index, bool flat)
     {
         if (resolveDecor == null) return;
+        var decorModels = new List<(PNPlacedObject, float)>();
         foreach (var d in data.DecorOf(index))
         {
             var definition = resolveDecor(d.Definition);
             if (definition?.Settings.Small == null || !definition.Settings.Decor) { if (decorWarned.Add(d.Definition)) Debug.LogWarning("Decor " + d.Definition + " is not a registered decor placeable; it is not drawn."); continue; }
             var look = definition.Settings.Look;
-            if (look == null || look.IsModel || look.Flat != flat || !PNPlaceableLooks.Drawable(definition)) continue;
+            // 10.32: a decor with a model look goes to the model view, once per rebuild of the chunk
+            if (look != null && look.IsModel) { if (!flat) decorModels.Add((PNPlacedObject.PreviewSmall(definition, d.Px, d.Pz, d.Direction, data.GroundFactor, d.Style), d.LiftMetres)); continue; }
+            if (look == null || look.Flat != flat || !PNPlaceableLooks.Drawable(definition)) continue;
             AddQuad(PNPlacedObject.PreviewSmall(definition, d.Px, d.Pz, d.Direction, data.GroundFactor, d.Style), new Vector3(0f, d.LiftMetres, 0f));
             decorCounted++;
         }
+        if (!flat) Models.SetDecor(index, decorModels);
     }
     private int decorCounted;
     private readonly Dictionary<int, int> decorPerChunk = new Dictionary<int, int>();
@@ -156,8 +160,9 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         solidMaterial = new Material(shader) { name = "PN Placeable Look", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.AlphaTest };
         flatMaterial = new Material(shader) { name = "PN Placeable Look (flat)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
         flatMaterial.EnableKeyword("_PN_LOOK_FLAT"); flatMaterial.SetFloat("_Flat", 1);
-        // the smoothed edge of the solid pictures: the same meshes again, after the ground surface (transparent queue), blended, no depth (PN/PlaceableLook _Fringe)
-        fringeMaterial = new Material(shader) { name = "PN Placeable Look (edge)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 1 };
+        // the smoothed edge of the solid pictures: the same meshes again, after the ground surface and the drawn shadows, blended, no depth (PN/PlaceableLook _Fringe); BEFORE the characters and effects
+        // (queue Transparent), which write no depth: after them it drew a thin broken line across whatever stood in front of the picture
+        fringeMaterial = new Material(shader) { name = "PN Placeable Look (edge)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
         fringeMaterial.SetFloat("_Fringe", 1); fringeMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); fringeMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); fringeMaterial.SetFloat("_ZWrite", 0);
         flatMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); flatMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); flatMaterial.SetFloat("_ZWrite", 0);
         // the drawn shadows (PNDrawnShadows): the same meshes again, lying on the ground after the ground surface and the rugs, before the puppets; multiplied into the colour, no depth.
@@ -177,11 +182,14 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 
     // ---- the hand's preview (Docs/PlaceablePlan.md 3.5, PL5) ----
     // Shows `candidate` (a PNPlacedObject.Preview, never placed) see-through with `tint` where it would stand, the same quad a placed one gets (on a top: in its support's picture plane).
-    // null hides it. False when nothing could be shown (no picture, a 3D model, the atlas not ready).
+    // null hides it. False when nothing could be shown (no picture, the atlas or the model not ready). A 3D model: PNPlaceableModelView.ShowGhost.
     public bool ShowGhost(PNPlacedObject candidate, Color tint)
     {
         var look = candidate?.Definition.Settings.Look;
-        if (disposed || look == null || look.IsModel) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        if (disposed) return false;
+        if (look?.IsModel == true) { if (ghostObject != null) ghostObject.SetActive(false); return Models.ShowGhost(candidate, tint); }
+        Models.HideGhost();
+        if (look == null) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
         EnsureMaterials(); if (ghostMaterial == null || PNPlaceableLooks.Atlas == null) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
         Clear(); AddQuad(candidate, Vector3.zero);
         if (positions.Count == 0) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
@@ -201,7 +209,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
     internal static Material ShadeMaterial(Shader shader, string name, int mode)
     {
-        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 1 };
+        var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent - 2 };
         if (m.HasProperty("_Shade")) m.SetFloat("_Shade", mode);
         m.SetFloat("_SrcBlend", (float)BlendMode.DstColor); m.SetFloat("_DstBlend", (float)BlendMode.Zero); m.SetFloat("_ZWrite", 0);
         return m;
@@ -336,10 +344,10 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             foreach (var index in dirty) Rebuild(index);
             dirty.Clear();
             RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
-            DecorDrawn = decorPerChunk.Values.Sum();
         }
         RebuildLoose();
         Models.Draw();
+        DecorDrawn = decorPerChunk.Values.Sum() + Models.DecorDrawn;
         Drawn = chunkOf.Count + Models.Drawn;
     }
 

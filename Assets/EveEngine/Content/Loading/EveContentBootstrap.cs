@@ -57,6 +57,7 @@ namespace EveEngine
             hub.NameRegistry<EveStatDefinition>("stats");
             hub.NameRegistry<EveSkillDefinition>("skills");
             hub.NameRegistry<EveCharacterDefinition>("characters");
+            hub.NameRegistry<EveListDefinition>("lists");
             var finalizers = new List<EveIContentFinalizeModule>();
             var validators = new List<EveIContentReferenceValidator>();
             var characterValidators = new List<EveICharacterContentReferenceValidator>();

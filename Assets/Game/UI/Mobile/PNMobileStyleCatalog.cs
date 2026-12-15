@@ -11,8 +11,8 @@ public static class PNMobileStyleCatalog
     private static EveRegistryHub hub;
     private static object generation;
     public static event Action Changed;
-    public static IReadOnlyList<PNMobileIconSetDefinition> IconSets=>hub==null?PNMobileStyleDefaults.IconSets:Array.AsReadOnly(hub.MobileIconSets().Snapshot().Values.OrderBy(x=>x.Order).ThenBy(x=>x.Id.ToString(),StringComparer.Ordinal).ToArray());
-    public static IReadOnlyList<PNMobilePaletteDefinition> Palettes=>hub==null?PNMobileStyleDefaults.Palettes:Array.AsReadOnly(hub.MobilePalettes().Snapshot().Values.OrderBy(x=>x.Order).ThenBy(x=>x.Id.ToString(),StringComparer.Ordinal).ToArray());
+    public static IReadOnlyList<PNMobileIconSetDefinition> IconSets=>hub==null?PNMobileStyleDefaults.IconSets:Array.AsReadOnly(hub.List<PNMobileIconSetDefinition>(PNContentLists.MobileStyles).Select(x=>x.Definition).OrderBy(x=>x.Order).ThenBy(x=>x.Id.ToString(),StringComparer.Ordinal).ToArray());
+    public static IReadOnlyList<PNMobilePaletteDefinition> Palettes=>hub==null?PNMobileStyleDefaults.Palettes:Array.AsReadOnly(hub.List<PNMobilePaletteDefinition>(PNContentLists.MobileStyles).Select(x=>x.Definition).OrderBy(x=>x.Order).ThenBy(x=>x.Id.ToString(),StringComparer.Ordinal).ToArray());
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset(){hub=null;generation=null;Changed=null;}
     internal static void Publish(EveContentContext content)

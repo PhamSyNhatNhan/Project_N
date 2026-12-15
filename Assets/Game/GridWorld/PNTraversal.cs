@@ -10,9 +10,9 @@ using UnityEngine;
 //     The locomotion never changes by itself: a body that jumps high is still a walker and is still stopped by a barrier. Only `Push(id)` changes it, for as long as the handle is not `Pop`ped; the one in force is the
 //     pushed locomotion with the highest priority (the latest wins a tie), or the body's own when nothing is pushed. A registered Action (PNLocomotionAction) pushes and pops for a skill.
 //     The fall rule: in a grid world, a body whose position (by the ground's polygons, GS3) is a terrain its locomotion cannot stand on (something carried it over a hole, a push ended over one) is put back on the last cell its OWN locomotion could stand on,
-//     with no damage. It reads the cells, never casts a ray, and only the machine that moves the body applies it. A world that is not a grid world has no rule.
+//     with no damage. Outside the world no locomotion stands: a body that got past the edge walls (a teleport, a hard push) comes back the same way, however far it fell. It reads the cells, never casts a ray, and only the machine that moves the body applies it. A world that is not a grid world has no rule.
 // VI: Thân đứng được trên terrain nào: locomotion gốc cộng các Push chồng lên; giữ vật lý khớp (bỏ qua layer rào của terrain đứng được). Locomotion không tự đổi, chỉ Push mới đổi. Luật rơi: thân đứng trên terrain mà
-//     locomotion không đứng được thì được đưa về ô an toàn cuối (ô mà locomotion GỐC đứng được), không mất máu.
+//     locomotion không đứng được thì được đưa về ô an toàn cuối (ô mà locomotion GỐC đứng được), không mất máu. Ra ngoài thế giới cũng vậy.
 public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
 {
     public const int MaxPushes = 16, SearchRings = 16;
@@ -143,19 +143,31 @@ public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
         if (controller == null || controller.Host == null) return;
         var data = controller.Data; var host = controller.Host;
         int cx = Mathf.FloorToInt(transform.position.x / data.CellSize), cz = Mathf.FloorToInt(transform.position.z / data.CellSize);
-        if (!data.InBounds(cx, cz)) return;
+        bool inside = data.InBounds(cx, cz);
         // GS3 (Docs/GroundSurfacePlan.md 6): the terrain under the body is read at its exact position by the ground's polygons, not by its cell; the safe point is still a cell centre whose derived terrain the
         // body's own locomotion stands on (and the body's own point is on such a terrain too).
         var terrain = host.TerrainAtPoint(transform.position.x, transform.position.z);
-        if (effective.CanStandOn(terrain))
+        if (inside && effective.CanStandOn(terrain))
         {
             if (own.CanStandOn(terrain) && own.CanStandOn(host.TerrainAt(cx, cz))) { safePoint = new Vector3((cx + .5f) * data.CellSize, transform.position.y, (cz + .5f) * data.CellSize); hasSafe = true; }
             return;
         }
-        // Over a terrain the body cannot stand on: back to the last safe cell, else the nearest cell of the body's own locomotion.
+        // Over a terrain the body cannot stand on, or outside the world: back to the last safe cell, else the nearest cell of the body's own locomotion.
         Vector3 target;
         if (hasSafe) target = safePoint;
-        else if (!FindStandable(host, data, cx, cz, out target)) return;
+        else if (!FindStandable(host, data, Mathf.Clamp(cx, 0, data.Width - 1), Mathf.Clamp(cz, 0, data.Depth - 1), out target)) return;
+        if (!inside)
+        {
+            var loader = GetComponent<EveEntityLoader>(); if (loader != null && !loader.IsReady) return;   // still being placed
+            // Nothing is under a body out there: lift it back to the floor it returns to before it is moved, so what the move tells the network is already right.
+            float floor = data.Height(Mathf.Clamp(Mathf.FloorToInt(target.x / data.CellSize), 0, data.Width - 1), Mathf.Clamp(Mathf.FloorToInt(target.z / data.CellSize), 0, data.Depth - 1)) + .02f;
+            if (transform.position.y < floor)
+            {
+                // One of the two only: a moved Transform would overwrite the body's position, the return below included, at the next physics step.
+                var lifted = new Vector3(transform.position.x, floor, transform.position.z);
+                if (body == null) transform.position = lifted; else { body.position = lifted; if (!body.isKinematic) body.linearVelocity = Vector3.zero; }
+            }
+        }
         Falls++;
         if (move != null) move.RelocateToPoint(new Vector2(target.x, target.z));
         else if (body != null) { body.position = new Vector3(target.x, body.position.y, target.z); if (!body.isKinematic) body.linearVelocity = Vector3.zero; }
@@ -174,7 +186,7 @@ public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
     // The nearest cell (rings around the start) of a terrain the own locomotion stands on, not solid.
     private bool FindStandable(PNGridWorldHost host, PNGridWorldData data, int cx, int cz, out Vector3 point)
     {
-        for (int ring = 1; ring <= SearchRings; ring++)
+        for (int ring = 0; ring <= SearchRings; ring++)
             for (int dz = -ring; dz <= ring; dz++)
                 for (int dx = -ring; dx <= ring; dx++)
                 {

@@ -326,8 +326,8 @@
 .pn-place-buttons { position: absolute; flex-direction: row; }
 .pn-bag-reason { margin: 8px 0 0 0; padding: 0; color: rgb(255,196,190); font-size: 15px; white-space: normal; text-shadow: 0 0 3px rgba(30,40,52,0.95); }
 .pn-place-buttons > .pn-quick-round { margin: 0 6px 0 0; }
-/* Crafting (IT7): the recipes stand in a column at the left, no backdrop; a recipe that cannot be made now is dimmed. The bar of an open furnace sits under its slots. */
-.pn-bag-craft { position: absolute; left: 28px; top: 28px; bottom: 96px; width: 190px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
+/* Crafting (IT7): the recipes stand in a column at the left, under the portrait and health bar (more rows of Buffs push it down, PNBagView.CraftTop), no backdrop; a recipe that cannot be made now is dimmed. The bar of an open furnace sits under its slots. */
+.pn-bag-craft { position: absolute; left: 28px; top: 100px; bottom: 96px; width: 190px; flex-direction: row; flex-wrap: wrap; align-content: flex-start; }
 .pn-slot-recipe { border-color: rgba(255,255,255,0.45); }
 /* IT8: the level of an upgraded item (top right) and a gem socket of the item in an open socket station. */
 .pn-slot-mark { position: absolute; right: 3px; top: 0; margin: 0; padding: 0; color: rgb(255,226,150); font-size: 11px; -unity-font-style: bold; text-shadow: 0 0 3px rgb(24,32,44); }

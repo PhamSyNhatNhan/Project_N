@@ -77,6 +77,9 @@ public sealed partial class PNGridMapEditorWindow
         SendEvent(e);
     }
     public void ShowMapDialog(bool open = true) { if (open) OpenMapDialog(false); else CloseMapDialog(); }
+    // For the review: shows more things in the palette beside the registered ones (they cannot be placed: the document does not know them).
+    public void AddThings(IEnumerable<PNPlaceableDefinition> more)
+    { things = more.Concat(things).ToArray(); thingNames = things.Select(x => x.Id.ToString()).ToArray(); foreach (var n in thingNames) offered.Add(n); PaletteTab = 1; bodyKey = ""; RefreshUi(); }
     public void ChooseThing(string id) { int at = Array.IndexOf(thingNames, id); if (at >= 0) { ThingIndex = at; ThingStyle = 0; Current = Tool.Place; optionsKey = ""; bodyKey = ""; } }
 
     // ---- part 1: the Thing tool ----
@@ -109,22 +112,34 @@ public sealed partial class PNGridMapEditorWindow
     private void NextThingStyle() { var d = ChosenThing; if (d == null) return; ThingStyle = (ThingStyle + 1) % PNPlaceTurns.Styles(d.Settings); optionsKey = ""; cardKey = ""; Redraw(); }
     private void TurnThing() { var d = ChosenThing; ThingDirection = d == null ? (ThingDirection + 1) & 3 : PNPlaceTurns.Next(d.Settings, ThingDirection); optionsKey = ""; cardKey = ""; Redraw(); }
 
-    // The thing's own picture (its first one of `style`), read from its pack; null for a model look or a picture that cannot be read.
-    private Texture2D ThingThumb(PNPlaceableDefinition definition, int style = 0)
+    // The thing's own picture (its first one of `style`), read from its pack, or a small picture of its 3D model (turned like the thing when its look turns); null for a bundle's model or a file
+    // that cannot be read.
+    private Texture2D ThingThumb(PNPlaceableDefinition definition, int style = 0, int direction = 0)
     {
-        var look = definition?.Settings.Look; if (look == null || look.Styles.Count == 0) return null;
+        var look = definition?.Settings.Look;
+        if (look != null && look.IsModel) return ModelThumb(look.ModelOf(style), look.Rotate == PNLookRotate.Four ? direction & 3 : 0);
+        if (look == null || look.Styles.Count == 0) return null;
         var pictures = look.Styles[((style % look.Styles.Count) + look.Styles.Count) % look.Styles.Count]; if (pictures.Count == 0) return null;
         var picture = pictures[0]; string key = picture.ToString();
         if (thingThumbs.TryGetValue(key, out var texture)) return texture;
         try
         {
-            // the Editor publishes no packs: the base pack is read from StreamingAssets (a mod pack's pictures show as footprints here)
-            if (!PNVisualPacks.TryResolve(picture.Pack, picture.Path, out _) && picture.Pack == "project_n") PNVisualPacks.Set("project_n", System.IO.Path.Combine(Application.streamingAssetsPath, "BaseContent"));
+            FindPack(picture.Pack, picture.Path);
             var bytes = PNVisualPacks.Read(picture.Pack, picture.Path);
             texture = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = "Map tool " + key, filterMode = FilterMode.Bilinear };
             if (bytes == null || !texture.LoadImage(bytes, false)) { DestroyImmediate(texture); texture = null; }
         }
         catch (Exception) { texture = null; }
+        thingThumbs[key] = texture; return texture;
+    }
+    // the Editor publishes no packs: the base pack is read from StreamingAssets (a mod pack's things show as footprints here)
+    private static void FindPack(string pack, string path)
+    { if (!PNVisualPacks.TryResolve(pack, path, out _) && pack == "project_n") PNVisualPacks.Set("project_n", System.IO.Path.Combine(Application.streamingAssetsPath, "BaseContent")); }
+    private Texture2D ModelThumb(PNLookModel model, int turns)
+    {
+        string key = "model " + model + " " + turns; if (thingThumbs.TryGetValue(key, out var texture)) return texture;
+        try { if (!model.IsBundle) FindPack(model.Pack, model.Path); texture = PNPlaceableModels.Picture(model, turns, 128); }
+        catch (Exception error) { texture = null; Debug.LogWarning("Map tool: no picture of the model " + model + " (" + error.Message + ")."); }
         thingThumbs[key] = texture; return texture;
     }
     private void FreeThingThumbs() { foreach (var t in thingThumbs.Values) if (t != null) DestroyImmediate(t); thingThumbs.Clear(); }
@@ -139,7 +154,7 @@ public sealed partial class PNGridMapEditorWindow
         var tier = new DropdownField(tiers, ThingFilter.Tier.HasValue ? (int)ThingFilter.Tier.Value + 1 : 0); Skin(tier); tier.style.marginTop = 2;
         tier.RegisterValueChangedCallback(e => { int i = tiers.IndexOf(e.newValue); ThingFilter.Tier = i <= 0 ? (PNPlaceTier?)null : (PNPlaceTier)(i - 1); paletteKey = ""; RefreshUi(); });
         c.Add(tier);
-        var tags = new List<string> { "any tag" }; tags.AddRange(things.SelectMany(PNThingFilter.Tags).Distinct().OrderBy(x => x, StringComparer.Ordinal));
+        var tags = new List<string> { "any tag" }; tags.AddRange(things.Where(x => offered.Contains(x.Id.ToString())).SelectMany(PNThingFilter.Tags).Distinct().OrderBy(x => x, StringComparer.Ordinal));
         var tag = new DropdownField(tags, Math.Max(0, tags.IndexOf(ThingFilter.Tag))); Skin(tag);
         tag.RegisterValueChangedCallback(e => { ThingFilter.Tag = e.newValue == "any tag" ? "" : e.newValue; paletteKey = ""; RefreshUi(); });
         c.Add(tag);
@@ -222,14 +237,14 @@ public sealed partial class PNGridMapEditorWindow
         var lo = new IntegerField("Lift from (cm)") { value = DecorBrush.LiftMin }; Skin(lo); lo.RegisterValueChangedCallback(e => DecorBrush.LiftMin = e.newValue); c.Add(lo);
         var hi = new IntegerField("Lift to (cm)") { value = DecorBrush.LiftMax }; Skin(hi); hi.RegisterValueChangedCallback(e => DecorBrush.LiftMax = e.newValue); c.Add(hi);
         var turn = new Toggle("Random direction") { value = DecorBrush.Turn }; turn.Query<Label>().ForEach(l => l.style.color = TextColor); turn.RegisterValueChangedCallback(e => DecorBrush.Turn = e.newValue); c.Add(turn);
-        var decor = things.Where(t => t.Settings.Decor).ToList();
+        var decor = things.Where(t => t.Settings.Decor && offered.Contains(t.Id.ToString())).ToList();
         if (decor.Count == 0) { c.Add(Text("No decor is registered.", true)); return; }
         var title = Text("Weights", bold: true); title.style.marginTop = 6; c.Add(title);
         foreach (var d in decor)
         {
             string id = d.Id.ToString(); int at = DecorBrush.Things.FindIndex(t => t.Id == id); double w = at >= 0 ? DecorBrush.Things[at].Weight : 0;
             var row = Row(); row.style.marginBottom = 2; c.Add(row); var pic = ThingTile(d, 28); pic.style.marginRight = 6; row.Add(pic);
-            var field = new FloatField(ThingShort(id)) { value = (float)w }; Skin(field); field.style.flexGrow = 1; row.Add(field);
+            var field = new FloatField(ThingShort(id) + (testIds.Contains(id) ? " (test)" : "")) { value = (float)w }; Skin(field); field.style.flexGrow = 1; row.Add(field);
             field.RegisterValueChangedCallback(e => { int i = DecorBrush.Things.FindIndex(t => t.Id == id); if (i >= 0) DecorBrush.Things.RemoveAt(i); if (e.newValue > 0) DecorBrush.Things.Add((id, e.newValue)); });
         }
     }
@@ -252,7 +267,8 @@ public sealed partial class PNGridMapEditorWindow
     }
 
     // ---- part 3: ambience zones ----
-    private List<string> AmbienceKinds() => hub == null ? new List<string>() : hub.Ambience().Snapshot().Keys.Select(k => k.ToString()).OrderBy(k => k, StringComparer.Ordinal).ToList();
+    private List<string> AmbienceKinds() => hub == null ? new List<string>() : Offer<PNAmbienceDefinition>(PNContentLists.MapAmbience).ToList();
+    private string Labelled(string id) => testIds.Contains(id) ? id + " (test)" : id;
 
     private void AmbienceCard(VisualElement c)
     {
@@ -260,7 +276,7 @@ public sealed partial class PNGridMapEditorWindow
         var kinds = AmbienceKinds();
         if (kinds.Count == 0) { c.Add(Text("No ambience kind is registered.", true)); return; }
         AmbienceKindIndex = Mathf.Clamp(AmbienceKindIndex, 0, kinds.Count - 1);
-        var kind = new DropdownField("Kind", kinds, AmbienceKindIndex); Skin(kind); kind.RegisterValueChangedCallback(e => AmbienceKindIndex = kinds.IndexOf(e.newValue)); c.Add(kind);
+        var kind = new DropdownField("Kind", kinds, AmbienceKindIndex, Labelled, Labelled); Skin(kind); kind.RegisterValueChangedCallback(e => AmbienceKindIndex = kinds.IndexOf(e.newValue)); c.Add(kind);
         var shapes = Row(); c.Add(shapes); shapes.Add(Text("Drag a ", true));
         shapes.Add(Chip("rect", () => { AmbienceShape = 0; cardKey = ""; RefreshUi(); }, AmbienceShape == 0)); shapes.Add(Chip("circle", () => { AmbienceShape = 1; cardKey = ""; RefreshUi(); }, AmbienceShape == 1));
         FloatRow(c, "Density (per 100 m²)", AmbienceDensity, 0f, (float)PNAmbienceLimits.MaxDensity, v => AmbienceDensity = v);
@@ -408,9 +424,9 @@ public sealed partial class PNGridMapEditorWindow
             if (problem != null) { var p = Text(problem); p.style.color = new Color(1f, .5f, .45f); p.style.fontSize = 11; box.Add(p); }
         }
         if (hub == null) return;
-        var ids = hub.MapSteps().Snapshot().Keys.Where(k => k.Namespace != "base").Select(k => k.ToString()).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var ids = Offer<PNMapStepDefinition>(PNContentLists.MapSteps).ToList();
         var add = Row(); add.style.marginTop = 4; c.Add(add);
-        var pick = new DropdownField(ids, 0); Skin(pick); pick.style.flexGrow = 1; add.Add(pick);
+        var pick = new DropdownField(ids, 0, Labelled, Labelled); Skin(pick); pick.style.flexGrow = 1; add.Add(pick);
         add.Add(Chip("+ step", () => { if (hub.MapSteps().TryGet(EveId.Parse(pick.value), out var d)) { list.Add(d); save(); } }));
     }
 
@@ -492,7 +508,7 @@ public sealed partial class PNGridMapEditorWindow
     private void DecorMark(PNGridDecor d, Color colour, bool hollow)
     {
         var p = MetresToScreen(PNPlacementFine.Metres(d.Px), PNPlacementFine.Metres(d.Pz)); float r = Mathf.Clamp(zoom * .35f, 2f, 9f);
-        var def = Resolve(d.Definition); var tex = zoom >= 10 && !hollow ? ThingThumb(def, d.Style) : null;
+        var def = Resolve(d.Definition); var tex = zoom >= 10 && !hollow ? ThingThumb(def, d.Style, d.Direction) : null;
         if (tex != null) { float s = Mathf.Max(r * 2.4f, (float)(def.Settings.Small != null ? MetresToPixels(def.Settings.Small.Width) : r * 2)); GUI.DrawTexture(new Rect(p.x - s / 2, p.y - s / 2, s, s), tex, ScaleMode.ScaleToFit); return; }
         Handles.color = colour;
         if (hollow) Handles.DrawWireDisc(p, Vector3.forward, r); else Handles.DrawSolidDisc(p, Vector3.forward, r);
@@ -510,7 +526,7 @@ public sealed partial class PNGridMapEditorWindow
             var a = ToScreen((float)(shape.X0 / u), (float)(shape.Z1 / u)); var b = ToScreen((float)(shape.X1 / u), (float)(shape.Z0 / u)); r = Rect.MinMaxRect(a.x, a.y, b.x, b.y);
         }
         else r = RegionRect(aim.Region);
-        var tex = ThingThumb(definition, aim.Style);
+        var tex = ThingThumb(definition, aim.Style, aim.Direction);
         if (tex != null) { var old = GUI.color; GUI.color = allowed ? new Color(1, 1, 1, .62f) : new Color(1f, .42f, .38f, .62f); GUI.DrawTexture(r, tex, ScaleMode.ScaleToFit); GUI.color = old; }
         Handles.DrawSolidRectangleWithOutline(r, new Color(edge.r, edge.g, edge.b, tex == null ? .18f : 0), edge);
         if (!allowed && !string.IsNullOrEmpty(reason))

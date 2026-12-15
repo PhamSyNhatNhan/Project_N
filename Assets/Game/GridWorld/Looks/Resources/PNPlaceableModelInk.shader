@@ -3,14 +3,14 @@
 //   Pass "Reach" (one low-resolution coverage target, about 64 texels per metre): 1 on the inked models and PN_REACH texels around them, 0 elsewhere; the contour pass skips the rest of the
 //     screen with one lookup of it.
 //   Pass "Ink": inside the models, PNInkShade samples the surface colour as sharp as the screen shows it and adds the marks (grain, wash, hatching). The numbers are the ink's table rows.
-//   Pass "InkRim": the contour, a thin drawn line like a puppet's, found on the full-resolution masks, around each model and over a farther model where two overlap.
+//   The contour is a shader of its own, Hidden/PN/PlaceableModelInkRim: it is drawn inside the transparent queue.
 Shader "Hidden/PN/PlaceableModelInk"
 {
     HLSLINCLUDE
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
     TEXTURE2D_FLOAT(_PNModelMaskA);   // thing id + 1, eye depth, art x, art y
-    TEXTURE2D(_PNModelMaskC);         // ink index / 255, fade
+    TEXTURE2D(_PNModelMaskC);         // ink index / 255, fade, view-space normal x, y (0..1)
     TEXTURE2D_HALF(_PNModelMaskD);    // surface colour
     float4 _PNModelMaskSize;          // full-resolution width, height
     float4 _PNModelReachSize;       // coverage width, height, 1 / width, 1 / height
@@ -54,19 +54,6 @@ Shader "Hidden/PN/PlaceableModelInk"
             #pragma vertex Vert
             #pragma fragment frag
             #pragma target 3.5
-            #include "PNPlaceableModelInkPass.hlsl"
-            ENDHLSL
-        }
-        Pass
-        {
-            Name "InkRim"
-            Blend One OneMinusSrcAlpha
-            ZWrite Off ZTest Always Cull Off
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment frag
-            #pragma target 3.5
-            #define PN_INK_RIM 1
             #include "PNPlaceableModelInkPass.hlsl"
             ENDHLSL
         }

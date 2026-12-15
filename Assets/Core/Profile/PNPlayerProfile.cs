@@ -66,21 +66,15 @@ public sealed class PNPlayerProfile
         LastCharacter = id ?? "";
     }
 
-    // EN: Effective state: content Forbidden or profile Forbidden wins (the profile cannot undo a content ban); otherwise the profile;
-    //     otherwise the content default (default -> Owned, locked -> NotOwned). No `playable` block = never playable (NotOwned).
-    //     `allowForbidden` (Editor/Development flag) turns Forbidden into Owned for testing.
-    public PNCharacterState Effective(string id, PNPlayableSettings playable, bool allowForbidden = false)
+    // EN: Effective state: what the profile says; otherwise the content default (default -> Owned, locked -> NotOwned). No `playable` block = never playable (NotOwned).
+    public PNCharacterState Effective(string id, PNPlayableSettings playable)
     {
         if (playable == null) return PNCharacterState.NotOwned;
-        TryGetState(id, out var stored);
-        bool known = states.ContainsKey(id ?? "");
-        if (playable.Availability == PNPlayableAvailability.Forbidden || known && stored == PNCharacterState.Forbidden)
-            return allowForbidden ? PNCharacterState.Owned : PNCharacterState.Forbidden;
-        if (known) return stored;
+        if (TryGetState(id, out var stored)) return stored;
         return playable.Availability == PNPlayableAvailability.Locked ? PNCharacterState.NotOwned : PNCharacterState.Owned;
     }
 
-    public bool CanPlay(string id, PNPlayableSettings playable, bool allowForbidden = false) => Effective(id, playable, allowForbidden) == PNCharacterState.Owned;
+    public bool CanPlay(string id, PNPlayableSettings playable) => Effective(id, playable) == PNCharacterState.Owned;
 
     private static string Name(PNCharacterState s) => s == PNCharacterState.Owned ? "owned" : s == PNCharacterState.NotOwned ? "not_owned" : "forbidden";
 

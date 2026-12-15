@@ -10,7 +10,8 @@ using UnityEngine.Rendering.Universal;
 //     run every frame on the screen, so a model reads like a placeable reach of the same ink. URP steps for every game camera that sees a model view: (1) after the opaques the models of
 //     every registered PNPlaceableModelView are drawn again with the "Mask" pass of PN/PlaceableModel into three full-resolution masks (thing id + eye depth + art coordinate; ink row + fade;
 //     surface colour) with their own depth; (2) "Reach" marks on a coarse target where the inked models are, with a margin, so the contour pass skips the rest of the screen; (3) before the
-//     transparents "Ink" adds the bake's marks inside the models over their surface colour, and after the transparents "InkRim" draws the contour, a thin line. The ink numbers come from a
+//     transparents "Ink" adds the bake's marks inside the models over their surface colour; (4) the contour, a thin line, is one screen triangle in the transparent queue (Hidden/PN/PlaceableModelInkRim),
+//     over the ground surface and under the characters and effects that stand in front. The ink numbers come from a
 //     table (IndexOf: one row per registered placeable ink a model uses). Only drawing: every machine draws its own frame, nothing is sent; a mod model gets it through its look's ink.
 // VI: Mực của vật đặt 3D: chạy đúng bộ nướng mực 2D trên màn hình, trên mặt nạ đủ độ phân giải của mô hình, nên mô hình trông như hình 2D cùng bộ mực.
 public static class PNPlaceableModelInk
@@ -25,6 +26,12 @@ public static class PNPlaceableModelInk
     private static readonly Vector4[] table = new Vector4[(MaxInks + 1) * 4];
     private static bool subscribed, warnedFull;
     public static bool Enabled = true;
+    // How models sit beside drawn pictures (Docs/PlaceablePlan.md 10.31, PNPlaceableModelSolid.hlsl): how much of the perspective inside one thing is removed (0..1; not on a look with
+    // `perspective: true`), the strength of the flat face tones (0..1) and the width of the line between two faces (reference pixels; inked models only). 0 = off; only checks change them.
+    public const float DefaultFlatness = 1f, DefaultTones = 1f, DefaultCreaseWidth = 2f;
+    public static float Flatness = DefaultFlatness, Tones = DefaultTones, CreaseWidth = DefaultCreaseWidth;
+    private static readonly int SolidId = Shader.PropertyToID("_PNModelSolid");
+    internal static void SetSolid() => Shader.SetGlobalVector(SolidId, new Vector4(Mathf.Clamp01(Flatness), Mathf.Clamp01(Tones), Mathf.Max(0, CreaseWidth), 0));
     public static int MaskDrawsLastFrame { get; private set; }
     public static Vector2Int ReachSizeLastFrame { get; private set; }
 
@@ -62,7 +69,7 @@ public static class PNPlaceableModelInk
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset()
-    { views.Clear(); ResetInks(); if (subscribed) RenderPipelineManager.beginCameraRendering -= BeginCamera; subscribed = false; foreach (var p in passes.Values) p.Dispose(); passes.Clear(); }
+    { Flatness = DefaultFlatness; Tones = DefaultTones; CreaseWidth = DefaultCreaseWidth; views.Clear(); ResetInks(); if (subscribed) RenderPipelineManager.beginCameraRendering -= BeginCamera; subscribed = false; foreach (var p in passes.Values) p.Dispose(); passes.Clear(); }
 
     private static void BeginCamera(ScriptableRenderContext context, Camera camera)
     {
@@ -75,21 +82,39 @@ public static class PNPlaceableModelInk
         if (!passes.TryGetValue(camera, out var pair)) passes.Add(camera, pair = new Passes());
         if (pair.Ink.Material == null) return;
         pair.Mask.Camera = camera;
-        pair.Ink.GroundY = 0;
-        foreach (var view in views) if (view.Root != null && (camera.cullingMask & (1 << view.Root.gameObject.layer)) != 0 && view.groups.Count > 0) { pair.Ink.GroundY = view.Root.position.y; break; }
+        pair.Ink.GroundY = 0; int layer = 0;
+        foreach (var view in views) if (view.Root != null && (camera.cullingMask & (1 << view.Root.gameObject.layer)) != 0 && view.groups.Count > 0) { pair.Ink.GroundY = view.Root.position.y; layer = view.Root.gameObject.layer; break; }
         Shader.SetGlobalVectorArray("_PNInkTable", table);
         additional.scriptableRenderer.EnqueuePass(pair.Mask);
         additional.scriptableRenderer.EnqueuePass(pair.Ink);
-        pair.Rim.Material = pair.Ink.Material;
-        additional.scriptableRenderer.EnqueuePass(pair.Rim);
+        if (pair.Rim == null) return;
+        // The contour is a mesh of this camera's transparent queue, just before what stands there (characters, effects): after the ground surface and the drawn shadows, under whatever is in front.
+        var rim = new RenderParams(pair.Rim) { camera = camera, layer = layer, worldBounds = new Bounds(camera.transform.position, Vector3.one * 1e5f), shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, lightProbeUsage = LightProbeUsage.Off, reflectionProbeUsage = ReflectionProbeUsage.Off };
+        Graphics.RenderMesh(rim, Triangle(), 0, Matrix4x4.identity);
     }
 
     private sealed class Passes
     {
         public readonly MaskPass Mask = new MaskPass();
         public readonly InkPass Ink = new InkPass();
-        public readonly RimPass Rim = new RimPass();
-        public void Dispose() { Ink.Dispose(); }
+        public Material Rim;
+        public Passes()
+        {
+            var shader = Resources.Load<Shader>("PNPlaceableModelInkRim");
+            if (shader != null) { Rim = CoreUtils.CreateEngineMaterial(shader); Rim.renderQueue = (int)RenderQueue.Transparent - 1; }
+        }
+        public void Dispose() { Ink.Dispose(); CoreUtils.Destroy(Rim); Rim = null; }
+    }
+
+    // one triangle over the whole screen, in clip space
+    private static Mesh triangle;
+    private static Mesh Triangle()
+    {
+        if (triangle != null) return triangle;
+        triangle = new Mesh { name = "PN Model Ink Rim", hideFlags = HideFlags.HideAndDontSave };
+        triangle.SetVertices(new[] { new Vector3(-1, -1, 0), new Vector3(3, -1, 0), new Vector3(-1, 3, 0) }); triangle.SetTriangles(new[] { 0, 1, 2 }, 0, false);
+        triangle.bounds = new Bounds(Vector3.zero, Vector3.one * 1e5f);
+        return triangle;
     }
 
     internal sealed class FrameData : ContextItem
@@ -147,18 +172,6 @@ public static class PNPlaceableModelInk
         }
     }
 
-    // the contour, after the transparents (over the ground surface already drawn), no depth
-    private sealed class RimPass : ScriptableRenderPass
-    {
-        public Material Material;
-        public RimPass() { renderPassEvent = RenderPassEvent.AfterRenderingTransparents; ConfigureInput(ScriptableRenderPassInput.Depth); }
-        public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
-        {
-            var frame = frameData.GetOrCreate<FrameData>(); if (!frame.Reach.IsValid() || Material == null) return;
-            InkPass.RecordInk(graph, frame, frameData.Get<UniversalResourceData>(), Material, true);
-        }
-    }
-
     private sealed class InkPass : ScriptableRenderPass
     {
         public Material Material;
@@ -205,12 +218,12 @@ public static class PNPlaceableModelInk
                 });
             }
             frame.Reach = reach; frame.MaskSize = maskSize; frame.ReachSize = reachSize; frame.Pixels = perMetreAtOne / ReferencePixelsPerMetre;
-            RecordInk(graph, frame, resources, Material, false);
+            RecordInk(graph, frame, resources, Material);
         }
-        // the marks inside the models (pass 1) or the contour around them (pass 2); neither writes depth
-        internal static void RecordInk(RenderGraph graph, FrameData frame, UniversalResourceData resources, Material material, bool rim)
+        // the marks inside the models (no depth written); it also leaves the masks and numbers for the contour, drawn in the transparent queue
+        internal static void RecordInk(RenderGraph graph, FrameData frame, UniversalResourceData resources, Material material)
         {
-            using (var builder = graph.AddRasterRenderPass<Data>(rim ? "Project_N Placeable Model Ink Rim" : "Project_N Placeable Model Ink", out var data))
+            using (var builder = graph.AddRasterRenderPass<Data>("Project_N Placeable Model Ink", out var data))
             {
                 data.A = frame.A; data.C = frame.C; data.D = frame.D; data.Reach = frame.Reach; data.Depth = resources.cameraDepthTexture; data.Material = material;
                 data.MaskSize = frame.MaskSize; data.ReachSize = frame.ReachSize; data.Pixels = frame.Pixels;
@@ -218,7 +231,7 @@ public static class PNPlaceableModelInk
                 if (data.Depth.IsValid()) builder.UseTexture(data.Depth, AccessFlags.Read);
                 builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);
-                int shaderPass = rim ? 2 : 1;
+                builder.SetGlobalTextureAfterPass(data.A, MaskA); builder.SetGlobalTextureAfterPass(data.C, MaskC); builder.SetGlobalTextureAfterPass(data.D, MaskD); builder.SetGlobalTextureAfterPass(data.Reach, Reach);
                 builder.SetRenderFunc((Data pass, RasterGraphContext context) =>
                 {
                     context.cmd.SetGlobalTexture(MaskA, pass.A); context.cmd.SetGlobalTexture(MaskC, pass.C);
@@ -226,7 +239,7 @@ public static class PNPlaceableModelInk
                     if (pass.Depth.IsValid()) context.cmd.SetGlobalTexture(Depth, pass.Depth);
                     context.cmd.SetGlobalVector(MaskSize, pass.MaskSize); context.cmd.SetGlobalVector(ReachSize, pass.ReachSize);
                     context.cmd.SetGlobalFloat(Pixels, pass.Pixels); context.cmd.SetGlobalFloat(LineWidthId, LineWidth); context.cmd.SetGlobalFloat(ReferenceScale, PNInkBake.ReferenceScale);
-                    Blitter.BlitTexture(context.cmd, pass.A, new Vector4(1, 1, 0, 0), pass.Material, shaderPass);
+                    Blitter.BlitTexture(context.cmd, pass.A, new Vector4(1, 1, 0, 0), pass.Material, 1);
                 });
             }
         }

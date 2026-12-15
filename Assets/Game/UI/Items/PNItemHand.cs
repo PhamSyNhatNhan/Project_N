@@ -11,7 +11,7 @@ using UnityEngine.InputSystem;
 //     Where: the pointer (or, for a pad or a finger, a point in front of the character) through PNPlaceAim: a thing on cells is centred on it (PNPlacementOrigin), a small thing snaps to 12.5 cm
 //     (Shift: free), a hanging thing goes on the nearest wall face, a ground fills its 2 m ground cell. The direction (R, PNPlaceTurns) and the picture style (random, T for the next) are this
 //     machine's choice and travel in the command; the style is drawn again after each placement and when another item is picked (plan decisions 12, 16).
-//     Preview: the footprint outline, the thing's own picture see-through at that spot (PNPlaceableLookView.ShowGhost; a 3D model shows only the outline), white when the rules allow it and red
+//     Preview: the footprint outline, the thing's own picture see-through at that spot or its 3D model (PNPlaceableLookView.ShowGhost), white when the rules allow it and red
 //     with the reason code (`Reason`) when not; reach is measured to the turned footprint.
 // VI: Người chơi máy này làm gì với món đang chọn: phím, chỗ đặt (dưới chuột hoặc trước mặt), hình xem trước kèm lý do, và lệnh dùng mang hướng, kiểu, vị trí mịn. Chỉ xin; máy chủ quyết.
 internal sealed class PNItemInput : IDisposable

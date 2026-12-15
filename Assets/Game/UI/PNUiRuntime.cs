@@ -34,6 +34,7 @@ public sealed class PNUiRuntime : MonoBehaviour
     private PNRunEndView runEnd;
     private PNBagView bagView;
     internal PNBagView Bag => bagView;
+    internal float HudBuffsHeight => hudBuffs?.Height ?? 0;
     internal bool BagOpen => bagView != null && bagView.IsOpen;
     private PNRogueOfferView rogueOffer;
     private PNRogueShopView rogueShop;

@@ -148,8 +148,9 @@ public sealed class PNGameSession : MonoBehaviour
                     if(picked!=null)player.Character=picked;
                     requests.Add(player);
                 }
+                // The body takes the request's character, not the one its prefab was authored with: several characters may share a prefab.
                 foreach(var request in requests)
-                    PNEntitySpawner.Enqueue(service.Scheduler,service.Factory,request,failed:error=>{Debug.LogException(error,service);if(session.IsActive)runtime.EndSession();});
+                    PNEntitySpawner.Enqueue(service.Scheduler,service.Factory,request,loader=>PNEntitySpawner.AssignNew(session,loader,request),failed:error=>{Debug.LogException(error,service);if(session.IsActive)runtime.EndSession();});
             };
             service.Worlds.WorldReady+=ready;session.RegisterCleanup(()=>service.Worlds.WorldReady-=ready);
         }
