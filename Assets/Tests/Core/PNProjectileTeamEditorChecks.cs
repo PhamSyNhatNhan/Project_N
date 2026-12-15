@@ -13,6 +13,7 @@ using UnityEngine.SceneManagement;
 // Stationary variants used to observe Destroy / bypass without any target interaction.
 public sealed class PNProjectileTeamNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var registry = hub.Instances();

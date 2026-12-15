@@ -57,6 +57,7 @@ namespace EveEngine
         }
         private readonly Dictionary<EveId, Binding> bindings = new Dictionary<EveId, Binding>();
         private readonly Dictionary<EveId, EveId> publicIds = new Dictionary<EveId, EveId>();
+        IEnumerable<(EveId PublicId, EveId Identity)> EveIUntypedRegistry.PublicIds() => bindings.Select(pair => (pair.Key, pair.Value.Identity));
 
         // EN: Only trusted game modules publish concepts; moddable concepts require an explicit contract.
         // VI: Chỉ module game tin cậy công bố khái niệm; mục cho mod thay cần hợp đồng tường minh.
@@ -162,6 +163,9 @@ namespace EveEngine
             {
                 if (!entries.TryGetValue(pair.Value.Identity, out var original))
                     throw new KeyNotFoundException($"Binding {pair.Key} references missing original {pair.Value.Identity}.");
+                // Overrides always come from another pack, and test content is its own pack's only.
+                if (pair.Value.Candidates.Count > 0 && marks.TryGetValue(pair.Value.Identity, out var mark) && mark.Stage == EveContentStage.Test)
+                    throw new InvalidOperationException($"{pair.Key} is test content of {pair.Value.Owner}; {pair.Value.Candidates[0].Provider} cannot override it.");
                 foreach (var candidate in pair.Value.Candidates)
                 {
                     if (!entries.TryGetValue(candidate.Target, out var replacement))

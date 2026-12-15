@@ -24,6 +24,7 @@ public class PNSummonSkillProbe : PNSkill
 public sealed class PNEntitySpawnFixtureModule : EveIContentModule
 {
     public static GameObject Crate, Dummy;
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         if (Crate != null) UnityEngine.Object.DestroyImmediate(Crate);
@@ -97,7 +98,7 @@ public static class PNEntitySpawnEditorChecks
         // Content load validates every key content refers to.
         var docs = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), ".utmp/no-mods", Array.Empty<string>()).ReadDocuments().ToArray();
         EveIContentModule[] Modules() => new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() };
-        var hub = new EveContentBootstrap().Build(Modules(), docs);
+        var hub = new EveContentBootstrap().Build(Modules(), docs, null, EveGameRuntime.TestContentOn);
         Check(PNEntityPrefabReferences.Collect(hub).ContainsKey("project_n:eve_2"), "the shipped content refers to project_n:eve_2 and the real content loads with it in the catalog");
         PNEntityPrefabs.CatalogOverride = ScriptableObject.CreateInstance<PNEntityPrefabCatalog>();
         // It holds the pet prefab only, so the Eve 2 key is the missing one the error names.
@@ -105,11 +106,11 @@ public static class PNEntitySpawnEditorChecks
         try
         {
             string message = null;
-            try { new EveContentBootstrap().Build(Modules(), docs); } catch (Exception error) { message = error.Message; }
+            try { new EveContentBootstrap().Build(Modules(), docs, null, EveGameRuntime.TestContentOn); } catch (Exception error) { message = error.Message; }
             Check(message != null && message.Contains("does not hold"), "content load rejects a character whose prefab the catalog does not hold (" + message + ")");
         }
         finally { UnityEngine.Object.DestroyImmediate(PNEntityPrefabs.CatalogOverride); PNEntityPrefabs.CatalogOverride = null; }
-        hub = new EveContentBootstrap().Build(Modules(), docs);
+        hub = new EveContentBootstrap().Build(Modules(), docs, null, EveGameRuntime.TestContentOn);
 
         // Mod registration rules.
         PNEntityPrefabs.Register("mymod:golem", eve2, "mymod");
@@ -122,7 +123,7 @@ public static class PNEntitySpawnEditorChecks
         var plain = new GameObject("plain prefab without entity components"); fixtures.Add(plain);
         Reject(() => PNEntityPrefabs.Register("mymod:plain", plain, "mymod"), "a prefab without entity loader and identity is rejected");
         Reject(() => PNEntityPrefabs.Register("mymod:null", null, "mymod"), "a null prefab is rejected");
-        new EveContentBootstrap().Build(Modules(), docs);
+        new EveContentBootstrap().Build(Modules(), docs, null, EveGameRuntime.TestContentOn);
         Check(!PNEntityPrefabs.TryFind("mymod:golem", out _), "starting a new content build clears the previous build's mod prefabs");
         PNEntityPrefabs.Register("mymod:golem", eve2, "mymod");
 
@@ -173,7 +174,7 @@ public static class PNEntitySpawnEditorChecks
     private static void Factory(Action<bool, string> Check, Action<Action, string> Reject)
     {
         var docs = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), ".utmp/no-mods", Array.Empty<string>()).ReadDocuments().ToArray();
-        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), new PNWorldFixtureModule(), new PNLifetimeFixtureModule(), new PNEntitySpawnFixtureModule() }, docs);
+        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), new PNWorldFixtureModule(), new PNLifetimeFixtureModule(), new PNEntitySpawnFixtureModule() }, docs, null, EveGameRuntime.TestContentOn);
         EveRegistrySession.Begin(); EveRegistrySession.Start(hub, EveSessionRole.Offline, EveContentCompatibility.Create(hub, docs, "test:entity_factory"));
         var session = EveRegistrySession.Context; var scheduler = new EveEntityPreparationScheduler(session, new EvePreparationProfile());
         var worlds = new PNWorldRuntime(session, scheduler); var factory = new PNEntityFactory(session, worlds) { Scheduler = scheduler };

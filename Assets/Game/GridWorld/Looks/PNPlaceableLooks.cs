@@ -13,8 +13,9 @@ using UnityEngine;
 //     ground, never live): PNInkBake.BakeCopy with the look's registered placeable ink, its strokes sized like the puppets' (the picture's pixels per metre against the puppet art's, times the ink's
 //     `scale`). The baked copy is larger by a border on every side so the marks can leave the silhouette; TryGet returns how much (Grow) so the quad grows by the same share. A look with
 //     `"ink": null` is packed as it is. An ink that is not registered is said once and the picture is packed without ink.
-//     PL4b2 (plan 3.16b): a picture under StrokePixelsPerMetre is enlarged 2 or 4 times for the bake and halved back, so its strokes are puppet-thin (no whole-texel minimum).
-//     Sharpness and memory: at the Low ground sharpness every picture is halved once before baking; when the packed atlas (with mips) would pass the device's budget (PC 64 MB, phone 16 MB)
+//     A thin picture is ENLARGED to about StrokePixelsPerMetre and kept that size (plan 10.26): hatching lines are 18 mm apart, so a picture of 64 px/m averaged them away when its bake was halved
+//     back. The strokes follow the size in METRES the look draws the picture at, so one picture drawn at two sizes (a rock and a pebble) is baked twice: the entry's key holds the width.
+//     Sharpness and memory: at the Low ground sharpness every picture is halved once before baking and the bake keeps half the density; when the packed atlas (with mips) would pass the device's budget (PC 64 MB, phone 16 MB)
 //     every picture is halved again and the atlas packed anew (at most MaxBudgetHalvings times). Invalidate drops everything so the next Prepare rebuilds (a changed sharpness).
 // VI: Bảng ảnh của vật đặt cho một phiên nội dung. PL4b: mỗi hình nướng mực theo bộ mực của `look` khi nạp (luôn nướng sẵn như nền), nới viền cho nét ra ngoài; độ nét thấp thì thu nhỏ một lần;
 //     vượt ngân sách bộ nhớ thì thu nhỏ tiếp rồi gom lại. Hình hỏng thì định nghĩa đó vẽ khối đánh dấu và cảnh báo một lần.
@@ -22,11 +23,12 @@ public static class PNPlaceableLooks
 {
     public const int MaxSize = 4096, Padding = 4, MaxBudgetHalvings = 3;
     public const float PuppetPixelsPerMetre = 1630f;   // the puppet art density PNInkBake.ReferenceScale is stated at (PNInkBake: 1630 px/m art)
-    public const float StrokePixelsPerMetre = 256f;    // PL4b2: a picture thinner than this is enlarged (2 or 4 times) for the bake and halved back, so its strokes are as thin as the puppets'
+    public const float StrokePixelsPerMetre = 256f;    // the density an inked picture is baked and kept at, at least (three quarters of it is let through as it is); below about 128 the hatching is lost
+    public const int MaxEnlargedSize = 2048;           // a picture is not enlarged past this many pixels a side (a very large thing with a thin picture keeps softer marks)
     public const float MinInkScale = 1f;               // the models' texture bake still keeps strokes at a texel at least (PL4c2 replaces their contour)
     public static long PcMemoryBudget = 64L << 20, PhoneMemoryBudget = 16L << 20;   // bytes of the atlas with mips
     private static EveRegistryHub hub;
-    private sealed class Entry { public PNLookPicture Picture; public EveId Ink; public float Width; public string Key; }
+    private sealed class Entry { public PNLookPicture Picture; public EveId Ink; public bool Hatch; public float Width; public string Key; }
     private static readonly List<Entry> pending = new List<Entry>();
     private static readonly Dictionary<string, Texture2D> loaded = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
     private static readonly Dictionary<string, Vector2> grows = new Dictionary<string, Vector2>(StringComparer.Ordinal);
@@ -43,7 +45,7 @@ public static class PNPlaceableLooks
     public static int InkedCount { get; private set; }
     public static int BudgetHalvings { get; private set; }
     public static int DetailHalvings { get; private set; }
-    public static int LastSupersample { get; private set; } = 1;
+    public static int LastEnlarge { get; private set; } = 1;
     public static long AtlasBytes => Atlas == null ? 0 : (long)Atlas.width * Atlas.height * 4 * 4 / 3;
     public static double LoadMilliseconds { get; private set; }
     public static double BakeMilliseconds { get; private set; }
@@ -61,7 +63,9 @@ public static class PNPlaceableLooks
     private static void Reset() { Release(); hub = null; warned.Clear(); Changed = null; MemoryBudgetOverride = 0; DetailOverride = 0; }
 
     public static string Key(PNLookPicture picture) => picture.Pack + "|" + picture.Path;
-    public static string Key(PNLookPicture picture, EveId ink) => Key(picture) + "|" + (ink.IsValid ? ink.ToString() : "");
+    // An atlas entry: the picture, its ink and, with an ink, the width in metres it is drawn at (the strokes are sized by it) and whether it is hatched; without ink neither matters.
+    public static string Key(PNLookPicture picture, EveId ink, float width, bool hatch) => Key(picture) + "|" + (ink.IsValid ? ink + "|" + width.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + (hatch ? "|hatch" : "") : "");
+    public static string Key(PNPlaceableLook look, PNLookPicture picture) => Key(picture, look?.Ink ?? default, look == null ? 0 : (float)look.Width, look != null && look.Hatch);
 
     // Loads the pictures of `registry`, spending about `budgetMs` per call (one picture at least). True when the atlas is packed.
     public static bool Prepare(EveRegistryHub registry, double budgetMs)
@@ -78,8 +82,8 @@ public static class PNPlaceableLooks
                 var look = definition.Settings.Look;
                 foreach (var picture in look.AllPictures())
                 {
-                    var key = Key(picture, look.Ink);
-                    if (seen.Add(key)) pending.Add(new Entry { Picture = picture, Ink = look.Ink, Width = (float)look.Width, Key = key });
+                    var key = Key(look, picture);
+                    if (seen.Add(key)) pending.Add(new Entry { Picture = picture, Ink = look.Ink, Hatch = look.Hatch, Width = (float)look.Width, Key = key });
                 }
             }
             DetailHalvings = Detail <= PNGroundDetails.LowPixelsPerMetre ? 1 : 0;
@@ -122,12 +126,15 @@ public static class PNPlaceableLooks
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         float pixelsPerMetre = texture.width / Mathf.Max(entry.Width, .001f);
-        // PL4b2: enlarge a thin picture for the bake (strokes sized like the puppets' even when they are below a texel of the picture), then halve it back
-        int supersample = pixelsPerMetre * 2 > StrokePixelsPerMetre ? 1 : pixelsPerMetre * 4 > StrokePixelsPerMetre ? 2 : 4;
-        float scale = PNInkBake.ReferenceScale * pixelsPerMetre * supersample / PuppetPixelsPerMetre * (float)ink.Value("scale");
-        int border = Mathf.Clamp(Mathf.CeilToInt(PNInkBake.Border * scale / PNInkBake.ReferenceScale / supersample), 2, PNInkBake.Border);
-        LastSupersample = supersample;
-        var baked = PNInkBake.BakeCopy(texture, PNInkBake.PresetOf(ink), scale, border, supersample);
+        // enlarge a thin picture until the marks fit in its texels, and keep it that size
+        float target = StrokePixelsPerMetre / (1 << DetailHalvings); int enlarge = 1, longest = Mathf.Max(texture.width, texture.height);
+        while (enlarge < 16 && pixelsPerMetre * enlarge < target * .75f && longest * enlarge * 2 <= MaxEnlargedSize) enlarge *= 2;
+        float scale = PNInkBake.ReferenceScale * pixelsPerMetre * enlarge / PuppetPixelsPerMetre * (float)ink.Value("scale");
+        int border = Mathf.Clamp(Mathf.CeilToInt(PNInkBake.Border * scale / PNInkBake.ReferenceScale / enlarge), 2, PNInkBake.Border);
+        LastEnlarge = enlarge;
+        var preset = PNInkBake.PresetOf(ink); if (!entry.Hatch) preset.Hatch = 0;   // hatching only where the look asks for it (plan 10.28)
+        var baked = PNInkBake.BakeCopy(texture, preset, scale, border, 1, enlarge);
+        Bleed(baked, BleedTexels * enlarge);   // as wide, in source texels, as for a picture that is not enlarged: the smaller mip levels reach that far
         grows[entry.Key] = new Vector2((float)border / texture.width, (float)border / texture.height);
         UnityEngine.Object.DestroyImmediate(texture);
         InkedCount++; BakeMilliseconds += clock.Elapsed.TotalMilliseconds;
@@ -185,12 +192,25 @@ public static class PNPlaceableLooks
         var filled = new bool[pixels.Length];
         for (int i = 0; i < pixels.Length; i++) filled[i] = pixels[i].a > 0;
         var next = new List<(int index, Color32 colour)>();
+        // each pass looks only at the empty texels beside the ones the pass before filled (the first at all of them), so a wide bleed of a large picture stays cheap
+        var front = new List<int>(); var queued = new bool[pixels.Length];
+        void Queue(int index)
+        {
+            int cx = index % w, cy = index / w;
+            for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+            {
+                int nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                int j = ny * w + nx; if (filled[j] || queued[j]) continue;
+                queued[j] = true; front.Add(j);
+            }
+        }
+        for (int i = 0; i < pixels.Length; i++) if (filled[i]) Queue(i);
         for (int pass = 0; pass < texels; pass++)
         {
             next.Clear();
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            foreach (int i in front)
             {
-                int i = y * w + x; if (filled[i]) continue;
+                int x = i % w, y = i / w;
                 int r = 0, g = 0, b = 0, n = 0;
                 for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
                 {
@@ -202,6 +222,7 @@ public static class PNPlaceableLooks
             }
             if (next.Count == 0) break;
             foreach (var (index, colour) in next) { pixels[index] = colour; filled[index] = true; }
+            front.Clear(); foreach (var (index, _) in next) Queue(index);
         }
         texture.SetPixels32(pixels); texture.Apply(false);
     }
@@ -231,7 +252,7 @@ public static class PNPlaceableLooks
     // False when it is broken or not loaded.
     public static bool TryGet(PNPlaceableLook look, PNLookPicture picture, out Rect uv, out Vector2 grow)
     {
-        var key = Key(picture, look?.Ink ?? default);
+        var key = Key(look, picture);
         grow = Vector2.zero;
         if (!rects.TryGetValue(key, out uv)) return false;
         grows.TryGetValue(key, out grow);
@@ -243,7 +264,7 @@ public static class PNPlaceableLooks
     {
         var look = definition?.Settings.Look;
         if (look == null || look.IsModel || !packed || Atlas == null) return false;
-        foreach (var picture in look.AllPictures()) if (!rects.ContainsKey(Key(picture, look.Ink))) return false;
+        foreach (var picture in look.AllPictures()) if (!rects.ContainsKey(Key(look, picture))) return false;
         return true;
     }
 

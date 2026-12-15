@@ -125,6 +125,26 @@ namespace ProjectN.Coop.Tests
         }
 
         // How many test_star stones a world holds and a sum over their places (the same decor in the same places gives the same text).
+        // U (ambience 'sync'): what a synced zone needs to look the same on every machine. The seed comes from the world's seed, the zone's place and its kind; the pieces are a pure function of seed and time;
+        // the clock is the host's. The test_star petals are not a synced kind, but the field does not read that flag: the same zone is sampled with the synced seed at a fixed moment, and the clock the view
+        // would use for a synced kind (PNAmbienceView.SyncedClock) is compared as an offset against this machine's wall clock (both processes share one wall clock, so the offsets must agree).
+        private static string SyncedFieldSignature(PNGridWorldController controller, EveWorldContext world)
+        {
+            var zone = controller.Meta.Ambience[0];
+            if (!world.Session.Registry.Ambience().TryGet(EveId.Parse(zone.Kind), out var kind)) return "no kind";
+            var region = PNAmbienceRegion.Of(zone, controller.Data.Width * controller.Data.CellSize, controller.Data.Depth * controller.Data.CellSize);
+            ulong seed = PNAmbienceField.SyncedSeed(controller.Data.Seed, 0, 0, zone.Kind);
+            var field = new PNAmbienceField(kind, zone, seed); var pieces = new PNAmbiencePiece[32];
+            int n = field.Sample(region, 1234.5, Math.Min(32, Math.Max(1, field.Wanted(region, 1))), pieces);
+            long sum = 0; for (int i = 0; i < n; i++) sum = sum * 31 + (long)Math.Round(pieces[i].X * 1000) * 7 + (long)Math.Round(pieces[i].Z * 1000) * 13 + (long)Math.Round(pieces[i].Y * 1000) * 17 + pieces[i].Picture;
+            return seed + "/" + n + "/" + sum;
+        }
+        private static double ClockOffset(PNGridWorldController controller)
+        {
+            double utc = (DateTime.UtcNow - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            return controller.Ambience.SyncedClock - utc;
+        }
+
         private static string StoneSignature(PNGridWorldData data)
         {
             long sum = 0; int n = 0;
@@ -302,9 +322,13 @@ namespace ProjectN.Coop.Tests
             string hostSig = starController == null ? null : StoneSignature(starController.Data);
             Verdict("T: the host's test_star world has its stones and one petal zone", starController != null && hostSig != null && !hostSig.StartsWith("0 ") && starController.Ambience != null && starController.Ambience.ZonesKnown == 1, hostSig + " zones " + starController?.Ambience?.ZonesKnown);
             if (starController == null) yield break;
+            string hostField = SyncedFieldSignature(starController, star);
+            Mark("U", hostField + "|" + ClockOffset(starController).ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             Mark("T", star.InstanceId + "|" + hostSig);
             yield return Wait("c1 T", () => Has("c1-T-seen"), 90);
             Verdict("T: the client saw the same stones and the zone", Has("c1-T-seen") && Read("c1-T-seen") == "same", Has("c1-T-seen") ? Read("c1-T-seen") : "no answer");
+            yield return Wait("c1 U", () => Has("c1-U-seen"), 60);
+            Verdict("U: the client's synced seed and pieces, and its synced clock, match the host's", Has("c1-U-seen") && Read("c1-U-seen").StartsWith("same"), Has("c1-U-seen") ? Read("c1-U-seen") : "no answer");
             yield return Wait("c1 finished", () => Has("c1-finished"), 120);
             Mark("host-done");
             yield return new WaitForSeconds(1f);
@@ -427,6 +451,16 @@ namespace ProjectN.Coop.Tests
             Verdict("c1: T: the scattered stones are the host's, the same decor in the same places", mineSig == tParts[1], mineSig + " host " + tParts[1]);
             Verdict("c1: T: the petal zone is known on the client too", starView != null && starView.Ambience != null && starView.Ambience.ZonesKnown == 1, starView?.Ambience?.ZonesKnown.ToString());
             Mark("c1-T-seen", mineSig == tParts[1] && starView != null && starView.Ambience != null && starView.Ambience.ZonesKnown == 1 ? "same" : "different");
+            {
+                yield return Wait("U", () => Has("U"), 30);
+                var uParts = Read("U").Split('|');
+                string mineField = starView == null || starView.Ambience == null ? "none" : SyncedFieldSignature(starView, starCopy);
+                double myOffset = starView == null || starView.Ambience == null ? double.NaN : ClockOffset(starView), theirs = double.Parse(uParts[1], System.Globalization.CultureInfo.InvariantCulture);
+                bool fieldSame = mineField == uParts[0], clockSame = !double.IsNaN(myOffset) && Math.Abs(myOffset - theirs) < .35;
+                Verdict("c1: U: the synced seed and the pieces at one moment are the host's", fieldSame, mineField + " host " + uParts[0]);
+                Verdict("c1: U: the synced clock agrees with the host's (offset to the wall clock)", clockSame, "mine " + myOffset.ToString("0.000") + " host " + theirs.ToString("0.000"));
+                Mark("c1-U-seen", (fieldSame && clockSame ? "same " : "different ") + mineField + " " + myOffset.ToString("0.000") + " vs " + theirs.ToString("0.000"));
+            }
             Mark("c1-finished");
             yield return Wait("host done", () => Has("host-done"), 60);
         }

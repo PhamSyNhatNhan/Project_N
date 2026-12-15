@@ -9,12 +9,13 @@ public static class PNPlaceableContent
     public static void Register(EveRegistryHub hub)
     {
         var instances = hub.Instances();
+        // Vanish, Marker and LeaveGround are templates other things are made from: usable and nameable, offered in no list (EveShow.Nowhere).
         // A 1x1 block that blocks the way and simply disappears when broken.
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Vanish, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
-            new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 30 }));
+            new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["health"] = 30 }), EveShow.Nowhere);
         // A 1x1 marker that does not block the way (a bodies walk over it) and keeps monsters from spawning near it.
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Marker, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
-            new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["blocksPath"] = false, ["health"] = 5, ["spawnBlock"] = true, ["safetyRadius"] = 6 }));
+            new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["blocksPath"] = false, ["health"] = 5, ["spawnBlock"] = true, ["safetyRadius"] = 6 }), EveShow.Nowhere);
         // Work samples (Docs/SandboxPlan.md, work of placeables): a tree only an axe brings down, a rock that needs a pickaxe of power 50, and a wall that takes both work and damage (a monster may work it).
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.Tree, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 1, ["depth"] = 1 }, ["breakable"] = false, ["work"] = new JObject { ["types"] = new JArray(PNWorkIds.Axe.ToString()), ["left"] = 30 } }));
@@ -53,7 +54,7 @@ public static class PNPlaceableContent
         // A 2x2 block that blocks the way and leaves sand behind.
         instances.Register(new PNPlaceableDefinition(PNPlaceableIds.LeaveGround, typeof(PNPlaceableLeaveGroundLogic), () => new PNPlaceableLeaveGroundLogic(),
             new JObject { ["footprint"] = new JObject { ["width"] = 2, ["depth"] = 2 }, ["health"] = 20, ["params"] = new JObject { ["ground"] = PNGridIds.Sand.ToString() } },
-            PNPlaceableLeaveGroundLogic.ValidateParams, PNPlaceableLeaveGroundLogic.ValidateReferences));
+            PNPlaceableLeaveGroundLogic.ValidateParams, PNPlaceableLeaveGroundLogic.ValidateReferences), EveShow.Nowhere);
         instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", PNPlaceableIds.LeaveGround.Path), PNPlaceableIds.LeaveGround, "project_n", compatible: (original, replacement) => true);
     }
 

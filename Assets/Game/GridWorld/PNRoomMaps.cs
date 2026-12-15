@@ -65,8 +65,10 @@ public static class PNRoomMaps
         hub.MapSteps().Register(new PNMapStepDefinition(StepId, typeof(StarRoomStep), () => new StarRoomStep(), Array.Empty<PNMapStepField>(), "The star room of the roguelite (a fixed layout)."));
         hub.MapSteps().RegisterBase(EveId.Parse("base:" + StepId.Path), StepId, "project_n", compatible: (a, b) => true);
         hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, StarRoomMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, Meta()));
-        hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, TestStarMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, TestStarMeta()));
     }
+    // Test content: the map of the test_star room.
+    public static void RegisterTest(EveRegistryHub hub)
+        => hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, TestStarMapId, new JArray(new JObject { ["step"] = StepId.ToString() }), null, TestStarMeta()));
 
     private static void BuildRoom(PNGridGenContext context, JObject args)
     {

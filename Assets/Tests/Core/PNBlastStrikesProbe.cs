@@ -42,6 +42,7 @@ public sealed class PNBlastStrikesProbe : PNBlastInstance
 
 public sealed class PNBlastStrikesProbeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
         => hub.Instances().Register(new PNBlastDefinition(PNBlastStrikesProbe.Id, typeof(PNBlastStrikesProbe), new Newtonsoft.Json.Linq.JObject(), (token, registry) => { }, token => { }));
 }

@@ -13,7 +13,7 @@ using UnityEngine;
 //       versions it saw, and the host checks the sender may see each container (owner, or opened by them) before applying it through the gate.
 //     Items going from a host container to a person's storage on another machine travel by the two-step handoff: the host's outbox keeps them (saved with the world of the source) until the
 //     person's machine has written them to its file and answered; a refusal or a lost answer returns them. The link to the other machine is set by the room (IPNContainerLink).
-//     Test commands (`project_n:container_test`: give, chest, close, send) run only in the Editor, a Development build, or with --pn-item-test, until the bag screen exists (IT5).
+//     Test commands (`project_n:container_test`: give, chest, close, send) are test content: they exist only while the game's test content is loaded (Docs/ContentStagePlan.md).
 // VI: Nơi chứa của một phiên: kho cá nhân (máy mình quyết, tệp cạnh hồ sơ), kho của máy chủ (túi, rương; lưu cùng world lưới), bản sao ở máy khách (chỉ đọc). Máy khách gửi lệnh chuyển kèm phiên bản;
 //     máy chủ kiểm quyền rồi áp qua cổng. Đồ sang kho của máy khác đi bằng bàn giao hai bước.
 public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNContainerEndpoint
@@ -24,13 +24,12 @@ public sealed class PNContainerService : IDisposable, IPNGridSaveSection, IPNCon
     public static readonly EveId Storage = EveId.Parse("project_n:storage");
     public static readonly EveId Chest = EveId.Parse("project_n:chest");
     public const string Section = "project_n:containers";
-    public const string TestFlag = "--pn-item-test";
     public const int TestCommandBytes = 256;
     private const string StoragePrefix = "storage:";
 
     private static readonly Dictionary<EveSessionContext, PNContainerService> services = new Dictionary<EveSessionContext, PNContainerService>();
     public static PNContainerService Of(EveSessionContext session) => session != null && services.TryGetValue(session, out var s) ? s : null;
-    public static bool TestEnabled => Application.isEditor || Debug.isDebugBuild || Environment.GetCommandLineArgs().Contains(TestFlag);
+    public bool TestEnabled => Session.Registry.TestPacks.Allows(null);
 
     public EveSessionContext Session { get; }
     public PNContainerStore Profile { get; }

@@ -19,6 +19,7 @@ public sealed class PNGridSaveReviewRuntime : EveRuntime
     [NonSerialized] public EveContentDocument[] Documents;
     [NonSerialized] public bool Large;
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
+    protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
     protected override void Awake() { }
     protected override IEnumerable<EveIContentModule> CreateContentModules()
     {
@@ -32,6 +33,7 @@ public sealed class PNGridSaveReviewRuntime : EveRuntime
 public sealed class PNGridSaveReviewWorlds : EveIContentModule
 {
     public static readonly EveId Big = EveId.Parse("project_n:review_grid_save_1024");
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var descriptor = new PNGridWorldDescriptor(1024, 1024, .5f, PNGridIds.FlatMap.ToString(), 1);

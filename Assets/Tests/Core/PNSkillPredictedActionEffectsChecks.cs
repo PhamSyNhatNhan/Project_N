@@ -23,6 +23,7 @@ public sealed class PNO46bModule : EveIContentModule
     private static string Motion(string trigger, string ownership, double distance) => "{'trigger':'" + trigger + "','kind':'Action','id':'base:motion_action','data':{'perform':{'distance':" + distance + ",'duration':1,'ignoreEntities':true,'permissionId':'base:motion_voluntary'}},'direction':'Invocation','ownership':'" + ownership + "','affectedByAttackSpeed':false}";
     private static void Skill(EveRegistryHub hub, EveId id, params string[] effects)
         => hub.Skills.Register(new EveSkillDefinition(id, JObject.Parse("{'categoryIds':['base:skill'],'affectedByAttackSpeed':false,'effects':[" + string.Join(",", effects) + "]}")));
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         Skill(hub, PNO46bProbe.Activated, Motion("OnActivated", "Parent", 1));

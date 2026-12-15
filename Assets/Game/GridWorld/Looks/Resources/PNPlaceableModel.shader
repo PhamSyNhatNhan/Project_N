@@ -1,10 +1,10 @@
 // The 3D models of placed things (Docs/PlaceablePlan.md 3.16, PL4c; ink PL4c2 B, 3.16b). Drawn instanced (one draw per model part and batch); per thing the matrix, _Bob (amplitude,
 // period, phase), _Box (world half width and height, for the fade) and _Thing (x = thing id + 1). The ink that a texture can hold (paper, wash, dry ink) is baked into a copy of the
 // base colour texture when the model is loaded; everything else comes from the 2D ink bake run on the screen:
-//   - pass "Model" (UniversalForward): flat base colour x texture (paper: no shading light), alpha cut, depth. It is what shows for `ink: null` and under the screen ink (whose drawn edge is a band outside the silhouette, so this never shows at the rim);
+//   - pass "Model" (UniversalForward): flat base colour x texture (paper: no shading light), alpha cut, depth. It is what shows for `ink: null` and under the screen ink (whose contour is a thin line drawn over the silhouette);
 //   - pass "Mask" (LightMode PNModelMask, drawn only by PNPlaceableModelInk): into three screen masks the thing id and eye depth with the art coordinate (view-space offset from the
 //     thing's origin x the puppets' 1630 art pixels per metre: patterns at one screen angle, riding on the thing), the ink's table index and the fade, and the surface colour.
-//     PNPlaceableModelInk turns the masks into a coarse "picture" of the models and runs PNInkCore.hlsl (the same code as the 2D bake) over it.
+//     PNPlaceableModelInk runs PNInkCore.hlsl (the same code as the 2D bake) over these masks.
 // The dot grid of the pictures cuts the "Model" pass when the thing covers the followed character from nearer the camera (_PNLookFade*, set by PNPlaceableLookView); the mask carries the
 // fade so the ink is dotted the same way. A custom shader, not VFX (the All In 1 default for VFX does not apply).
 Shader "PN/PlaceableModel"
@@ -145,7 +145,7 @@ Shader "PN/PlaceableModel"
                 if (_Cutoff > 0) clip(surface.a - _Cutoff);
                 Masks m;
                 m.a = float4(input.thing.x, input.eye, input.art);
-                m.c = half4(_InkIndex, input.thing.y > .5 ? 1 : 0, 0, 0);
+                m.c = half4(_InkIndex / 255.0, input.thing.y > .5 ? 1 : 0, 0, 0);
                 m.d = half4(surface.rgb, 1);
                 return m;
             }

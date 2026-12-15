@@ -39,6 +39,7 @@ public sealed class PNEnemyReviewRuntime : EveRuntime
     public EveIContentModule ExtraModule;
     [NonSerialized] public EveContentDocument[] Documents;
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
+    protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
     protected override void Awake() { } // Configure fixture inputs before the public BeginSession API.
     protected override IEnumerable<EveIContentModule> CreateContentModules()
         => new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), ExtraModule };
@@ -505,6 +506,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview : MonoBehaviour
     }
     private sealed class ReviewContent : EveIContentModule
     {
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             PNEnemyFollowupContent.Register(hub);

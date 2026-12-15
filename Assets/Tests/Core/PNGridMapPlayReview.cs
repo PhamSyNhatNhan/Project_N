@@ -17,6 +17,7 @@ public sealed class PNGridMapReviewRuntime : EveRuntime
 {
     [NonSerialized] public EveContentDocument[] Documents;
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
+    protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
     protected override void Awake() { }
     protected override IEnumerable<EveIContentModule> CreateContentModules() => new List<EveIContentModule> { new PNContentModule(), new PNGameplayContentModule(), new PNGridMapReviewWorlds() };
     protected override IEnumerable<EveContentDocument> ReadContentDocuments() => Documents;
@@ -26,6 +27,7 @@ public sealed class PNGridMapReviewWorlds : EveIContentModule
 {
     public const string MapId = "review:g9_map";
     public static readonly EveId World = EveId.Parse("project_n:review_g9_map");
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         // Grass over everything first: a new world is bedrock (not walkable) since the ground materials were exported (GS4), and the spawner needs ground to stand on.

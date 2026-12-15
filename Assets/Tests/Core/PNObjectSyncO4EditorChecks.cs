@@ -29,6 +29,7 @@ public static class PNObjectSyncO4EditorChecks
     }
     private sealed class O4Module : EveIContentModule
     {
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             var registry = hub.Instances();

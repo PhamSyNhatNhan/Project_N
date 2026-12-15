@@ -18,6 +18,7 @@ public sealed class PNStateProbe : IPNWorldStateProvider
 }
 public sealed class PNLifetimeFixtureModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         hub.GetOrCreate<PNWorldStateDefinition>().Register(new PNWorldStateDefinition(EveId.Parse("fixture:state_probe"),1,128,typeof(PNStateProbe),()=>new PNStateProbe()));

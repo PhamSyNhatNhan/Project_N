@@ -12,6 +12,7 @@ using UnityEngine.SceneManagement;
 
 public class PNFlatNativeContent : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var payload=JObject.Parse("{'duration':5,'clock':'Game','statId':'base:heal','value':10,'group':0,'maximumStacks':3,'calculationId':'base:mitigation','contributionId':'base:before'}");

@@ -32,6 +32,7 @@ public static class PNActionViewChecks
     }
     private sealed class ProbeModule : EveIContentModule
     {
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             hub.Actions().Register(new PNSkillActionDefinition(ProbeAction, typeof(ProbeActionImpl)).WithView(build => new ProbeView(build)));

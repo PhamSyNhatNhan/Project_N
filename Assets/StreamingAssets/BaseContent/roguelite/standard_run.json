@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "stage": "release",
   "extensions": {
     "project_n": {
       "rogueliteRuns": [
@@ -35,7 +36,7 @@
         {
           "id": "project_n:room_star_combat_a",
           "kind": "combat",
-          "world": "project_n:map_star_test_01",
+          "world": "project_n:map_star_room_01",
           "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
@@ -48,7 +49,7 @@
         {
           "id": "project_n:room_star_combat_b",
           "kind": "combat",
-          "world": "project_n:map_star_test_01",
+          "world": "project_n:map_star_room_01",
           "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" }, { "character": "project_n:starchanter", "count": 1, "group": "south" } ] }
@@ -60,7 +61,7 @@
         {
           "id": "project_n:room_rest",
           "kind": "rest",
-          "world": "project_n:map_star_test_01",
+          "world": "project_n:map_star_room_01",
           "start": { "mode": "none" },
           "clear": "none",
           "exits": [ "gate_a", "gate_b", "gate_c" ],
@@ -69,7 +70,7 @@
         {
           "id": "project_n:room_shop",
           "kind": "shop",
-          "world": "project_n:map_star_test_01",
+          "world": "project_n:map_star_room_01",
           "start": { "mode": "none" },
           "clear": "none",
           "exits": [ "gate_a", "gate_b", "gate_c" ],
@@ -78,7 +79,7 @@
         {
           "id": "project_n:room_star_boss",
           "kind": "boss",
-          "world": "project_n:map_star_test_01",
+          "world": "project_n:map_star_room_01",
           "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starforger", "count": 1, "group": "center" } ] }

@@ -20,6 +20,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
     public static readonly EveId Mitigation = EveId.Parse("project_n:mitigation");
     public static readonly EveId Penetration = EveId.Parse("project_n:penetration");
 
+    public virtual void RegisterTest(EveRegistryHub hub) { }
     public virtual void Register(EveRegistryHub hub)
     {
         PNSkillBindingContent.RegisterRegistries(hub);
@@ -173,6 +174,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNRunFeatures.RogueBuff, "Worlds of a run that has Roguelite Buff."));
         // Rooms of a run count their enemies for the clear and let them drop loot (G6); the sandbox declares neither.
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNRunFeatures.RoomClear, "Worlds whose enemies count for a room clear."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNRunFeatures.RunWorld, "Worlds played like a run: the flow and the menus treat the player as being in a run."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNRunFeatures.Loot, "Worlds whose enemies drop loot."));
         // Grid worlds (Docs/SandboxPlan.md G1): the feature they all have and the ground types they can be painted with (colour is the placeholder look).
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNGridIds.GridWorldFeature, "Worlds built from grid cell data."));

@@ -7,7 +7,8 @@ using UnityEngine;
 //       - the slanted shadow: the thing's own silhouette laid down on the ground from its foot and leaned by `Direction` (metres along the ground per metre of height: x right, z away from the
 //         camera). A picture's is its picture's alpha (PN/PlaceableLook `_Shade` 1), a model's the model flattened (Hidden/PN/PlaceableModelShade), a puppet's its own mesh drawn again through a
 //         flattening matrix (Hidden/PN/VisualShade, from PNGroundShadow). Each screen pixel is shadowed once (stencil bit `StencilBit`), so overlapping shadows do not stack;
-//       - the foot patch: a soft ellipse at the foot (`_Shade` 2, the model foot quad; a puppet keeps its PNGroundShadow ellipse), darker toward the middle; it stacks with the shadow.
+//       - the foot patch: a soft ellipse at the foot (`_Shade` 2, the model foot quad; a puppet keeps its PNGroundShadow ellipse only while it has no slanted shadow), darker toward the middle;
+//         it stacks with the shadow. OFF unless a look asks with `shadow.foot` (plan 10.29).
 //     A thing on a top or hanging has neither; a lifted, bobbing or jumping one's shadow moves away with its height. A look's `shadow` and a body's `shadow` scale or switch them per thing.
 // VI: Bóng vẽ dùng chung cho vật đặt và con rối: bóng nghiêng (hình ép dẹt xuống nền từ chân, xô theo Direction) và vệt chân. Nhân màu nền về Tint; mỗi điểm ảnh chỉ đổ bóng một lần.
 public static class PNDrawnShadows

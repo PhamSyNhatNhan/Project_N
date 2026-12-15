@@ -120,7 +120,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         {
             // The code content and the base pack's documents (the ground materials, inks and rules are JSON); mods are not loaded in the tool.
             var documents = new PNGameContentSource(BaseContentFolder(), Path.Combine(Application.persistentDataPath, "NoProbeMods"), Array.Empty<string>()).ReadDocuments().ToArray();
-            hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+            hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents, null, EveGameRuntime.TestContentOn);
             groundContent = PNGridMapContent.From(hub);
             FreeGroundPreview();
             grounds = hub.Grounds().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();

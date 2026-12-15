@@ -58,7 +58,7 @@ pack và dependency JSON hiện có vẫn áp dụng. Manifest ví dụ:
   "version": "1.0.0",
   "dependencies": { "project_n": "1.0.0" },
   "code": {
-    "apiVersion": "4",
+    "apiVersion": "9",
     "assembly": "bin/ExampleCombatMod.dll",
     "entryPoint": "ExampleCombatMod.CombatMod",
     "libraries": []
@@ -71,6 +71,25 @@ triển khai `EveICodeMod` hoặc kế thừa `EveCodeMod`. Constructor không g
 Đường dẫn DLL phải nằm trong pack, không có junction/symlink hoặc `..`.
 Mỗi DLL phụ phải khai báo trong `libraries`; dependency sang pack khác phải khai
 báo trong manifest. Version dependency hiện so khớp chính xác.
+
+## Content stage / Nội dung thử
+
+Every content JSON of a pack states `"stage": "release"` or `"stage": "test"` beside
+`schemaVersion`; a missing one is an error naming the file. One entry may say
+`"stage": "test"` in a release file, never the reverse. In code, `Register` holds what
+players get and `RegisterTest` the samples; `EveCodeMod` asks for both, empty is fine.
+Test content of a pack is not registered unless that pack's test content is on, so
+released content cannot name it: a release entry (or another pack) that names a test id in
+its JSON is refused at load, with the file, the entry and the id, even when test content is on. How a mod turns it on comes with plan stage S4.
+
+`show` on an entry (or `context.Register(definition, show)`) names the lists that offer
+it: absent = every list, `"none"` = no list but still usable, or an array of list ids.
+S1 stores it; the lists themselves come with stage S3. Plan: `Docs/ContentStagePlan.md`.
+
+Mỗi tệp JSON của gói phải khai `stage`; thiếu thì báo lỗi kèm tên tệp. Đồ thử của gói
+không được đăng ký nếu gói đó chưa bật nội dung thử. Mục phát hành nhắc tới id đồ thử thì bị
+từ chối lúc nạp, kể cả khi đang bật. `show` đã được đọc và lưu, nhưng
+chưa danh sách nào dùng tới nó trước bước S3.
 
 ## SDK and example / SDK và ví dụ
 
@@ -88,13 +107,14 @@ và chọn bằng cơ chế enabled.json hiện có. Không copy DLL từ SDK v�
 Assembly API: `EveEngine`, `ProjectN.Core`, `ProjectN.Game`, `ProjectN.Input`.
 Core dùng `hub.Actions()`, `hub.Operations()`, `hub.Calculations()` và các extension
 tương tự. `PNContentIds` nằm trong Core; các module triển khai nằm trong Game.
-`EveModApi.Version` là hằng trong `EveModApi.cs` (hiện `8`); loader chỉ nhận đúng phiên bản đó, nên mỗi lần nâng phiên bản mọi DLL và manifest phải biên dịch lại với SDK mới (manifest khác phiên bản bị từ chối trước load). Lịch sử: API2 đổi stat/modifier/damage/calculation sang `double`.
+`EveModApi.Version` là hằng trong `EveModApi.cs` (hiện `9`); loader chỉ nhận đúng phiên bản đó, nên mỗi lần nâng phiên bản mọi DLL và manifest phải biên dịch lại với SDK mới (manifest khác phiên bản bị từ chối trước load). Lịch sử: API2 đổi stat/modifier/damage/calculation sang `double`.
 Khi thay đổi hợp đồng API phải tăng version và
 xây lại SDK; API version không thay thế kiểm tra dependency/assembly identity.
 
 ```csharp
 public sealed class CombatMod : EveCodeMod
 {
+    public override void RegisterTest(EveModRegistrationContext context) { }
     public override void Register(EveModRegistrationContext context)
     {
         var id = new EveId(context.Namespace, "scale");

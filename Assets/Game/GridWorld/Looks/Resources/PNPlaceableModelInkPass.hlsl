@@ -1,99 +1,133 @@
-// EN: The fragment of the "Ink" and "InkRim" passes of Hidden/PN/PlaceableModelInk (PL4c2 B): the 2D ink bake (PNInkCore.hlsl) run per screen pixel over the coarse picture of the models.
-//     Included by both passes; PN_INK_RIM selects the smoothed-rim pass.
-// VI: Phần tô của hai lượt mực mô hình (khối đặc và mép mịn).
+// EN: The fragments of the "Ink" and "InkRim" passes of Hidden/PN/PlaceableModelInk (PL4c2 B): the marks inside the models (the 2D ink bake, PNInkCore.hlsl, per screen pixel over the
+//     surface colour mask) and the contour around them (PN_INK_RIM), a thin line; both on the full-resolution masks.
+// VI: Phần tô của hai lượt mực mô hình: nét trong lòng vật và đường viền mảnh quanh vật.
 #ifndef PN_PLACEABLE_MODEL_INK_PASS
 #define PN_PLACEABLE_MODEL_INK_PASS
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
-TEXTURE2D(_PNModelPicture); SAMPLER(sampler_linear_clamp);
-TEXTURE2D_FLOAT(_PNModelPictureOwner);
+TEXTURE2D(_PNModelReach); SAMPLER(sampler_linear_clamp);
 float4 _PNInkTable[128];          // per ink i: rows 4i..4i+3 = (paper, paperScale, outline, sketch), (drawn, dryInk, hatch, hatchCoverage), (pigment, wobble, loose, dryFiber), (ink rgb, scale)
 float _PNModelInkPixels;          // screen pixels per reference pixel at eye depth 1
+float _PNModelLineWidth;          // width of the contour, in reference pixels (PNPlaceableModelInk.LineWidth)
 float _PNInkReferenceScale;       // art pixels per screen pixel at the reference zoom (PNInkBake.ReferenceScale)
+// the surface the bake marks: never empty (the edge marks are the contour pass's, and a hole at the silhouette or past the screen's edge would be inked as an edge); where the mask holds no
+// model the pixel's own colour goes on
+static float3 PNInkOwnColour;
 float4 PNInkSample(float2 uv)
 {
-    float4 c = SAMPLE_TEXTURE2D_LOD(_PNModelPicture, sampler_linear_clamp, uv, 0);
-    c.a *= step(0, uv.x) * step(0, uv.y) * step(uv.x, 1) * step(uv.y, 1);
-    return c;
+    float4 c = SAMPLE_TEXTURE2D_LOD(_PNModelMaskD, sampler_linear_clamp, uv, 0);
+    return float4(c.a > .01 ? c.rgb / c.a : PNInkOwnColour, 1);
 }
 #include "../../../Visual/Resources/PNInkCore.hlsl"
-// the device depth of an eye depth (inverse of LinearEyeDepth; orthographic: linear between the planes)
-float DeviceDepth(float eye)
+PNInkParams InkOf(int ink, out float scale)
 {
-    if (unity_OrthoParams.w > .5)
-    {
-        float linear01 = saturate((eye - _ProjectionParams.y) / (_ProjectionParams.z - _ProjectionParams.y));
-        #if UNITY_REVERSED_Z
-        return 1 - linear01;
-        #else
-        return linear01;
-        #endif
-    }
-    return (1 / eye - _ZBufferParams.w) / _ZBufferParams.z;
-}
-#ifdef PN_INK_RIM
-half4 frag(Varyings input) : SV_Target
-{
-    float outDepth = 0;
-#else
-half4 frag(Varyings input, out float outDepth : SV_Depth) : SV_Target
-{
-    outDepth = 0;
-#endif
-    float2 uv = input.texcoord;
-    float4 owner = LOAD_TEXTURE2D(_PNModelPictureOwner, min(int2(uv * _PNModelPictureSize.xy), int2(_PNModelPictureSize.xy) - 1));
-    int code = (int)round(owner.w);
-    int ink = code >> 1; bool faded = (code & 1) != 0;
-    if (ink <= 0 || ink >= 32) discard;
-    float depth = max(owner.z, .01);
-    int2 pixel = int2(uv * _PNModelMaskSize.xy);
-    float scene = LinearEyeDepth(LOAD_TEXTURE2D_X(_CameraDepthTexture, pixel).r, _ZBufferParams);
-    // something stands in front (a picture, a wall): hidden. Outside the owner's own silhouette (its drawn band) the ground just in front of the thing's foot is nearer than the
-    // thing by a few centimetres; the band is drawn over it there, as a picture's drawn edge runs along its foot too (BandReach metres of slack)
-    float4 here = LOAD_TEXTURE2D(_PNModelMaskA, pixel); half4 hereInk = LOAD_TEXTURE2D(_PNModelMaskC, pixel);
-    bool ownPixel = here.x > .5 && hereInk.x > .5 && abs(here.y - owner.z) < .05;
-    const float BandReach = .3;
-    if (scene < depth - (ownPixel ? .05 : BandReach)) discard;
-    if (faded && fmod(pixel.x + pixel.y, 2) < 1) discard;   // the pictures' dot grid
     float4 r0 = _PNInkTable[ink * 4], r1 = _PNInkTable[ink * 4 + 1], r2 = _PNInkTable[ink * 4 + 2], r3 = _PNInkTable[ink * 4 + 3];
-    // the art coordinate: exact where an inked model covers this pixel, else interpolated between the picture texels of the same owner
-    float2 art;
-    if (ownPixel) art = here.zw;   // the owner itself covers this pixel (not a band over a farther model)
-    else
-    {
-        float2 t = uv * _PNModelPictureSize.xy - .5; int2 t0 = int2(floor(t)); float2 f = t - t0;
-        float2 sum = 0; float weight = 0;
-        [unroll] for (int k = 0; k < 4; k++)
-        {
-            int2 o = int2(k & 1, k >> 1);
-            float4 n = LOAD_TEXTURE2D(_PNModelPictureOwner, clamp(t0 + o, 0, int2(_PNModelPictureSize.xy) - 1));
-            if (abs(n.w - owner.w) > .5 || abs(n.z - owner.z) > .5) continue;
-            float w = (o.x ? f.x : 1 - f.x) * (o.y ? f.y : 1 - f.y) + 1e-4;
-            sum += n.xy * w; weight += w;
-        }
-        art = weight > 0 ? sum / weight : owner.xy;
-    }
     PNInkParams p;
     p.Paper = r0.x; p.PaperScale = r0.y; p.Outline = r0.z; p.Sketch = r0.w;
     p.Drawn = r1.x; p.DryInk = r1.y; p.Hatch = r1.z; p.HatchCoverage = r1.w;
     p.Pigment = r2.x; p.Wobble = r2.y; p.Loose = r2.z; p.DryFiber = r2.w;
-    p.AaScale = .75; p.OutlineColor = float4(r3.rgb, 1);
-    float pixelsPerReference = _PNModelInkPixels / depth;                    // screen pixels per reference pixel at this depth
-    float2 dx = float2(pixelsPerReference * r3.w / _PNModelMaskSize.x, 0), dy = float2(0, pixelsPerReference * r3.w / _PNModelMaskSize.y);
-    float footprint = _PNInkReferenceScale / pixelsPerReference;             // art pixels per screen pixel (6.17 at the reference zoom)
-    float4 marked = PNInkShade(uv, dx, dy, art, footprint, _PNModelPictureSize.zw * 10, p);
-    // drawn like a picture: cut at .5, smoothed over one screen pixel
-    float slope = max(fwidth(marked.a), 1e-4);
-    float alpha = saturate((marked.a - .5) / slope + .5);
-    // two passes. Before the transparents: the solid part of the model's own silhouette, writing its depth. After the transparents (over the ground surface, which is drawn
-    // in the Transparent queue without depth and a little above the ground's depth, so it would cover anything drawn earlier): the drawn band outside the silhouette and the
-    // smoothed rim, blended, writing no depth (a rim with depth leaves a light line)
-    #ifdef PN_INK_RIM
-    if (alpha <= .02 || (ownPixel && alpha >= .99)) discard;
-    return half4(marked.rgb * alpha, alpha);
-    #else
-    if (!ownPixel || alpha < .99) discard;
-    outDepth = DeviceDepth(depth);
-    return half4(marked.rgb, 1);
-    #endif
+    p.AaScale = .75; p.OutlineColor = float4(r3.rgb, 1); scale = r3.w;
+    return p;
 }
+// an orthographic camera: depth buffer linear between the planes, and one scale at every depth (carried at depth 1, see InkPass)
+float SceneEyeDepth(int2 pixel)
+{
+    float raw = LOAD_TEXTURE2D_X(_CameraDepthTexture, pixel).r;
+    if (unity_OrthoParams.w < .5) return LinearEyeDepth(raw, _ZBufferParams);
+    #if UNITY_REVERSED_Z
+    raw = 1 - raw;
+    #endif
+    return lerp(_ProjectionParams.y, _ProjectionParams.z, raw);
+}
+float PixelsPerReference(float depth) { return unity_OrthoParams.w < .5 ? _PNModelInkPixels / max(depth, .01) : _PNModelInkPixels; }
+int2 ClampPixel(int2 q) { return clamp(q, 0, int2(_PNModelMaskSize.xy) - 1); }
+int InkIndex(half4 c) { return (int)round(c.x * 255); }
+bool Dotted(half4 c, int2 pixel) { return c.y > .5 && fmod(pixel.x + pixel.y, 2) < 1; }   // the pictures' dot grid
+
+// both passes blend One OneMinusSrcAlpha, so returning 0 draws nothing; a real branch and not `discard`, after which the card still runs the lookups below (2 to 3 ms on an empty screen)
+#ifndef PN_INK_RIM
+half4 frag(Varyings input) : SV_Target
+{
+    float2 uv = input.texcoord; int2 pixel = int2(uv * _PNModelMaskSize.xy);
+    half4 c = LOAD_TEXTURE2D(_PNModelMaskC, pixel); int ink = InkIndex(c);
+    [branch] if (ink <= 0 || ink >= 32 || Dotted(c, pixel)) return 0;
+    float4 here = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
+    float scene = SceneEyeDepth(pixel);
+    [branch] if (scene < here.y - .05) return 0;   // something stands in front (a picture, a wall)
+    float scale; PNInkParams p = InkOf(ink, scale);
+    p.Outline = 0; p.Loose = 0;   // the edge marks are the contour pass's
+    float pixelsPerReference = PixelsPerReference(here.y);         // screen pixels per reference pixel at this depth
+    float2 dx = float2(pixelsPerReference * scale / _PNModelMaskSize.x, 0), dy = float2(0, pixelsPerReference * scale / _PNModelMaskSize.y);
+    float footprint = _PNInkReferenceScale / pixelsPerReference;             // art pixels per screen pixel (6.17 at the reference zoom)
+    PNInkOwnColour = LOAD_TEXTURE2D(_PNModelMaskD, pixel).rgb;
+    float4 marked = PNInkShade(uv, dx, dy, here.zw, footprint, 1, p);
+    return half4(marked.rgb, 1);
+}
+#else
+#define PN_LINE_TAPS 12
+static const float2 LineTaps[PN_LINE_TAPS] = {
+    float2(1, 0), float2(.866, .5), float2(.5, .866), float2(0, 1), float2(-.5, .866), float2(-.866, .5),
+    float2(-1, 0), float2(-.866, -.5), float2(-.5, -.866), float2(0, -1), float2(.5, -.866), float2(.866, -.5) };
+// how much the edge of the thing `owner` runs within `radius` pixels of `at`: a disc that meets both the thing and something behind it (the ground, a farther model) lies on the edge, so the
+// line is centred on the silhouette and its wobble goes both ways (three rings .4 of a pixel apart, so the line is smoothed over one pixel)
+float LineCover(float2 at, float radius, float4 owner)
+{
+    float cover = 0;
+    float4 centre = LOAD_TEXTURE2D(_PNModelMaskA, ClampPixel(int2(floor(at)))); bool own = abs(centre.x - owner.x) < .5, behind = !own && (centre.x < .5 || centre.y > owner.y + .01);
+    [unroll] for (int ring = 0; ring < 3; ring++)
+    {
+        float r = max(.3, radius + (ring - 1) * .4); bool inside = own, outside = behind;
+        [unroll] for (int k = 0; k < PN_LINE_TAPS; k++)
+        {
+            float4 n = LOAD_TEXTURE2D(_PNModelMaskA, ClampPixel(int2(floor(at + LineTaps[k] * r))));
+            if (abs(n.x - owner.x) < .5) inside = true; else if (n.x < .5 || n.y > owner.y + .01) outside = true;
+        }
+        cover += inside && outside ? 1 : 0;
+    }
+    return cover / 3;
+}
+half4 frag(Varyings input) : SV_Target
+{
+    float2 uv = input.texcoord; float2 at = uv * _PNModelMaskSize.xy; int2 pixel = int2(at);
+    // away from the inked models there is nothing to draw: the rest of the screen ends here
+    [branch] if (LOAD_TEXTURE2D(_PNModelReach, min(int2(uv * _PNModelReachSize.xy), int2(_PNModelReachSize.xy) - 1)).r < .5) return 0;
+    float4 here = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
+    float selfDepth = here.x > .5 ? here.y : 1e9;   // any model (inked or not) hides the line of a model behind it
+    float scene = SceneEyeDepth(pixel);
+    // the line belongs to the nearest inked thing within reach, this pixel's own included; no edge within reach = no line
+    float reach = max(.75, _PNModelLineWidth * .5 * PixelsPerReference(min(selfDepth, scene + .3))) * 2 + 1.5;
+    bool inked = LOAD_TEXTURE2D(_PNModelMaskC, pixel).x > 0, edge = false;
+    float4 owner = inked ? here : 0; int2 ownerAt = pixel; float ownerDepth = here.x > .5 ? here.y - .01 : 1e9;
+    [unroll] for (int k = 0; k < PN_LINE_TAPS; k++)
+    {
+        int2 q = ClampPixel(int2(floor(at + LineTaps[k] * ((k & 1) == 0 ? reach : reach * .5))));
+        float4 n = LOAD_TEXTURE2D(_PNModelMaskA, q);
+        if (abs(n.x - here.x) < .5) continue;
+        edge = true;
+        if (n.x < .5 || n.y >= ownerDepth || LOAD_TEXTURE2D(_PNModelMaskC, q).x <= 0) continue;
+        owner = n; ownerAt = q; ownerDepth = n.y;
+    }
+    [branch] if (!edge || owner.x < .5) return 0;
+    half4 c = LOAD_TEXTURE2D(_PNModelMaskC, ownerAt);
+    [branch] if (Dotted(c, pixel)) return 0;
+    // hidden where something stands in front; the ground just in front of the thing's foot is nearer than the thing by a few centimetres, and the line is drawn over it there, as a
+    // picture's drawn edge runs along its foot too (.3 m of slack)
+    [branch] if (scene < owner.y - .3) return 0;
+    float scale; PNInkParams p = InkOf(min(InkIndex(c), 31), scale);
+    float pixelsPerReference = PixelsPerReference(owner.y);
+    float2 art = owner.zw + (at - ownerAt - .5) * (_PNInkReferenceScale / pixelsPerReference);   // carried from the owner's pixel: 1630 art pixels per metre
+    // the hand: the line moves (the bake's wobble) and presses harder or lighter along its way
+    float2 wobble = (float2(PNInkNoise(art / 17), PNInkNoise(art / 19 + 31)) - .5) * (p.Wobble * p.Drawn * 2 * pixelsPerReference * scale);
+    float radius = max(.75, _PNModelLineWidth * .5 * pixelsPerReference) * lerp(.75, 1.3, PNInkNoise(art / 60 + 5));
+    float alpha = LineCover(at + wobble, radius, owner) * (1 - p.Sketch * (.5 + PNInkNoise(art / 28) - .5));
+    // the broken second contour of the bake: the same edge drawn once more, shifted, in dashes
+    float dash = smoothstep(.42, .62, PNInkNoise(art / 19 + 37)) * p.Loose * p.Drawn;
+    [branch] if (dash > .01 && alpha < .99)
+    {
+        float2 shift = (float2(PNInkNoise(art / 83 + 13), PNInkNoise(art / 79 + 47)) - .5) * (4 * pixelsPerReference * scale);
+        alpha = max(alpha, LineCover(at + wobble + shift, radius, owner) * dash);
+    }
+    half3 rgb = lerp(LOAD_TEXTURE2D(_PNModelMaskD, ownerAt).rgb * .35, p.OutlineColor.rgb, .8);   // the ink's colour with a little of the thing's own
+    return half4(rgb * alpha, alpha);
+}
+#endif
 #endif

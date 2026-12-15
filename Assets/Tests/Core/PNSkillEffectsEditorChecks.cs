@@ -31,6 +31,7 @@ public sealed class PNSkillEffectsNativeHost : PNSkillActionContext
 }
 public sealed class PNSkillEffectsNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         foreach (var id in new[] { PNSkillEffectsNativeProbe.Attack, PNSkillEffectsNativeProbe.Hybrid, PNSkillEffectsNativeProbe.SkillEntry })

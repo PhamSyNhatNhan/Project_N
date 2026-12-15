@@ -42,6 +42,7 @@ public class PNAreaMarkTrait : PNAreaTrait
 public sealed class PNAreaMarkTwoTrait : PNAreaMarkTrait { protected override string Label => "m2"; }
 public sealed class PNAreaNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         hub.Instances().Register(new PNAreaDefinition(EveId.Parse("area_test:life"), typeof(PNAreaLifeProbe), new JObject(), (data, content) => { }, input => { }));

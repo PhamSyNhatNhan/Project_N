@@ -173,7 +173,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(PNGameFlow.Phase == PNFlowPhase.Run, "the flow reports the Run phase in a map world");
         Check(room.Definition.Id.ToString() == "project_n:room_star_combat_a" && room.Flow.Phase == PNRoomPhase.Waiting && room.StartAvailable, "the first room is the only room of floor 0 and waits for its switch");
         yield return Until("the lobby is gone", () => Worlds("project_n:roguelite_lobby") == 0, 20);
-        Check(Worlds("project_n:map_star_test_01") == 1 && Player.LoadContext.Identity.World.DefinitionId.ToString() == "project_n:map_star_test_01", "one map world is loaded and the player stands in it");
+        Check(Worlds("project_n:map_star_room_01") == 1 && Player.LoadContext.Identity.World.DefinitionId.ToString() == "project_n:map_star_room_01", "one map world is loaded and the player stands in it");
         Check(Player.GetComponent<PNStat>().CharacterDefinitionId == "project_n:eve" && PNLocalWorldContext.Current.Actor == Player, "the player is the picked character and the local view follows it (character " + Player.GetComponent<PNStat>().CharacterDefinitionId + ", local actor " + (PNLocalWorldContext.Current.Actor == null ? "none" : PNLocalWorldContext.Current.Actor.name) + ", player " + Player.name + ")");
 
         // ---- the start switch is the only open object ----
@@ -432,7 +432,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(after.LoadContext.Identity.Id.Value != oldId && !ReferenceEquals(after, before), "the player was rebuilt: a new entity");
         Check(Math.Abs(afterStat.GetCurrent(PNContentIds.Health) / afterStat.GetMax(PNContentIds.Health) - ratio) < .02, "and it kept its health ratio (" + ratio.ToString("0.00") + ")");
         Check(PNLocalWorldContext.Current.Actor == after && after.LoadContext.Identity.World == runs.Room.World, "the local view follows the new player in the new world");
-        yield return Until("the old room is unloaded", () => Worlds("project_n:map_star_test_01") == 1, 20);
+        yield return Until("the old room is unloaded", () => Worlds("project_n:map_star_room_01") == 1, 20);
         Check(!failed, "only the new room's world is left");
         yield return new WaitForSeconds(.3f);
         var room = runs.Room; var kind = room.Definition.Kind;

@@ -26,6 +26,7 @@ public sealed class PNMoveFaultMotion : PNMotionAction
 }
 public sealed class PNMoveFaultModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var id=EveId.Parse("test:move_fault_motion");

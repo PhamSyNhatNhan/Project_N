@@ -11,7 +11,7 @@ Khung run (run/tầng/phòng, lưu, đồng bộ run) ở `Assets/Core/Roguelite
 | Tia sáng (Spark, `PNRogueSparkDefinition`) | Mục nhỏ, nhiều cái được cùng lúc. Có thể `requires` một Sao dẫn **cùng chòm**. Bán được ở cửa hàng. |
 | Sao dẫn (Lodestar, `PNRogueLodestarDefinition`) | Mục lớn: **tối đa một Sao dẫn mỗi chòm**. Không bán được, đổi được sang Sao dẫn khác của chòm. |
 
-Khai báo trong `extensions.project_n`: `rogueConstellations`, `rogueSparks`, `rogueLodestars` (mẫu: `Assets/StreamingAssets/BaseContent/roguelite/rogue_sample.json`). Run có khối `rogue`
+Khai báo trong `extensions.project_n`: `rogueConstellations`, `rogueSparks`, `rogueLodestars` (mẫu: `Assets/StreamingAssets/BaseContent/roguelite/rogue_base.json`). Run có khối `rogue`
 (`offer`, `emptyOfferShards`, `shop`) và phòng có `reward.rogue: true` thì có Roguelite Buff; không có khối `rogue` = run không có (khung chạy như trước).
 Trường lạ bị từ chối, mọi số có giới hạn, id Spark và Lodestar không trùng nhau. `availability`: `default` xuất hiện, `locked` không xuất hiện (chưa có nguồn mở khoá), `forbidden` chỉ xuất hiện với cờ thử
 `--pn-allow-forbidden`; chỉ chặn việc xuất hiện, mục đã sở hữu vẫn chạy.

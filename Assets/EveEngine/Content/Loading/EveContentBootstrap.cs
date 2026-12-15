@@ -5,10 +5,17 @@ namespace EveEngine
 {
     // EN: Games and mods implement this to register content definitions.
     // VI: Game và mod triển khai interface này để đăng ký định nghĩa nội dung.
+    // EN: The two methods say what is in a game people play and what is not (Docs/ContentStagePlan.md 2.3): RegisterTest runs after every module's Register, and only
+    //     when the pack's test content is on. Released content may not name what it registers. Leave it empty when there is nothing to try out.
+    // VI: Hai hàm cho biết thứ gì có trong bản người chơi dùng: RegisterTest chạy sau mọi Register và chỉ khi bật nội dung thử của gói.
     public interface EveIContentModule
     {
         void Register(EveRegistryHub hub);
+        void RegisterTest(EveRegistryHub hub);
     }
+
+    // A module that belongs to a mod; every other module belongs to the game.
+    internal interface EveIPackModule { string ContentNamespace { get; } }
 
     // EN: Trusted game modules publish JSON-backed concepts after documents have registered.
     // VI: Module game tin cậy công bố khái niệm từ JSON sau khi đăng ký tài liệu.
@@ -40,12 +47,13 @@ namespace EveEngine
         private readonly EveJsonContentLoader jsonLoader = new EveJsonContentLoader();
 
         public EveRegistryHub Build(IEnumerable<EveIContentModule> modules, IEnumerable<EveContentDocument> documents,
-            IEnumerable<EveOverrideSelection> selections = null)
+            IEnumerable<EveOverrideSelection> selections = null, EveTestPacks testPacks = null)
         {
             if (modules == null) throw new ArgumentNullException(nameof(modules));
             if (documents == null) throw new ArgumentNullException(nameof(documents));
 
-            var hub = new EveRegistryHub();
+            var hub = new EveRegistryHub { TestPacks = testPacks ?? EveTestPacks.None };
+            var tests = new List<EveIContentModule>();
             hub.NameRegistry<EveStatDefinition>("stats");
             hub.NameRegistry<EveSkillDefinition>("skills");
             hub.NameRegistry<EveCharacterDefinition>("characters");
@@ -58,11 +66,13 @@ namespace EveEngine
             {
                 if (module == null) throw new ArgumentException("Module list contains null.", nameof(modules));
                 module.Register(hub);
+                if (hub.TestPacks.Allows((module as EveIPackModule)?.ContentNamespace)) tests.Add(module);
                 if (module is EveIContentFinalizeModule finalizer) finalizers.Add(finalizer);
                 if (module is EveIContentReferenceValidator validator) validators.Add(validator);
                 if (module is EveICharacterContentReferenceValidator characterValidator) characterValidators.Add(characterValidator);
                 if (module is EveIContentExtension extension) extensions.Add(extension);
             }
+            foreach (var module in tests) hub.RunStage(EveContentStage.Test, module.RegisterTest);
             jsonLoader.Register(documents, hub, validators, characterValidators, extensions);
             foreach (var finalizer in finalizers) finalizer.FinalizeContent(hub);
             foreach (var selection in selections ?? Array.Empty<EveOverrideSelection>())

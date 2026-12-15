@@ -20,6 +20,7 @@ public sealed class PNTransferProbe : IPNWorldTransferParticipant
 public sealed class PNTransferFixtureProbe : MonoBehaviour { }
 public sealed class PNTransferFixtureModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         hub.GetOrCreate<PNWorldTransferParticipantDefinition>().Register(new PNWorldTransferParticipantDefinition(EveId.Parse("fixture:transfer_probe"),typeof(PNTransferProbe),()=>new PNTransferProbe()));

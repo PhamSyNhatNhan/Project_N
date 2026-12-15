@@ -77,14 +77,14 @@ public static class PNLocalizationChecks
         File.WriteAllText(pref,"broken");Check(PNLanguagePreferenceStore.Load(pref)=="en","corrupt preference recovers backup");
         var fixtureBase=Path.Combine(artifact,"Base");Directory.CreateDirectory(Path.Combine(fixtureBase,"Localization"));
         File.WriteAllText(Path.Combine(fixtureBase,"manifest.json"),"{\"schemaVersion\":1,\"namespace\":\"project_n\",\"version\":\"1.0.0\"}");
-        string gameplay=Path.Combine(fixtureBase,"gameplay.json");File.WriteAllText(gameplay,"{\"schemaVersion\":1}");
+        string gameplay=Path.Combine(fixtureBase,"gameplay.json");File.WriteAllText(gameplay,"{\"schemaVersion\":1,\"stage\":\"release\"}");
         string translation=Path.Combine(fixtureBase,"Localization/vi.json");File.WriteAllText(translation,"{\"project_n:a\":\"A\"}");
         var localSource=new PNGameContentSource(fixtureBase,Path.Combine(artifact,"Mods"),Array.Empty<string>());
         var before=localSource.ReadDocuments().ToArray();var hashHub=new EveRegistryHub();hashHub.Seal();
         var beforeHash=EveContentCompatibility.Create(hashHub,before,"localization-check");
         File.WriteAllText(translation,"{\"project_n:a\":\"B\"}");
         beforeHash.Validate(EveContentCompatibility.Create(hashHub,localSource.ReadDocuments(),"localization-check"));Check(true,"translation edit preserves gameplay compatibility");
-        File.WriteAllText(gameplay,"{\"schemaVersion\":1,\"characters\":[]}");
+        File.WriteAllText(gameplay,"{\"schemaVersion\":1,\"stage\":\"release\",\"characters\":[]}");
         Check(beforeHash.ContentHashes["pack:project_n"]!=EveContentCompatibility.Create(hashHub,localSource.ReadDocuments(),"localization-check").ContentHashes["pack:project_n"],"gameplay JSON still changes hash");
         Check(new EveDirectoryContentSource(fixtureBase,Path.Combine(artifact,"Mods"),Array.Empty<string>()).ReadDocuments().Count()>localSource.ReadDocuments().Count(),"generic engine source retains default policy");
         return checks;

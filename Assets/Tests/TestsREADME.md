@@ -1,5 +1,9 @@
 # Unity verification / Kiểm thử Unity
 
+Test content (2026-12-15, `Docs/ContentStagePlan.md` section 13): the Editor has it on; a Development Player needs `--pn-content-test` to load ErMode
+(`test_arena`), `sandbox_test_*`, the test items or the `container_test` command; a release Player never loads it. A check that builds content by hand passes
+`EveGameRuntime.TestContentOn` to `EveContentBootstrap.Build` when it uses test entries. With coop, every process needs the same flag.
+
 VI: Các script kiểm thử/debug bên trong Assets được tập trung tại đây. Di chuyển giữ nguyên GUID để scene/prefab tiếp tục resolve script. Comment giải thích phải có đủ cặp EN/VI.
 
 EN: Unity-side verification and debug scripts live here. Original script GUIDs are preserved. Explanatory code comments must include both English and Vietnamese.

@@ -50,6 +50,8 @@ namespace EveEngine
         }
 
         protected virtual IEnumerable<EveOverrideSelection> ReadOverrideSelections() => Array.Empty<EveOverrideSelection>();
+        // The packs whose test content this runtime loads; none unless a game says so.
+        protected virtual EveTestPacks ReadTestPacks() => EveTestPacks.None;
         protected virtual EveCodeModSession LoadCodeMods() => EveCodeModSession.Empty();
         protected virtual void BindSession(EveSessionContext session) { }
         protected virtual void OnContentPublished(EveContentContext content) { }
@@ -128,7 +130,7 @@ namespace EveEngine
             var mods = LoadCodeMods();
             yield return new EveBootStep("code mods", .35f);
             Content = new EveContentContext(mods);
-            EveRegistryHub registry = new EveContentBootstrap().Build(CreateContentModules().Concat(mods.ContentModules), documents, ReadOverrideSelections());
+            EveRegistryHub registry = new EveContentBootstrap().Build(CreateContentModules().Concat(mods.ContentModules), documents, ReadOverrideSelections(), ReadTestPacks());
             yield return new EveBootStep("content registry", .8f);
             var compatibility = EveContentCompatibility.Create(registry, documents, RulesVersion, mods.Fingerprints, ReadGameplayAssetHashes(registry));
             yield return new EveBootStep("compatibility", .95f);

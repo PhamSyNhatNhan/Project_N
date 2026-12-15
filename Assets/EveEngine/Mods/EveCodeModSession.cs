@@ -9,12 +9,19 @@ namespace EveEngine
     // VI: Module tạo instance khi bootstrap để đăng ký lỗi vẫn có owner dọn tài nguyên.
     public sealed class EveCodeModSession : IDisposable
     {
-        private sealed class Module : EveIContentModule
+        private sealed class Module : EveIContentModule, EveIPackModule
         {
             internal EveContentPack Pack;
             internal Type Type;
             internal EveICodeMod Instance;
             internal bool Started, Ended, Disposed;
+            string EveIPackModule.ContentNamespace => Pack.Namespace;
+            public void RegisterTest(EveRegistryHub hub)
+            {
+                if (Instance == null) throw new InvalidOperationException($"Mod {Pack.Namespace} registers its content before its test content.");
+                try { Instance.RegisterTest(new EveModRegistrationContext(hub, Pack)); }
+                catch (Exception error) { throw new InvalidOperationException($"Mod {Pack.Namespace} test content registration failed.", error); }
+            }
             public void Register(EveRegistryHub hub)
             {
                 if (Instance != null) throw new InvalidOperationException($"Mod {Pack.Namespace} cannot register twice.");

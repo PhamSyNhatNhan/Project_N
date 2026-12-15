@@ -14,6 +14,7 @@ public sealed class PNGridReviewRuntime : EveRuntime
 {
     [NonSerialized] public EveContentDocument[] Documents;
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
+    protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
     protected override void Awake() { }
     protected override IEnumerable<EveIContentModule> CreateContentModules() => new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() };
     protected override IEnumerable<EveContentDocument> ReadContentDocuments() => Documents;

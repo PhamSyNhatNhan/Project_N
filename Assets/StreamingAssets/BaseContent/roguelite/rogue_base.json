@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "stage": "release",
   "extensions": {
     "project_n": {
       "rogueConstellations": [
@@ -180,6 +181,7 @@
         },
         {
           "id": "project_n:rogue_orbit_hidden",
+          "stage": "test",
           "constellation": "project_n:rogue_orbit",
           "name": "project_n:rogue.rogue_orbit_hidden.name",
           "description": "project_n:rogue.rogue_orbit_hidden.desc",
@@ -249,6 +251,7 @@
         },
         {
           "id": "project_n:rogue_crystal_hidden",
+          "stage": "test",
           "constellation": "project_n:rogue_crystal",
           "name": "project_n:rogue.rogue_crystal_hidden.name",
           "description": "project_n:rogue.rogue_crystal_hidden.desc",

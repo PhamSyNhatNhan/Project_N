@@ -11,7 +11,7 @@ using UnityEngine.Rendering;
 //     colour textures are taken, shaders and scripts are ignored). Both are copied into one form (PNModelData), checked against PNModelLimits, and made into a Mesh with a smoothed normal in
 //     uv3 (the outline pass pushes along it, so split edges do not open) and one material per part (shader PN/PlaceableModel).
 //     Ink, "bake what can be baked": the look's placeable ink is baked into a copy of each base colour texture (paper, wash, dry ink; no contour: a texture has no silhouette; PL4c2: no hatching, which the shader draws at one screen angle);
-//     the rest is drawn live (PL4c2: the contour around the silhouette on the screen by PNPlaceableModelInk, hatching at one screen angle where the model turns from the light). `"ink": null` draws neither.
+//     the rest is drawn live (PL4c2: the 2D ink bake and a thin contour on the screen, by PNPlaceableModelInk). `"ink": null` draws neither.
 //     An entry is a model WITH its ink. A model that cannot be read or passes a limit is said once and the things that show it are drawn as the placeholder marker.
 //     Nothing here is sent or saved; every machine loads its own copy.
 // VI: Mô hình 3D của vật đặt cho một phiên nội dung: đọc glTF hoặc gói Unity, kiểm giới hạn, dựng lưới và vật liệu; nướng mực vào ảnh màu, phần còn lại vẽ trực tiếp. Hỏng thì vẽ khối đánh dấu.
@@ -25,7 +25,7 @@ public static class PNPlaceableModels
         public (float X0, float Y0, float Z0, float X1, float Y1, float Z1) Bounds;
         public readonly List<Texture2D> Textures = new List<Texture2D>();
     }
-    private sealed class Entry { public PNLookModel Source; public EveId Ink; public string Key; public PNWorldBundleLease Lease; }
+    private sealed class Entry { public PNLookModel Source; public EveId Ink; public bool Hatch; public string Key; public PNWorldBundleLease Lease; }
 
     private static EveRegistryHub hub;
     private static readonly List<Entry> pending = new List<Entry>();
@@ -48,7 +48,7 @@ public static class PNPlaceableModels
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset() { Release(); hub = null; warned.Clear(); Changed = null; BundleOverride = null; }
 
-    public static string Key(PNLookModel model, EveId ink) => model + "|" + (ink.IsValid ? ink.ToString() : "");
+    public static string Key(PNPlaceableLook look, PNLookModel model) => model + "|" + (look != null && look.Ink.IsValid ? look.Ink + (look.Hatch ? "|hatch" : "") : "");
 
     public static IEnumerable<PNPlaceableDefinition> Definitions(EveRegistryHub registry)
         => registry.Instances().Snapshot().Values.OfType<PNPlaceableDefinition>().Where(x => x.Settings.Look != null && x.Settings.Look.IsModel).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal);
@@ -66,8 +66,8 @@ public static class PNPlaceableModels
                 var look = definition.Settings.Look;
                 foreach (var model in look.Models)
                 {
-                    var key = Key(model, look.Ink);
-                    if (seen.Add(key)) pending.Add(new Entry { Source = model, Ink = look.Ink, Key = key });
+                    var key = Key(look, model);
+                    if (seen.Add(key)) pending.Add(new Entry { Source = model, Ink = look.Ink, Hatch = look.Hatch, Key = key });
                 }
             }
         }
@@ -237,14 +237,14 @@ public static class PNPlaceableModels
             else if (bundleTextures != null && bundleTextures[s] != null) texture = Copy(bundleTextures[s], ink, extent);
             if (texture != null) { result.Textures.Add(texture); material.SetTexture("_MainTex", texture); TextureBytes += (long)texture.width * texture.height * 4 * 4 / 3; }
             // PL4c2 B: the whole ink is the 2D bake run on the screen (PNPlaceableModelInk); the material only names the ink's row in its table (0 = no ink)
-            material.SetFloat("_InkIndex", ink != null ? PNPlaceableModelInk.IndexOf(entry.Ink.ToString(), ink) : 0);
+            material.SetFloat("_InkIndex", ink != null ? PNPlaceableModelInk.IndexOf(entry.Ink.ToString(), ink, entry.Hatch) : 0);
             result.Materials[s] = material;
         }
         return result;
     }
 
     // A copy of `source` (any texture, readable or not, from a pack or a bundle), mipmapped, repeating. PL4c2 B: no ink is baked into it any more (the screen ink does paper, wash,
-    // dry ink, hatching and the contour over the coarse picture of the model, as for a picture); `ink` and `extentMetres` are kept for the call sites.
+    // dry ink, hatching if the look asks for it, and the contour); `ink` and `extentMetres` are kept for the call sites.
     private static Texture2D Copy(Texture source, PNPlaceableInkDefinition ink, float extentMetres)
     {
         int w = source.width, h = source.height;
@@ -263,7 +263,7 @@ public static class PNPlaceableModels
     public static bool TryGet(PNPlaceableLook look, PNLookModel model, out Model result)
     {
         result = null;
-        return look != null && models.TryGetValue(Key(model, look.Ink), out result);
+        return look != null && models.TryGetValue(Key(look, model), out result);
     }
 
     // True when every model of a definition's look loaded (otherwise it is drawn as the marker).
@@ -271,7 +271,7 @@ public static class PNPlaceableModels
     {
         var look = definition?.Settings.Look;
         if (look == null || !look.IsModel || !ready) return false;
-        foreach (var model in look.Models) if (!models.ContainsKey(Key(model, look.Ink))) return false;
+        foreach (var model in look.Models) if (!models.ContainsKey(Key(look, model))) return false;
         return true;
     }
 

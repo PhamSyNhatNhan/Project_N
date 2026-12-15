@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "stage": "test",
   "characters": [
     {
       "id": "project_n:starweaver_visual",

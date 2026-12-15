@@ -7,7 +7,7 @@ namespace EveEngine
     {void ValidateRegistrationReferences(string owner,System.Collections.Generic.IReadOnlyCollection<string> dependencies);}
     public static class EveModApi
     {
-        public const string Version = "8";
+        public const string Version = "9";
     }
 
     // EN: Constructors must be resource-free; registration/session cleanup must tolerate partial failure.
@@ -16,6 +16,9 @@ namespace EveEngine
     {
         // Once per content generation. Instances remain alive while their registered definitions are used.
         void Register(EveModRegistrationContext context);
+        // EN: The mod's test content (samples, probes). Runs after every Register, and only when this pack's test content is on; released content may not name it.
+        // VI: Nội dung thử của mod. Chạy sau mọi Register và chỉ khi bật nội dung thử của gói này; nội dung phát hành không được gọi tới.
+        void RegisterTest(EveModRegistrationContext context);
         // May repeat on the same instance for successive plays; context and play-owned state must not leak.
         void OnSessionStarted(EveSessionContext context);
         void OnSessionEnded(EveSessionContext context);
@@ -24,6 +27,7 @@ namespace EveEngine
     public abstract class EveCodeMod : EveICodeMod
     {
         public abstract void Register(EveModRegistrationContext context);
+        public abstract void RegisterTest(EveModRegistrationContext context);
         public virtual void OnSessionStarted(EveSessionContext context) { }
         public virtual void OnSessionEnded(EveSessionContext context) { }
         public virtual void Dispose() { }
@@ -44,14 +48,17 @@ namespace EveEngine
             Registry = registry; Namespace = pack.Namespace; Version = pack.Version; Dependencies = pack.Dependencies;Assets=pack.Assets;
         }
 
-        public void Register<T>(T definition) where T : class, EveIIdentified
+        public void Register<T>(T definition) where T : class, EveIIdentified => Register(definition, null);
+
+        // `show`: the lists that offer the entry; null = every list of its kind.
+        public void Register<T>(T definition, EveShow show) where T : class, EveIIdentified
         {
             if (definition == null || definition.Id.Namespace != Namespace)
                 throw new ArgumentException($"Mod definitions must belong to {Namespace}.");
             (definition as EveIRegistrationReferences)?.ValidateRegistrationReferences(Namespace,new System.Collections.Generic.List<string>(Dependencies.Keys));
             // A definition of a family (its static type may be a subclass) goes to the family registry; any other type gets its own registry.
-            if (Registry.FamilyOf(definition.GetType()) is EveIUntypedRegistry family) family.RegisterUntyped(definition);
-            else Registry.GetOrCreate<T>().Register(definition);
+            if (Registry.FamilyOf(definition.GetType()) is EveIUntypedRegistry family) family.RegisterUntyped(definition, show);
+            else Registry.GetOrCreate<T>().Register(definition, show);
         }
 
         public void Override<T>(EveId concept, EveId implementation) where T : class, EveIIdentified

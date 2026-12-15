@@ -41,6 +41,7 @@ public sealed class PNStrikesPlayBlast : PNBlastInstance
 
 public sealed class PNStrikesPlayModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
         => hub.Instances().Register(new PNBlastDefinition(PNStrikesPlayBlast.Id, typeof(PNStrikesPlayBlast), new Newtonsoft.Json.Linq.JObject(), (token, registry) => { }, token => { }));
 }

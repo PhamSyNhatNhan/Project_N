@@ -30,6 +30,7 @@ public static class PNCombatEventEditorChecks
     private sealed class Module : EveIContentModule
     {
         public static readonly EveId Shot = EveId.Parse("test:combat_shot");
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             var registry = hub.Instances();

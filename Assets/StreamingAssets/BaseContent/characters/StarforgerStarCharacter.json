@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "stage": "release",
   "characters": [
     {
       "id": "project_n:starforger_star",

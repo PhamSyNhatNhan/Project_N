@@ -12,6 +12,7 @@ using UnityEngine;
 // keeps the persistent session keys. The portable part (declarations, JSON, sync block, persistence rules) is PNSharedValueTests in the smoke suite; the wire is the Player scenario.
 public sealed class PNSharedChecksModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var values = hub.SharedValues();

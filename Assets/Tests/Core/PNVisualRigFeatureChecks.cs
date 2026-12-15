@@ -19,7 +19,7 @@ public static partial class PNVisualEditorChecks
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var list = new List<EveContentDocument> { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n") };
         foreach (var d in documents) list.Add(new EveContentDocument(d.name, d.json, "project_n"));
-        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, list);
+        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, list, null, EveGameRuntime.TestContentOn);
     }
 
     private static PNVisualActor SpawnAppearance(Stage stage, EveRegistryHub hub, string appearance, out GameObject root, float x = 0f)

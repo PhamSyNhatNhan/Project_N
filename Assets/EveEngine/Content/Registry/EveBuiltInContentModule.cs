@@ -9,6 +9,8 @@ namespace EveEngine
         public static readonly EveId MoveSpeed = EveId.Parse("eve:move_speed");
         public static readonly EveId JumpSpeed = EveId.Parse("eve:jump_speed");
 
+        public virtual void RegisterTest(EveRegistryHub hub) { }
+
         public virtual void Register(EveRegistryHub hub)
         {
             if (hub == null) throw new ArgumentNullException(nameof(hub));

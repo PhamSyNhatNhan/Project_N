@@ -21,7 +21,7 @@ public static partial class PNVisualEditorChecks
         baseDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent"));
         string json = File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json"));
         PNVisualPacks.Set("project_n", baseDirectory);
-        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("visual", json, "project_n") });
+        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("visual", json, "project_n") }, null, EveGameRuntime.TestContentOn);
     }
 
     private sealed class Stage : IDisposable
@@ -173,7 +173,7 @@ public static partial class PNVisualEditorChecks
         try
         {
             var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
-                new[] { new EveContentDocument("base", baseJson, "project_n"), new EveContentDocument("mod", modJson, "mymod", dependencies: new[] { "project_n" }) });
+                new[] { new EveContentDocument("base", baseJson, "project_n"), new EveContentDocument("mod", modJson, "mymod", dependencies: new[] { "project_n" }) }, null, EveGameRuntime.TestContentOn);
             var atlas = PNVisualRuntime.AtlasFor(hub);
             Require(atlas.ImageCount == 11 && atlas.TryGet("mymod", "visual/hat.png", out _, out var size) && size.x == 24 && size.y == 16, "the atlas packs the mod's PNG next to the base ones (11 images, hat 24x16)"); checks++;
             Require(PNVisualPacks.TryResolve("mymod", "visual/hat.png", out var path) && path.StartsWith(Path.GetFullPath(packDir)), "a pack path resolves inside its own folder"); checks++;
@@ -185,7 +185,7 @@ public static partial class PNVisualEditorChecks
             string message = null; try { PNVisualRuntime.AtlasFor(hub); } catch (FileNotFoundException e) { message = e.Message; }
             Require(message != null && message.Contains("mymod") && message.Contains("hat.png"), "a missing PNG is reported with its pack and path: " + message); checks++;
             // content that is not valid is refused before any PNG is read
-            bool refused = false; try { new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("mod", modJson.Replace("visual/hat.png", "../hat.png"), "mymod", dependencies: new[] { "project_n" }) }); } catch (FormatException) { refused = true; }
+            bool refused = false; try { new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("mod", modJson.Replace("visual/hat.png", "../hat.png"), "mymod", dependencies: new[] { "project_n" }) }, null, EveGameRuntime.TestContentOn); } catch (FormatException) { refused = true; }
             Require(refused, "a part whose image path climbs out of the pack is refused at load"); checks++;
         }
         finally { PNVisualRuntime.Release(); PNVisualPacks.Clear(); Directory.Delete(workDirectory, true); }
@@ -202,7 +202,7 @@ public static partial class PNVisualEditorChecks
         string baseDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent"));
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
-            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starweaver", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starweaver.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") });
+            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starweaver", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starweaver.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         try
         {
             var atlas = PNVisualRuntime.AtlasFor(hub);
@@ -273,7 +273,7 @@ public static partial class PNVisualEditorChecks
         string baseDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent"));
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
-            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starkeeper", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starkeeper.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") });
+            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starkeeper", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starkeeper.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         try
         {
             var atlas = PNVisualRuntime.AtlasFor(hub);
@@ -320,7 +320,7 @@ public static partial class PNVisualEditorChecks
         string baseDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent"));
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
-            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starkeeper", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starkeeper.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") });
+            new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starkeeper", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starkeeper.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         try
         {
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(.05f, .3f, -5f);
@@ -389,7 +389,7 @@ public static partial class PNVisualEditorChecks
                 + "'visualMotionSets':[{'id':'bendtest:set','rig':'bendtest:fox','states':{" + states.ToString().TrimEnd(',') + "}}],"
                 + "'visualAppearances':[{'id':'bendtest:look','rig':'bendtest:fox','motionSet':'bendtest:set','build':'bendtest:normal','slots':{'body':'bendtest:body','tail':'bendtest:tail'}}]}}}").Replace("'", "\"");
             PNVisualPacks.Clear(); PNVisualPacks.Set("bendtest", workDirectory);
-            var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("bend", json, "bendtest") });
+            var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("bend", json, "bendtest") }, null, EveGameRuntime.TestContentOn);
             stage = new Stage(); stage.Camera.orthographicSize = .2f; stage.Camera.transform.position = new Vector3(0f, .17f, -5f);
             var root = new GameObject("Bend actor root"); SceneManager.MoveGameObjectToScene(root, stage.Scene);
             var visual = new GameObject("Visual"); visual.transform.SetParent(root.transform, false); actor = visual.AddComponent<PNVisualActor>();
@@ -558,7 +558,7 @@ public static partial class PNVisualEditorChecks
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
             new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starweaver", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starweaver.json")), "project_n"),
-                    new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") });
+                    new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Game/Entity/Character/VisualTest/Prefab/VisualTest.prefab");
         var scene = EditorSceneManager.NewPreviewScene(); GameObject instance = null;
         try

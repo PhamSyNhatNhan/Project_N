@@ -26,6 +26,7 @@ public sealed class PNBuffNativeClockBehavior : PNBuffBehavior
 public sealed class PNBuffNativeModule : EveIContentModule
 {
     public readonly List<PNBuffNativeClockBehavior> Clocks = new List<PNBuffNativeClockBehavior>();
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         foreach (PNBuffClock clock in Enum.GetValues(typeof(PNBuffClock)))

@@ -119,7 +119,7 @@ Base types (`BaseContent/items/containers.json`): `storage` (profile, 200 up to 
 
 Sync commands (Session target, registered in `PNGameplayContentModule`): `project_n:container_move` (payload = `PNContainerCommand`; the host refuses any container the
 sender may not see: own = owner equals its `PlayerId` or starts with `PlayerId@`, opened chests, everyone types) and `project_n:container_test` (`give`, `chest`, `close`,
-`send`; only in the Editor, a Development build, or with `--pn-item-test`; replaced by the bag screen in IT5).
+`send`; test content: in the Editor, or in a Development build started with `--pn-content-test`, never in a release build).
 
 Grid save: a grid world save may hold named `data` sections (`<ns>:<name>` objects, at most 16; `PNGridSaveSections.Add`, `IPNGridSaveSection`). The containers are the section
 `project_n:containers`: the world's containers and the outbox entries whose source is in it. A section nobody reads (a removed mod) is kept and written back. Format stays 2.
@@ -233,7 +233,7 @@ Sockets are a container inside the item (scope `item`): part `project_n:sockets 
 (`attach.weapon_sockets`); container type `gem_sockets` (2 slots, filter tag `project_n:gem`, one each). `PNSockets.Insert` / `Take` return the new stack; the item core checks the filter.
 A gem is part `project_n:gem {modifiers}`. Extra stats of a stack: registry `itemStatSources` (Game); `PNItemStats.Of(hub, stack, own)` returns the item's own modifiers plus each
 source in id order (`project_n:gems`, `project_n:upgrade` = own × bonus × level). The held and worn services both use it.
-The sample gem also drops from the Starkeeper (`loot.gem_test`, about one kill in four); gem, table and its entry go together when the real socket system arrives.
+The sample gem also drops from the Starkeeper (`loot.gem`, about one kill in four); gem, table and its entry go together when the real socket system arrives.
 
 Game (`Assets/Game/Item/PNForgeService.cs`, host, one per play session): sync commands `project_n:upgrade_item {slot}` (the rule's station within range; price from the bag, then chests
 within 3 m) and `project_n:socket_gem {socket, gem?}` (the sender must have a hold station open whose slot holds an item with sockets for that station; with `gem` a bag slot's gem goes in,
@@ -244,7 +244,7 @@ Bag screen: "+N" after the name and in the slot's corner (`pn-slot-mark`), an up
 ## Checks
 
 `Tests/EveEngine/PNItemTests.cs`, `Tests/EveEngine/PNContainerTests.cs`, `Tests/EveEngine/PNDropTests.cs` (smoke suite). Two Player processes: `Assets/Tests/Coop/PNContainerPlayChecks.cs`
-(`--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-item-test`), runner `.utmp/Items/RunItemCoop.ps1`.
+(`--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-content-test`), runner `.utmp/Items/RunItemCoop.ps1`.
 Drops: `Assets/Tests/Coop/PNDropPlayChecks.cs` (`--pn-drop-coop=<folder> --pn-drop-role=<host|c1>`), runner `.utmp/Items/RunDropCoop.ps1`.
 Use, wear, place, chest: `Tests/EveEngine/PNItemUseTests.cs`; two processes `Assets/Tests/Coop/PNItemUsePlayChecks.cs` (`--pn-use-coop=<folder> --pn-use-role=<host|c1>`), runner
 `.utmp/Items/RunUseCoop.ps1`. The screen in a windowed Player with queued keyboard and mouse input, with screenshots: `Assets/Tests/Core/PNBagPlayReview.cs` (`--pn-bag-review=<folder>`),

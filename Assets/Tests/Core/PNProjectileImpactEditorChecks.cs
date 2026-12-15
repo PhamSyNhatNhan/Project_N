@@ -38,6 +38,7 @@ public static class PNProjectileImpactEditorChecks
         public static readonly EveId Shot = EveId.Parse("test:impact_shot"), Short = EveId.Parse("test:impact_short"), Pierce = EveId.Parse("test:impact_pierce");
         private static void Add(EveRegistryHub hub, EveId id, string payload)
             => hub.Instances().Register(new PNProjectileDefinition(id, typeof(PNImpactProbeProjectile), JObject.Parse(payload), PNDirectionalSettings.ValidateDefinition, PNDirectionalSettings.ValidateInput));
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             Add(hub, Shot, "{'speed':10,'acceleration':0,'speedMin':0,'speedMax':200,'life':{'mode':'Time','value':5},'volume':{'size':[0.4,0.4,0.4]},'environmentMask':['Wall'],'hitLimit':1}");

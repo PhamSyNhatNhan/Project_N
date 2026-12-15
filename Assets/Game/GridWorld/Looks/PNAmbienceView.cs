@@ -75,6 +75,9 @@ public sealed class PNAmbienceView : MonoBehaviour
         }
     }
 
+    // The clock a synced kind is drawn with (the host's when the timeline is ready, else this machine's); read by the coop check.
+    public double SyncedClock => Now(true);
+
     private double Now(bool sync)
     {
         if (sync)

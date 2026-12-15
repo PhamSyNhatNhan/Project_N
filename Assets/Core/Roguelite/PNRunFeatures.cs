@@ -16,6 +16,8 @@ public static class PNRunFeatures
     public static readonly EveId Loot = EveId.Parse("project_n:loot");
     // Every room of a run syncs the owner's skill state (Docs/SkillNetworkingAPlan.md S1): the player entity module that answers to it adds the sync binding and `PNSkillOwnerView`.
     public static readonly EveId SkillSync = EveId.Parse("project_n:skill_sync");
+    // A world that is played like a run (the pause menu offers to leave, the HUD is the run's). Declared by the world itself, not by a run.
+    public static readonly EveId RunWorld = EveId.Parse("project_n:run_world");
     public const int MaxDeclared = 16;
 
     // The features a run's data blocks imply. Declaring one of these in `features` is refused.

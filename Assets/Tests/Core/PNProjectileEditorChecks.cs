@@ -43,6 +43,7 @@ public sealed class PNProbeProjectile : PNDirectionalProjectile
 }
 public sealed class PNProjectileNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var registry = hub.Instances();

@@ -262,8 +262,17 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         var go = new GameObject(name); go.transform.SetParent(root, false);
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
-        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterials = material == solidMaterial && fringeMaterial != null ? new[] { material, fringeMaterial, shadowMaterial, footMaterial } : new[] { material }; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
+        var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterials = material == solidMaterial && fringeMaterial != null ? new[] { material, fringeMaterial, shadowMaterial } : new[] { material }; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false;
         return go;
+    }
+
+    // The foot patch is one more draw of the whole mesh: only where a gathered thing asks for one (look `shadow.foot`, default none; plan 10.29).
+    private static void SetFoot(GameObject holder)
+    {
+        bool foot = false; foreach (var s in shades) if (s.y > 0) { foot = true; break; }
+        var renderer = holder.GetComponent<MeshRenderer>();
+        if (footMaterial == null || renderer.sharedMaterials.Length == (foot ? 4 : 3)) return;
+        renderer.sharedMaterials = foot ? new[] { solidMaterial, fringeMaterial, shadowMaterial, footMaterial } : new[] { solidMaterial, fringeMaterial, shadowMaterial };
     }
 
     private void Rebuild(int index)
@@ -289,6 +298,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             Fill(mesh, bounds);
             if (holder == null) { holder = Holder((flat ? "looks flat " : "looks ") + index, mesh, flat ? flatMaterial : solidMaterial); if (flat) holder.GetComponent<MeshRenderer>().sortingOrder = PNGridWorldHost.GroundSortingOrder + 1; }   // transparents sort by order before queue: after the ground (-100), before puppets (0)
             else holder.SetActive(true);
+            if (!flat) SetFoot(holder);
         }
         decorPerChunk[index] = decorCounted;
         Rebuilds++;
@@ -310,7 +320,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         if (looseMesh == null) looseMesh = new Mesh { name = "looks loose", hideFlags = HideFlags.HideAndDontSave };
         Fill(looseMesh, new Bounds(new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 80, data.Depth * data.CellSize + 40)));
         if (looseObject == null) looseObject = Holder("looks loose", looseMesh, solidMaterial);
-        looseObject.SetActive(true);
+        SetFoot(looseObject); looseObject.SetActive(true);
     }
 
     private void LateUpdate()

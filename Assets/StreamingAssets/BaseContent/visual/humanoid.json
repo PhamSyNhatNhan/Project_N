@@ -1,5 +1,6 @@
 {
  "schemaVersion": 1,
+ "stage": "release",
  "extensions": {
   "project_n": {
    "visualRigs": [
@@ -11094,6 +11095,7 @@
    "visualAppearances": [
     {
      "id": "project_n:visual_test",
+     "stage": "test",
      "rig": "project_n:humanoid",
      "motionSet": "project_n:humanoid_default",
      "build": "project_n:build_normal",

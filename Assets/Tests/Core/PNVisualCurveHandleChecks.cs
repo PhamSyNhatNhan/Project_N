@@ -52,7 +52,7 @@ public static partial class PNVisualEditorChecks
                 foreach (var which in new[] { false, true })
                 {
                     foreach (var a in actors) UnityEngine.Object.DestroyImmediate(a.transform.parent.gameObject); actors.Clear(); PNVisualRuntime.Release(); PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
-                    var hub = new EveContentBootstrap().Build(modules, new[] { new EveContentDocument("visual", which ? handled.ToString() : json, "project_n") });
+                    var hub = new EveContentBootstrap().Build(modules, new[] { new EveContentDocument("visual", which ? handled.ToString() : json, "project_n") }, null, EveGameRuntime.TestContentOn);
                     var m = Measure(hub, 128); worstGc = Math.Max(worstGc, m.gc);
                     if (which) { handledMesh[round] = m.mesh; handledPose[round] = m.pose; } else { plainMesh[round] = m.mesh; plainPose[round] = m.pose; }
                 }

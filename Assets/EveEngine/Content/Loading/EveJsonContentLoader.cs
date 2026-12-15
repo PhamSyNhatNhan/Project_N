@@ -101,6 +101,9 @@ namespace EveEngine
             var pendingStats = new Dictionary<EveId, EveStatDefinition>();
             var pendingCharacters = new Dictionary<EveId, EveCharacterDefinition>();
             var pendingSkills = new Dictionary<EveId, EveSkillDefinition>();
+            var stagedDocuments = new List<(EveContentDocument, EveStagedDocument)>();
+            var heldBack = new List<(EveIRegistry registry, EveId id)>();
+            var marks = new List<(EveIRegistry registry, EveId id, EveEntryMark mark)>();
             var validators = (referenceValidators ?? Array.Empty<EveIContentReferenceValidator>()).ToArray();
             var characterValidators = (characterReferenceValidators ?? Array.Empty<EveICharacterContentReferenceValidator>()).ToArray();
 
@@ -110,19 +113,15 @@ namespace EveEngine
                 if (document.IsMetadata) continue;
                 try
                 {
-                    EveContentDto dto;
-                    using (var reader = new JsonTextReader(new StringReader(document.Json)) { DateParseHandling = DateParseHandling.None })
+                    var staged = EveStagedDocument.Read(document, hub.TestPacks);
+                    stagedDocuments.Add((document, staged));
+                    foreach (var held in staged.HeldBack) heldBack.Add((hub.Section(held.Section), held.Id));
+                    if (staged.Content == null) continue;
+                    foreach (var entry in staged.Marks) marks.Add((hub.Section(entry.Section), entry.Id, entry.Mark));
+                    var dto = staged.Plain().ToObject<EveContentDto>(JsonSerializer.Create(new JsonSerializerSettings
                     {
-                        JToken json = JToken.Load(reader, new JsonLoadSettings
-                        {
-                            DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
-                        });
-                        if (reader.Read()) throw new FormatException("Unexpected content after JSON document.");
-                        dto = json.ToObject<EveContentDto>(JsonSerializer.Create(new JsonSerializerSettings
-                        {
-                            MissingMemberHandling = MissingMemberHandling.Error
-                        }));
-                    }
+                        MissingMemberHandling = MissingMemberHandling.Error
+                    }));
                     if (dto == null || dto.schemaVersion != 1)
                         throw new FormatException("Expected schemaVersion 1.");
                     parsed.Add((document.Name, document.ContentNamespace, document.Dependencies, dto));
@@ -132,6 +131,8 @@ namespace EveEngine
                     throw new FormatException($"Invalid content document '{document.Name}': {ex.Message}", ex);
                 }
             }
+
+            EveStageReferences.Check(hub, stagedDocuments);
 
             // EN: Gather stat definitions before validating character references.
             // VI: Thu thập định nghĩa chỉ số trước khi kiểm tra tham chiếu của nhân vật.
@@ -270,10 +271,13 @@ namespace EveEngine
                 foreach (EveId skillId in character.SkillIds)
                     if (!pendingSkills.ContainsKey(skillId) && !skillRegistry.TryGet(skillId, out _))
                         throw new FormatException($"Character {character.Id} references unknown skill {skillId}.");
+            foreach (var held in heldBack) hub.HoldBack(held.registry, held.id);
+            foreach (var entry in marks) hub.Announce(entry.registry, entry.id, entry.mark);
             foreach (var pair in pendingStats) statRegistry.Register(pair.Value);
             foreach (var pair in pendingSkills) skillRegistry.Register(pair.Value);
             foreach (var pair in pendingCharacters) characterRegistry.Register(pair.Value);
             foreach (var batch in batches) batch.Commit();
+            hub.RequireAnnouncedEntries();
             foreach (var request in requests)
                 request.registry.RequestOverride(request.id, request.implementation, request.provider, request.version, request.dependencies);
         }

@@ -25,6 +25,7 @@ public sealed class PNBuffLeaseProbe : PNBuffBehavior
 }
 public sealed class PNBuffCoopNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     { hub.Buffs().Register(new PNBuffDefinition(EveId.Parse("test:lease_probe"), EveId.Parse("test:lease_probe_impl"), _ => new PNBuffLeaseProbe(), null)); }
 }

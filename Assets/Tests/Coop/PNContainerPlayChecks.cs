@@ -11,7 +11,7 @@ using UnityEngine;
 namespace ProjectN.Coop.Tests
 {
     // EN: Two real Player processes for the container channel (Docs/ItemFoundationPlan.md IT2b). Active only with `--pn-item-coop=<folder> --pn-item-role=<host|c1> --pn-auto-start=hall`
-    //     (plus `--pn-item-test` in a release build, so the test commands run). The host opens a roguelite lobby and the client joins. Each gives itself items through the test command; the client must see
+    //     (plus `--pn-content-test`, in a Development build, so the test commands run). The host opens a roguelite lobby and the client joins. Each gives itself items through the test command; the client must see
     //     only its own bag, move inside it, be refused a stale move and a move from the host's bag, open a chest (seen only by it), put items in, close it, and send items to its storage file. Then it leaves,
     //     the host sends more items to its storage while it is away (they wait in the outbox), and when it comes back they arrive and its bag is sent again as it is. The processes talk through small files.
     // VI: Hai Player thật cho kênh nơi chứa (IT2b). Chỉ chạy với `--pn-item-coop=<thư mục> --pn-item-role=<host|c1> --pn-auto-start=hall`.

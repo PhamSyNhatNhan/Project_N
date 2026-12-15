@@ -67,7 +67,7 @@ public static class PNGroundPlaceholderTool
     private static EveRegistryHub BaseHub()
     {
         var documents = new PNGameContentSource(BaseContent, Path.Combine(Application.persistentDataPath, "NoProbeMods"), System.Array.Empty<string>()).ReadDocuments().ToArray();
-        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+        return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents, null, EveGameRuntime.TestContentOn);
     }
 
     public static int GenerateDrawn(string root)

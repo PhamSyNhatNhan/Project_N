@@ -19,6 +19,7 @@ public class PNProjectileSkillProbe : PNSkill
 }
 public sealed class PNProjectileHitNativeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         // Entities for the optional-Health checks: a prop without Health and a three-hit prop (Docs/EntitySpawnPlan.md E2).

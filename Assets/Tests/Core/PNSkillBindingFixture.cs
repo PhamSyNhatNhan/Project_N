@@ -10,6 +10,7 @@ public sealed class PNSkillBindingFixtureModule:EveIContentModule,EveIContentFin
     public static readonly EveId Behavior=EveId.Parse("fixture:charge_logic"),Profile=EveId.Parse("fixture:charge"),
         Hybrid=EveId.Parse("fixture:hybrid"), Recovery=EveId.Parse("fixture:recovery"),Entry=EveId.Parse("fixture:entry"), Buff=EveId.Parse("fixture:binding_buff"),
         Borrow=EveId.Parse("fixture:borrow");
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var entry=(JObject)hub.Skills.Get(PNGameplayContentModule.PlayerDash).Data;

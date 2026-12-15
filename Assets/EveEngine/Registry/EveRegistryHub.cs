@@ -31,7 +31,7 @@ namespace EveEngine
             Type type = typeof(T);
             if (registries.TryGetValue(type, out EveIRegistry existing)) return (EveRegistry<T>)existing;
             RejectFamilyMember(type);
-            var registry = new EveRegistry<T>();
+            var registry = new EveRegistry<T>(this);
             registries.Add(type, registry);
             return registry;
         }

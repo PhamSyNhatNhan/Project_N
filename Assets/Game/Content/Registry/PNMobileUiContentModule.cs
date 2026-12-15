@@ -2,6 +2,7 @@ using EveEngine;
 
 public sealed class PNMobileUiContentModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         hub.NameRegistry<PNMobileIconSetDefinition>("mobile_icon_sets");

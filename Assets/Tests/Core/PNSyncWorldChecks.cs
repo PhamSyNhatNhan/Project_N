@@ -46,6 +46,7 @@ public sealed class PNSyncFixtureProvider : IPNWorldProvider
 public sealed class PNSyncFixtureModule : EveIContentModule
 {
     public static readonly EveId State = EveId.Parse("fixture:sync_state");
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var worlds = hub.GetOrCreate<PNWorldDefinition>();
@@ -82,7 +83,7 @@ public static class PNSyncWorldChecks
         var rooms = hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").ToArray();
         Check(rooms.Length == 14 && rooms.All(x => hub.Get<PNWorldDefinition>().TryGet(x.World, out _)), "its fourteen rooms (five of the sample run, nine of the Star Trial) are played on registered map worlds");
         var worldOf = rooms.ToDictionary(x => x.Id.ToString(), x => x.World.ToString());
-        Check(rooms.Where(x => !x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_star_test_01")) && worldOf["project_n:room_trial_shop"] == "project_n:map_trial_shop" && worldOf["project_n:room_trial_boss"] == "project_n:map_trial_boss" && rooms.Where(x => x.Kind == PNRoomKind.Combat && x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_trial_arena")), "the sample run stays on the star room map; the Star Trial has its own arena, shop room and boss arena");
+        Check(rooms.Where(x => !x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_star_room_01")) && worldOf["project_n:room_trial_shop"] == "project_n:map_trial_shop" && worldOf["project_n:room_trial_boss"] == "project_n:map_trial_boss" && rooms.Where(x => x.Kind == PNRoomKind.Combat && x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_trial_arena")), "the sample run stays on the star room map; the Star Trial has its own arena, shop room and boss arena");
         var trial = hub.RogueliteRuns().Get(EveId.Parse("project_n:star_trial_run"));
         Check(trial.Floors.Count == 5 && trial.Floors.Take(3).All(f => hub.RogueliteFloors().Get(f).Choices == 1 && hub.RogueliteFloors().Get(f).Rooms.Count == 2) && hub.RogueliteFloors().Get(trial.Floors[3]).Choices == 2 && hub.RogueliteFloors().Get(trial.Floors[3]).Rooms.Any(r => hub.RogueliteRooms().Get(r.Room).Kind == PNRoomKind.Shop) && hub.RogueliteRooms().Get(hub.RogueliteFloors().Get(trial.Floors[4]).Rooms[0].Room).Kind == PNRoomKind.Boss, "the Star Trial run has five floors: three combat floors of two rooms, a shop-or-fight floor, then the boss");
         {
@@ -104,8 +105,8 @@ public static class PNSyncWorldChecks
             var groups = new HashSet<string> { "north", "south", "center" };
             Check(hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").SelectMany(x => x.Waves).SelectMany(w => w.Spawns).All(s => groups.Contains(s.Group)), "every wave of the base rooms names a spawn group the room map has");
         }
-        var mapDefinition = hub.Get<PNWorldDefinition>().Get(EveId.Parse("project_n:map_star_test_01"));
-        Check(mapDefinition.Policy.Empty == PNEmptyWorldPolicy.Continue && hub.Get<PNWorldDefinition>().Get(EveId.Parse("base:map_star_test_01")) == mapDefinition, "the map world is not discarded when empty (a new room is empty until the team arrives) and has its base: alias");
+        var mapDefinition = hub.Get<PNWorldDefinition>().Get(EveId.Parse("project_n:map_star_room_01"));
+        Check(mapDefinition.Policy.Empty == PNEmptyWorldPolicy.Continue && hub.Get<PNWorldDefinition>().Get(EveId.Parse("base:map_star_room_01")) == mapDefinition, "the map world is not discarded when empty (a new room is empty until the team arrives) and has its base: alias");
         var unknownWorld = new JObject { ["schemaVersion"] = 1, ["extensions"] = new JObject { ["project_n"] = new JObject { ["rogueliteRooms"] = new JArray(new JObject {
             ["id"] = "test:orphan", ["kind"] = "rest", ["world"] = "test:no_such_map", ["start"] = new JObject { ["mode"] = "none" }, ["clear"] = "none", ["exits"] = new JArray("gate_a") }) } } };
         Reject(() => new EveContentBootstrap().Build(modules, baseDocs.Concat(new[] { new EveContentDocument("orphan", unknownWorld.ToString(), "test", dependencies: new[] { "project_n" }) }).ToArray()), "a room on a world nobody registered is refused when the content loads");

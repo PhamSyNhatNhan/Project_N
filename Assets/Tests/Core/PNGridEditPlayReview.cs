@@ -19,6 +19,7 @@ public sealed class PNGridEditReviewRuntime : EveRuntime
     [NonSerialized] public bool Large;
     [NonSerialized] public bool Looks;   // PL4: the placeables with pictures of PNPlaceableLookPlayReview
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
+    protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
     protected override void Awake() { }
     protected override IEnumerable<EveIContentModule> CreateContentModules()
     {
@@ -36,6 +37,7 @@ public sealed class PNGridWorkReviewContent : EveIContentModule
     public static readonly EveId Worker = EveId.Parse("review:work_worker"), Axe = EveId.Parse("review:work_axe"), WeakPick = EveId.Parse("review:work_pick_49"), Pick = EveId.Parse("review:work_pick_50");
     private static EveSkillDefinition Skill(EveId id, string type, int power, int amount, string radius)
         => new EveSkillDefinition(id, JObject.Parse("{\"action\":{\"id\":\"project_n:work_action\",\"perform\":{\"types\":[{\"id\":\"" + type + "\",\"power\":" + power + "}],\"amount\":" + amount + ",\"radius\":" + radius + "}}}"));
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var skills = hub.GetOrCreate<EveSkillDefinition>();
@@ -49,6 +51,7 @@ public sealed class PNGridWorkReviewContent : EveIContentModule
 public sealed class PNGridEditReviewWorlds : EveIContentModule
 {
     public static readonly EveId Big = EveId.Parse("project_n:review_grid_2048");
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var descriptor = new PNGridWorldDescriptor(2048, 2048, .5f, PNGridIds.FlatMap.ToString(), 1);

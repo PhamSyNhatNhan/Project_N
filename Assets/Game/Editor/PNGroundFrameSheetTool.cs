@@ -27,7 +27,7 @@ public static class PNGroundFrameSheetTool
     {
         Directory.CreateDirectory(dir);
         var documents = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "NoProbeMods"), Array.Empty<string>()).ReadDocuments().ToArray();
-        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents, null, EveGameRuntime.TestContentOn);
         var registered = PNGroundValidation.RegisteredShapes(hub).ToList();
         int written = 0;
         foreach (var material in hub.Get<PNGroundDefinition>().Snapshot().Values.Where(x => x.Visible).OrderBy(x => x.Id.ToString(), StringComparer.Ordinal))

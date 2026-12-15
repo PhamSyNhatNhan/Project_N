@@ -22,6 +22,7 @@ public sealed class PNWorldCallbackProbe : IPNWorldProvider,IPNWorldLifecyclePar
 }
 public sealed class PNWorldCallbackModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)=>hub.GetOrCreate<PNWorldDefinition>().Register(new PNWorldDefinition(EveId.Parse("fixture:callbacks"),new string('e',64),typeof(PNWorldCallbackProbe),()=>new PNWorldCallbackProbe()));
 }
 public static class PNWorldExtensionChecks

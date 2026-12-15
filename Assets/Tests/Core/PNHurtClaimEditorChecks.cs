@@ -32,6 +32,7 @@ public static class PNHurtClaimEditorChecks
     }
     private sealed class ClaimModule : EveIContentModule
     {
+        public void RegisterTest(EveRegistryHub hub) { }
         public void Register(EveRegistryHub hub)
         {
             var registry = hub.Instances();

@@ -29,7 +29,7 @@ public class EveGameRuntime : EveRuntime
 #endif
     // EN: Bump when executable gameplay rules change, even if JSON stays the same.
     // VI: TÄƒng phiÃªn báº£n khi luáº­t gameplay trong code Ä‘á»•i dÃ¹ JSON váº«n giá»¯ nguyÃªn.
-    public const string CurrentRulesVersion = "project_n:258";
+    public const string CurrentRulesVersion = "project_n:262";
     public override string RulesVersion => CurrentRulesVersion;
 #if UNITY_5_3_OR_NEWER
     internal bool IsBootstrapOwner { get; set; }
@@ -108,6 +108,15 @@ public class EveGameRuntime : EveRuntime
 #endif
     }
 
+    // EN: Where the game's test content is loaded (Docs/ContentStagePlan.md 2.1): the Editor, and a development Player started with --pn-content-test. A release Player has no way.
+    // VI: Nơi nội dung thử của game được nạp: Editor, và bản phát triển chạy với --pn-content-test. Bản phát hành không có cách bật.
+    public const string ContentNamespace = "project_n", TestContentFlag = "--pn-content-test";
+    public static readonly EveTestPacks TestContentOn = new EveTestPacks(ContentNamespace, ContentNamespace), TestContentOff = new EveTestPacks(ContentNamespace);
+#if UNITY_5_3_OR_NEWER
+    protected override EveTestPacks ReadTestPacks()
+        => Application.isEditor || Debug.isDebugBuild && System.Environment.GetCommandLineArgs().Contains(TestContentFlag) ? TestContentOn : TestContentOff;
+#endif
+
     protected override EveCodeModSession LoadCodeMods() => ModsAllowed ? new EveCodeModLoader("project_n").Load(packs) : EveCodeModSession.Empty();
 #if UNITY_5_3_OR_NEWER
     protected override IReadOnlyDictionary<string, string> ReadGameplayAssetHashes(EveRegistryHub registry)
@@ -126,7 +135,9 @@ public class EveGameRuntime : EveRuntime
     }
 #endif
 
-    protected override IEnumerable<EveIContentModule> CreateContentModules()
+    protected override IEnumerable<EveIContentModule> CreateContentModules() => GameModules();
+    // The game's own modules, also for tools and checks that build the content without a runtime.
+    public static IEnumerable<EveIContentModule> GameModules()
     {
         yield return new PNContentModule();
         yield return new PNGameplayContentModule();

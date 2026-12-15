@@ -35,7 +35,8 @@ public sealed class PNGameFlow : MonoBehaviour
             if (loading) return PNFlowPhase.Loading;
             var id = EveRegistrySession.IsReady ? PNLocalWorldContext.Current?.World?.DefinitionId.ToString() : null;
             if (id == "project_n:roguelite_lobby") return PNFlowPhase.Lobby;
-            if (id == "project_n:test_arena" || id != null && id.StartsWith("project_n:map_", StringComparison.Ordinal)) return PNFlowPhase.Run;
+            // The world says so itself, so a mod's run world counts too and no id has to look like one.
+            if (id != null && EveRegistrySession.Context.Registry.Get<PNWorldDefinition>().TryGet(EveId.Parse(id), out var world) && world.Policy.Features.Contains(PNRunFeatures.RunWorld)) return PNFlowPhase.Run;
             if (id == "project_n:hall_world") return PNFlowPhase.Hall;
             // Before the local view exists, fall back to the selected mode.
             if (!EveRegistrySession.IsReady) return PNFlowPhase.Hall;

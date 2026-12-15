@@ -22,6 +22,7 @@ public class PNTimeProbeArea : PNAreaInstance
 public sealed class PNTimeFreeProbeArea : PNTimeProbeArea { public override bool AffectedByTime => false; }
 public sealed class PNTimeProbeModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         var registry = hub.Instances();

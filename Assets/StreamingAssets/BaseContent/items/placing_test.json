@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "stage": "test",
   "extensions": {
     "project_n": {
       "items": [

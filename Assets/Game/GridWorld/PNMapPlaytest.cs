@@ -32,7 +32,7 @@ public static class PNMapPlaytest
         var shape = snapshot.Descriptor;
         var descriptor = new PNGridWorldDescriptor(shape.Width, shape.Depth, shape.CellSize, MapId, shape.Seed);
         worlds.Register(new PNWorldDefinition(WorldId, PNWorldDefinition.HashContent(WorldId + "/" + new FileInfo(path).Length + "/" + System.IO.File.GetLastWriteTimeUtc(path).Ticks), typeof(PNGridWorldProvider), () => new PNGridWorldProvider(descriptor),
-            new PNWorldPolicy(PNEmptyWorldPolicy.Continue, null, null, null, default(EveId), new[] { PNGridIds.GridWorldFeature }), view));
+            new PNWorldPolicy(PNEmptyWorldPolicy.Continue, null, null, null, default(EveId), new[] { PNGridIds.GridWorldFeature, PNRunFeatures.RunWorld }), view));
     }
 }
 #endif

@@ -29,7 +29,7 @@ public sealed class PNLoricaVisualReview : MonoBehaviour
         {
             Directory.CreateDirectory(Path.Combine(folder, "characters"));
             File.WriteAllText(Path.Combine(folder, "manifest.json"), "{\"schemaVersion\":1,\"namespace\":\"" + Pack + "\",\"version\":\"1.0.0\",\"dependencies\":{\"project_n\":\"1.0.0\"}}");
-            File.WriteAllText(Path.Combine(folder, "characters", "enemy.json"), "{\"schemaVersion\":1,\"characters\":[{\"id\":\"" + Pack + ":enemy\",\"data\":{\"lorica\":{\"share\":0.6,\"breakSeconds\":2,\"recoverySeconds\":3}},\"stats\":[{\"statId\":\"base:health\",\"base\":100000},{\"statId\":\"base:lorica\",\"base\":100}],\"skill\":[]},{\"id\":\"" + Pack + ":plain\",\"data\":{},\"stats\":[{\"statId\":\"base:health\",\"base\":100000}],\"skill\":[]}]}");
+            File.WriteAllText(Path.Combine(folder, "characters", "enemy.json"), "{\"schemaVersion\":1,\"stage\":\"release\",\"characters\":[{\"id\":\"" + Pack + ":enemy\",\"data\":{\"lorica\":{\"share\":0.6,\"breakSeconds\":2,\"recoverySeconds\":3}},\"stats\":[{\"statId\":\"base:health\",\"base\":100000},{\"statId\":\"base:lorica\",\"base\":100}],\"skill\":[]},{\"id\":\"" + Pack + ":plain\",\"data\":{},\"stats\":[{\"statId\":\"base:health\",\"base\":100000}],\"skill\":[]}]}");
         }
         catch (Exception e) { failure = e; }
         if (failure == null) yield return Run(output, e => failure = e);

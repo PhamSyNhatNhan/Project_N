@@ -38,6 +38,7 @@ public sealed class PNFixtureProbe : MonoBehaviour { }
 public sealed class PNFixtureEnemyProbe : MonoBehaviour { }
 public sealed class PNWorldFixtureModule : EveIContentModule
 {
+    public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         hub.GetOrCreate<PNWorldDefinition>().Register(new PNWorldDefinition(EveId.Parse("fixture:world"),new string('a',64),typeof(PNWorldFixtureProvider),()=>new PNWorldFixtureProvider()));

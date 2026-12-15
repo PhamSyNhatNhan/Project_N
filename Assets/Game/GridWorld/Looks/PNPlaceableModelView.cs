@@ -24,6 +24,7 @@ public sealed class PNPlaceableModelView : IDisposable
     {
         public PNPlaceableModels.Model Model;
         public readonly SortedSet<int> Ids = new SortedSet<int>();
+        public bool Foot;   // a thing of it asks for the foot patch (look `shadow.foot`, default none)
         public readonly List<Matrix4x4[]> Matrices = new List<Matrix4x4[]>();
         public readonly List<int> Counts = new List<int>();
         public readonly List<MaterialPropertyBlock> Blocks = new List<MaterialPropertyBlock>();
@@ -49,7 +50,7 @@ public sealed class PNPlaceableModelView : IDisposable
         if (!Draws(placed)) return;
         var look = placed.Definition.Settings.Look; var model = look.ModelOf(placed.Style);
         if (!PNPlaceableModels.TryGet(look, model, out var loaded)) return;
-        var key = PNPlaceableModels.Key(model, look.Ink);
+        var key = PNPlaceableModels.Key(look, model);
         if (!groups.TryGetValue(key, out var group)) groups[key] = group = new Group { Model = loaded };
         group.Ids.Add(placed.Id); group.Dirty = true; groupOf[placed.Id] = key;
         MarkAbove(placed);
@@ -96,7 +97,7 @@ public sealed class PNPlaceableModelView : IDisposable
 
     private void Rebuild(Group group)
     {
-        group.Matrices.Clear(); group.Counts.Clear(); group.Blocks.Clear(); group.Feet.Clear();
+        group.Matrices.Clear(); group.Counts.Clear(); group.Blocks.Clear(); group.Feet.Clear(); group.Foot = false;
         var ids = group.Ids.ToList();
         for (int start = 0; start < ids.Count; start += Batch)
         {
@@ -107,7 +108,7 @@ public sealed class PNPlaceableModelView : IDisposable
                 var placed = placements.Get(ids[start + i]);
                 if (placed == null) { matrices[i] = feet[i] = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.zero); continue; }
                 matrices[i] = MatrixOf(placed, group.Model, out bobs[i], out boxes[i], out shades[i], out feet[i]);
-                things[i] = new Vector4(placed.Id + 1, 0, 0, 0);
+                things[i] = new Vector4(placed.Id + 1, 0, 0, 0); if (shades[i].w > 0) group.Foot = true;
             }
             var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes); block.SetVectorArray(ThingId, things); block.SetVectorArray(ShadeAtId, shades);
             group.Feet.Add(feet);
@@ -147,7 +148,7 @@ public sealed class PNPlaceableModelView : IDisposable
                     calls++;
                 }
             }
-            if (footMaterial != null)
+            if (footMaterial != null && group.Foot)
                 for (int b = 0; b < group.Feet.Count; b++)
                 {
                     var fp = new RenderParams(footMaterial) { worldBounds = bounds, matProps = group.Blocks[b], shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, layer = root.gameObject.layer, camera = camera };

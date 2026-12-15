@@ -16,6 +16,8 @@ namespace ProjectN.Coop
             try{local.Validate(remote);}
             catch(InvalidOperationException error)
             {
+                // Test content on one side only explains every other difference: say that, not the packs.
+                if(local.TestContent!=remote.TestContent)throw;
                 var packs=local.ContentHashes.Keys.Union(remote.ContentHashes.Keys).Where(key=>(key.StartsWith("pack:",StringComparison.Ordinal)||key.StartsWith("dll:",StringComparison.Ordinal))&&(!local.ContentHashes.TryGetValue(key,out var a)||!remote.ContentHashes.TryGetValue(key,out var b)||a!=b)).OrderBy(x=>x,StringComparer.Ordinal).Take(8).ToArray();
                 if(packs.Length>0)throw new InvalidOperationException("Content pack/mod mismatch: "+string.Join(", ",packs),error);
                 throw;

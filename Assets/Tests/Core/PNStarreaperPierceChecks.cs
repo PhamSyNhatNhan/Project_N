@@ -18,7 +18,7 @@ public static partial class PNVisualEditorChecks
         Material wireMaterial=null;LineRenderer[] wire=null;var corners=new Vector3[8];
         Stage stage=null;PNProjectileManager manager=null;GameObject source=null;PNSkillAction action=null;PNSkillActionContext context=null;RenderTexture rt=null;Texture2D tex=null;bool session=false;
         var docs=new PNGameContentSource(Application.streamingAssetsPath+"/BaseContent","unused",Array.Empty<string>()).ReadDocuments().ToArray();
-        var hub=new EveContentBootstrap().Build(new EveIContentModule[]{new PNContentModule(),new PNGameplayContentModule()},docs);PNVisualPacks.Set("project_n",Application.streamingAssetsPath+"/BaseContent");
+        var hub=new EveContentBootstrap().Build(new EveIContentModule[]{new PNContentModule(),new PNGameplayContentModule()},docs, null, EveGameRuntime.TestContentOn);PNVisualPacks.Set("project_n",Application.streamingAssetsPath+"/BaseContent");
         void Check(bool value,string label){Require(value,label);checks++;}
         try
         {

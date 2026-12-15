@@ -132,7 +132,7 @@ namespace EveEngine
                     if (string.Equals(file, Path.Combine(pack.Directory, "manifest.json"), StringComparison.Ordinal)) continue;
                     if(pack.Assets!=null&&string.Equals(Path.GetFullPath(file),pack.Assets.FilePath,StringComparison.OrdinalIgnoreCase))continue;
                     yield return new EveContentDocument(file, File.ReadAllText(file), pack.Namespace,
-                        dependencies: pack.Dependencies.Keys);
+                        dependencies: pack.Dependencies.Keys, requiresStage: true);
                 }
             }
         }
