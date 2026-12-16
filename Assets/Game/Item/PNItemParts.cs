@@ -18,12 +18,6 @@ public static class PNItemPartIds
     public static readonly EveId EquipAction = EveId.Parse("project_n:item_equip");
 }
 
-public static class PNItemUseLimits
-{
-    public const float MaxTime = 10f, MaxCooldown = 600f, MinReach = 0.5f, MaxReach = 12f, DefaultReach = 4f;
-    public const int MaxConsume = 99, MaxOperations = 4, MaxModifiers = 8;
-}
-
 // What every part that takes time shares.
 public abstract class PNTimedItemPart : IPNItemPart
 {
@@ -66,8 +60,10 @@ public sealed class PNUsableItemPart : PNTimedItemPart
     }
 }
 
-public sealed class PNPlaceObjectItemPart : PNTimedItemPart
+public sealed class PNPlaceObjectItemPart : PNTimedItemPart, IPNPlacingItemPart
 {
+    EveId IPNPlacingItemPart.PlacedThing => Placeable;
+    EveId IPNPlacingItemPart.PlacedGround => default;
     public EveId Placeable { get; }
     public float Reach { get; }
     public PNPlaceObjectItemPart(JObject data) : base(data)
@@ -77,8 +73,10 @@ public sealed class PNPlaceObjectItemPart : PNTimedItemPart
     }
 }
 
-public sealed class PNPlaceGroundItemPart : PNTimedItemPart
+public sealed class PNPlaceGroundItemPart : PNTimedItemPart, IPNPlacingItemPart
 {
+    EveId IPNPlacingItemPart.PlacedThing => default;
+    EveId IPNPlacingItemPart.PlacedGround => Ground;
     public EveId Ground { get; }
     public float Reach { get; }
     public PNPlaceGroundItemPart(JObject data) : base(data)
@@ -168,6 +166,9 @@ public static class PNItemPartContent
         parts.Register(new PNItemPartFactoryDefinition(PNHeldItemIds.Part, typeof(PNHeldItemPart), data => new PNHeldItemPart(data), new[] { PNItemActions.Hold },
             validate: (data, content) => { var part = new PNHeldItemPart((JObject)data); content.Get<PNSkillBindingProfile>().GetEffective(part.Profile); foreach (var m in part.Modifiers) content.Stats.Get(m.Stat); },
             validateReferences: (data, context) => context.Require<PNSkillBindingProfile>(new PNHeldItemPart((JObject)data).Profile, "profile")));
+        // A tool (Docs/ToolWorkPlan.md 3.3): its work types and numbers; needs the held part beside it (PNHarvest.Validate).
+        parts.Register(new PNItemPartFactoryDefinition(PNToolIds.Part, typeof(PNToolItemPart), data => new PNToolItemPart(data),
+            validateReferences: (data, context) => new PNToolItemPart((JObject)data).ValidateReferences(context)));
         // A part of a machine (IT6): what it does while it stays installed.
         parts.Register(new PNItemPartFactoryDefinition(PNCarryIds.MachinePart, typeof(PNMachinePartItemPart), data => new PNMachinePartItemPart(data), new[] { PNCarryIds.InstallAction },
             validate: (data, content) => content.Items().Get(new PNMachinePartItemPart((JObject)data).Produces),

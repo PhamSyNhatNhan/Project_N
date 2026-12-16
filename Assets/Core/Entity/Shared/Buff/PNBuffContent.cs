@@ -25,13 +25,13 @@ public sealed partial class PNBuffContentBatch : EveIContentExtensionBatch
             var root = document.Extensions;
             // Each registered processor consumes its own namespaced extension.
             if (root["project_n"] == null) continue;
-            var data = Object(root["project_n"]); Fields(data, new[] { "buffTags", "buffs", "instances", "skillBindingProfiles", "skillBaseBindings" }.Concat(VisualFields).Concat(RogueliteFields).Concat(SharedFields).Concat(DisplayFields).Concat(GroundFields).Concat(ItemFields).Concat(ControlFields).ToArray());
+            var data = Object(root["project_n"]); Fields(data, new[] { "buffTags", "buffs", "instances", "skillBindingProfiles", "skillBaseBindings" }.Concat(VisualFields).Concat(RogueliteFields).Concat(SharedFields).Concat(DisplayFields).Concat(GroundFields).Concat(InkFields).Concat(ItemFields).Concat(ControlFields).ToArray());
             ParseSkillBindings(data,document,pendingDefinitions);
             ParseVisual(data, document);
             ParseRoguelite(data, document, pendingDefinitions);
             ParseShared(data, document);
             ParseDisplays(data, document);
-            ParseGrounds(data, document);
+            ParseInks(data, document); ParseGrounds(data, document);
             ParseItems(data, document, pendingDefinitions);
             ParseControlLayouts(data, document);
             foreach (var value in Array(data["instances"]))
@@ -97,7 +97,7 @@ public sealed partial class PNBuffContentBatch : EveIContentExtensionBatch
         if (document.ContentNamespace != null && document.Dependencies != null && owner != document.ContentNamespace && !document.Dependencies.Contains(owner)) throw new FormatException("Buff reference requires dependency on " + owner);
     }
     public void Validate() { if (hub.Buffs().IsSealed || hub.BuffTags().IsSealed) throw new InvalidOperationException("Buff registries sealed."); foreach (var check in checks) check(); }
-    public void Commit() { CommitVisual(); CommitRoguelite(); CommitShared(); CommitDisplays(); CommitGrounds(); CommitItems(); CommitControlLayouts(); foreach(var profile in skillProfiles.Values)hub.Get<PNSkillBindingProfile>().Register(profile); foreach(var mapping in skillMappings.Values)hub.Get<PNSkillBaseBindings>().Register(mapping); foreach (var tag in tags.Values) hub.BuffTags().Register(tag); foreach (var buff in buffs.Values) hub.Buffs().Register(buff); foreach (var instance in instances.Values) hub.Instances().Register(instance); }
+    public void Commit() { CommitVisual(); CommitRoguelite(); CommitShared(); CommitDisplays(); CommitInks(); CommitGrounds(); CommitItems(); CommitControlLayouts(); foreach(var profile in skillProfiles.Values)hub.Get<PNSkillBindingProfile>().Register(profile); foreach(var mapping in skillMappings.Values)hub.Get<PNSkillBaseBindings>().Register(mapping); foreach (var tag in tags.Values) hub.BuffTags().Register(tag); foreach (var buff in buffs.Values) hub.Buffs().Register(buff); foreach (var instance in instances.Values) hub.Instances().Register(instance); }
     // Absent or null disables the countdown. Required fields; v1 accepts Ceiling/Hide only.
     internal static PNBuffCountdown Countdown(JToken token)
     {

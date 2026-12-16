@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using EveEngine;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 // EN: The input of a control layout's command buttons for this machine's player (Docs/ItemFoundationPlan.md 3.9, IT6). A button listens on the bindings of the slot it stands on (so the keyboard, a pad and
 //     the touch button all work), or on its declared key instead of the slot's keyboard and mouse; a press sends the layout's command to the session. It draws nothing: PNPcControls and PNMobileControls
-//     show the slot with its fixed icon. A key that is already down when the buttons appear does nothing until it is pressed again.
+//     show the slot with its fixed icon. A key that is already down when the buttons appear does nothing until it is pressed again,
+//     and a click on the interface is not a press.
 // VI: Input cho nút gửi lệnh của bộ điều khiển đang dùng: nghe đúng phím của ô (bàn phím, tay cầm, nút chạm), nhấn thì gửi lệnh. Không vẽ gì.
 internal sealed class PNControlButtons : IDisposable
 {
@@ -46,12 +48,20 @@ internal sealed class PNControlButtons : IDisposable
         }
         if (!listening) return;
         foreach (var entry in actions)
-            if (entry.Action.WasPressedThisFrame())
+            if (Pressed(entry.Action))
             {
                 try { game.Sync.Send(PNSyncTarget.Session, entry.Button.Command, entry.Button.Payload); }
                 catch (Exception error) { Debug.LogException(error); }
                 return;
             }
+    }
+
+    // A mouse button pressed over the interface belongs to the interface (a skill slot asks the same: PNPlayerSkill.PointerTaken). The controls are asked one by one: the same click may also press a touch button.
+    private bool Pressed(InputAction action)
+    {
+        foreach (var control in action.controls)
+            if (control is ButtonControl button && button.wasPressedThisFrame && !(button.device is Mouse mouse && owner.OverUi(mouse.position.ReadValue()))) return true;
+        return false;
     }
 
     private void Build(PNControlLayoutDefinition layout, PNPlayerSkillControls controls)

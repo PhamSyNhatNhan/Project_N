@@ -2,7 +2,7 @@
 
 `PNVisualBody` now reads fractional Buff timing each Feed. Strings lower during the final .8 Buff-clock seconds, attach when the Buff actually ends and recover immediately; no extra .8s after break. Short breaks shorten lowering; reapply can retract it, early removal attaches immediately, time stop holds progress. `PNVisualStringState.SyncLowering(progress)` / Set.SyncLowering use external absolute [0,1] progress, refuse invalid values and avoid automatic double Advance. Cut/entrance/ordinary Lower remain automatic. Hurt does not override an ongoing break stun; body hold timers follow actor clock. Facing uses only the Buff permissions, with no actor/recover lock per user decision.
 
-`PNVisualReflectionCapture.Capture(actor,camera)` draws the current pose mesh/material/property block into an owned transparent GPU RT through the capture-only `LoricaSnapshot` pass (same baked/raw ink/shadow fragment). It computes body art bounds from current visible vertices, not culling bounds with StringReach. Strings, ground shadow, weapons outside the rig and VFX are absent. The snapshot is frozen and owns its RT; borrowed actor mesh/material/atlas are not destroyed. The two normal renderer passes are unchanged. Shared `PNLoricaPresentation` triggers Mirror VFX on real positive-to-zero Lorica transitions independently of HUD visibility; initial zero baseline does not replay a historical break.
+`PNVisualReflectionCapture.Capture(actor,camera)` draws the current pose mesh/material/property block into an owned transparent GPU RT through the capture-only `LoricaSnapshot` pass (same baked/raw ink/shadow fragment). It computes body art bounds from current visible vertices, not culling bounds with StringReach. Strings, ground shadow, weapons outside the rig and VFX are absent. The snapshot is frozen and owns its RT; borrowed actor mesh/material/page are not destroyed. The two normal renderer passes are unchanged. Shared `PNLoricaPresentation` triggers Mirror VFX on real positive-to-zero Lorica transitions independently of HUD visibility; initial zero baseline does not replay a historical break.
 
 Native checks: `PNLoricaRigPresentationChecks.Run(output)`, `RunIntegration(output)`; report/evidence: Docs/LoricaRigImplementationReport.md. Native Editor evidence does not establish Player/AI/LAN/mobile or performance.
 
@@ -33,7 +33,7 @@ Plan: `Docs/VisualRigRuntimeImplementationPlan.md` (+ Guide). All fields are opt
 | `PNBuffContentBatch` partial (`PNVisualContentJson.cs`) | Core | JSON of the seven registries inside `extensions.project_n`: `visualRigs, visualParts, visualBuilds, visualMotions, visualMotionSets, visualExpressions, visualAppearances`. Unknown fields refused, references checked (pending batch + registries + pack dependencies). Registry names `visual_*` are in `PNContentModule.Register`. |
 | `PNVisualAnimator`, `PNVisualBend` | Core, pure C# | One puppet's pose (and the strip geometry of a bent part): `Play(state)` (base motion, blended from the pose being shown over `blendIn`; an overlay adds on its bone mask), `SetPhase`, `SetExpression`, `Advance(dt)` in entity-clock seconds, `Evaluate()` fills bone/slot affines (metres, y up, mirrored when `FacingLeft`) and socket positions. No allocation per frame. |
 | `PNBodySettings.Visual / Build` | Core | `data.body.visual` = appearance id, `data.body.build` = `short|normal|tall` (`project_n:build_<name>`). Absent = the prefab's own sprite, unchanged. |
-| `PNVisualPacks`, `PNVisualAtlas`, `PNVisualRuntime`, `PNVisualActor`, `PNVisualSystem` | Game (`Assets/Game/Visual/`) | PNG source per pack folder (`EveGameRuntime.OnContentPublished` publishes the packs), one atlas of every PNG packed when needed, one shared material, one mesh per actor (a quad per part, or `segments` strips for a bendable part; vertex order = draw order), one loop for every actor. |
+| `PNVisualPacks`, `PNVisualPage`, `PNVisualRuntime`, `PNVisualActor`, `PNVisualSystem` | Game (`Assets/Game/Visual/`) | PNG source per pack folder (`EveGameRuntime.OnContentPublished` publishes the packs), one GPU page per (appearance, ink, flavour) with its own materials, one mesh per actor (a quad per part, or `segments` strips for a bendable part; vertex order = draw order), one loop for every actor. |
 | `PNVisualBody` | Game | On the entity prefab: `Begin` (factory, after configuring) switches the authored sprite off, creates the actor, applies the build's capsule (feet stay put) and shadow; movement and replicated health drive idle / walk / run / hurt / dead; `Clear` restores everything (pool-safe). |
 | Shader `PN/VisualActor` | `Assets/Game/Visual/Resources` | Unlit, pass `Universal2D` (the project's default renderer is the URP 2D Renderer; a pass tagged only `UniversalForward` is not drawn). Part colour and alpha in the vertex colour (sRGB, converted), whole-actor flash and fade in UV1. |
 | `PNCameraFacing`, `PNCameraFacingSystem`, `PNCameraFacingTarget` | Core / Game | Turning to the camera is a separate system (Eve's billboard, the Visual actors, props). The actor's object carries a `PNCameraFacingTarget` with its feet as the anchor. |
@@ -55,15 +55,15 @@ Plan: `Docs/VisualRigRuntimeImplementationPlan.md` (+ Guide). All fields are opt
 
 ## Ink-on-paper look (2026-10-30)
 
-The art style is a drawing in ink on paper (a reference: Don't Starve), not a cut-card object. It is NOT computed per frame: when the atlas is built, every image (parts,
-variants, motion frames; a mod's PNG too, the atlas is packed at load) goes through `PNInkBake` (`Hidden/PN/VisualInkBake`) on the GPU. The marks that are fixed to the image
+The art style is a drawing in ink on paper (a reference: Don't Starve), not a cut-card object. It is NOT computed per frame: when a page is built, every image on it (parts and
+their variants; a mod's PNG too) goes through `PNInkBake` (`Hidden/PN/VisualInkBake`) on the GPU. The marks that are fixed to the image
 (grain, colour wash, dry ink, sparse hatching, a faint second contour, a broken offset contour, cut-edge ink) are baked into it with the "Strong Ink" values, expressed at a
 reference scale of 6.17 art pixels per screen pixel (1630 px/m art, about 264 px/m on a 1080p screen). Each image gets a 16-art-pixel border so the marks can leave the
-silhouette (the same 16 px that `PNVisualActor` adds around every quad); `PNVisualAtlas.TryGet` still returns the ORIGINAL image rect and size. `PNInkBake.Bake(texture)` is the hook for
-other 2D sprites (world art); nothing else uses it yet. Edge widths are therefore fixed in art pixels: a close-up shows heavier contours, as intended.
+silhouette (the same 16 px that `PNVisualActor` adds around every quad); `PNVisualPage.TryGet` still returns the ORIGINAL image rect and size. `PNInkBake.BakeInto` (GPU to GPU) is the one
+way to bake; grounds and placed things use it too. Edge widths are therefore fixed in art pixels: a close-up shows heavier contours, as intended.
 
 `PN/VisualActor` has a `PN_BAKED` variant (`multi_compile_local_fragment`) that only does part tint, the overlap shadow, flash and fade; without it (`PNVisualPaperSettings.BakeInk = false`)
-the shader computes the same marks itself, at about 4 times the GPU cost for a crowd (7.7 vs 2.0 ms for 112 overlapping puppets at 1080p on a GTX 1650 Ti, Editor batch). UV0 is the atlas
+the shader computes the same marks itself (the shared `PNInkCore.hlsl`, anchored to the picture, so the hatching sits where a baked page has it; widths stay in screen pixels), at about 4 times the GPU cost for a crowd (7.7 vs 2.0 ms for 112 overlapping puppets at 1080p on a GTX 1650 Ti, Editor batch). UV0 is the atlas
 coordinate, UV1 is flash/fade, UV2 the tile bounds (the border-inclusive rect when baked), UV3 the part's layer (x) and a flag that the vertex samples the pre-baked shade texture (y).
 
 Overlap shadow between the parts of a puppet (a higher part darkens the lower part where they overlap; never the background) is a player setting: the saved `paperShadow` preference (`settings.json`, schema 6; the "Part shadow" row of the Settings view, which offers all but `All`) that `PNSettingsService` writes into `PNVisualPaperSettings.Mode`
@@ -76,32 +76,49 @@ variants are not shaded. Which parts cast is still the Starweaver slot names (`P
 Only what is in view is worked on: `PNVisualSystem.Tick` tests every actor's bounds against the view plus a margin (12 percent, 5 percent hysteresis); outside it the animator only
 advances, the pose is evaluated on demand (`Animator`, `TryGetSocketLocal`) or on re-entry, and no mesh or caster data is written (0.004-0.012 ms a frame for 96 puppets).
 
-Loading: the atlas build is stepped under the loading cover (`PNShaderWarmup.Begin` queues `PNVisualRuntime.BeginPreload`, `Pump` does 6 ms of it a frame, `IsDone` and `Fraction` include
-it); in the `Baked` mode it also computes the shade of the (appearance, build) pairs the content's characters spawn. An actor that binds earlier finishes the preload at once. The shaders
+Loading: the page build is stepped under the loading cover (`PNShaderWarmup.Begin` queues `PNVisualRuntime.BeginPreload`, `Pump` does 6 ms of it a frame, `IsDone` and `Fraction` include
+it); in the `Baked` mode it also computes the shade of the (appearance, build) pairs the content's characters spawn. An actor that binds earlier finishes its OWN page at once; the rest goes on. The shaders
 (`PN/VisualActor` with and without `PN_BAKED`, both bake shaders) are registered in `PNShaderWarmupContent`.
 
 Checks (main Editor, Edit Mode, preview scenes; set `PN_BAKE_SKIP_GPU=1` to skip the timing tables): `PNVisualBakeCheck.Run()` 5, `PNVisualShadeCheck.Run()` 15,
 `PNVisualCullShadowCheck.Run()` 26, `PNVisualPreloadCheck.Run()` 16 (it runs `PNShaderWarmupEditorChecks` too), `PNVisualShadePreloadCheck.Run()` 10. A Windows Mono Player of the
-Hall was run once from a clone: the Starweaver draws with the ink look and the loading cover hides the atlas build. Not measured: mobile/Android/IL2CPP, coop, characters other
+Hall was run once from a clone: the Starweaver draws with the ink look and the loading cover hides the page build. Not measured: mobile/Android/IL2CPP, coop, characters other
 than the Starweaver, a mobile Player for the Settings row (a Windows Player opened the view and changed the setting).
 
-## Ink and shadow settings: the atlas set, the epoch, re-attaching actors (2026-10-31)
+## Ink and shadow settings: the pages, the epoch, re-attaching actors (2026-10-31)
 
 The ink look is a player setting next to the shadow (`inkMode` in `settings.json`, schema 7; `PNInkMode` in `Assets/Core/Settings`: `Baked` (default, also the mobile default), `LiveKeyActors`, `LiveActors`,
 `LiveAll`). Shadow and ink are INDEPENDENT: every shadow choice works with every ink choice. Both change only in the Title and the Hall (`PNSettingsService.VisualLookChangeAllowed`); the Settings view locks the
 two rows with a reason in a run and in a lobby.
 
-`PNVisualRuntime` holds an atlas SET: a baked atlas (marks baked in, shader `PN_BAKED`) and a raw atlas (the plain image; the shader computes the marks live). Both are padded by the same 16 px transparent border, so
-the tile geometry is identical and every actor's uv maths and the shade tiles work on either. `AtlasFor(hub, live)` builds what a flavour needs; `BeginPreload` queues the flavours the current mode needs (baked ->
-baked; live key actors -> both; live actors/all -> raw). Each flavour has its own material; the raw one gets the Strong preset through `PNInkBake.ApplyLive` (the shader's own defaults are NOT the preset).
+**Inks** (RulesVersion project_n:271, Mod API 11, Docs/InkPlan.md IK1). One registry `inks` (`PNInkDefinition`, JSON field `inks`) for puppets, grounds and placed things: `id`, `description`, `color` and 13
+numbers; a field left out takes the number of the puppets' ink. Base inks: `BaseContent/world/inks.json` (`project_n:ink.puppet`, `ink.placeable`, `ink.ground_light / _medium / _strong`). Any of them may be named by
+any ground or placed thing; every puppet wears `ink.puppet` (one ink per appearance is IK3b). A pack replaces a base ink through `base:ink.*` (JSON `overrides` with registry `inks`, or
+`context.Override<PNInkDefinition>`), so readers ask `PNInks.TryFind` / `PNInks.Puppet`, never `hub.Inks().TryGet`. The `base:` names are published in code before the JSON is read (`RegisterBase(..., fromContent: true)`):
+content without the file just has no such name, and puppets then take the default numbers. A new base ink goes into both the JSON and `PNInkIds.Base`. The picture is compared with `Tests/Core/PNInkBaseline.cs`.
+
+**Ink editor** (`Tools/Project N/Ink Editor`, Edit Mode, Docs/InkPlan.md IK3a): the numbers and colour of the inks of a pack, with a row of what wears the chosen one, saved against edited, drawn by the game's own
+code and camera. Save rewrites only the changed values in the ink's own file (`PNInkFile`); for the base pack raise RulesVersion by hand. Check: `PNInkEditorCheck.Run(dir)` (Tests/Core/Editor), with the window closed.
+
+A `PNVisualPage` (InkPlan IK2a, 2026-12-17) holds the pictures of ONE appearance in ONE ink on one GPU-only `RenderTexture`, baked (shader `PN_BAKED`) or live (the plain pictures), with its materials and shade tiles.
+**Size (IK2b, 2026-12-17):** the marks are drawn at the full size of the pictures, then halved on the card (colour weighted by alpha) into a page of 1/2 (PC) or 1/4 (phones) with its own mips, trilinear, `MipBiasOf` a little
+crisper than the card's choice. `page.ArtPerTexel` (2 or 4; shader `_ArtPerTexel`) = art pixels under one texel. **Whoever counts in texels of a page (a glow width, an outline cap, a lookup step) must count in art pixels: texel size /
+`_ArtPerTexel`**, and an effect that borrows the texture sets `_ArtPerTexel` with it (`GuraEcho`, `GuraGlow`). `TryGet` still gives the size in art pixels. Tiles sit on a 16 art px grid, so no mip of a tile reaches its neighbour's drawing.
+`PNVisualPage.SizeOverride` / `MipBiasOverride` are for checks and previews (release the pages after a change); `PNInkBaseline.Motion(pixelsPerMetre, live, names)` measures flicker (contrast over 1) against softness (under 1).
+Both flavours share one layout: each picture with a 16 px transparent border, packed from the PNG headers on the smallest page up to 4096 texels. A page that cannot be made (too large, a missing PNG) breaks only
+that appearance and the error names it. A picture that another page of the session already has in the same ink is copied on the card, not read again. `PNVisualRuntime.PageFor(hub, appearance, live)` makes a page on demand;
+`BeginPreload` queues the flavours the current mode needs (baked -> baked; live key actors -> both; live actors/all -> live). The live material gets the ink's numbers through `PNInkBake.ApplyLive`.
+**Leases:** the session, every actor and every effect that keeps the picture after its puppet (a frozen pose) `Hold()` the page and dispose the lease; the last one destroys the page with its materials. An effect that reads
+`actor.Renderer.sharedMaterial` every frame needs no lease. Never destroy a page texture or cache it without one. **A lost picture** (a phone app put aside): `PNVisualSystem.Tick` -> `PNVisualPage.RestoreLost` draws it again in place.
 An actor picks its flavour from `PNVisualPaperSettings.UsesRaw(KeyActor)`; `KeyActor` flipping under "live: player and bosses" re-attaches it at once (`Rebind`).
 
 Saving a changed look in the Hall: `PNSettingsService.VisualLookChanged` -> `PNVisualLookApply.Request` starts a Custom transition cycle on the same world (the loading cover) and `PNVisualRuntime.BeginRebuild`.
-`PNShaderWarmup.Pump` drives `RebuildStep` (6 ms a frame; `IsDone` and `Fraction` include it): the new atlas set is built while the old one still draws, then swapped, the shade tiles of the new set are baked
-(Baked shadow only), and in ONE frame `Epoch++` and `PNVisualSystem.RebindAll()` re-attach every actor (`PNVisualActor.Rebind`: uv rects, material, shade; animator, pose, flash, fade, facing, strings stay) and the old
-atlases, materials and shade tiles are destroyed. In the Title nothing runs; the next load builds the right set. Shade tiles are copies of the atlas the actor uses (keyed `appearance|build|baked` or `|raw`),
-and the live ink path samples the shade texture when a vertex is flagged shaded (`gShaded` in the shader), so the pre-baked shadow works with live ink (the guide's mask idea was not needed).
+`PNShaderWarmup.Pump` drives `RebuildStep` (6 ms a frame; `IsDone` and `Fraction` include it): only the pages the new settings lack are built (often none: both flavours may be there), while the old ones still draw, then
+the missing shade tiles (Baked shadow only), and in ONE frame `Epoch++` and `PNVisualSystem.RebindAll()` re-attach every actor (`PNVisualActor.Rebind`: uv rects, material, shade; animator, pose, flash, fade, facing, strings
+stay) and the session lets go of the flavour nobody needs. In the Title nothing runs; the next load builds the right pages. Shade tiles are copies of the page the actor uses and belong to it (one set per build),
+and the live ink path samples the shade texture when a vertex is flagged shaded (`gShaded` in the shader), so the pre-baked shadow works with live ink.
 
+Checks: `PNVisualPageCheck.Run()` (a tile from a PNG, from another page and without the card's copy are the same; leases; two contents; a lost picture; nothing left).
 Checks: `PNVisualRebindCheck.Run()` (epoch, key-actor flip, poses kept, frames, shadow on both flavours, pooled reuse, old textures destroyed, 0 bytes).
 
 ## Puppet strings (2026-10-31, RulesVersion 105)

@@ -138,7 +138,12 @@ ownerSeconds 0..60, description}`. Each roll picks one entry by weight, then its
 checked when content loads. `PNLoot.Roll(hub, id, next)` takes the random stream (`next(n)` in [0,n)); the game rolls from the world's own stream. Base tables: `BaseContent/items/loot.json`.
 
 Who names a table: an enemy body (`body.loot`, checked at load; the entity module `project_n:loot_enemy` adds `PNLootSource` in a world with `project_n:loot`), a placeable
-(`loot` field; sample `project_n:placeable_loot_crate`, registered when the module finalizes and only if `project_n:loot.crate` exists).
+(`loot` field, which also takes `"self"` or `{"item", "count"}` instead of a table, see the grid world README; sample `project_n:placeable_loot_crate`, registered when the module finalizes and only if `project_n:loot.crate` exists).
+
+Tools (Docs/ToolWorkPlan.md TW1): the part `project_n:tool` (`PNToolItemPart`) `{types: [{id, power}], amount, interval 0.1..5 s, reach (4 m), damage (0, percent of attack)}`; the item also needs
+`project_n:held`. It is the one source of a tool's numbers. The held part names the shared profile
+`project_n:binding_tool` (behavior `project_n:held_tool`, Action `project_n:tool_swing_action`): a new tool is JSON only. Its payload (`PNHeldItemContent`) holds what all tools share (hit moment, sweep).
+Attack speed does not change a swing. A mouse press while the bag is open or over a button swings nothing (`PNPlayerSkill.PointerTaken`), for every held item.
 
 The drop list (`PNDrops.cs`, `PNDropList`): per world on the host. Equal stacks within 1 m merge; at most 512 per world (the oldest goes); lifetime 300 s; pickup delay 0.6 s
 (thrown: 1.5 s); an owner window (`OwnerUntil`) keeps a drop for one person for a while; a `Private` drop is seen and taken by its person only. `PickUp` goes through the container

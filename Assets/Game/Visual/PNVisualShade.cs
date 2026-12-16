@@ -8,10 +8,13 @@ using UnityEngine;
 // VI: Bóng chồng lớp nướng sẵn theo tư thế nghỉ vào bản sao của các mảnh bị che; không đổi theo cử động.
 public sealed class PNVisualShadeSet : IDisposable
 {
-    public Texture2D Texture;
+    public RenderTexture Texture;     // on the card only, with the mips of the page it comes from
     public Rect[] Uv;                 // per drawable of the actor: the tile (including its border) in Texture, width 0 = this part is not shaded
     public int Tiles;
-    public void Dispose() { if (Texture != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(Texture); else UnityEngine.Object.DestroyImmediate(Texture); Texture = null; } }
+    internal Action<PNVisualPage> Draw;
+    internal bool Lost => Texture != null && !Texture.IsCreated();
+    internal void Redraw(PNVisualPage page) { if (!Texture.Create()) throw new InvalidOperationException("the graphics card refused the shade tiles"); PNInkBake.Clear(Texture); Draw(page); }
+    public void Dispose() { if (Texture != null) { Texture.Release(); if (Application.isPlaying) UnityEngine.Object.Destroy(Texture); else UnityEngine.Object.DestroyImmediate(Texture); Texture = null; } }
 }
 
 public static class PNVisualShade
@@ -19,7 +22,7 @@ public static class PNVisualShade
     public const float ReferencePixelsPerMeter = 1080f / (2f * 2.04f);     // 264.7 screen pixels per metre: the reference game scale of the ink bake
     private static Material material;
 
-    // Affine map between atlas uv and puppet-local metres, from three vertices of a quad (rest pose).
+    // Affine map between page uv and puppet-local metres, from three vertices of a quad (rest pose).
     public struct Affine
     {
         public float M00, M01, M10, M11, Tx, Ty;      // local = M * uv + T
@@ -41,52 +44,53 @@ public static class PNVisualShade
     public sealed class Caster { public Affine UvToLocal; public Rect Bounds; }
     public sealed class Receiver { public int Drawable; public Rect Outer; public Affine UvToLocal; public List<Caster> Casters = new List<Caster>(); }
 
-    // Bakes every receiver (a tile of the atlas texture, border included) and packs the results into one texture. `border` is the atlas tile border in pixels.
-    public static PNVisualShadeSet Bake(Texture2D atlasTexture, int drawableCount, List<Receiver> receivers, float strength, Vector2 offsetPx, float softnessPx)
+    // Bakes every receiver (a tile of the appearance's page, border included) into one texture of the page's own scale. The set keeps what it needs to draw itself again when the card loses it.
+    public static PNVisualShadeSet Bake(PNVisualPage page, int drawableCount, List<Receiver> receivers, float strength, Vector2 offsetPx, float softnessPx)
     {
         var set = new PNVisualShadeSet { Uv = new Rect[drawableCount] };
         if (receivers.Count == 0) return set;
+        int art = page.ArtPerTexel, pageWidth = page.Texture.width, pageHeight = page.Texture.height; var tiles = new RectInt[receivers.Count]; var boxes = new Vector2Int[receivers.Count];
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            var outer = receivers[i].Outer; int x = Mathf.RoundToInt(outer.xMin * pageWidth), y = Mathf.RoundToInt(outer.yMin * pageHeight);      // the tile's corner on the page
+            boxes[i] = new Vector2Int(PNVisualPage.Box(Mathf.RoundToInt(outer.width * pageWidth * art) - 2 * PNInkBake.Border, art), PNVisualPage.Box(Mathf.RoundToInt(outer.height * pageHeight * art) - 2 * PNInkBake.Border, art));
+            tiles[i] = new RectInt(x, y, boxes[i].x, boxes[i].y);
+        }
+        var at = PNVisualPage.Pack(boxes, "shade tiles", out int width, out int height);
+        for (int i = 0; i < tiles.Length; i++)
+            set.Uv[receivers[i].Drawable] = new Rect(at[i].x / (float)width, at[i].y / (float)height, receivers[i].Outer.width * pageWidth / width, receivers[i].Outer.height * pageHeight / height);
+        set.Tiles = tiles.Length; set.Draw = from => Draw(from, set.Texture, receivers, tiles, at, strength, offsetPx, softnessPx);
+        set.Texture = PNVisualPage.NewTexture("PN Visual shade " + page.Appearance.Id, width, height, art);
+        try { set.Draw(page); } catch { set.Dispose(); throw; }
+        return set;
+    }
+    private static void Draw(PNVisualPage page, RenderTexture target, List<Receiver> receivers, RectInt[] tiles, Vector2Int[] at, float strength, Vector2 offsetPx, float softnessPx)
+    {
         if (material == null)
         {
             var shader = Resources.Load<Shader>("PNShadeBake"); if (shader == null) shader = Shader.Find("Hidden/PN/VisualShadeBake");
             if (shader == null || !shader.isSupported) throw new InvalidOperationException("Shader Hidden/PN/VisualShadeBake is missing or unsupported.");
             material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
         }
-        float s = 1f / ReferencePixelsPerMeter;
+        float s = 1f / ReferencePixelsPerMeter, pageWidth = page.Texture.width, pageHeight = page.Texture.height; var bx = new Vector4[8]; var by = new Vector4[8]; var bounds = new Vector4[8];
         material.SetVector("_Offset", new Vector4(s * offsetPx.x, s * offsetPx.y, s * softnessPx, s * softnessPx)); material.SetFloat("_Strength", strength);
-        var tiles = new List<Texture2D>(); var drawables = new List<int>(); var previous = RenderTexture.active;
-        try
+        for (int i = 0; i < tiles.Length; i++)
         {
-            foreach (var r in receivers)
+            var r = receivers[i]; var tile = tiles[i];
+            material.SetVector("_RecvOuter", new Vector4(tile.xMin / pageWidth, tile.yMin / pageHeight, tile.xMax / pageWidth, tile.yMax / pageHeight));
+            material.SetVector("_RecvAx", new Vector4(r.UvToLocal.M00, r.UvToLocal.M01, r.UvToLocal.Tx, 0)); material.SetVector("_RecvAy", new Vector4(r.UvToLocal.M10, r.UvToLocal.M11, r.UvToLocal.Ty, 0));
+            int n = Mathf.Min(8, r.Casters.Count);
+            for (int k = 0; k < n; k++)
             {
-                int w = Mathf.Max(1, Mathf.RoundToInt(r.Outer.width * atlasTexture.width)), h = Mathf.Max(1, Mathf.RoundToInt(r.Outer.height * atlasTexture.height));
-                material.SetVector("_RecvOuter", new Vector4(r.Outer.xMin, r.Outer.yMin, r.Outer.xMax, r.Outer.yMax));
-                material.SetVector("_RecvAx", new Vector4(r.UvToLocal.M00, r.UvToLocal.M01, r.UvToLocal.Tx, 0)); material.SetVector("_RecvAy", new Vector4(r.UvToLocal.M10, r.UvToLocal.M11, r.UvToLocal.Ty, 0));
-                int n = Mathf.Min(8, r.Casters.Count); var bx = new Vector4[8]; var by = new Vector4[8]; var bounds = new Vector4[8];
-                for (int k = 0; k < n; k++)
-                {
-                    var inv = r.Casters[k].UvToLocal.Inverse();     // local -> uv
-                    bx[k] = new Vector4(inv.M00, inv.M01, inv.Tx, 0); by[k] = new Vector4(inv.M10, inv.M11, inv.Ty, 0);
-                    var b = r.Casters[k].Bounds; bounds[k] = new Vector4(b.xMin, b.yMin, b.xMax, b.yMax);
-                }
-                material.SetFloat("_CasterCount", n); material.SetVectorArray("_CasterBx", bx); material.SetVectorArray("_CasterBy", by); material.SetVectorArray("_CasterBounds", bounds);
-                var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                try
-                {
-                    Graphics.Blit(atlasTexture, rt, material, 0); RenderTexture.active = rt;
-                    var tile = new Texture2D(w, h, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-                    tile.ReadPixels(new Rect(0, 0, w, h), 0, 0); tile.Apply(false); tiles.Add(tile); drawables.Add(r.Drawable);
-                }
-                finally { RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt); }
+                var inv = r.Casters[k].UvToLocal.Inverse();     // local -> uv
+                bx[k] = new Vector4(inv.M00, inv.M01, inv.Tx, 0); by[k] = new Vector4(inv.M10, inv.M11, inv.Ty, 0);
+                var b = r.Casters[k].Bounds; bounds[k] = new Vector4(b.xMin, b.yMin, b.xMax, b.yMax);
             }
-            var packedTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            var rects = packedTexture.PackTextures(tiles.ToArray(), PNVisualAtlas.Padding, PNVisualAtlas.MaxSize, false);
-            if (rects == null || rects.Length != tiles.Count) { UnityEngine.Object.DestroyImmediate(packedTexture); throw new InvalidOperationException("Shade tiles do not fit one texture."); }
-            for (int i = 0; i < rects.Length; i++) set.Uv[drawables[i]] = rects[i];
-            set.Texture = packedTexture; set.Tiles = rects.Length;
-            return set;
+            material.SetFloat("_CasterCount", n); material.SetVectorArray("_CasterBx", bx); material.SetVectorArray("_CasterBy", by); material.SetVectorArray("_CasterBounds", bounds);
+            var rt = PNInkBake.Temporary(tile.width, tile.height, PNVisualPage.Format);
+            try { Graphics.Blit(page.Texture, rt, material, 0); PNInkBake.PlaceChain(rt, 0, target, at[i].x, at[i].y); }
+            finally { RenderTexture.ReleaseTemporary(rt); }
         }
-        finally { RenderTexture.active = previous; foreach (var t in tiles) UnityEngine.Object.DestroyImmediate(t); }
     }
     public static void Release() { if (material != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(material); else UnityEngine.Object.DestroyImmediate(material); material = null; } }
 }

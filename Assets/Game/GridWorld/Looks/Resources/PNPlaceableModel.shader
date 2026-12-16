@@ -1,5 +1,5 @@
 // The 3D models of placed things (Docs/PlaceablePlan.md 3.16, PL4c; ink PL4c2 B, 3.16b). Drawn instanced (one draw per model part and batch); per thing the matrix, _Bob (amplitude,
-// period, phase), _Box (world half width and height, for the fade) and _Thing (x = thing id + 1, y = 1 keeps its own perspective, PNPlaceableModelSolid.hlsl). The ink that a texture can hold (paper, wash, dry ink) is baked into a copy of the
+// period, phase), _Box (world half width and height, for the fade) and _Thing (x = thing id + 1, y = 1 keeps its own perspective, PNPlaceableModelSolid.hlsl; z = crack stage of a half worked thing, w = its seed, PNPlaceableCrack.hlsl). The ink that a texture can hold (paper, wash, dry ink) is baked into a copy of the
 // base colour texture when the model is loaded; everything else comes from the 2D ink bake run on the screen:
 //   - pass "Model" (UniversalForward): base colour x texture x the flat tone of the face (paper: three steps, no shading light, PNPlaceableModelSolid.hlsl), alpha cut, depth. It is what shows for `ink: null` and under the screen ink (whose contour is a thin line drawn over the silhouette);
 //   - pass "Mask" (LightMode PNModelMask, drawn only by PNPlaceableModelInk): into three screen masks the thing id and eye depth with the art coordinate (view-space offset from the
@@ -27,6 +27,7 @@ Shader "PN/PlaceableModel"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "PNPlaceableModelSolid.hlsl"
+        #include "PNPlaceableCrack.hlsl"
         TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
         CBUFFER_START(UnityPerMaterial)
         float4 _MainTex_ST;
@@ -93,7 +94,7 @@ Shader "PN/PlaceableModel"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct Attributes { float3 position : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float3 art : TEXCOORD2; float4 screen : TEXCOORD3; float fade : TEXCOORD4; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float3 normal : TEXCOORD1; float3 art : TEXCOORD2; float4 screen : TEXCOORD3; float fade : TEXCOORD4; nointerpolation float2 crack : TEXCOORD5; };
             Varyings vert(Attributes input)
             {
                 Varyings o; UNITY_SETUP_INSTANCE_ID(input);
@@ -102,7 +103,7 @@ Shader "PN/PlaceableModel"
                 o.positionCS = SolidClip(world, origin, UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).y);
                 o.uv = input.uv; o.normal = TransformObjectToWorldNormal(input.normal);
                 o.art = (TransformWorldToView(world) - TransformWorldToView(origin)) * 1630;   // screen-aligned art pixels from the thing's origin
-                o.screen = ComputeScreenPos(o.positionCS); o.fade = Fade();
+                o.screen = ComputeScreenPos(o.positionCS); o.fade = Fade(); o.crack = UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).zw;
                 return o;
             }
             half4 frag(Varyings input) : SV_Target
@@ -111,6 +112,7 @@ Shader "PN/PlaceableModel"
                 if (_Cutoff > 0) clip(colour.a - _Cutoff);
                 DotGrid(input.fade, input.screen);
                 colour.rgb *= SolidTone(input.normal);
+                if (input.crack.x > .5) colour.rgb *= 1 - .78 * PlaceableCrack(input.art.xy / 1630, input.crack.x, input.crack.y);
                 colour.a = 1;
                 return colour;
             }
@@ -129,7 +131,7 @@ Shader "PN/PlaceableModel"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct Attributes { float3 position : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float2 art : TEXCOORD1; float eye : TEXCOORD2; nointerpolation float2 thing : TEXCOORD3; float3 normal : TEXCOORD4; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float2 art : TEXCOORD1; float eye : TEXCOORD2; nointerpolation float2 thing : TEXCOORD3; float3 normal : TEXCOORD4; nointerpolation float2 crack : TEXCOORD5; };
             struct Masks { float4 a : SV_Target0; half4 c : SV_Target1; half4 d : SV_Target2; };
             Varyings vert(Attributes input)
             {
@@ -140,7 +142,7 @@ Shader "PN/PlaceableModel"
                 o.uv = input.uv;
                 o.art = (TransformWorldToView(world).xy - TransformWorldToView(origin).xy) * 1630;   // screen-aligned art pixels from the thing's origin
                 o.eye = -TransformWorldToView(world).z; o.normal = TransformObjectToWorldNormal(input.normal);
-                o.thing = float2(UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).x, Fade());
+                o.thing = float2(UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).x, Fade()); o.crack = UNITY_ACCESS_INSTANCED_PROP(PerThing, _Thing).zw;
                 return o;
             }
             Masks frag(Varyings input)
@@ -151,6 +153,7 @@ Shader "PN/PlaceableModel"
                 m.a = float4(input.thing.x, SolidEye(input.positionCS, input.eye), input.art);
                 m.c = half4(_InkIndex / 255.0, input.thing.y > .5 ? 1 : 0, normalize(TransformWorldToViewNormal(input.normal)).xy * .5 + .5);   // z, w: the face's direction, for the line between faces
                 m.d = half4(surface.rgb * SolidTone(input.normal), 1);
+                if (input.crack.x > .5) m.d.rgb *= 1 - .78 * PlaceableCrack(input.art / 1630, input.crack.x, input.crack.y);
                 return m;
             }
             ENDHLSL

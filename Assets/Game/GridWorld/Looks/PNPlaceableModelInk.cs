@@ -12,13 +12,21 @@ using UnityEngine.Rendering.Universal;
 //     surface colour) with their own depth; (2) "Reach" marks on a coarse target where the inked models are, with a margin, so the contour pass skips the rest of the screen; (3) before the
 //     transparents "Ink" adds the bake's marks inside the models over their surface colour; (4) the contour, a thin line, is one screen triangle in the transparent queue (Hidden/PN/PlaceableModelInkRim),
 //     over the ground surface and under the characters and effects that stand in front. The ink numbers come from a
-//     table (IndexOf: one row per registered placeable ink a model uses). Only drawing: every machine draws its own frame, nothing is sent; a mod model gets it through its look's ink.
+//     table (IndexOf: one row per registered ink a model uses). Only drawing: every machine draws its own frame, nothing is sent; a mod model gets it through its look's ink.
 // VI: Mực của vật đặt 3D: chạy đúng bộ nướng mực 2D trên màn hình, trên mặt nạ đủ độ phân giải của mô hình, nên mô hình trông như hình 2D cùng bộ mực.
 public static class PNPlaceableModelInk
 {
     public const float ReferencePixelsPerMetre = PNPlaceableLooks.PuppetPixelsPerMetre / PNInkBake.ReferenceScale;   // about 264: screen pixels per metre at 1080p and the reference zoom
-    public const float ReachMetreTexels = 64f;     // texels per metre of the coarse coverage (its margin, two texels, must stay wider than the contour and its wobble)
-    public const float LineWidth = 3.2f;           // width of the contour in reference pixels (about 12 mm of the world): half again a puppet's drawn outline (2.1), because a thing is a large plain shape
+    public const float ReachMetreTexels = 64f;     // texels per metre of the coarse coverage (its margin, ReachTexels, must stay wider than the contour and its wobble)
+    // Width of the contour in reference pixels (about 12 mm of the world) of an ink with `outline` LineOutline and `scale` 1 (the base ink of placed things): half again a puppet's drawn outline
+    // (2.1), because a thing is a large plain shape. It follows both numbers of the ink, as the outline of a picture does; 0 = no contour.
+    public const float LineWidth = 3.2f, LineOutline = .55f, MaxLineWidth = 16f;
+    public const int MinReachTexels = 2, MaxReachTexels = 8;
+    public static float WidthOf(PNInkDefinition ink) => Mathf.Min(MaxLineWidth, LineWidth * ((float)ink.Value("outline") / LineOutline) * (float)ink.Value("scale"));
+    // the margin of the coverage for the widest contour in use: half its width pressed hard, the wander of the hand and of the second trace (reference pixels), a quarter spare for what stands nearer than the focus
+    internal static int ReachTexels { get; private set; } = MinReachTexels;
+    private static int ReachOf(float width, float wander) => Mathf.Clamp(Mathf.CeilToInt((width * .65f + wander) * 1.25f / ReferencePixelsPerMetre * ReachMetreTexels), MinReachTexels, MaxReachTexels);
+    private static readonly float[] lines = new float[MaxInks + 1]; private static float widest;
     public const int MaxInks = 31;
     private static readonly List<PNPlaceableModelView> views = new List<PNPlaceableModelView>();
     private static readonly Dictionary<Camera, Passes> passes = new Dictionary<Camera, Passes>();
@@ -35,24 +43,25 @@ public static class PNPlaceableModelInk
     public static int MaskDrawsLastFrame { get; private set; }
     public static Vector2Int ReachSizeLastFrame { get; private set; }
 
-    // The table row of a placeable ink (1..MaxInks), filled from its numbers the first time; 0 when the table is full (the model is then drawn without ink, said once).
-    public static int IndexOf(string key, PNPlaceableInkDefinition ink, bool hatch)
+    // The table row of an ink (1..MaxInks), filled from its numbers the first time; 0 when the table is full (the model is then drawn without ink, said once).
+    public static int IndexOf(string key, PNInkDefinition ink, bool hatch)
     {
         if (ink == null) return 0;
         if (hatch) key += "|hatch";   // an ink with and without its hatching lines is two rows
         if (inkRows.TryGetValue(key, out var row)) return row;
-        if (inkRows.Count >= MaxInks) { if (!warnedFull) { warnedFull = true; Debug.LogWarning("More than " + MaxInks + " placeable inks on 3D models; the rest are drawn without ink."); } return 0; }
+        if (inkRows.Count >= MaxInks) { if (!warnedFull) { warnedFull = true; Debug.LogWarning("More than " + MaxInks + " inks on 3D models; the rest are drawn without ink."); } return 0; }
         row = inkRows.Count + 1; inkRows[key] = row;
         var p = PNInkBake.PresetOf(ink); if (!hatch) p.Hatch = 0;
         table[row * 4] = new Vector4(p.Paper, p.PaperScale, p.Outline, p.Sketch);
         table[row * 4 + 1] = new Vector4(p.Drawn, p.DryInk, p.Hatch, p.HatchCoverage);
         table[row * 4 + 2] = new Vector4(p.Pigment, p.Wobble, p.Loose, p.DryFiber);
         var linear = p.Ink.linear;   // the bake sets this colour with SetColor, which converts it; a vector array is sent as it is
-        table[row * 4 + 3] = new Vector4(linear.r, linear.g, linear.b, (float)ink.Value("scale"));
+        float scale = (float)ink.Value("scale"); table[row * 4 + 3] = new Vector4(linear.r, linear.g, linear.b, scale);
+        lines[row] = WidthOf(ink); widest = Mathf.Max(widest, lines[row]); if (lines[row] > 0) ReachTexels = Mathf.Max(ReachTexels, ReachOf(lines[row], (p.Wobble + (p.Loose > 0 ? 2 : 0)) * p.Drawn * scale));
         return row;
     }
     // Called when the models are released (a new content session can register different inks under the same ids).
-    public static void ResetInks() { inkRows.Clear(); System.Array.Clear(table, 0, table.Length); warnedFull = false; }
+    public static void ResetInks() { inkRows.Clear(); System.Array.Clear(table, 0, table.Length); System.Array.Clear(lines, 0, lines.Length); widest = 0; ReachTexels = MinReachTexels; warnedFull = false; }
 
     internal static void Add(PNPlaceableModelView view)
     {
@@ -84,7 +93,7 @@ public static class PNPlaceableModelInk
         pair.Mask.Camera = camera;
         pair.Ink.GroundY = 0; int layer = 0;
         foreach (var view in views) if (view.Root != null && (camera.cullingMask & (1 << view.Root.gameObject.layer)) != 0 && view.groups.Count > 0) { pair.Ink.GroundY = view.Root.position.y; layer = view.Root.gameObject.layer; break; }
-        Shader.SetGlobalVectorArray("_PNInkTable", table);
+        Shader.SetGlobalVectorArray("_PNInkTable", table); Shader.SetGlobalFloatArray("_PNInkLine", lines); Shader.SetGlobalVector("_PNModelLine", new Vector4(widest, LineWidth, ReachTexels, InkPass.FocusOf(camera, pair.Ink.GroundY)));
         additional.scriptableRenderer.EnqueuePass(pair.Mask);
         additional.scriptableRenderer.EnqueuePass(pair.Ink);
         if (pair.Rim == null) return;
@@ -177,7 +186,7 @@ public static class PNPlaceableModelInk
         public Material Material;
         public float GroundY;   // height of the world the camera looks at (its focus is where the view meets it)
         private static readonly int MaskA = Shader.PropertyToID("_PNModelMaskA"), MaskC = Shader.PropertyToID("_PNModelMaskC"), MaskD = Shader.PropertyToID("_PNModelMaskD"),
-            MaskSize = Shader.PropertyToID("_PNModelMaskSize"), ReachSize = Shader.PropertyToID("_PNModelReachSize"), LineWidthId = Shader.PropertyToID("_PNModelLineWidth"),
+            MaskSize = Shader.PropertyToID("_PNModelMaskSize"), ReachSize = Shader.PropertyToID("_PNModelReachSize"),
             Reach = Shader.PropertyToID("_PNModelReach"), Pixels = Shader.PropertyToID("_PNModelInkPixels"),
             ReferenceScale = Shader.PropertyToID("_PNInkReferenceScale"), Depth = Shader.PropertyToID("_CameraDepthTexture");
         internal sealed class Data { internal TextureHandle A, C, D, Reach, Depth; internal Material Material; internal Vector4 MaskSize, ReachSize; internal float Pixels; }
@@ -197,7 +206,7 @@ public static class PNPlaceableModelInk
             int width = cameraData.cameraTargetDescriptor.width, height = cameraData.cameraTargetDescriptor.height;
             // screen pixels per metre at eye depth 1 (perspective; an orthographic camera has one depth-free value, carried at depth 1)
             float perMetreAtOne = camera.orthographic ? height / (2f * camera.orthographicSize) : height / (2f * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad));
-            float focus = camera.orthographic ? 1f : FocusDistance(camera, GroundY);
+            float focus = FocusOf(camera, GroundY);
             // the reach: ReachMetreTexels per metre at the focus distance (never finer than the screen)
             float screenPerTexel = Mathf.Max(1f, perMetreAtOne / focus / ReachMetreTexels);
             int pw = Mathf.Max(1, Mathf.CeilToInt(width / screenPerTexel)), ph = Mathf.Max(1, Mathf.CeilToInt(height / screenPerTexel));
@@ -238,11 +247,12 @@ public static class PNPlaceableModelInk
                     context.cmd.SetGlobalTexture(MaskD, pass.D); context.cmd.SetGlobalTexture(Reach, pass.Reach);
                     if (pass.Depth.IsValid()) context.cmd.SetGlobalTexture(Depth, pass.Depth);
                     context.cmd.SetGlobalVector(MaskSize, pass.MaskSize); context.cmd.SetGlobalVector(ReachSize, pass.ReachSize);
-                    context.cmd.SetGlobalFloat(Pixels, pass.Pixels); context.cmd.SetGlobalFloat(LineWidthId, LineWidth); context.cmd.SetGlobalFloat(ReferenceScale, PNInkBake.ReferenceScale);
+                    context.cmd.SetGlobalFloat(Pixels, pass.Pixels); context.cmd.SetGlobalFloat(ReferenceScale, PNInkBake.ReferenceScale);
                     Blitter.BlitTexture(context.cmd, pass.A, new Vector4(1, 1, 0, 0), pass.Material, 1);
                 });
             }
         }
+        internal static float FocusOf(Camera camera, float groundY) => camera.orthographic ? 1f : FocusDistance(camera, groundY);
         private static float FocusDistance(Camera camera, float groundY)
         {
             var ray = new Ray(camera.transform.position, camera.transform.forward);

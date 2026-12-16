@@ -10,7 +10,7 @@ using UnityEngine.Rendering;
 //     every model a registered `look.models` names, from a glTF file of its pack (PNGltf) or an asset of a Unity bundle of the session (PNWorldBundleService; only meshes, base colours and base
 //     colour textures are taken, shaders and scripts are ignored). Both are copied into one form (PNModelData), checked against PNModelLimits, and made into a Mesh with a smoothed normal in
 //     uv3 (the outline pass pushes along it, so split edges do not open) and one material per part (shader PN/PlaceableModel).
-//     Ink, "bake what can be baked": the look's placeable ink is baked into a copy of each base colour texture (paper, wash, dry ink; no contour: a texture has no silhouette; PL4c2: no hatching, which the shader draws at one screen angle);
+//     Ink, "bake what can be baked": the look's ink is baked into a copy of each base colour texture (paper, wash, dry ink; no contour: a texture has no silhouette; PL4c2: no hatching, which the shader draws at one screen angle);
 //     the rest is drawn live (PL4c2: the 2D ink bake and a thin contour on the screen, by PNPlaceableModelInk). `"ink": null` draws neither.
 //     An entry is a model WITH its ink. A model that cannot be read or passes a limit is said once and the things that show it are drawn as the placeholder marker.
 //     Nothing here is sent or saved; every machine loads its own copy.
@@ -211,9 +211,9 @@ public static class PNPlaceableModels
         MeshBytes += (long)count * (12 + 12 + 8 + 12) + data.Parts.Sum(p => (long)p.Indices.Length) * (count > 65000 ? 4 : 2);
         result.Mesh = mesh;
 
-        PNPlaceableInkDefinition ink = null;
-        if (entry.Ink.IsValid && !registry.PlaceableInks().TryGet(entry.Ink, out ink) && warned.Add("ink|" + entry.Ink))
-            Debug.LogWarning("Placeable ink " + entry.Ink + " is not registered; models that name it are drawn without ink.");
+        PNInkDefinition ink = null;
+        if (entry.Ink.IsValid && !PNInks.TryFind(registry, entry.Ink, out ink) && warned.Add("ink|" + entry.Ink))
+            Debug.LogWarning("Ink " + entry.Ink + " is not registered; models that name it are drawn without ink.");
         float extent = Mathf.Max(b.X1 - b.X0, b.Y1 - b.Y0, b.Z1 - b.Z0, .01f);
         result.Materials = new Material[data.Parts.Count];
         for (int s = 0; s < data.Parts.Count; s++)
@@ -245,7 +245,7 @@ public static class PNPlaceableModels
 
     // A copy of `source` (any texture, readable or not, from a pack or a bundle), mipmapped, repeating. PL4c2 B: no ink is baked into it any more (the screen ink does paper, wash,
     // dry ink, hatching if the look asks for it, and the contour); `ink` and `extentMetres` are kept for the call sites.
-    private static Texture2D Copy(Texture source, PNPlaceableInkDefinition ink, float extentMetres)
+    private static Texture2D Copy(Texture source, PNInkDefinition ink, float extentMetres)
     {
         int w = source.width, h = source.height;
         var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); var previous = RenderTexture.active;

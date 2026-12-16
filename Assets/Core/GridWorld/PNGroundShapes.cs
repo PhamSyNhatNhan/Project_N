@@ -5,14 +5,14 @@ using EveEngine;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-// EN: Registries of ground shapes, auto-shaping rules and ground inks (Docs/GroundSurfacePlan.md section 4, GS1).
+// EN: Registries of ground shapes, auto-shaping rules (Docs/GroundSurfacePlan.md section 4, GS1).
 //     - A shape FACTORY (`groundShapeFactories`, registered in code: `project_n:shape_polygon`, a mod's DLL adds more) is an implementation of IPNGroundShapeImplementation.
 //     - A SHAPE (`groundShapes`, JSON `extensions.project_n.groundShapes`) names its factory, its frame (1x1..4x4 ground cells), its variant count and the factory's `params`. Its canonical geometry
 //       (PNGroundShape) is built and checked once when the definition is made, for every variant; nothing calls the implementation again.
 //     - A RULES FACTORY (`groundShapeRuleFactories`, code: `project_n:shape_rules_table`) makes an IPNGroundShapeRules from `params`; RULES (`groundShapeRules`, JSON) are what a material points at.
-//     - An INK (`groundInks`, JSON) is a set of ink numbers for the bake (the numbers of PNInkBake.Preset plus a scale for the ground texel density).
+//     - The ink a material names is in the shared registry `inks` (Core/Visual/PNInkDefinition.cs).
 //     The implementation contract (4.3): pure (same inputs give the same output on every machine; no clock, no randomness beside the given seed, no outside state), run while building, never per frame.
-// VI: Registry hình nền, luật tự bo và mực nền. Factory đăng ký bằng mã; hình/luật/mực khai bằng JSON. Hình học chuẩn dựng và kiểm một lần lúc tạo định nghĩa.
+// VI: Registry hình nền và luật tự bo. Factory đăng ký bằng mã; hình/luật khai bằng JSON. Hình học chuẩn dựng và kiểm một lần lúc tạo định nghĩa.
 public interface IPNGroundShapeImplementation
 {
     // Per variant, the polygons (lists of lattice points) of a shape with this frame; FormatException for parameters it does not accept.
@@ -398,60 +398,6 @@ public sealed class PNGroundRulesTable : IPNGroundShapeRules, IPNGroundFillRules
         }
         result = default; return false;
     }
-}
-
-// ---- inks (4.4 look.ink) ----
-
-// The numbers of one ink preset for the ground bake: the fields of PNInkBake.Preset (defaults: its Strong preset) and `scale`, which adapts stroke widths to the ground texel density (GS4 tunes it).
-// The numbers of an ink look (PNInkBake.Preset plus `scale`), shared by ground inks and placeable inks (Docs/PlaceablePlan.md 3.15, PL4b): both registries take the same JSON so they can be merged
-// into one later (plan 10.5). `kind` names the registry in messages.
-public abstract class PNInkNumbersDefinition : EveIIdentified
-{
-    public static readonly string[] Numbers = { "paper", "paperScale", "outline", "sketch", "drawn", "dryInk", "hatch", "hatchCoverage", "pigment", "wobble", "loose", "dryFiber", "scale" };
-    private static readonly double[] Defaults = { .025, 3, .55, .12, 1, .9, .8, 1, .30, .7, .32, .12, 1 };
-    public EveId Id { get; }
-    public string Description { get; }
-    private readonly double[] values;
-    public double Value(string name) { int i = Array.IndexOf(Numbers, name); if (i < 0) throw new ArgumentException("Unknown ink number " + name); return values[i]; }
-    public IReadOnlyList<double> Values => values;
-    public byte InkRed { get; }
-    public byte InkGreen { get; }
-    public byte InkBlue { get; }
-    public byte InkAlpha { get; }
-
-    protected PNInkNumbersDefinition(EveId id, JObject json, string kind)
-    {
-        if (!id.IsValid || id.ToString().Length > PNGroundDefinition.MaxText) throw new FormatException("A " + kind + " needs a valid id.");
-        Id = id; values = (double[])Defaults.Clone();
-        json = json ?? new JObject();
-        foreach (var p in json.Properties())
-        {
-            if (p.Name == "id" || p.Name == "description" || p.Name == "color") continue;
-            int i = Array.IndexOf(Numbers, p.Name);
-            if (i < 0) throw new FormatException("Unknown " + kind + " field " + p.Name + ".");
-            if (p.Value.Type != JTokenType.Integer && p.Value.Type != JTokenType.Float) throw new FormatException("Ink " + p.Name + " is a number.");
-            double v = (double)p.Value;
-            bool scaleLike = p.Name == "paperScale" || p.Name == "scale";
-            if (double.IsNaN(v) || double.IsInfinity(v) || (scaleLike ? v <= 0 || v > 64 : v < 0 || v > 4)) throw new FormatException("Ink " + p.Name + " is " + (scaleLike ? "above 0 and at most 64" : "0 to 4") + ".");
-            values[i] = v;
-        }
-        Description = json["description"] == null ? "" : json["description"].Type == JTokenType.String ? (string)json["description"] : throw new FormatException("An ink description is a string.");
-        if (Description.Length > PNGroundDefinition.MaxDescription) throw new FormatException("An ink description is at most " + PNGroundDefinition.MaxDescription + " characters.");
-        var color = json["color"] == null ? "#291f33" : json["color"].Type == JTokenType.String ? (string)json["color"] : throw new FormatException("An ink color is a string.");
-        var rgba = PNGroundColor.Parse(color, "ink color");
-        InkRed = rgba[0]; InkGreen = rgba[1]; InkBlue = rgba[2]; InkAlpha = rgba[3];
-    }
-}
-
-public sealed class PNGroundInkDefinition : PNInkNumbersDefinition
-{
-    public PNGroundInkDefinition(EveId id, JObject json) : base(id, json, "ground ink") { }
-}
-
-// An ink of placeable pictures (registry `placeableInks`, JSON field of the same name). A look names one in `ink`; without the field it uses PNPlaceableLook.DefaultInk, with `null` it has none.
-public sealed class PNPlaceableInkDefinition : PNInkNumbersDefinition
-{
-    public PNPlaceableInkDefinition(EveId id, JObject json) : base(id, json, "placeable ink") { }
 }
 
 public static class PNGroundColor

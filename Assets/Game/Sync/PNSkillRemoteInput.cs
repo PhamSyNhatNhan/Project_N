@@ -361,6 +361,7 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
     private bool DecisionInWindow(long castKey) { long input = PNSkillCastKey.InputOf(castKey); return input <= highestKey + DecisionLead && input > highestKey - KeyWindow; }
     public const int DecisionLead = 2;
     // IPNSkillDecisionSource: the skill reaches a decision point of the cast with this key and asks for what the owner's client chose there (oldest first when it chose the same point more than once).
+    public bool OwnerIsRemote { get { var loader = GetComponent<EveEntityLoader>(); return loader != null && loader.LoadContext != null && sync != null && loader.LoadContext.Identity.OwnerId != sync.LocalOwnerId; } }
     public bool TryTake(long castKey, string point, out JToken value)
     {
         for (int i = 0; i < decisions.Count; i++)

@@ -63,8 +63,7 @@ internal sealed class PNItemInput : IDisposable
 internal sealed class PNItemHand : IDisposable
 {
     public enum Kind { None, Thing, Small, Hang, Ground, Hammer }
-    private LineRenderer outline;
-    private Material material;
+    private readonly PNCellFrame outline = new PNCellFrame("PN placement outline");
     private Vector3 lastPosition;
     private Vector3 facing = Vector3.back;
     private EveEntityLoader lastActor;
@@ -213,35 +212,21 @@ internal sealed class PNItemHand : IDisposable
     public void Hide()
     {
         Aiming = Kind.None; Aimed = null; AimedAllowed = false; Reason = null; PreviewPoint = null; GhostShown = false;
-        if (outline != null) outline.enabled = false;
+        outline.Hide();
         if (ghostView != null) ghostView.ShowGhost(null, default);
     }
 
     // The outline of what the placement covers: the cells, or a small thing's own shape bounds. White when it would go there, red when not (the host decides in the end).
     private void DrawOutline(PNGridWorldController controller, PNGridWorldData data, PNGridRegion region, PNPlacedObject ghost)
     {
-        if (outline == null) Make();
-        outline.enabled = true;
-        var o = controller.Host.transform.position + Vector3.up * .06f; float s = data.CellSize;
+        float s = data.CellSize;
         float x0 = region.X0 * s, z0 = region.Z0 * s, x1 = (region.X1 + 1) * s, z1 = (region.Z1 + 1) * s;
         if (ghost != null && ghost.IsSmall)
         {
             float unit = s / PNPlacementFine.CellUnits; var shape = ghost.Shape;
             x0 = shape.X0 * unit; z0 = shape.Z0 * unit; x1 = shape.X1 * unit; z1 = shape.Z1 * unit;
         }
-        outline.SetPosition(0, o + new Vector3(x0, 0, z0)); outline.SetPosition(1, o + new Vector3(x1, 0, z0));
-        outline.SetPosition(2, o + new Vector3(x1, 0, z1)); outline.SetPosition(3, o + new Vector3(x0, 0, z1));
-        outline.startColor = outline.endColor = AimedAllowed ? new Color(1f, 1f, 1f, .95f) : new Color(1f, .38f, .34f, .95f);
-    }
-
-    private void Make()
-    {
-        var go = new GameObject("PN placement outline") { hideFlags = HideFlags.DontSave };
-        UnityEngine.Object.DontDestroyOnLoad(go);
-        outline = go.AddComponent<LineRenderer>(); outline.positionCount = 4; outline.loop = true; outline.useWorldSpace = true; outline.widthMultiplier = .06f;
-        var shader = Shader.Find("Sprites/Default");
-        if (shader != null) { material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave }; outline.sharedMaterial = material; }
-        outline.sortingOrder = 20; outline.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; outline.receiveShadows = false;
+        outline.Show(controller.Host.transform.position, x0, z0, x1, z1, AimedAllowed);
     }
 
     // The use command; `request` carries the aimed spot of a placement (null for a use that aims at nothing).
@@ -255,8 +240,7 @@ internal sealed class PNItemHand : IDisposable
     public void Dispose()
     {
         if (ghostView != null) { ghostView.ShowGhost(null, default); ghostView = null; }
-        if (outline != null) { UnityEngine.Object.Destroy(outline.gameObject); outline = null; }
-        if (material != null) { UnityEngine.Object.Destroy(material); material = null; }
+        outline.Dispose();
     }
 }
 #endif

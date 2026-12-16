@@ -58,7 +58,7 @@ pack và dependency JSON hiện có vẫn áp dụng. Manifest ví dụ:
   "version": "1.0.0",
   "dependencies": { "project_n": "1.0.0" },
   "code": {
-    "apiVersion": "9",
+    "apiVersion": "11",
     "assembly": "bin/ExampleCombatMod.dll",
     "entryPoint": "ExampleCombatMod.CombatMod",
     "libraries": []
@@ -117,7 +117,7 @@ và chọn bằng cơ chế enabled.json hiện có. Không copy DLL từ SDK v�
 Assembly API: `EveEngine`, `ProjectN.Core`, `ProjectN.Game`, `ProjectN.Input`.
 Core dùng `hub.Actions()`, `hub.Operations()`, `hub.Calculations()` và các extension
 tương tự. `PNContentIds` nằm trong Core; các module triển khai nằm trong Game.
-`EveModApi.Version` là hằng trong `EveModApi.cs` (hiện `9`); loader chỉ nhận đúng phiên bản đó, nên mỗi lần nâng phiên bản mọi DLL và manifest phải biên dịch lại với SDK mới (manifest khác phiên bản bị từ chối trước load). Lịch sử: API2 đổi stat/modifier/damage/calculation sang `double`.
+`EveModApi.Version` là hằng trong `EveModApi.cs` (hiện `11`); loader chỉ nhận đúng phiên bản đó, nên mỗi lần nâng phiên bản mọi DLL và manifest phải biên dịch lại với SDK mới (manifest khác phiên bản bị từ chối trước load). Lịch sử: API2 đổi stat/modifier/damage/calculation sang `double`; API11 gộp `PNGroundInkDefinition` và `PNPlaceableInkDefinition` thành `PNInkDefinition` (sổ `inks`, ghi đè được qua `base:ink.*`).
 Khi thay đổi hợp đồng API phải tăng version và
 xây lại SDK; API version không thay thế kiểm tra dependency/assembly identity.
 

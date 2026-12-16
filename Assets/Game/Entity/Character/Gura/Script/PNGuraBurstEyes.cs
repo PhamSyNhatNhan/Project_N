@@ -109,7 +109,7 @@ public sealed class PNGuraBurstEyesVisual : MonoBehaviour
     // What shines on the eyes: the lit eye itself and its flare.
     private sealed class PNGuraBurstGlow
     {
-        private static readonly int MainTex = Shader.PropertyToID("_MainTex"), Opacity = Shader.PropertyToID("_Opacity"), Mode = Shader.PropertyToID("_Mode");
+        private static readonly int MainTex = Shader.PropertyToID("_MainTex"), ArtPerTexel = Shader.PropertyToID("_ArtPerTexel"), Opacity = Shader.PropertyToID("_Opacity"), Mode = Shader.PropertyToID("_Mode");
 
         private sealed class Sheet
         {
@@ -184,10 +184,10 @@ public sealed class PNGuraBurstEyesVisual : MonoBehaviour
             sheet.Node.transform.localScale = new Vector3(world.x / under.x, world.y / under.y, world.z / under.z);
         }
 
-        private static void Show(Sheet sheet, Texture texture, float mode, float opacity, int order)
+        private static void Show(Sheet sheet, Texture texture, float artPerTexel, float mode, float opacity, int order)
         {
             sheet.Block.Clear();
-            if (texture != null) sheet.Block.SetTexture(MainTex, texture);
+            if (texture != null) { sheet.Block.SetTexture(MainTex, texture); sheet.Block.SetFloat(ArtPerTexel, artPerTexel); }
             sheet.Block.SetFloat(Mode, mode); sheet.Block.SetFloat(Opacity, opacity);
             sheet.Renderer.SetPropertyBlock(sheet.Block);
             sheet.Renderer.sortingOrder = order;
@@ -218,8 +218,8 @@ public sealed class PNGuraBurstEyesVisual : MonoBehaviour
                 Disc(flare, middle, right * 2.2f, up * 1.7f, .6f * alpha);
             }
 
-            lamps.Write(); Lay(lamps, actor, -.012f); Show(lamps, texture, 0f, strength, order + 2);
-            flare.Write(); Lay(flare, actor, -.013f); Show(flare, null, 1f, strength * Mathf.Lerp(.75f, 1f, pulse), order + 3);
+            lamps.Write(); Lay(lamps, actor, -.012f); Show(lamps, texture, actor.Page != null ? actor.Page.ArtPerTexel : 1f, 0f, strength, order + 2);
+            flare.Write(); Lay(flare, actor, -.013f); Show(flare, null, 1f, 1f, strength * Mathf.Lerp(.75f, 1f, pulse), order + 3);
         }
 
         public void Hide()

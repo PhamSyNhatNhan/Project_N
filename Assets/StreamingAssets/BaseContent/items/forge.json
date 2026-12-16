@@ -23,8 +23,8 @@
         { "id": "project_n:upgrade.gear", "tags": ["project_n:weapon", "project_n:equipment"], "station": "project_n:anvil", "maxLevel": 5, "bonus": 0.1, "inputs": [ { "item": "project_n:copper_ingot", "count": 2 } ], "description": "Weapons and worn gear: +10% of their stats per level up to +5; level L costs 2L copper ingots." }
       ],
       "instances": [
-        { "id": "project_n:placeable_anvil", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 20, "station": "project_n:anvil", "loot": "project_n:loot.anvil" } },
-        { "id": "project_n:placeable_socket_station", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 15, "interactable": "project_n:open_socket_station", "station": "project_n:socket_station", "loot": "project_n:loot.socket_station" } }
+        { "id": "project_n:placeable_anvil", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 20, "work": { "types": ["project_n:pickaxe"], "left": 20 }, "station": "project_n:anvil", "loot": "project_n:loot.anvil" } },
+        { "id": "project_n:placeable_socket_station", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 15, "work": { "types": ["project_n:pickaxe"], "left": 20 }, "interactable": "project_n:open_socket_station", "station": "project_n:socket_station", "loot": "project_n:loot.socket_station" } }
       ],
       "lootTables": [
         { "id": "project_n:loot.anvil", "rolls": 1, "entries": [ { "item": "project_n:anvil" } ], "description": "A broken anvil gives itself back." },

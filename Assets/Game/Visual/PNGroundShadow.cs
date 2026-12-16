@@ -129,6 +129,7 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
         point = default; normal = Vector3.up;
         // A bound trigger (a spawn pad) is not a floor: its top is above the ground the body stands on.
         if (ground != null && !ground.isTrigger && ground.Raycast(new Ray(origin, Vector3.down), out var bound, RayLength)) { point = bound.point; normal = bound.normal; return true; }
+        if (!gameObject.scene.IsValid()) return false;   // a hidden, unsaved body (the ink editor): only its bound ground
         if (!gameObject.scene.GetPhysicsScene().Raycast(origin, Vector3.down, out var hit, RayLength, GroundMask, QueryTriggerInteraction.Ignore)) return false;
         point = hit.point; normal = hit.normal; return true;
     }

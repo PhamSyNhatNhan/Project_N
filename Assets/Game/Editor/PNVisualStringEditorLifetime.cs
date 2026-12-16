@@ -19,7 +19,7 @@ public static class PNVisualStringEditorLifetime
         if (state == PlayModeStateChange.ExitingPlayMode || state == PlayModeStateChange.ExitingEditMode) Release();
         else if (state == PlayModeStateChange.EnteredEditMode) CleanOrphans();
     }
-    private static void Release() { PNVisualStringSystem.Release(); CleanOrphans(); }
+    private static void Release() { PNVisualStringSystem.Release(); CleanOrphans(); PNVisualRuntime.Release(); PNVisualPage.ReleaseAll(); }
     public static void CleanOrphans()
     {
         var current = PNVisualStringSystem.Renderer;

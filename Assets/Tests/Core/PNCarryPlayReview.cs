@@ -154,7 +154,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         bool Holding() => containers.World.TryGet(hands, out var c) && c[0] != null;
         yield return Wait("hands and quick bar", () => containers.World.TryGet(hands, out _) && ui.Bag.Available, 20);
         foreach (var document in FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude))
-            foreach (var name in new[] { "pn-lobby-action", "pn-lobby-team" }) document.rootVisualElement.Q(name)?.RemoveFromHierarchy();
+            foreach (var name in new[] { "pn-lobby-action", "pn-lobby-team" }) document.rootVisualElement?.Q(name)?.RemoveFromHierarchy();
         yield return new WaitForSeconds(3f);
 
         IEnumerable<PNPlacedObject> Of(string thing) => controller.Placements.All.Where(p => p.Definition.Id.ToString() == "project_n:" + thing);
@@ -219,6 +219,13 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         yield return Press(Key.J); yield return Press(Key.K); yield return Press(Key.U); yield return Press(Key.I); yield return Press(Key.O);
         yield return new WaitForSeconds(.5f);
         Verdict("J K U I O do nothing while carrying, the dash included", skill.ActivationSerial == serial && Holding() && !skill.IsDashing, serial + " -> " + skill.ActivationSerial);
+
+        // ---- a click on the interface is the interface's ----
+        var over = At("toggle-pause"); bool covered = ui.OverUi(over); bool before = ui.MenuOpen;
+        yield return LeftClick(over); yield return new WaitForSecondsRealtime(.6f); bool menu = ui.MenuOpen;
+        Verdict("a click on the pause button opens the menu and keeps the gear in the hands", covered && !before && menu && Holding(), "covered " + covered + " menu " + menu + " holding " + Holding());
+        ui.Pause.Close(); yield return Wait("menu closed", () => !ui.MenuOpen, 6); yield return new WaitForSecondsRealtime(1f);
+        Verdict("and still with the menu closed again", Holding() && !ui.OverUi(World));
 
         // ---- the put-down button stands on the left button ----
         yield return LeftClick(World);

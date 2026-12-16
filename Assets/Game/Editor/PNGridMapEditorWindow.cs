@@ -44,7 +44,7 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         (Tool.Group, "Monster group", "group", KeyCode.None, "Put a fixed group of monsters"),
     };
 
-    private static readonly Color PanelColor = new Color(.13f, .14f, .17f, .94f), EdgeColor = new Color(1, 1, 1, .09f), Accent = new Color(.25f, .5f, .92f), TextColor = new Color(.87f, .88f, .91f), DimColor = new Color(.6f, .62f, .67f), FieldColor = new Color(.2f, .21f, .25f, 1f);
+    private static readonly Color PanelColor = PNEditorStyle.Panel, EdgeColor = PNEditorStyle.Edge, Accent = PNEditorStyle.Accent, TextColor = PNEditorStyle.Text, DimColor = PNEditorStyle.Dim, FieldColor = PNEditorStyle.Field;
 
     private EveRegistryHub hub;
     private PNGroundDefinition[] grounds = new PNGroundDefinition[0];
@@ -558,28 +558,12 @@ public sealed partial class PNGridMapEditorWindow : EditorWindow
         }
     }
 
-    private static void Pad(IStyle s, float v) { s.paddingLeft = v; s.paddingRight = v; s.paddingTop = v; s.paddingBottom = v; }
-    private static void Radius(IStyle s, float v) { s.borderTopLeftRadius = v; s.borderTopRightRadius = v; s.borderBottomLeftRadius = v; s.borderBottomRightRadius = v; }
-    private static void Border(IStyle s, float w, Color c) { s.borderTopWidth = w; s.borderBottomWidth = w; s.borderLeftWidth = w; s.borderRightWidth = w; s.borderTopColor = c; s.borderBottomColor = c; s.borderLeftColor = c; s.borderRightColor = c; }
-
-    private Label Text(string text, bool dim = false, bool bold = false)
-    {
-        var l = new Label(text); l.style.color = dim ? DimColor : TextColor; l.style.fontSize = 12; if (bold) l.style.unityFontStyleAndWeight = FontStyle.Bold; l.style.whiteSpace = WhiteSpace.Normal; return l;
-    }
-
-    private Button Chip(string text, Action click, bool active = false)
-    {
-        var b = new Button(click) { text = text }; var s = b.style; s.backgroundColor = active ? Accent : FieldColor; s.color = TextColor; Radius(s, 5); Border(s, 0, Color.clear);
-        s.marginLeft = 0; s.marginRight = 4; s.marginTop = 2; s.marginBottom = 2; s.paddingLeft = 8; s.paddingRight = 8; s.paddingTop = 3; s.paddingBottom = 3; s.fontSize = 12; return b;
-    }
-
-    private void Skin(VisualElement field)
-    {
-        field.style.marginLeft = 0; field.style.marginRight = 0; field.style.marginTop = 2; field.style.marginBottom = 2;
-        field.Query<Label>().ForEach(l => l.style.color = DimColor);
-        field.Query<TextElement>(className: "unity-base-field__input").ForEach(t => t.style.color = TextColor);
-        field.Query(className: "unity-base-field__input").ForEach(t => { t.style.backgroundColor = FieldColor; Radius(t.style, 4); Border(t.style, 0, Color.clear); });
-    }
+    private static void Pad(IStyle s, float v) => PNEditorStyle.Pad(s, v);
+    private static void Radius(IStyle s, float v) => PNEditorStyle.Radius(s, v);
+    private static void Border(IStyle s, float w, Color c) => PNEditorStyle.Border(s, w, c);
+    private Label Text(string text, bool dim = false, bool bold = false) => PNEditorStyle.Label(text, dim, bold);
+    private Button Chip(string text, Action click, bool active = false) => PNEditorStyle.Chip(text, click, active);
+    private void Skin(VisualElement field) => PNEditorStyle.Skin(field);
 
     private void BuildMenuBar(VisualElement root)
     {

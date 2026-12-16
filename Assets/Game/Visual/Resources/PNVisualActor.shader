@@ -16,9 +16,6 @@ Shader "PN/VisualActor"
         _OutlineWidth ("Cut edge (screen pixels)", Range(0, 2)) = 0.85
         _OutlineColor ("Cut edge ink", Color) = (0.16, 0.12, 0.20, 1)
         _SketchStrength ("Static ink irregularity", Range(0, 0.5)) = 0.12
-        _ShadowOffset ("Layer shadow offset (screen pixels)", Vector) = (2, 2.5, 0, 0)
-        _ShadowStrength ("Layer shadow opacity", Range(0, 0.6)) = 0.08
-        _ShadowColor ("Layer shadow tint", Color) = (0.16, 0.12, 0.20, 1)
         _DrawnAmount ("Drawn ink overlay", Range(0, 1)) = 0.7
         _DryInk ("Dry ink breaks", Range(0, 1)) = 0.35
         _HatchStrength ("Sparse pen hatching", Range(0, 1)) = 0.38
@@ -27,6 +24,8 @@ Shader "PN/VisualActor"
         _LineWobble ("Static line waviness (screen px)", Range(0, 1)) = 0.35
         _LooseOutline ("Broken offset sketch contour", Range(0, 0.7)) = 0.32
         _DryFiber ("Dry colour flecks", Range(0, 0.3)) = 0.12
+        _ArtPerTexel ("Art pixels under one texel of the page (PNVisualPage)", Float) = 1
+        _InkScale ("Stroke width multiplier (the ink's scale)", Float) = 1
         _OverlapShadow ("Overlap-only paper shadow", Range(0, 0.6)) = 0.34
         _OverlapOffset ("Overlap shadow (screen px)", Vector) = (2,-3.6,0,0)
         _OverlapSoftness ("Overlap shadow softness (screen px)", Range(0,2)) = 0.8
@@ -40,11 +39,11 @@ Shader "PN/VisualActor"
         float4 _MainTex_TexelSize;
         TEXTURE2D(_ShadeTex); SAMPLER(sampler_ShadeTex); float4 _ShadeTex_TexelSize;
         CBUFFER_START(UnityPerMaterial)
-        float _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _ShadowStrength;
+        float _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _InkScale, _ArtPerTexel;
         float _DrawnAmount, _DryInk, _HatchStrength, _PigmentStrength, _LineWobble, _HatchCoverage;
         float _LooseOutline, _DryFiber;
         float _OverlapShadow,_OverlapSoftness;float4 _OverlapOffset;
-        float4 _OutlineColor, _ShadowColor, _ShadowOffset;
+        float4 _OutlineColor;
         CBUFFER_END
         float _PaperCasterCount;
         float4 _PaperCasterA[128],_PaperCasterB[128],_PaperCasterC[128],_PaperCasterBounds[128],_PaperCasterMeta[128];
@@ -62,17 +61,12 @@ Shader "PN/VisualActor"
 #endif
             return output;
         }
-        float hashPaper(float2 p)
-        {
-            p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32);
-            return frac(p.x * p.y);
-        }
-        float paperNoise(float2 p)
-        {
-            float2 cell = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
-            return lerp(lerp(hashPaper(cell), hashPaper(cell + float2(1,0)), f.x),
-                        lerp(hashPaper(cell + float2(0,1)), hashPaper(cell + 1), f.x), f.y);
-        }
+        // The marks themselves are the shared ones (PNInkCore.hlsl): the live look and a baked page come from the same arithmetic, anchored to the picture, not to its place on the page.
+        // PNInkSample reads the part being drawn: its own tint first, so the marks see the colour on the screen.
+        half4 samplePart(float2 uv, float4 bounds);
+        static float4 gBounds; static float3 gTint;
+        float4 PNInkSample(float2 uv) { float4 c = samplePart(uv, gBounds); return float4(c.rgb * gTint, c.a); }
+        #include "PNInkCore.hlsl"
         // Dissolve (Docs/EnemyEntranceExitPlan.md 3.7, star dust / a star becoming a body): a fragment stays while its noise is under the vertex threshold (w);
         // the threshold falls with height on the CPU side, so the top goes first and the feet last (and come back first). Pieces near the border glow.
         static const half3 DissolveEdge = half3(.74, .82, 1);
@@ -80,7 +74,7 @@ Shader "PN/VisualActor"
         {
             edge = 0;
             if (threshold > 1.5) return 1;
-            float n = .55 * (paperNoise(xy * 26) * .7 + paperNoise(xy * 71 + 7) * .3);
+            float n = .55 * (PNInkNoise(xy * 26) * .7 + PNInkNoise(xy * 71 + 7) * .3);
             half keep = step(n, threshold);
             edge = keep * (1 - smoothstep(0, .07, threshold - n));
             return keep;
@@ -93,7 +87,7 @@ Shader "PN/VisualActor"
             float4 texel4 = gShaded > .5 ? _ShadeTex_TexelSize : _MainTex_TexelSize;
             float2 lo = bounds.xy + texel4.xy * .5;
             float2 hi = bounds.zw - texel4.xy * .5;
-            half4 c = gShaded > .5 ? SAMPLE_TEXTURE2D(_ShadeTex, sampler_ShadeTex, clamp(uv, lo, hi)) : SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, clamp(uv, lo, hi));
+            half4 c = gShaded > .5 ? SAMPLE_TEXTURE2D(_ShadeTex, sampler_ShadeTex, clamp(uv, lo, hi)) : SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, clamp(uv, lo, hi));   // with the derivatives: the top quality levels force anisotropic filtering
             c.a *= step(bounds.x, uv.x) * step(bounds.y, uv.y) * step(uv.x, bounds.z) * step(uv.y, bounds.w);
             return c;
         }
@@ -105,10 +99,17 @@ Shader "PN/VisualActor"
             c.a *= step(bounds.x, uv.x) * step(bounds.y, uv.y) * step(uv.x, bounds.z) * step(uv.y, bounds.w);
             return c;
         }
+        // The mip level for lookups that have no derivatives of their own (shadow casters): the one this fragment's own picture has. Parts are drawn at about one scale.
+        static float gLod; static float2 gPixel;      // gPixel: the size of one screen pixel in uv
+        void findLod(Varyings input)
+        {
+            float4 size = input.layer.y > .5 ? _ShadeTex_TexelSize : _MainTex_TexelSize; float2 dx = ddx(input.uv) * size.zw, dy = ddy(input.uv) * size.zw;
+            gLod = .5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1)); gPixel = float2(length(float2(dx.x, dy.x)), length(float2(dx.y, dy.y))) * size.xy;
+        }
         float paperCasterAlpha(float2 uv,float4 bounds)
         {
             float2 lo=bounds.xy+_MainTex_TexelSize.xy*.5,hi=bounds.zw-_MainTex_TexelSize.xy*.5;
-            float alpha=SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,clamp(uv,lo,hi),0).a;
+            float alpha=SAMPLE_TEXTURE2D_LOD(_MainTex,sampler_MainTex,clamp(uv,lo,hi),gLod).a;
             return alpha*step(bounds.x,uv.x)*step(bounds.y,uv.y)*step(uv.x,bounds.z)*step(uv.y,bounds.w);
         }
         float paperOverlap(float2 queryXY,float2 px,float2 py,float receiverLayer)
@@ -151,15 +152,22 @@ Shader "PN/VisualActor"
         {
             float4 size = shadedTile ? _ShadeTex_TexelSize : _MainTex_TexelSize;
             float2 at = clamp(uv, input.bounds.xy + size.xy * .5, input.bounds.zw - size.xy * .5);
-            half4 c = shadedTile ? SAMPLE_TEXTURE2D_LOD(_ShadeTex, sampler_ShadeTex, at, 0) : SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, at, 0);
+            half4 c = shadedTile ? SAMPLE_TEXTURE2D_LOD(_ShadeTex, sampler_ShadeTex, at, 0) : SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, at, 0);      // the sharpest level: in a smaller one the ink lines are mixed with paint and would take the glow
             return glowKeyed(c.rgb * input.color.rgb, input) * c.a;
         }
-        half3 paintGlow(half3 rgb, half3 paint, Varyings input)
+        half bright(float2 uv, bool shadedTile, Varyings input)
+        {
+            float4 size = shadedTile ? _ShadeTex_TexelSize : _MainTex_TexelSize;
+            float2 at = clamp(uv, input.bounds.xy + size.xy * .5, input.bounds.zw - size.xy * .5);
+            half4 c = shadedTile ? SAMPLE_TEXTURE2D_LOD(_ShadeTex, sampler_ShadeTex, at, 0) : SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, at, 0);
+            return max(c.r, max(c.g, c.b)) * c.a;
+        }
+        half3 paintGlow(half3 rgb, Varyings input)
         {
             [branch] if (input.glow.x > 0)
             {
                 bool shadedTile = input.layer.y > .5;
-                float2 texel = shadedTile ? _ShadeTex_TexelSize.xy : _MainTex_TexelSize.xy;
+                float2 texel = (shadedTile ? _ShadeTex_TexelSize.xy : _MainTex_TexelSize.xy) / _ArtPerTexel;      // one art pixel: the widths below count in those
                 half close = 0, wide = 0;
                 [unroll] for (int k = 0; k < 8; k++)
                 {
@@ -181,7 +189,19 @@ Shader "PN/VisualActor"
                     }
                     bleedClose /= 8; bleedWide /= 8;
                 }
-                half own = glowKeyed(paint, input);
+                // This pixel's own paint, asked at four places of the sharpest level for the same reason. Seen from afar: the share of the pixel that is paint; close up: only where all four are.
+                float2 spread = max(gPixel * .25, texel * _ArtPerTexel * .6);
+                half4 four = half4(tapGlow(input.uv + spread, shadedTile, input), tapGlow(input.uv - spread, shadedTile, input),
+                    tapGlow(input.uv + spread * float2(1, -1), shadedTile, input), tapGlow(input.uv + spread * float2(-1, 1), shadedTile, input));
+                half own = lerp(min(min(four.x, four.y), min(four.z, four.w)), dot(four, .25), saturate(gLod));
+                // A quarter page (phones): an ink line is about one texel wide and no longer black there, so a spot much darker than what is right beside it counts as ink too.
+                [branch] if (_ArtPerTexel > 3)
+                {
+                    float2 step2 = texel * _ArtPerTexel * 2;
+                    half beside = max(max(bright(input.uv + float2(step2.x, 0), shadedTile, input), bright(input.uv - float2(step2.x, 0), shadedTile, input)),
+                        max(bright(input.uv + float2(0, step2.y), shadedTile, input), bright(input.uv - float2(0, step2.y), shadedTile, input)));
+                    own *= smoothstep(.15, .5, bright(input.uv, shadedTile, input) / max(beside, .01));
+                }
                 // The lit paint itself: hotter the further it is from its own edge.
                 half3 lit = lerp(input.glowColor.rgb, input.glowCore.rgb, smoothstep(.40, .95, (close + wide) * .5));
                 rgb = lerp(rgb, lit, own * input.glow.x);
@@ -194,112 +214,35 @@ Shader "PN/VisualActor"
         }
         half4 fragDynamic(Varyings input)
         {
-            // Derivatives keep the ink/shadow in screen pixels. Cap offsets to fit the 16-art-pixel gutter.
-            gShaded = input.layer.y > .5 ? 1 : 0;
+            gShaded = input.layer.y > .5 ? 1 : 0; gBounds = input.bounds; gTint = input.color.rgb;
+            float4 size = gShaded > .5 ? _ShadeTex_TexelSize : _MainTex_TexelSize;
+            // Derivatives keep the strokes in screen pixels; the patterns are counted from the corner of this part's tile, so they sit where a baked page has them.
             float2 dx = ddx(input.uv), dy = ddy(input.uv);
-            float2 art = input.uv * (gShaded > .5 ? _ShadeTex_TexelSize.zw : _MainTex_TexelSize.zw);
-            float2 wobble = float2(paperNoise(art / 17), paperNoise(art / 19 + 31)) - .5;
-            float2 drawUv = input.uv + (dx * wobble.x + dy * wobble.y) * (_LineWobble * _DrawnAmount * 2);
-            half4 texel = samplePart(drawUv, input.bounds);
-            float2 maxStep = (gShaded > .5 ? _ShadeTex_TexelSize.xy : _MainTex_TexelSize.xy) * 10;
-            float2 ex = clamp(dx * _OutlineWidth, -maxStep, maxStep);
-            float2 ey = clamp(dy * _OutlineWidth, -maxStep, maxStep);
-            half edge = 0;
-            if (_OutlineWidth > 0)
+            PNInkParams p;
+            p.Paper = _PaperStrength; p.PaperScale = _PaperScale; p.Outline = _OutlineWidth; p.Sketch = _SketchStrength; p.Drawn = _DrawnAmount; p.DryInk = _DryInk;
+            p.Hatch = _HatchStrength; p.HatchCoverage = _HatchCoverage; p.Pigment = _PigmentStrength; p.Wobble = _LineWobble; p.Loose = _LooseOutline; p.DryFiber = _DryFiber;
+            p.AaScale = 1; p.OutlineColor = _OutlineColor;
+            half4 inked = PNInkShade(input.uv, dx * _InkScale, dy * _InkScale, (input.uv - input.bounds.xy) * size.zw * _ArtPerTexel / _InkScale,
+                max(length(dx * size.zw), length(dy * size.zw)) * _ArtPerTexel, size.xy * 10 / _ArtPerTexel, p);
+            half3 rgb = inked.rgb;
+            if (_OverlapShadow > 0 && inked.a > .001)
             {
-                edge = max(max(samplePart(drawUv + ex, input.bounds).a, samplePart(drawUv - ex, input.bounds).a),
-                           max(samplePart(drawUv + ey, input.bounds).a, samplePart(drawUv - ey, input.bounds).a));
+                float2 px = ddx(input.localXY), py = ddy(input.localXY);
+                float2 queryXY = input.localXY - px * _OverlapOffset.x - py * _OverlapOffset.y;
+                float overlap = paperOverlap(queryXY, px, py, input.layer.x);
+                rgb = lerp(rgb, rgb * half3(.48, .43, .58), overlap * _OverlapShadow);
             }
-            float fibreScale = max(1, _PaperScale);
-            float footprint = max(length(dx * (gShaded > .5 ? _ShadeTex_TexelSize.zw : _MainTex_TexelSize.zw)), length(dy * (gShaded > .5 ? _ShadeTex_TexelSize.zw : _MainTex_TexelSize.zw)));
-            float fine = (paperNoise(art / fibreScale) - .5) / (1 + footprint / fibreScale);
-            float broad = paperNoise(art / 28) - .5;
-            half3 rgb = texel.rgb * input.color.rgb;
-            rgb *= 1 + _PaperStrength * (fine * 1.4 + broad * .6);
-            // Ink-on-paper overlay: line wear, faint second pen stroke, sparse tonal hatching.
-            // Source PNG remains untouched; the pattern follows each part, never time.
-            if (_DrawnAmount > 0)
-            {
-                half lum = dot(rgb, half3(.2126, .7152, .0722));
-                half4 n0 = samplePart(drawUv + dx * 1.6, input.bounds);
-                half4 n1 = samplePart(drawUv - dx * 1.6, input.bounds);
-                half4 n2 = samplePart(drawUv + dy * 1.6, input.bounds);
-                half4 n3 = samplePart(drawUv - dy * 1.6, input.bounds);
-                half neighbour = max(max(dot(n0.rgb * input.color.rgb, half3(.2126,.7152,.0722)) * n0.a,
-                                         dot(n1.rgb * input.color.rgb, half3(.2126,.7152,.0722)) * n1.a),
-                                     max(dot(n2.rgb * input.color.rgb, half3(.2126,.7152,.0722)) * n2.a,
-                                         dot(n3.rgb * input.color.rgb, half3(.2126,.7152,.0722)) * n3.a));
-                half narrowInk = saturate((neighbour - lum) * 5) * (1 - smoothstep(.035, .13, lum));
-                float wear = smoothstep(.52, .78, paperNoise(art / 4.5 + 71));
-                rgb = lerp(rgb, half3(.18,.145,.12), narrowInk * wear * _DryInk * _DrawnAmount * .7);
-                float wash = paperNoise(art / 42 + 11) - .5;
-                rgb *= 1 + wash * _PigmentStrength * _DrawnAmount;
-                // Cross-stroke is restrained to colour midtones, leaving the mask face readable.
-                float tonal = smoothstep(.025,.07,lum) * (1 - smoothstep(.18,.45,lum));
-                float patch = smoothstep(.43,.65,paperNoise(art / 95 + 19));
-                float strokeCoord = (art.x * .8 + art.y * .6) / 30 + .12 * paperNoise(art / 26);
-                float dist = abs(frac(strokeCoord) - .5);
-                float aa = max(fwidth(strokeCoord), .008);
-                float stroke = 1 - smoothstep(.018, .018 + aa, dist);
-                float broken = smoothstep(.23,.42,paperNoise(art / 12 + 3));
-                // Whole-drawing version: light areas retain every third stroke, fainter;
-                // dark/mid colours keep denser strokes. No hatch is laid over solid ink.
-                float brightness = smoothstep(.18,.82,lum);
-                float oneInThree = 1 - step(.5, fmod(abs(floor(strokeCoord)),3));
-                float density = lerp(1,oneInThree,brightness);
-                float allTonal = lerp(.95,.30,brightness) * smoothstep(.008,.035,lum);
-                float allPatch = .35 + .65 * patch;
-                float minNeighbour = min(min(dot(n0.rgb * input.color.rgb,half3(.2126,.7152,.0722)),dot(n1.rgb * input.color.rgb,half3(.2126,.7152,.0722))),
-                                         min(dot(n2.rgb * input.color.rgb,half3(.2126,.7152,.0722)),dot(n3.rgb * input.color.rgb,half3(.2126,.7152,.0722))));
-                float nearFineInk = brightness * (1 - smoothstep(.025,.08,minNeighbour));
-                float allHatch = allTonal * allPatch * density * (1 - nearFineInk * .85);
-                float hatch = lerp(tonal * patch,allHatch,_HatchCoverage);
-                rgb *= 1 - stroke * hatch * broken * _HatchStrength * _DrawnAmount;
-                half4 ghost = samplePart(drawUv + dx * .95 + dy * .55, input.bounds);
-                float ghostLum = dot(ghost.rgb * input.color.rgb, half3(.2126,.7152,.0722));
-                float trace = (1 - smoothstep(.025,.07,ghostLum)) * ghost.a * smoothstep(.08,.22,lum);
-                rgb = lerp(rgb, _OutlineColor.rgb, trace * .22 * _DrawnAmount);
-                float flecks = smoothstep(.68,.85,paperNoise(float2(art.x*.3,art.y*1.6)/3.5+7));
-                float paintOnly = smoothstep(.04,.12,lum) * (1-smoothstep(.65,.95,lum));
-                rgb = lerp(rgb,half3(.82,.79,.74),flecks * paintOnly * _DryFiber * _DrawnAmount / (1+footprint/4));
-            }
-            if(_OverlapShadow>0&&texel.a>.001)
-            {
-                float2 px=ddx(input.localXY),py=ddy(input.localXY);
-                float2 queryXY=input.localXY-px*_OverlapOffset.x-py*_OverlapOffset.y;
-                float overlap=paperOverlap(queryXY,px,py,input.layer.x);
-                rgb=lerp(rgb,rgb*half3(.48,.43,.58),overlap*_OverlapShadow);
-            }
-            rgb = paintGlow(rgb, texel.rgb * input.color.rgb, input);
-            half ink = saturate(edge - texel.a) * _OutlineColor.a;
-            ink *= 1 - _SketchStrength * (.5 + broad); // fixed to the art; never crawls with time
-            half faceAlpha = texel.a + ink * (1 - texel.a);
-            half3 facePremul = rgb * texel.a + _OutlineColor.rgb * ink * (1 - texel.a);
-            float2 offset = clamp(dx * _ShadowOffset.x + dy * _ShadowOffset.y, -maxStep, maxStep);
-            half shadow = _ShadowStrength > 0 ? samplePart(input.uv - offset, input.bounds).a * _ShadowStrength * _ShadowColor.a : 0;
-            // A second, thin, interrupted pen contour; alternating offsets put pieces
-            // inside and outside the main contour rather than making a uniform drop shadow.
-            float2 looseShift = clamp(dx * (paperNoise(art/83+13)-.5)*4 + dy * (paperNoise(art/79+47)-.5)*4,-maxStep,maxStep);
-            float2 looseUv = drawUv + looseShift;
-            half looseCentre = samplePart(looseUv,input.bounds).a;
-            half looseEdge = max(max(samplePart(looseUv+dx*.55,input.bounds).a,samplePart(looseUv-dx*.55,input.bounds).a),
-                                 max(samplePart(looseUv+dy*.55,input.bounds).a,samplePart(looseUv-dy*.55,input.bounds).a));
-            float dash = smoothstep(.42,.62,paperNoise(art/19+37));
-            half loose = saturate(looseEdge-looseCentre)*dash*_LooseOutline*_DrawnAmount;
-            half backAlpha = shadow + loose*(1-shadow);
-            half3 backPremul = _ShadowColor.rgb*shadow + _OutlineColor.rgb*loose*(1-shadow);
-            half alpha = faceAlpha + backAlpha * (1 - faceAlpha);
-            half3 premul = facePremul + backPremul * (1 - faceAlpha);
-            rgb = alpha > .0001 ? premul / alpha : half3(0,0,0);
+            rgb = paintGlow(rgb, input);
             rgb = lerp(rgb, dot(rgb, half3(.299, .587, .114)).xxx, saturate(input.effect.z));   // grey: a lifeless puppet (entrance, Lorica break, death)
             rgb = lerp(rgb, half3(1, 1, 1), saturate(input.effect.x));
             half border; half keep = dissolveKeep(input.effect.w, input.localXY, border);
             rgb = lerp(rgb, DissolveEdge, border);
-            return half4(rgb, alpha * input.color.a * saturate(input.effect.y) * keep);
+            return half4(rgb, inked.a * input.color.a * saturate(input.effect.y) * keep);
         }
-        // PN_BAKED: the atlas was baked with the ink marks (PNInkBake), so only what must stay dynamic is done here: part tint, overlap shadow, flash and fade.
+        // PN_BAKED: the page was baked with the ink marks (PNInkBake), so only what must stay dynamic is done here: part tint, overlap shadow, flash and fade.
         half4 frag(Varyings input) : SV_Target
         {
+            findLod(input);
 #if defined(PN_BAKED)
             half4 texel = input.layer.y > .5 ? sampleShade(input.uv, input.bounds) : samplePart(input.uv, input.bounds);
             half3 rgb = texel.rgb * input.color.rgb;
@@ -310,7 +253,7 @@ Shader "PN/VisualActor"
                 float overlap = paperOverlap(queryXY, px, py, input.layer.x);
                 rgb = lerp(rgb, rgb * half3(.48,.43,.58), overlap * _OverlapShadow);
             }
-            rgb = paintGlow(rgb, texel.rgb * input.color.rgb, input);
+            rgb = paintGlow(rgb, input);
             rgb = lerp(rgb, dot(rgb, half3(.299, .587, .114)).xxx, saturate(input.effect.z));
             rgb = lerp(rgb, half3(1, 1, 1), saturate(input.effect.x));
             half border; half keep = dissolveKeep(input.effect.w, input.localXY, border);

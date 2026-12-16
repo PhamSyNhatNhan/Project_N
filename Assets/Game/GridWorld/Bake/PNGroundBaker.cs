@@ -47,7 +47,7 @@ public sealed class PNGroundBaker : IDisposable
         // Builds a look from a definition with a `look` block, its ink (or null) and a loader of its surface pictures (all the same size, RGBA). `maxSize` (> 0) halves the pictures (box filter)
         // until they fit: the game asks for TileMetres x its density (1024 px on PC, 256 on a phone), so a picture never holds more detail than the bake can show. `keepReadable` false frees the CPU copy.
         // `drawnImage` (default: `image`) loads the drawn pictures, which `extends` may take from another pack than the surfaces.
-        public static Look Create(PNGroundDefinition definition, PNGroundInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true, Func<string, Texture2D> drawnImage = null)
+        public static Look Create(PNGroundDefinition definition, PNInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true, Func<string, Texture2D> drawnImage = null)
         {
             if (definition?.Look == null) throw new ArgumentException("Ground " + definition?.Id + " has no look.");
             var surfaces = definition.Look.Surfaces;
@@ -71,17 +71,7 @@ public sealed class PNGroundBaker : IDisposable
             var look = new Look { Definition = definition, Surfaces = array, OwnsSurfaces = true, Seed = StableSeed(definition.Id.ToString()) };
             try { LoadDrawn(look, definition.Look.Drawn, drawnImage ?? image, maxSize > 0 ? maxSize / TileMetres : 0, keepReadable); }
             catch { look.Dispose(); throw; }
-            if (ink != null)
-            {
-                double V(string n) => ink.Value(n);
-                look.HasInk = true; look.InkScale = (float)V("scale");
-                look.Ink = new PNInkBake.Preset
-                {
-                    Paper = (float)V("paper"), PaperScale = (float)V("paperScale"), Outline = (float)V("outline"), Sketch = (float)V("sketch"), Drawn = (float)V("drawn"), DryInk = (float)V("dryInk"),
-                    Hatch = (float)V("hatch"), HatchCoverage = (float)V("hatchCoverage"), Pigment = (float)V("pigment"), Wobble = (float)V("wobble"), Loose = (float)V("loose"), DryFiber = (float)V("dryFiber"),
-                    Ink = new Color32(ink.InkRed, ink.InkGreen, ink.InkBlue, ink.InkAlpha)
-                };
-            }
+            if (ink != null) { look.HasInk = true; look.InkScale = (float)ink.Value("scale"); look.Ink = PNInkBake.PresetOf(ink); }
             return look;
         }
 
@@ -221,6 +211,8 @@ public sealed class PNGroundBaker : IDisposable
         var drawnRt = RenderTexture.GetTemporary(colour); var merged = RenderTexture.GetTemporary(colour);
         foreach (var rt in new[] { accumA, accumB, layer, inked, blurA, blurB, drawnRt, merged }) { rt.wrapMode = TextureWrapMode.Clamp; rt.filterMode = FilterMode.Bilinear; }
         var previous = RenderTexture.active; int groups = 0;
+        // A camera left current (the Scene view's, in the Editor) gives DrawMeshNow its own viewport, which squashes the masks: none while baking.
+        var current = Camera.current; if (current != null) Camera.SetupCurrent(null);
         LastFrames = LastFallbackCells = LastStrips = LastCorners = 0;
         try
         {
@@ -297,6 +289,7 @@ public sealed class PNGroundBaker : IDisposable
         }
         finally
         {
+            if (current != null) Camera.SetupCurrent(current);
             RenderTexture.active = previous;
             foreach (var rt in new[] { accumA, accumB, layer, inked, mask, blurA, blurB, drawnRt, merged }) RenderTexture.ReleaseTemporary(rt);
         }

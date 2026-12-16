@@ -857,64 +857,6 @@
      "description": "Cuts outer corners with a diagonal."
     }
    ],
-   "groundInks": [
-    {
-     "id": "project_n:ink.ground_light",
-     "description": "Light ink for soft grounds (approved in the GS4 review, 2026-12-07).",
-     "outline": 0.35,
-     "sketch": 0.1,
-     "hatch": 0,
-     "dryInk": 0.5,
-     "pigment": 0.18,
-     "loose": 0.2,
-     "wobble": 0.6,
-     "scale": 0.8
-    },
-    {
-     "id": "project_n:ink.ground_medium",
-     "description": "Medium ink (approved in the GS4 review, 2026-12-07).",
-     "outline": 0.5,
-     "sketch": 0.12,
-     "hatch": 0,
-     "dryInk": 0.7,
-     "pigment": 0.24,
-     "loose": 0.28,
-     "wobble": 0.7,
-     "scale": 1.0
-    },
-    {
-     "id": "project_n:ink.ground_strong",
-     "description": "Strong ink for hard grounds (approved in the GS4 review, 2026-12-07).",
-     "outline": 0.6,
-     "sketch": 0.12,
-     "hatch": 0,
-     "dryInk": 0.85,
-     "pigment": 0.28,
-     "loose": 0.32,
-     "wobble": 0.7,
-     "scale": 1.2
-    }
-   ],
-   "placeableInks": [
-    {
-     "id": "project_n:ink.placeable",
-     "description": "Default ink of placeable pictures: the puppets' baked ink (PNInkBake.Current, Strong with hatch 0.8), so things and puppets read alike (Docs/PlaceablePlan.md 3.15, PL4b).",
-     "color": "#291f33",
-     "paper": 0.025,
-     "paperScale": 3,
-     "outline": 0.55,
-     "sketch": 0.12,
-     "drawn": 1,
-     "dryInk": 0.9,
-     "hatch": 0.8,
-     "hatchCoverage": 1,
-     "pigment": 0.3,
-     "wobble": 0.7,
-     "loose": 0.32,
-     "dryFiber": 0.12,
-     "scale": 1
-    }
-   ],
    "grounds": [
     {
      "id": "project_n:bedrock",
@@ -947,6 +889,7 @@
     },
     {
      "id": "project_n:soil",
+     "work": { "types": ["project_n:pickaxe"], "left": 20 },
      "terrain": "project_n:land",
      "mapColor": "#8a6a4c",
      "shapes": [
@@ -1044,6 +987,7 @@
     },
     {
      "id": "project_n:sand",
+     "work": { "types": ["project_n:pickaxe"], "left": 20 },
      "terrain": "project_n:land",
      "mapColor": "#d6c48a",
      "shapes": [
@@ -1079,6 +1023,7 @@
     },
     {
      "id": "project_n:path",
+     "work": { "types": ["project_n:pickaxe"], "left": 20 },
      "terrain": "project_n:land",
      "mapColor": "#ae9070",
      "shapes": [
@@ -1107,6 +1052,7 @@
     },
     {
      "id": "project_n:grass",
+     "work": { "types": ["project_n:pickaxe"], "left": 20 },
      "terrain": "project_n:land",
      "mapColor": "#70a060",
      "shapes": [
@@ -1146,6 +1092,7 @@
     },
     {
      "id": "project_n:stone",
+     "work": { "types": ["project_n:pickaxe"], "left": 30 }, "loot": "self",
      "terrain": "project_n:rock",
      "mapColor": "#787880",
      "shapes": [
@@ -1202,6 +1149,7 @@
     },
     {
      "id": "project_n:flagstone",
+     "loot": { "item": "project_n:stone_block" },
      "extends": "project_n:stone",
      "terrain": "project_n:land",
      "mapColor": "#9a968c",

@@ -36,9 +36,10 @@ namespace EveEngine
         public static EveRegistry<PNGroundShapeFactoryDefinition> GroundShapeFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeFactoryDefinition>();
         public static EveRegistry<PNGroundShapeRulesDefinition> GroundShapeRules(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesDefinition>();
         public static EveRegistry<PNGroundShapeRulesFactoryDefinition> GroundShapeRuleFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesFactoryDefinition>();
-        public static EveRegistry<PNGroundInkDefinition> GroundInks(this EveRegistryHub hub) => hub.Get<PNGroundInkDefinition>();
-        public static EveRegistry<PNPlaceableInkDefinition> PlaceableInks(this EveRegistryHub hub) => hub.Get<PNPlaceableInkDefinition>();
+        public static EveRegistry<PNInkDefinition> Inks(this EveRegistryHub hub) => hub.Get<PNInkDefinition>();   // read with PNInks.TryFind (a pack may replace a base ink)
         public static EveRegistry<PNWorkTypeDefinition> WorkTypes(this EveRegistryHub hub) => hub.Get<PNWorkTypeDefinition>();
+        // What may keep a tool off a placed thing (Docs/ToolWorkPlan.md TW2).
+        public static EveRegistry<PNWorkGuardDefinition> WorkGuards(this EveRegistryHub hub) => hub.Get<PNWorkGuardDefinition>();
         // Placement tags and rules (Docs/PlaceablePlan.md PL1).
         public static EveRegistry<PNPlacementTagDefinition> PlacementTags(this EveRegistryHub hub) => hub.Get<PNPlacementTagDefinition>();
         public static EveRegistry<PNPlacementRuleDefinition> PlacementRules(this EveRegistryHub hub) => hub.Get<PNPlacementRuleDefinition>();

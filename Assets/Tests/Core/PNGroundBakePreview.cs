@@ -69,7 +69,7 @@ public static class PNGroundBakePreview
             foreach (var pair in definitions)
             {
                 var look = pair.Value.Look;
-                looks[(ushort)data.GroundIndexOf(pair.Key)] = PNGroundBaker.Look.Create(pair.Value, look.Ink.IsValid ? hub.GroundInks().Get(look.Ink) : null, Picture);
+                looks[(ushort)data.GroundIndexOf(pair.Key)] = PNGroundBaker.Look.Create(pair.Value, PNInks.TryFind(hub, look.Ink, out var ink) ? ink : null, Picture);
             }
 
             // Camera and four chunk quads in the preview scene.

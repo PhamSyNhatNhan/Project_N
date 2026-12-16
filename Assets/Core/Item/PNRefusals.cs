@@ -21,6 +21,12 @@ public static class PNRefusalCodes
     public const string GroundThere = Prefix + "ground_there", NoSuchGround = Prefix + "no_such_ground";
     // The shape hammer (PNItemPlacing.HammerShape, PL6).
     public const string NothingToShape = Prefix + "nothing_to_shape", ShapeNotAllowed = Prefix + "shape_not_allowed", ShapeLocked = Prefix + "shape_locked";
+    // Tools (PNToolWorkService, Docs/ToolWorkPlan.md TW2): another kind of tool is needed, this one is too weak, no tool takes it apart, it still holds items, something leaning on it does.
+    public const string NeedsTool = Prefix + "needs_tool", ToolWeak = Prefix + "tool_weak", NoToolWork = Prefix + "no_tool_work", HoldsItems = Prefix + "holds_items", HoldsUpItems = Prefix + "holds_up_items";
+    // A tool swung at what a bare hand takes (TW5).
+    public const string TakenByHand = Prefix + "taken_by_hand";
+    // Digging (PNGroundWork, TW4): this ground cannot be dug, nothing more to dig here, someone would lose their footing.
+    public const string GroundFixed = Prefix + "ground_fixed", GroundLast = Prefix + "ground_last", SomeoneThere = Prefix + "someone_there";
     // Crafting and forging (PNCraftService, PNForgeService).
     public const string NotHost = Prefix + "not_host", Count = Prefix + "count", UnknownRecipe = Prefix + "unknown_recipe", UnknownStation = Prefix + "unknown_station", InStation = Prefix + "in_station",
         StationFar = Prefix + "station_far", NoBag = Prefix + "no_bag", MissingIngredients = Prefix + "missing_ingredients", TooManyStacks = Prefix + "too_many_stacks",
@@ -33,6 +39,7 @@ public static class PNRefusalCodes
         Refused, NotHere, NoPlayer, HandsBusy, SlotEmpty, UnknownItem, NotUsed, NotReady, CannotUseNow, NoBuilding, NeedsCell, TooFar, ItemGone, NotPlaced, Style, NoGrid, GroundThere, NoSuchGround, NothingToShape, ShapeNotAllowed, ShapeLocked,
         NotHost, Count, UnknownRecipe, UnknownStation, InStation, StationFar, NoBag, MissingIngredients, TooManyStacks, NotUpgraded, NoSocket, GemSlotEmpty, SocketTaken, SocketEmpty, NoStationOpen,
         NothingInStation, MaxLevel, BagFull,
+        NeedsTool, ToolWeak, NoToolWork, HoldsItems, HoldsUpItems, GroundFixed, GroundLast, SomeoneThere, TakenByHand,
         PNPlacementReasons.NoPlaceable, PNPlacementReasons.Direction, PNPlacementReasons.WorldFull, PNPlacementReasons.Outside, PNPlacementReasons.Solid, PNPlacementReasons.Taken, PNPlacementReasons.Ground,
         PNPlacementReasons.Height, PNPlacementReasons.Body, PNPlacementReasons.NeedsGround, PNPlacementReasons.NeedsTop, PNPlacementReasons.NeedsFace, PNPlacementReasons.NeedsNear,
         PNPlacementReasons.RuleFailed, PNPlacementReasons.NoRules, PNPlacementReasons.Busy, PNPlacementReasons.Key

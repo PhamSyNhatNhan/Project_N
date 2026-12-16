@@ -31,6 +31,20 @@ public static class PNWorkLimits
 {
     public const int MaxWorkLeft = 100000, MaxPower = 100000, MaxAmount = 100000, MaxTypes = 8;
     public const double MaxRadius = 16;
+    // How long a half worked thing waits untouched before it has all its work again (Docs/ToolWorkPlan.md decision 19).
+    public const float RecoverSeconds = 10f;
+}
+
+// EN: The work left of a thing as one byte (Docs/ToolWorkPlan.md 6, TW3): 255 = untouched, 1 to 254 = half done. It is what a client is told and what the cracks are drawn from, on every machine alike.
+// VI: Công còn lại gói trong một byte: 255 là chưa đụng. Máy nào cũng vẽ vết nứt từ số này.
+public static class PNWorkShare
+{
+    public const byte Full = 255;
+    public static byte Of(int left, int whole) => whole <= 0 || left >= whole ? Full : (byte)Math.Max(1, Math.Min(Full - 1, (int)((long)Math.Max(0, left) * Full / whole)));
+    public static int Left(byte share, int whole) => share == Full ? whole : (int)Math.Min(whole, Math.Max(1L, ((long)share * whole + Full - 1) / Full));
+    // The crack drawn over it: 0 (none) to 3 (nearly through).
+    public const int Cracks = 3;
+    public static int Crack(byte share) => share == Full ? 0 : share > 170 ? 1 : share > 85 ? 2 : 3;
 }
 
 // One work type of a packet and how strong it is.
@@ -43,6 +57,23 @@ public readonly struct PNWorkEntry
         if (!type.IsValid) throw new ArgumentException("A work entry needs a work type.", nameof(type));
         if (power < 0 || power > PNWorkLimits.MaxPower) throw new ArgumentOutOfRangeException(nameof(power), "Work power is 0 to " + PNWorkLimits.MaxPower + ".");
         Type = type; Power = power;
+    }
+    // [{"id", "power"}, ...]: the work types of a tool or of the work Action.
+    public static IReadOnlyList<PNWorkEntry> ParseList(JToken token, string what)
+    {
+        if (!(token is JArray types) || types.Count == 0 || types.Count > PNWorkLimits.MaxTypes) throw new FormatException(what + " types is 1 to " + PNWorkLimits.MaxTypes + " entries {\"id\",\"power\"}.");
+        var list = new List<PNWorkEntry>();
+        foreach (var item in types)
+        {
+            var entry = item as JObject ?? throw new FormatException("A " + what + " type is an object {\"id\",\"power\"}.");
+            foreach (var property in entry.Properties()) if (property.Name != "id" && property.Name != "power") throw new FormatException("Unknown " + what + " type field: " + property.Name);
+            if (entry["id"]?.Type != JTokenType.String || !EveId.TryParse(entry["id"].Value<string>(), out var id)) throw new FormatException("A " + what + " type needs a registered work type id.");
+            if (entry["power"]?.Type != JTokenType.Integer) throw new FormatException("A " + what + " type needs an integer power.");
+            long power = entry["power"].Value<long>(); if (power < 0 || power > PNWorkLimits.MaxPower) throw new FormatException("Work power is 0 to " + PNWorkLimits.MaxPower + ".");
+            if (list.Any(x => x.Type == id)) throw new FormatException("A " + what + " names " + id + " twice.");
+            list.Add(new PNWorkEntry(id, (int)power));
+        }
+        return list.AsReadOnly();
     }
 }
 
@@ -65,39 +96,46 @@ public sealed class PNWorkPacket
 
 public enum PNWorkOutcome { None, Refused, Worked, Broken }
 
-// The `work` object of a placeable: {"types": ["namespace:id", ...], "left": 1..100000, "minPower": 0.. (0), "enemy": false}.
-public sealed class PNPlaceableWork
+// The `work` object of a placeable or a ground material (Docs/ToolWorkPlan.md 3; a ground takes no `enemy`): {"types": ["namespace:id", ...], "left": 1..100000, "minPower": 0.. (0), "enemy": false}.
+public sealed class PNWorkDemand
 {
     public IReadOnlyList<EveId> Types { get; }
     public int Left { get; }
     public int MinPower { get; }
     public bool Enemy { get; }
 
-    public PNPlaceableWork(JToken token)
+    public PNWorkDemand(JToken token, string what = "placeable", bool allowEnemy = true)
     {
-        var obj = token as JObject ?? throw new FormatException("placeable work is an object.");
-        foreach (var property in obj.Properties()) if (property.Name != "types" && property.Name != "left" && property.Name != "minPower" && property.Name != "enemy") throw new FormatException("Unknown placeable work field: " + property.Name);
-        if (!(obj["types"] is JArray types) || types.Count == 0 || types.Count > PNWorkLimits.MaxTypes) throw new FormatException("placeable work.types is 1 to " + PNWorkLimits.MaxTypes + " work type ids.");
+        var obj = token as JObject ?? throw new FormatException(what + " work is an object.");
+        foreach (var property in obj.Properties()) if (property.Name != "types" && property.Name != "left" && property.Name != "minPower" && property.Name != "enemy") throw new FormatException("Unknown " + what + " work field: " + property.Name);
+        if (!(obj["types"] is JArray types) || types.Count == 0 || types.Count > PNWorkLimits.MaxTypes) throw new FormatException(what + " work.types is 1 to " + PNWorkLimits.MaxTypes + " work type ids.");
         var list = new List<EveId>();
         foreach (var item in types)
         {
-            if (item.Type != JTokenType.String || !EveId.TryParse(item.Value<string>(), out var id)) throw new FormatException("placeable work.types holds registered work type ids.");
-            if (list.Contains(id)) throw new FormatException("placeable work.types names " + id + " twice.");
+            if (item.Type != JTokenType.String || !EveId.TryParse(item.Value<string>(), out var id)) throw new FormatException(what + " work.types holds registered work type ids.");
+            if (list.Contains(id)) throw new FormatException(what + " work.types names " + id + " twice.");
             list.Add(id);
         }
         Types = list.AsReadOnly();
-        Left = Int(obj, "left", -1);
-        if (Left < 1 || Left > PNWorkLimits.MaxWorkLeft) throw new FormatException("placeable work.left is 1 to " + PNWorkLimits.MaxWorkLeft + ".");
-        MinPower = Int(obj, "minPower", 0);
-        if (MinPower < 0 || MinPower > PNWorkLimits.MaxPower) throw new FormatException("placeable work.minPower is 0 to " + PNWorkLimits.MaxPower + ".");
-        if (obj["enemy"] != null && obj["enemy"].Type != JTokenType.Boolean) throw new FormatException("placeable work.enemy must be a boolean.");
+        Left = Int(obj, "left", -1, what);
+        if (Left < 1 || Left > PNWorkLimits.MaxWorkLeft) throw new FormatException(what + " work.left is 1 to " + PNWorkLimits.MaxWorkLeft + ".");
+        MinPower = Int(obj, "minPower", 0, what);
+        if (MinPower < 0 || MinPower > PNWorkLimits.MaxPower) throw new FormatException(what + " work.minPower is 0 to " + PNWorkLimits.MaxPower + ".");
+        if (!allowEnemy && obj["enemy"] != null) throw new FormatException(what + " work has no enemy (monsters do not dig).");
+        if (obj["enemy"] != null && obj["enemy"].Type != JTokenType.Boolean) throw new FormatException(what + " work.enemy must be a boolean.");
         Enemy = obj["enemy"] != null && obj["enemy"].Value<bool>();
     }
-    private static int Int(JObject obj, string field, int fallback)
-        => obj[field] == null ? fallback : obj[field].Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable work." + field + " must be an integer.");
+    public JObject ToJson()
+    {
+        var json = new JObject { ["types"] = new JArray(Types.Select(x => x.ToString())), ["left"] = Left, ["minPower"] = MinPower };
+        if (Enemy) json["enemy"] = true;
+        return json;
+    }
+    private static int Int(JObject obj, string field, int fallback, string what)
+        => obj[field] == null ? fallback : obj[field].Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException(what + " work." + field + " must be an integer.");
 
     public void ValidateReferences(PNContentReferenceContext context)
-    { foreach (var type in Types) context.Require<PNWorkTypeDefinition>(type, "placeable work.types"); }
+    { foreach (var type in Types) context.Require<PNWorkTypeDefinition>(type, "work.types"); }
 
     // Whether this packet counts for the thing: a monster needs `enemy`, and one entry must be a type the thing takes with at least `minPower`.
     public bool Accepts(PNWorkPacket packet)
@@ -122,19 +160,7 @@ public sealed class PNWorkActionSettings
     {
         var obj = token as JObject ?? throw new FormatException("Work action perform payload must be an object.");
         foreach (var property in obj.Properties()) if (property.Name != "types" && property.Name != "amount" && property.Name != "radius" && property.Name != "forward") throw new FormatException("Unknown work action field: " + property.Name);
-        if (!(obj["types"] is JArray types) || types.Count == 0 || types.Count > PNWorkLimits.MaxTypes) throw new FormatException("Work action types is 1 to " + PNWorkLimits.MaxTypes + " entries {\"id\",\"power\"}.");
-        var list = new List<PNWorkEntry>();
-        foreach (var item in types)
-        {
-            var entry = item as JObject ?? throw new FormatException("A work action type is an object {\"id\",\"power\"}.");
-            foreach (var property in entry.Properties()) if (property.Name != "id" && property.Name != "power") throw new FormatException("Unknown work action type field: " + property.Name);
-            if (entry["id"]?.Type != JTokenType.String || !EveId.TryParse(entry["id"].Value<string>(), out var id)) throw new FormatException("A work action type needs a registered work type id.");
-            if (entry["power"]?.Type != JTokenType.Integer) throw new FormatException("A work action type needs an integer power.");
-            long power = entry["power"].Value<long>(); if (power < 0 || power > PNWorkLimits.MaxPower) throw new FormatException("Work power is 0 to " + PNWorkLimits.MaxPower + ".");
-            if (list.Any(x => x.Type == id)) throw new FormatException("A work action names " + id + " twice.");
-            list.Add(new PNWorkEntry(id, (int)power));
-        }
-        Entries = list.AsReadOnly();
+        Entries = PNWorkEntry.ParseList(obj["types"], "work action");
         if (obj["amount"]?.Type != JTokenType.Integer) throw new FormatException("Work action amount must be an integer.");
         long amount = obj["amount"].Value<long>(); if (amount < 1 || amount > PNWorkLimits.MaxAmount) throw new FormatException("Work action amount is 1 to " + PNWorkLimits.MaxAmount + ".");
         Amount = (int)amount;

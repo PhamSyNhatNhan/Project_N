@@ -35,6 +35,7 @@ public sealed class PNGameSession : MonoBehaviour
     public PNForgeService Forge {get;private set;}
     public PNControlLayoutService ControlLayouts {get;private set;}
     public PNHeldItemService HeldItems {get;private set;}
+    public PNToolWorkService Tools {get;private set;}
     public PNWorldBundleService WorldAssets {get;private set;}
     public PNWorldPresentation Presentation {get;private set;}
     public PNCameraDirector CameraDirector {get;private set;}
@@ -103,6 +104,7 @@ public sealed class PNGameSession : MonoBehaviour
         service.Crafting=new PNCraftService(session,service.Containers,service.Sync,service.Worlds);session.RegisterCleanup(service.Crafting.Dispose);
         service.Forge=new PNForgeService(session,service.Containers,service.Crafting);session.RegisterCleanup(service.Forge.Dispose);
         service.HeldItems=new PNHeldItemService(session,service.Containers);session.RegisterCleanup(service.HeldItems.Dispose);
+        service.Tools=new PNToolWorkService(session);session.RegisterCleanup(service.Tools.Dispose);
         service.ControlLayouts=new PNControlLayoutService(session,service.Containers);session.RegisterCleanup(service.ControlLayouts.Dispose);
         service.Saves=new PNWorldSaveService(session,service.Worlds,service.Lifetimes,System.IO.Path.Combine(Application.persistentDataPath,"WorldSaves"));
         if(!PNCameraDirector.LegacyRequested)service.Transitions=PNTransitionController.Attach(runtime.gameObject,session,service.Local,service.Transfers,service.CameraDirector);
@@ -171,7 +173,7 @@ public sealed class PNGameSession : MonoBehaviour
     }
     private void TickContainers()
     {
-        try{Containers?.Tick(Time.unscaledDeltaTime);Drops?.Tick(Time.unscaledDeltaTime);ItemUse?.Tick(Time.deltaTime);Carry?.Tick(Time.deltaTime);Crafting?.Tick(Time.deltaTime);HeldItems?.Tick();ControlLayouts?.Tick();}
+        try{Containers?.Tick(Time.unscaledDeltaTime);Drops?.Tick(Time.unscaledDeltaTime);ItemUse?.Tick(Time.deltaTime);Carry?.Tick(Time.deltaTime);Crafting?.Tick(Time.deltaTime);HeldItems?.Tick();Tools?.Tick(Time.deltaTime);ControlLayouts?.Tick();}
         catch(Exception error){Debug.LogException(error,this);}
     }
     private void FlushSync()

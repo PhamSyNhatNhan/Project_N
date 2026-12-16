@@ -329,6 +329,19 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
                 for (int k = 0; k < 20; k++) drops.Spawn(world, item, new Vector3(k % 2 == 0 ? 31.95f : .05f, 0, k % 3 == 0 ? 31.95f : .05f));
                 foreach (var d in list.All) inside &= d.X >= .29f && d.Z >= .29f && d.X <= 31.71f && d.Z <= 31.71f;
                 Check(inside && list.All.Any(), "what drops at the corners lies inside the world (" + list.All.Count() + " heaps)");
+                // TW1: the short forms of `loot`, through a real break: an item with a count, and the thing itself (the torch item puts the torch down).
+                PNPlaceableDefinition Broken(string id, Newtonsoft.Json.Linq.JToken loot) => new PNPlaceableDefinition(EveId.Parse(id), typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
+                    new Newtonsoft.Json.Linq.JObject { ["footprint"] = new Newtonsoft.Json.Linq.JObject { ["width"] = 1, ["depth"] = 1 }, ["blocksPath"] = false, ["health"] = 1, ["loot"] = loot });
+                int Held(string id) => list.All.Where(d => d.Stack.Item == EveId.Parse(id)).Sum(d => d.Stack.Count);
+                int wood = Held("project_n:wood");
+                bool put = controller.Placements.TryPlace(Broken("project_n:review_crate", new Newtonsoft.Json.Linq.JObject { ["item"] = "project_n:wood", ["count"] = 3 }), 40, 8, 0, out var crate, out var why);
+                put &= controller.Placements.TryPlace(Broken("project_n:placeable_torch", "self"), 44, 8, 0, out var torch, out var why2);
+                Check(put, "two things are put down to be broken (" + why + why2 + ")");
+                if (put)
+                {
+                    controller.Placements.Damage(crate.Id, 5); controller.Placements.Damage(torch.Id, 5);
+                    Check(Held("project_n:wood") == wood + 3 && Held("project_n:torch") == 1, "a broken thing drops the item it names (3 wood) and one with loot self drops the item that places it (1 torch)");
+                }
             }
             finally { drops.Dispose(); containers.Dispose(); }
         }

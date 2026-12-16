@@ -188,6 +188,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.SavedFeature, "Worlds whose drops are kept in their grid save."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.Feature, "Worlds whose players have a bag and equipment and may use and wear items."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.BuildFeature, "Worlds whose players may place things and ground layers from their bag."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNToolIds.Feature, "Worlds whose players take things apart with tools; there a bare hand breaks nothing and indestructible ground is protected."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNHeldItemIds.SandboxControls, "Worlds played with the sandbox controls: the character's own skills are gone and what is held gives the attack (control layouts in BaseContent/items/controls.json)."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNCarryIds.Feature, "Worlds whose players may carry a thing by hand and install it."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.PressFeature, "Worlds whose drops are picked up only when a player asks (no automatic pickup)."));
@@ -201,15 +202,15 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNLocomotionDefinition>(); hub.NameRegistry<PNLocomotionDefinition>("locomotions");
         hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Ground, new[] { PNTerrainIds.Land }, 0, "Walking: on land only (the default)."));
         hub.Locomotions().Register(new PNLocomotionDefinition(PNTerrainIds.Air, new[] { PNTerrainIds.Land, PNTerrainIds.Void, PNTerrainIds.Rock, PNTerrainIds.Water }, 10, "Flying: over land, holes, rock and water alike."));
-        // Ground materials, shapes, shaping rules and inks (Docs/GroundSurfacePlan.md section 4, GS1): the registries and the built-in implementations live here; the base materials, shapes, rules and inks
+        // Ground materials, shapes and shaping rules (Docs/GroundSurfacePlan.md section 4, GS1): the registries and the built-in implementations live here; the base materials, shapes and rules
         // are JSON (BaseContent/world/grounds.json). A mod adds factories in code and definitions in JSON.
         hub.GetOrCreate<PNGroundDefinition>(); hub.NameRegistry<PNGroundDefinition>("grounds");
         hub.GetOrCreate<PNGroundShapeFactoryDefinition>(); hub.NameRegistry<PNGroundShapeFactoryDefinition>("groundShapeFactories");
         hub.GetOrCreate<PNGroundShapeDefinition>(); hub.NameRegistry<PNGroundShapeDefinition>("groundShapes");
         hub.GetOrCreate<PNGroundShapeRulesFactoryDefinition>(); hub.NameRegistry<PNGroundShapeRulesFactoryDefinition>("groundShapeRuleFactories");
         hub.GetOrCreate<PNGroundShapeRulesDefinition>(); hub.NameRegistry<PNGroundShapeRulesDefinition>("groundShapeRules");
-        hub.GetOrCreate<PNGroundInkDefinition>(); hub.NameRegistry<PNGroundInkDefinition>("groundInks");
-        hub.GetOrCreate<PNPlaceableInkDefinition>(); hub.NameRegistry<PNPlaceableInkDefinition>("placeableInks");
+        // Inks of puppets, grounds and placed things (Docs/InkPlan.md IK1): the base inks are JSON (BaseContent/world/inks.json); `base:ink.*` is published here so a pack can replace one.
+        hub.GetOrCreate<PNInkDefinition>(); hub.NameRegistry<PNInkDefinition>("inks"); PNInks.PublishBases(hub);
         hub.GroundShapeFactories().Register(new PNGroundShapeFactoryDefinition(PNGroundPolygonShapes.FactoryId, typeof(PNGroundPolygonShapes), () => new PNGroundPolygonShapes(), "Polygons and arcs given as data."));
         hub.GroundShapeRuleFactories().Register(new PNGroundShapeRulesFactoryDefinition(PNGroundRulesTable.FactoryId, typeof(PNGroundRulesTable), parameters => new PNGroundRulesTable(parameters), "A table of neighbour masks; the first match wins."));
         // The full square is shape 0 of every world (the only shape a bottom layer has), so it is part of the engine, not of a pack.
@@ -217,6 +218,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             JObject.Parse("{\"outline\":[[0,0],[256,0],[256,256],[0,256]]}"), "The full square of one ground cell."));
         // Work types of placeable things (Docs/SandboxPlan.md): the vocabulary a work packet and a placeable's `work.types` share. Named after the tool, like Terraria; a mod registers more.
         hub.GetOrCreate<PNWorkTypeDefinition>(); hub.NameRegistry<PNWorkTypeDefinition>("work_types");
+        hub.GetOrCreate<PNWorkGuardDefinition>(); hub.NameRegistry<PNWorkGuardDefinition>("work_guards");
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Pickaxe, "Digs and breaks stone and ore."));
         hub.WorkTypes().Register(new PNWorkTypeDefinition(PNWorkIds.Axe, "Chops wood."));
         // Placement tags and rules of placeables (Docs/PlaceablePlan.md PL1): the base tags and rules in code; a mod adds tags in JSON (`placementTags`) and rules in code.

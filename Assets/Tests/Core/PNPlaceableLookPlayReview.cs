@@ -227,8 +227,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
 
         // ---- PL4b: ink baked into the pictures ----
         var rockLook = Def("rock").Settings.Look; var plainLook = Def("rock_plain").Settings.Look;
-        Check(rockLook.Ink == PNPlaceableLook.DefaultInk && !plainLook.Ink.IsValid && session.Registry.PlaceableInks().TryGet(PNPlaceableLook.DefaultInk, out _),
-            "a look without `ink` uses the registered default placeable ink; `ink: null` has none");
+        Check(rockLook.Ink == PNPlaceableLook.DefaultInk && !plainLook.Ink.IsValid && PNInks.TryFind(session.Registry, PNPlaceableLook.DefaultInk, out _),
+            "a look without `ink` uses the registered default ink of placed things; `ink: null` has none");
         int inkedEntries = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Where(pic => d.Settings.Look.Ink.IsValid).Select(pic => PNPlaceableLooks.Key(d.Settings.Look, pic))).Distinct().Count() - 1;   // minus the missing picture
         Check(PNPlaceableLooks.InkedCount == inkedEntries, "every readable picture with an ink is baked (" + PNPlaceableLooks.InkedCount + " of " + inkedEntries + ", " + PNPlaceableLooks.BakeMilliseconds.ToString("F1") + " ms)");
         var rockPicture = rockLook.AllPictures().First();

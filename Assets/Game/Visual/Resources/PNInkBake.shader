@@ -1,5 +1,5 @@
 // Clone trial: the marks of the PN/VisualActor ink look that are FIXED TO THE IMAGE (grain, wash, dry ink, hatching, ghost trace, broken second contour, cut-edge ink),
-// computed once per image when the visual atlas is built. A port of the fragment code of PN/VisualActor with the screen-pixel terms replaced by _Scale art pixels per screen pixel
+// computed once per image when its page is built. A port of the fragment code of PN/VisualActor with the screen-pixel terms replaced by _Scale art pixels per screen pixel
 // (the reference game scale), so the baked image looks like the dynamic shader at that scale. The source image is surrounded by a transparent border so the marks can leave the silhouette.
 // Output: straight colour + alpha, no part tint, no flash/fade, no overlap shadow (those stay at run time).
 // The ground bake (Docs/GroundSurfacePlan.md GS4) runs the same pass GPU to GPU on a layer of a chunk; `_ArtPerTexel` (1 for actors) scales the art-space pattern sizes for its coarser texels.
@@ -57,6 +57,40 @@ Shader "Hidden/PN/VisualInkBake"
                 p.Hatch = _HatchStrength; p.HatchCoverage = _HatchCoverage; p.Pigment = _PigmentStrength; p.Wobble = _LineWobble; p.Loose = _LooseOutline; p.DryFiber = _DryFiber;
                 p.AaScale = _AaScale; p.OutlineColor = _OutlineColor;
                 return PNInkShade(uv, dx, dy, art, _Scale * _ArtPerTexel, _MainTex_TexelSize.xy * 10, p);
+            }
+            ENDCG
+        }
+        // A plain copy, for cards that cannot copy between textures (PNInkBake.Place).
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment copy
+            #pragma target 3.5
+            #include "UnityCG.cginc"
+            Texture2D _MainTex; float4 _MainTex_TexelSize; float _Level;
+            // texel by number, not by filtering: a filter that is off by 1/256 lifts black beside white by 13 steps of sRGB
+            float4 copy(v2f_img input) : SV_Target { return _MainTex.Load(int3(input.uv * _MainTex_TexelSize.zw / exp2(_Level), _Level)); }
+            ENDCG
+        }
+        // Half the size (PNInkBake.PlaceChain): 2 x 2 texels, the colour weighted by alpha. A clear texel takes the colour of its drawn neighbours, so filtering at an edge does not pull in black.
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment halve
+            #pragma target 3.5
+            #include "UnityCG.cginc"
+            Texture2D _MainTex; float4 _MainTex_TexelSize;
+            float4 at(int2 texel) { return _MainTex.Load(int3(clamp(texel, 0, int2(_MainTex_TexelSize.zw) - 1), 0)); }
+            float4 halve(v2f_img input) : SV_Target
+            {
+                float4 sum = 0; int2 corner = int2(round(input.uv * _MainTex_TexelSize.zw)) - 1;
+                for (int i = 0; i < 4; i++) { float4 c = at(corner + int2(i & 1, i >> 1)); sum += float4(c.rgb * c.a, c.a); }
+                float alpha = sum.a / 4;
+                if (sum.a <= 0)
+                    for (int k = 0; k < 16; k++) { float4 c = at(corner - 1 + int2(k & 3, k >> 2)); sum += float4(c.rgb * c.a, c.a); }
+                return float4(sum.a > 0 ? sum.rgb / sum.a : 0, alpha);
             }
             ENDCG
         }

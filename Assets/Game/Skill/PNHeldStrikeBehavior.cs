@@ -43,9 +43,8 @@ public sealed class PNHeldStrikeBehavior : PNSkillBehavior
         casting = true; bool failed = true;
         try
         {
-            int yaw = context.Skill.CurrentInvocation.Choose<int>(DecisionPoint, Aim, value => value >= 0 && value < 360);
-            double radians = yaw * Math.PI / 180d;
-            var direction = new Vector3((float)Math.Cos(radians), 0f, (float)Math.Sin(radians));
+            int yaw = context.Skill.CurrentInvocation.Choose<int>(DecisionPoint, () => Aim(context.Skill, reach), value => value >= 0 && value < 360);
+            var direction = Direction(yaw);
             action = context.CreateAction(actionId, out actionContext, Array.Empty<PNStat>(), direction);
             (action as IPNSkillMotionAction)?.BindMovementOwner(() => context.Skill.CancelBindingExecution());
             context.Skill.GetComponent<PNPlayerMove>()?.FaceSkillDirection(new Vector2(direction.x, direction.z));
@@ -57,23 +56,24 @@ public sealed class PNHeldStrikeBehavior : PNSkillBehavior
         finally { if (failed) { try { action?.Cancel(actionContext); } catch { } Finish(true); } }
     }
 
-    // Whole degrees on the ground, 0 = +x, counterclockwise toward +z.
-    private int Aim()
+    internal static Vector3 Direction(int yaw) { double radians = yaw * Math.PI / 180d; return new Vector3((float)Math.Cos(radians), 0f, (float)Math.Sin(radians)); }
+    // Where a held thing is swung on this machine (shared with a tool): whole degrees on the ground, 0 = +x, counterclockwise toward +z.
+    internal static int Aim(PNSkill skill, float reach)
     {
-        var self = context.Skill.transform.position;
+        var self = skill.transform.position;
         Vector3 toward = Vector3.zero;
-        if (context.Skill is PNPlayerSkill player && player.AimPoint.HasValue) toward = player.AimPoint.Value - self;
+        if (skill is PNPlayerSkill player && player.AimPoint.HasValue) toward = player.AimPoint.Value - self;
         if (new Vector2(toward.x, toward.z).sqrMagnitude < 1e-4f)
         {
 #if UNITY_5_3_OR_NEWER
-            var stat = context.Skill.GetComponent<PNStat>();
+            var stat = skill.GetComponent<PNStat>();
             var target = stat == null ? null : PNAutoTarget.For(stat).Resolve(reach, stat.TargetLayers.Mask, PNTargetRule.Autotarget(PNTargetMode.Nearest));
             if (target != null) toward = target.transform.position - self;
 #endif
         }
         if (new Vector2(toward.x, toward.z).sqrMagnitude < 1e-4f)
         {
-            var move = context.Skill.GetComponent<PNMove>(); var last = move != null ? move.LastMoveDirection : Vector2.right;
+            var move = skill.GetComponent<PNMove>(); var last = move != null ? move.LastMoveDirection : Vector2.right;
             toward = last.sqrMagnitude < 1e-6f ? Vector3.right : new Vector3(last.x, 0f, last.y);
         }
         int degrees = (int)Math.Round(Math.Atan2(toward.z, toward.x) * 180d / Math.PI);

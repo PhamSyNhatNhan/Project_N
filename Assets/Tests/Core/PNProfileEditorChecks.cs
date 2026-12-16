@@ -22,7 +22,7 @@ public static class PNProfileEditorChecks
         Check(hub.Characters.Get(EveId.Parse("project_n:eve_2")).Stats.Count == hub.Characters.Get(EveId.Parse("project_n:eve")).Stats.Count && hub.Characters.Get(EveId.Parse("project_n:eve_2")).SkillIds.Count > 0 && !hub.Characters.Get(EveId.Parse("project_n:eve_2")).SkillIds.Intersect(hub.Characters.Get(EveId.Parse("project_n:eve")).SkillIds).Any(), "Eve 2 has the same stats as Eve and only skills of its own");
         foreach (var id in new[] { "project_n:dummy", "project_n:dummy_lorica" })
             Check(PNPlayableSettings.Parse(hub.Characters.Get(EveId.Parse(id)).Data) == null, id + " is not playable");
-        Check(EveGameRuntime.CurrentRulesVersion == "project_n:265", "rules version is project_n:265");
+        Check(EveGameRuntime.CurrentRulesVersion == "project_n:271", "rules version is project_n:271");
 
         var folder = Path.Combine(Application.temporaryCachePath, "PNProfileChecks_" + Guid.NewGuid().ToString("N"));
         try

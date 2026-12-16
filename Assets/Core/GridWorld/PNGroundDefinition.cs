@@ -46,6 +46,10 @@ public sealed class PNGroundDefinition : EveIIdentified
     // PL6 (Docs/PlaceablePlan.md 3.8, decision 21): a player who puts this ground down has it (and the same material around it) rounded by its `rules` right after, on the host; needs `rules`.
     // Grass, dirt and sand say yes; a floor of planks or paving stones does not. Default false.
     public bool AutoShape { get; private set; }
+    // TW1 (Docs/ToolWorkPlan.md 3.2): the work that takes one layer of it away and what that layer gives; null = it cannot be dug / gives nothing. Both come along with `extends` (null in JSON clears one).
+    public PNWorkDemand Work { get; private set; }
+    public PNThingLoot Loot { get; private set; }
+    public bool Diggable => Work != null && !Indestructible;
 
     public PNGroundDefinition(EveId id, EveId terrain, byte red, byte green, byte blue, string description = "", bool visible = true)
         : this(id, terrain, red, green, blue, description, visible, default, false, null, null, default, 0, null) { }
@@ -89,7 +93,7 @@ public sealed class PNGroundDefinition : EveIIdentified
     }
 
     // ---- JSON (4.4) ----
-    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible", "provides", "autoShape" };
+    public static readonly string[] Fields = { "id", "terrain", "extends", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "mapColor", "description", "visible", "provides", "autoShape", "work", "loot" };
 
     // The effective fields of this definition (what a material that extends it starts from).
     public JObject ToJson()
@@ -100,6 +104,8 @@ public sealed class PNGroundDefinition : EveIIdentified
         if (Look != null) json["look"] = Look.ToJson();
         if (Provides.Count > 0) json["provides"] = new JArray(Provides.Select(x => x.ToString()));
         if (AutoShape) json["autoShape"] = true;
+        if (Work != null) json["work"] = Work.ToJson();
+        if (Loot != null) json["loot"] = Loot.ToJson();
         return json;
     }
 
@@ -135,10 +141,13 @@ public sealed class PNGroundDefinition : EveIIdentified
         var look = json["look"] == null || json["look"].Type == JTokenType.Null ? null : PNGroundLook.Parse(json["look"] as JObject ?? throw new FormatException(what + ": look is an object."), what);
         bool autoShape = Flag("autoShape");
         if (autoShape && rulesText == null) throw new FormatException(what + ": autoShape needs rules (the shaping rules it rounds with).");
+        bool Has(string field) => json[field] != null && json[field].Type != JTokenType.Null;
+        var work = Has("work") ? new PNWorkDemand(json["work"], what, false) : null;
+        var loot = Has("loot") ? PNThingLoot.Parse(json["loot"], what) : null;
         try
         {
             return new PNGroundDefinition(id, terrain, rgb[0], rgb[1], rgb[2], Text("description", false) ?? "", visible, extends, Flag("indestructible"), below, shapes,
-                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth, Provides = provides, AutoShape = autoShape };
+                rulesText == null ? default : Id(rulesText, "rules"), order, look) { ExtendsDepth = extendsDepth, Provides = provides, AutoShape = autoShape, Work = work, Loot = loot };
         }
         catch (ArgumentException error) { throw new FormatException(what + ": " + error.Message); }
     }
@@ -171,7 +180,7 @@ public sealed class PNGroundLook
     public const double MaxNoise = .1, MaxSoften = .5, MaxOverlap = .5, MaxNoiseScale = 16, MaxPatch = 64, MaxWeight = 1000;
     public const int MaxImagePath = 128;
     public string Mode { get; }
-    // Registry `groundInks`; default = no ink.
+    // An ink of the shared registry `inks`; default = no ink.
     public EveId Ink { get; }
     public double Soften { get; }
     public double Noise { get; }

@@ -32,7 +32,7 @@ public sealed partial class PNGridMapEditorWindow
     private List<PNGridDecor> afterPreview = new List<PNGridDecor>();
     private PNGridDecor selDecor;
     private double mouseX = -1, mouseZ = -1; private bool mouseShift;
-    private bool movingSel, copyingSel; private double lastDabX = double.NaN, lastDabZ;
+    private bool movingSel, copyingSel; private double lastDabX = double.NaN, lastDabZ; private object dabStroke = new object();
     private readonly Dictionary<string, Texture2D> thingThumbs = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
     private double ambienceStart;
     private string issuesKey = "";
@@ -257,11 +257,11 @@ public sealed partial class PNGridMapEditorWindow
         if (double.IsNaN(lastDabX) || Math.Abs(mouseX - lastDabX) + Math.Abs(mouseZ - lastDabZ) >= DecorBrush.Radius * .5)
         {
             lastDabX = mouseX; lastDabZ = mouseZ;
-            if (erase) { int n = 0; Try(() => n = DecorBrush.Erase(Doc, mouseX, mouseZ)); if (n > 0) Status = "Erased " + n + " decor."; }
+            if (erase) { int n = 0; Try(() => Doc.InStroke(dabStroke, () => n = DecorBrush.Erase(Doc, mouseX, mouseZ))); if (n > 0) Status = "Erased " + n + " decor."; }
             else
             {
                 if (!DecorBrush.Things.Any(t => t.Weight > 0)) { Status = "Give a decor a weight in the card first."; return; }
-                int n = 0; Try(() => n = DecorBrush.Dab(Doc, mouseX, mouseZ).Count); if (n > 0) Status = "Strewed " + n + " decor.";
+                int n = 0; Try(() => Doc.InStroke(dabStroke, () => n = DecorBrush.Dab(Doc, mouseX, mouseZ).Count)); if (n > 0) Status = "Strewed " + n + " decor.";
             }
         }
     }
@@ -449,7 +449,7 @@ public sealed partial class PNGridMapEditorWindow
     private void KeepIssuesFresh()
     {
         if (Doc == null || PaletteTab != 2) return;
-        string key = Doc.GetHashCode() + "|" + Doc.UndoCount + "," + Doc.RedoCount;
+        string key = Doc.GetHashCode() + "|" + Doc.Revision + "," + Doc.RedoCount;
         if (key == issuesKey) return;
         issuesKey = key; Validate(); paletteKey = "";
     }
@@ -465,7 +465,7 @@ public sealed partial class PNGridMapEditorWindow
         if (!inside || e.button != 0 || e.alt || spaceHeld || Pasting || Doc == null) return false;
         if (Current == Tool.DecorBrush)
         {
-            if (e.type == EventType.MouseDown && mouseX >= 0) { lastDabX = double.NaN; Dab(e.shift); e.Use(); Redraw(); return true; }
+            if (e.type == EventType.MouseDown && mouseX >= 0) { lastDabX = double.NaN; dabStroke = new object(); Dab(e.shift); e.Use(); Redraw(); return true; }
             if (e.type == EventType.MouseDrag && mouseX >= 0) { Dab(e.shift); e.Use(); Redraw(); return true; }
             if (e.type == EventType.MouseUp) { lastDabX = double.NaN; e.Use(); return true; }
             return false;

@@ -29,7 +29,7 @@ public static class PNShaderWarmupContent
             registry.Register(new PNShaderWarmupDefinition(id, name));
             registry.RegisterBase(EveId.Parse("base:shader_" + slug), id, "project_n");
         }
-        // The visual puppet shader has a compile-time variant for a baked atlas (PN_BAKED) and two passes (one per renderer), and its ink bake shader runs when the atlas is built.
+        // The visual puppet shader has a compile-time variant for a baked page (PN_BAKED) and two passes (one per renderer), and its ink bake shader runs when a page is built.
         foreach (var entry in Keyworded)
         {
             var id = EveId.Parse("project_n:shader_" + entry.slug);
@@ -70,7 +70,7 @@ public static class PNPrewarmContent
 public static class PNShaderWarmup
 {
     private const int PerFrame = 4;
-    private const double PreloadBudgetMs = 6;     // milliseconds of visual atlas work per frame (one image is always done, so a very large image can exceed it)
+    private const double PreloadBudgetMs = 6;     // milliseconds of page work per frame (one image is always done, so a very large image can exceed it)
     private readonly struct Item
     {
         public readonly Shader Shader; public readonly PassType Pass; public readonly string[] Keywords;
@@ -138,7 +138,7 @@ public static class PNShaderWarmup
                 foreach (var entry in registry.Get<PNPrewarmDefinition>().Snapshot().Values.OrderBy(x => x.Order).ThenBy(x => x.Id.ToString(), StringComparer.Ordinal)) { prewarm.Enqueue(entry); prewarmTotal++; }
         }
         catch (Exception error) { Debug.LogException(error); }
-        try { PNVisualRuntime.BeginPreload(registry); } catch (Exception error) { Debug.LogException(error); }      // the visual atlas (and its ink bake) is built under the cover, a few ms per frame (Pump)
+        try { PNVisualRuntime.BeginPreload(registry); } catch (Exception error) { Debug.LogException(error); }      // the puppet pages (and their ink bake) are built under the cover, a few ms per frame (Pump)
         LoadStates();
     }
     private static void LoadStates()
@@ -207,7 +207,7 @@ public static class PNShaderWarmup
             else break;      // an unfinished entry continues next frame
         }
         if (PNVisualRuntime.PreloadActive) PNVisualRuntime.PreloadStep(PreloadBudgetMs);
-        if (PNVisualRuntime.RebuildActive) PNVisualRuntime.RebuildStep(PreloadBudgetMs);       // the Settings Save changed the look: the atlas set is rebuilt under the cover
+        if (PNVisualRuntime.RebuildActive) PNVisualRuntime.RebuildStep(PreloadBudgetMs);       // the Settings Save changed the look: the missing pages are built under the cover
         var batch = new ShaderVariantCollection(); int added = 0;
         while (pending.Count > 0 && added < PerFrame)
         {

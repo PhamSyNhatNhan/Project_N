@@ -6,6 +6,7 @@ Shader "Project_N/VFX/GuraGlow"
     {
         _MainTex ("Puppet atlas", 2D) = "white" {}
         _Mode ("0 eye, 1 soft light", Float) = 0
+        _ArtPerTexel ("Art pixels under one texel of the puppet's page", Float) = 1
         _Color ("Light", Vector) = (0.0, 0.68, 1.0, 0)
         _Core ("Hot centre", Vector) = (0.75, 1.0, 1.0, 0)
         _Opacity ("Strength", Float) = 1
@@ -25,6 +26,7 @@ Shader "Project_N/VFX/GuraGlow"
         float4 _MainTex_TexelSize;
 
         CBUFFER_START(UnityPerMaterial)
+        float _ArtPerTexel;
         float _Mode;
         float4 _Color;
         float4 _Core;
@@ -80,8 +82,9 @@ Shader "Project_N/VFX/GuraGlow"
             float cover = lit * input.color.a * _Opacity;
             clip(cover - .004);
             // Deep light at the rim of the eye, hot in the middle of the drawing: a white eye has to read as lit, not as the same white.
-            float hot = smoothstep(.9, 1.0, min(Part(input.uv + float2(_MainTex_TexelSize.x * 14, 0), input.bounds).r, Part(input.uv - float2(_MainTex_TexelSize.x * 14, 0), input.bounds).r)
-                * min(Part(input.uv + float2(0, _MainTex_TexelSize.y * 18), input.bounds).r, Part(input.uv - float2(0, _MainTex_TexelSize.y * 18), input.bounds).r));
+            float2 art = _MainTex_TexelSize.xy / _ArtPerTexel;
+            float hot = smoothstep(.9, 1.0, min(Part(input.uv + float2(art.x * 14, 0), input.bounds).r, Part(input.uv - float2(art.x * 14, 0), input.bounds).r)
+                * min(Part(input.uv + float2(0, art.y * 18), input.bounds).r, Part(input.uv - float2(0, art.y * 18), input.bounds).r));
             return half4(lerp(_Color.rgb, _Core.rgb, hot * .8) * cover, cover);
         }
         ENDHLSL

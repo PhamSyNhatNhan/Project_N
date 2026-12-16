@@ -4,37 +4,31 @@ using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 
-// EN: JSON of ground shapes, shaping rules, materials and inks inside `extensions.project_n` (Docs/GroundSurfacePlan.md section 4, GS1):
+// EN: JSON of ground shapes, shaping rules and materials inside `extensions.project_n` (Docs/GroundSurfacePlan.md section 4, GS1):
 //     "groundShapes":     [ { "id", "factoryId", "size": [sx, sz] (default [1,1]), "variants" (default 1), "params", "description" } ]
 //     "groundShapeRules": [ { "id", "factoryId", "params", "description" } ]
-//     "groundInks":       [ { "id", "description", "color", the ink numbers of PNInkNumbersDefinition.Numbers } ]
-//     "placeableInks":    [ the same fields ]   (Docs/PlaceablePlan.md 3.15, PL4b: the inks placeable pictures are baked with; a look names one in `ink`)
 //     "placementTags":    [ { "id", "description" } ]   (Docs/PlaceablePlan.md PL1: tags placeables and grounds provide and placement rules ask for)
 //     "grounds":          [ { "id", "extends", "terrain", "mapColor", "indestructible", "allowedBelow", "shapes", "rules", "order", "look", "description", "visible" } ]
 //     Factories are registered in code (a pack's factoryId names one). Parsed into pending dictionaries without touching the hub, checked with the batch, committed atomically; ids belong to the pack.
 //     A material with `extends` starts from its parent's effective fields (parent in this batch or already registered, at most PNGroundLimits.MaxExtendsDepth deep). Checks that need every registry
-//     (rules, inks, allowed shapes, allowedBelow) run after sealing in PNGroundValidation, for code and JSON definitions alike.
-// VI: JSON hình nền, luật tự bo, vật liệu và mực nền. Factory đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
+//     (rules, the shared `inks`, allowed shapes, allowedBelow) run after sealing in PNGroundValidation, for code and JSON definitions alike.
+// VI: JSON hình nền, luật tự bo, vật liệu. Factory đăng ký bằng mã. Parse vào từ điển chờ, kiểm cùng batch, commit nguyên tử.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "groundInks", "placeableInks", "placementTags", "ambience" };
+    public static readonly string[] GroundFields = { "groundShapes", "groundShapeRules", "grounds", "placementTags", "ambience" };
     private readonly Dictionary<EveId, PNAmbienceDefinition> ambienceKinds = new Dictionary<EveId, PNAmbienceDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeDefinition> groundShapes = new Dictionary<EveId, PNGroundShapeDefinition>();
     private readonly Dictionary<EveId, PNGroundShapeRulesDefinition> groundRules = new Dictionary<EveId, PNGroundShapeRulesDefinition>();
-    private readonly Dictionary<EveId, PNGroundInkDefinition> groundInks = new Dictionary<EveId, PNGroundInkDefinition>();
-    private readonly Dictionary<EveId, PNPlaceableInkDefinition> placeableInks = new Dictionary<EveId, PNPlaceableInkDefinition>();
     private readonly Dictionary<EveId, PNPlacementTagDefinition> placementTags = new Dictionary<EveId, PNPlacementTagDefinition>();
     private readonly Dictionary<EveId, PNGroundDefinition> groundMaterials = new Dictionary<EveId, PNGroundDefinition>();
     private readonly Dictionary<EveId, (JObject entry, EveContentExtensionDocument document)> pendingGrounds = new Dictionary<EveId, (JObject, EveContentExtensionDocument)>();
 
-    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(groundInks.Values).Concat(placeableInks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values).Concat(ambienceKinds.Values);
+    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(inks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values).Concat(ambienceKinds.Values);
 
     private void CommitGrounds()
     {
         foreach (var x in groundShapes.Values) hub.GroundShapes().Register(x);
         foreach (var x in groundRules.Values) hub.GroundShapeRules().Register(x);
-        foreach (var x in groundInks.Values) hub.GroundInks().Register(x);
-        foreach (var x in placeableInks.Values) hub.PlaceableInks().Register(x);
         foreach (var x in placementTags.Values) hub.PlacementTags().Register(x);
         foreach (var x in groundMaterials.Values) hub.Grounds().Register(x);
         foreach (var x in ambienceKinds.Values) hub.Ambience().Register(x);
@@ -89,18 +83,6 @@ public sealed partial class PNBuffContentBatch
             if (ambienceKinds.ContainsKey(id) || hub.Ambience().TryGet(id, out _)) throw new FormatException("Duplicate ambience " + id);
             var data = (JObject)obj.DeepClone(); data.Remove("id");
             ambienceKinds.Add(id, new PNAmbienceDefinition(id, data));
-        }
-        foreach (var token in Array(root["groundInks"]))
-        {
-            var obj = Object(token); var id = Owned(String(obj, "id"), document);
-            if (groundInks.ContainsKey(id) || hub.GroundInks().TryGet(id, out _)) throw new FormatException("Duplicate ground ink " + id);
-            groundInks.Add(id, new PNGroundInkDefinition(id, obj));
-        }
-        foreach (var token in Array(root["placeableInks"]))
-        {
-            var obj = Object(token); var id = Owned(String(obj, "id"), document);
-            if (placeableInks.ContainsKey(id) || hub.PlaceableInks().TryGet(id, out _)) throw new FormatException("Duplicate placeable ink " + id);
-            placeableInks.Add(id, new PNPlaceableInkDefinition(id, obj));
         }
         foreach (var token in Array(root["grounds"]))
         {
@@ -160,8 +142,12 @@ public sealed partial class PNBuffContentBatch
             definition.SurfacePack = PicturePack(pair.Key, "surfaces"); definition.DrawnPack = PicturePack(pair.Key, "drawn");
             Reference(definition.Terrain, document, hub.Terrains());
             if (definition.Rules.IsValid) Reference(definition.Rules, document, hub.GroundShapeRules());
-            if (definition.Look != null && definition.Look.Ink.IsValid) Reference(definition.Look.Ink, document, hub.GroundInks());
+            if (definition.Look != null && definition.Look.Ink.IsValid) Reference(definition.Look.Ink, document, hub.Inks());
             foreach (var below in definition.AllowedBelow) Reference(below, document, hub.Grounds());
+            // TW1: only what this entry writes itself; what it inherits belongs to the parent's pack. That the items and tables exist is checked once everything is loaded (PNHarvest.Validate).
+            if (entry["work"] is JObject && definition.Work != null) foreach (var type in definition.Work.Types) Reference(type, document, hub.WorkTypes());
+            if (entry["loot"] != null && definition.Loot != null && definition.Loot.Kind == PNThingLootKind.Table) Reference(definition.Loot.Id, document, hub.LootTables());
+            if (entry["loot"] != null && definition.Loot != null && definition.Loot.Kind == PNThingLootKind.Item) Reference(definition.Loot.Id, document, hub.Items());
             groundMaterials.Add(pair.Key, definition);
         }
     }
@@ -172,7 +158,7 @@ public static class PNGroundValidation
 {
     public static void Validate(EveRegistryHub hub)
     {
-        var shapes = hub.GroundShapes(); var rules = hub.GroundShapeRules(); var inks = hub.GroundInks(); var grounds = hub.Grounds();
+        var shapes = hub.GroundShapes(); var rules = hub.GroundShapeRules(); var inks = hub.Inks(); var grounds = hub.Grounds();
         if (!shapes.TryGet(PNGridIds.SquareShape, out var square) || !square.Geometry.IsFull(0)) throw new FormatException("The full square " + PNGridIds.SquareShape + " must be registered.");
         var shapeIds = shapes.Snapshot().Keys.Select(x => x.ToString()).ToArray();
         foreach (var definition in rules.Snapshot().Values)

@@ -6,7 +6,7 @@ using System.Text;
 using EveEngine;
 using UnityEngine;
 
-// The ink look is a setting: baked into the atlas or live. This checks the atlas SET (baked + raw), the rebuild with its epoch, the re-attach of running actors, the key-actor flip,
+// The ink look is a setting: baked into the pages or live. This checks the two flavours of pages (baked + live), the rebuild with its epoch, the re-attach of running actors, the key-actor flip,
 // the shadow choices on both flavours, pooled reuse after a rebuild, cleanup of the old resources and allocations. Frames go to G:/ProjectN_Camera/VisualGpu/Rebind.
 public static class PNVisualRebindCheck
 {
@@ -29,14 +29,15 @@ public static class PNVisualRebindCheck
         for (int i = 0; i < pa.Length; i++) { int d = Math.Abs(pa[i].r - pb[i].r) + Math.Abs(pa[i].g - pb[i].g) + Math.Abs(pa[i].b - pb[i].b); if (d > 0 || pa[i].r > 20) { sum += d / 3.0; n++; } }
         return n == 0 ? 0 : sum / n;
     }
-    private static void Rebuild(PNVisualBakeCheck.Rig rig)
+    // `work` false: the settings ask only for pages that are there already, so nothing is drawn and the actors just re-attach.
+    private static void Rebuild(PNVisualBakeCheck.Rig rig, bool work = true)
     {
         PNVisualRuntime.BeginRebuild(rig.Hub); int steps = 0;
-        Require(PNVisualRuntime.RebuildActive && PNVisualRuntime.RebuildTotal > 0, "a rebuild is queued");
+        Require(PNVisualRuntime.RebuildActive && PNVisualRuntime.RebuildTotal > 0 == work, "a rebuild is queued, " + (work ? "with pages to draw" : "with nothing to draw") + " (" + PNVisualRuntime.RebuildTotal + ")");
         while (!PNVisualRuntime.RebuildStep(3)) { steps++; Require(steps < 5000, "the rebuild finishes"); }
         Require(!PNVisualRuntime.RebuildActive, "the rebuild is done");
     }
-    private static int AtlasTextures() => Resources.FindObjectsOfTypeAll<Texture2D>().Count(t => t != null && t.width == 2048 && t.height == 1024);
+    private static int PageTextures() => Resources.FindObjectsOfTypeAll<RenderTexture>().Count(t => t != null && t.name.StartsWith("PN Visual page"));
     private static bool Baked(PNVisualActor a) => a.Renderer.sharedMaterial.IsKeywordEnabled("PN_BAKED");
 
     public static string Run()
@@ -53,9 +54,9 @@ public static class PNVisualRebindCheck
                 for (int i = 0; i < 3; i++) { rig.Actors[i].GetComponent<PNCameraFacingTarget>().Align(); rig.Actors[i].transform.position = new Vector3(xs[i], 0, 0); rig.Actors[i].SetFlash(.0f); }
                 rig.Actors[1].KeyActor = true; rig.Actors[1].SetFade(.85f);
                 foreach (var a in rig.Actors) { a.Play("idle", true); a.Tick(.55f); }
-                Require(rig.Actors.All(a => !a.LiveInk && Baked(a)), "baked ink: every actor on the baked atlas");
+                Require(rig.Actors.All(a => !a.LiveInk && Baked(a)), "baked ink: every actor on the baked page");
                 for (int i = 0; i < 3; i++) sb.AppendLine("actor " + i + " at " + rig.Actors[i].transform.position + " bounds " + rig.Actors[i].Renderer.bounds.center + " size " + rig.Actors[i].Renderer.bounds.size);
-                int epoch0 = PNVisualRuntime.Epoch; int tex0 = AtlasTextures();
+                int epoch0 = PNVisualRuntime.Epoch; int tex0 = PageTextures(); Require(tex0 == PNVisualPage.All.Count, "every page texture is accounted for");
                 var baseSocket = new Vector3[3]; for (int i = 0; i < 3; i++) { Require(rig.Actors[i].TryGetSocketLocal("head_top", out baseSocket[i]) || rig.Actors[i].Animator.SocketPosition.Length > 0, "a socket is readable"); }
                 var animPose = rig.Actors.Select(a => a.Animator.SocketPosition.ToArray()).ToArray();
                 var before = new[] { Shot(rig, "1_baked_left", Left), Shot(rig, "1_baked_middle", Middle), Shot(rig, "1_baked_right", Right) };
@@ -80,10 +81,10 @@ public static class PNVisualRebindCheck
                 var settled = Shot(rig, null, Right); Require(Mad(before[2], settled) < .5, "the right actor is unchanged after the flip back");
 
                 // ---- live: everything, shadow baked ----
-                PNVisualPaperSettings.Mode = PNPaperShadowMode.Baked; PNVisualPaperSettings.Ink = PNInkMode.LiveAll; Rebuild(rig);
-                Require(rig.Actors.All(a => a.LiveInk && !Baked(a)), "live all: every actor on the raw atlas");
+                PNVisualPaperSettings.Mode = PNPaperShadowMode.Baked; PNVisualPaperSettings.Ink = PNInkMode.LiveAll; Rebuild(rig, false);
+                Require(rig.Actors.All(a => a.LiveInk && !Baked(a)), "live all: every actor on the live page");
                 foreach (var a in rig.Actors) a.Tick(0);
-                Require(rig.Actors.All(a => a.ShadeActive && a.ShadeTiles > 0), "baked shadow works with live ink (shade tiles from the raw atlas)");
+                Require(rig.Actors.All(a => a.ShadeActive && a.ShadeTiles > 0), "baked shadow works with live ink (shade tiles from the live page)");
                 Require(rig.Actors.All(a => !a.ShadowActive), "baked shadow has no dynamic casters");
                 var liveAll = Shot(rig, "3_liveall_shadowbaked_full", new Rect(0, 0, W, H));
                 PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; foreach (var a in rig.Actors) a.Tick(0);
@@ -103,7 +104,7 @@ public static class PNVisualRebindCheck
                 Require(rig.Actors.All(a => !a.LiveInk && Baked(a)), "baked again");
                 var back = new[] { Shot(rig, "4_baked_again_left", Left), Shot(rig, "4_baked_again_middle", Middle), Shot(rig, "4_baked_again_right", Right) };
                 for (int i = 0; i < 3; i++) Require(Mad(before[i], back[i]) < .5, "the baked frame returns after the round trip (region " + i + ")");
-                Require(AtlasTextures() == tex0, "the old atlases were destroyed: " + AtlasTextures() + " atlas-sized textures, " + tex0 + " at the start");
+                int expected = rig.Hub.Get<PNVisualAppearanceDefinition>().Snapshot().Count; Require(PageTextures() == expected && PNVisualPage.All.All(x => x.Baked), "only the baked pages are left: " + PageTextures() + " page textures, " + expected + " appearances");
 
                 // ---- no allocation per frame after a rebuild ----
                 for (int i = 0; i < 20; i++) foreach (var a in rig.Actors) a.Tick(.016f);

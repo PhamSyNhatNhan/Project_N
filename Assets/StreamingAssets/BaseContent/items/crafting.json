@@ -18,8 +18,8 @@
         { "id": "project_n:furnace", "mode": "process", "range": 3, "container": "project_n:furnace_slots", "description": "Smelts what lies in its in slot, one at a time, while the world runs." }
       ],
       "instances": [
-        { "id": "project_n:placeable_workbench", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "station": "project_n:workbench", "loot": "project_n:loot.workbench" } },
-        { "id": "project_n:placeable_furnace", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 2 }, "blocksPath": false, "health": 20, "interactable": "project_n:open_station", "station": "project_n:furnace", "loot": "project_n:loot.furnace" } }
+        { "id": "project_n:placeable_workbench", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "work": { "types": ["project_n:pickaxe"], "left": 20 }, "station": "project_n:workbench", "loot": "project_n:loot.workbench" } },
+        { "id": "project_n:placeable_furnace", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 2 }, "blocksPath": false, "health": 20, "work": { "types": ["project_n:pickaxe"], "left": 20 }, "interactable": "project_n:open_station", "station": "project_n:furnace", "loot": "project_n:loot.furnace" } }
       ],
       "lootTables": [
         { "id": "project_n:loot.workbench", "rolls": 1, "entries": [ { "item": "project_n:workbench" } ], "description": "A broken workbench gives itself back." },

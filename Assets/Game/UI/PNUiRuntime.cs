@@ -29,6 +29,12 @@ public sealed class PNUiRuntime : MonoBehaviour
     // The control layout of the local player and the input of its command buttons (Docs/ItemFoundationPlan.md IT6).
     private PNControlButtons controlButtons;
     internal PNControlButtons Controls => controlButtons;
+    // Whether a screen point lies on something of the interface that takes the pointer: a click there is the interface's, not the world's.
+    internal bool OverUi(Vector2 screenPosition)
+    {
+        var panel=HudRoot?.panel;if(panel==null)return false;
+        return panel.Pick(RuntimePanelUtils.ScreenToPanel(panel,new Vector2(screenPosition.x,Screen.height-screenPosition.y)))!=null;
+    }
     private PNRunHudView runHud;
     private PNInteractionListView interactionList;
     private PNRunEndView runEnd;

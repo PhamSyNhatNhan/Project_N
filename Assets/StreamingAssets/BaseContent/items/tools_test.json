@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_pickaxe", "icon": "PNItemIcons/test_pickaxe", "tags": ["project_n:weapon"], "parts": [
+          {"part": "project_n:held", "data": {"slot": "project_n:slot_attack", "profile": "project_n:binding_tool"}},
+          {"part": "project_n:tool", "data": {"types": [{"id": "project_n:pickaxe", "power": 20}], "amount": 10, "interval": 0.35, "reach": 4, "damage": 20}}]},
+        {"id": "project_n:test_pickaxe_hard", "icon": "PNItemIcons/test_pickaxe_hard", "tags": ["project_n:weapon"], "parts": [
+          {"part": "project_n:held", "data": {"slot": "project_n:slot_attack", "profile": "project_n:binding_tool"}},
+          {"part": "project_n:tool", "data": {"types": [{"id": "project_n:pickaxe", "power": 60}], "amount": 20, "interval": 0.35, "reach": 4, "damage": 30}}]},
+        {"id": "project_n:test_axe", "icon": "PNItemIcons/test_axe", "tags": ["project_n:weapon"], "parts": [
+          {"part": "project_n:held", "data": {"slot": "project_n:slot_attack", "profile": "project_n:binding_tool"}},
+          {"part": "project_n:tool", "data": {"types": [{"id": "project_n:axe", "power": 20}], "amount": 10, "interval": 0.35, "reach": 4, "damage": 20}}]},
+        {"id": "project_n:test_soil_block", "maxStack": 999, "tags": ["project_n:block"], "parts": [{"part": "project_n:place_ground", "data": {"ground": "project_n:test_soil", "cooldown": 0.2}}]},
+        {"id": "project_n:test_flower", "maxStack": 99, "tags": ["project_n:material"], "parts": [{"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_flower", "cooldown": 0.1}}]},
+        {"id": "project_n:test_twig", "maxStack": 99, "tags": ["project_n:material"]},
+        {"id": "project_n:test_stone_chip", "maxStack": 99, "tags": ["project_n:material"]},
+        {"id": "project_n:test_berry", "maxStack": 99, "tags": ["project_n:material"]}
+      ],
+      "grounds": [
+        {"id": "project_n:test_soil", "extends": "project_n:soil", "loot": "self", "description": "Soil that gives its block back when it is dug; for trying the pickaxe on ground."}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_ore", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "health": 60, "work": {"types": ["project_n:pickaxe"], "left": 40, "minPower": 50}}},
+        {"id": "project_n:placeable_test_tree", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "health": 30, "work": {"types": ["project_n:axe"], "left": 30}, "loot": {"item": "project_n:wood", "count": [2, 4]}, "becomes": "project_n:placeable_test_stump"}},
+        {"id": "project_n:placeable_test_stump", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "health": 15, "work": {"types": ["project_n:axe"], "left": 20}, "loot": {"item": "project_n:wood"}}},
+        {"id": "project_n:placeable_test_flower", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.12}, "tier": "floor", "decor": true, "health": 1, "look": {"pictures": ["things/test_flower.png"], "size": [0.45, 0.45]}, "loot": "self", "pickup": {}}},
+        {"id": "project_n:placeable_test_pebble_pick", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.15}, "tier": "floor", "health": 3, "look": {"pictures": ["things/test_pebble_pick.png"], "size": [0.4, 0.4], "flat": true}, "loot": {"item": "project_n:test_stone_chip", "count": [1, 2]}, "pickup": {}}},
+        {"id": "project_n:placeable_test_twig", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.15}, "tier": "floor", "health": 1, "look": {"pictures": ["things/test_twig.png"], "size": [0.5, 0.5], "flat": true}, "loot": {"item": "project_n:test_twig"}, "pickup": {}}},
+        {"id": "project_n:placeable_test_berry_bush", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "health": 10, "work": {"types": ["project_n:axe"], "left": 10}, "look": {"pictures": ["things/test_berry_bush.png"], "size": [1.0, 0.9]}, "loot": {"item": "project_n:test_twig", "count": 2}, "pickup": {"loot": {"item": "project_n:test_berry", "count": [2, 3]}, "becomes": "project_n:placeable_test_bare_bush"}}},
+        {"id": "project_n:placeable_test_bare_bush", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "health": 10, "work": {"types": ["project_n:axe"], "left": 10}, "look": {"pictures": ["things/test_bare_bush.png"], "size": [1.0, 0.9]}, "loot": {"item": "project_n:test_twig", "count": 2}}}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.test_pickaxe", "inputs": [{"item": "project_n:test_twig", "count": 3}, {"item": "project_n:test_stone_chip", "count": 2}], "outputs": [{"item": "project_n:test_pickaxe"}], "description": "By hand, from what bare hands pick up."},
+        {"id": "project_n:recipe.test_axe", "inputs": [{"item": "project_n:test_twig", "count": 3}, {"item": "project_n:test_stone_chip", "count": 2}], "outputs": [{"item": "project_n:test_axe"}], "description": "By hand, from what bare hands pick up."}
+      ]
+    }
+  }
+}

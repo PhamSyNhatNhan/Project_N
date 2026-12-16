@@ -1,0 +1,82 @@
+{
+ "schemaVersion": 1,
+ "stage": "release",
+ "extensions": {
+  "project_n": {
+   "inks": [
+    {
+     "id": "project_n:ink.puppet",
+     "description": "The ink of puppets (characters, enemies and their props): the strong ink the user chose, hatching at 0.8 (Docs/InkPlan.md IK1).",
+     "color": "#291f33",
+     "paper": 0.025,
+     "paperScale": 3,
+     "outline": 0.55,
+     "sketch": 0.12,
+     "drawn": 1,
+     "dryInk": 0.9,
+     "hatch": 0.8,
+     "hatchCoverage": 1,
+     "pigment": 0.3,
+     "wobble": 0.7,
+     "loose": 0.32,
+     "dryFiber": 0.12,
+     "scale": 1
+    },
+    {
+     "id": "project_n:ink.placeable",
+     "description": "Default ink of placed things: the same numbers as the puppets' ink, so things and puppets read alike (Docs/PlaceablePlan.md 3.15).",
+     "color": "#291f33",
+     "paper": 0.025,
+     "paperScale": 3,
+     "outline": 0.55,
+     "sketch": 0.12,
+     "drawn": 1,
+     "dryInk": 0.9,
+     "hatch": 0.8,
+     "hatchCoverage": 1,
+     "pigment": 0.3,
+     "wobble": 0.7,
+     "loose": 0.32,
+     "dryFiber": 0.12,
+     "scale": 1
+    },
+    {
+     "id": "project_n:ink.ground_light",
+     "description": "Light ink for soft grounds (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.35,
+     "sketch": 0.1,
+     "hatch": 0,
+     "dryInk": 0.5,
+     "pigment": 0.18,
+     "loose": 0.2,
+     "wobble": 0.6,
+     "scale": 0.8
+    },
+    {
+     "id": "project_n:ink.ground_medium",
+     "description": "Medium ink (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.5,
+     "sketch": 0.12,
+     "hatch": 0,
+     "dryInk": 0.7,
+     "pigment": 0.24,
+     "loose": 0.28,
+     "wobble": 0.7,
+     "scale": 1.0
+    },
+    {
+     "id": "project_n:ink.ground_strong",
+     "description": "Strong ink for hard grounds (approved in the GS4 review, 2026-12-07).",
+     "outline": 0.6,
+     "sketch": 0.12,
+     "hatch": 0,
+     "dryInk": 0.85,
+     "pigment": 0.28,
+     "loose": 0.32,
+     "wobble": 0.7,
+     "scale": 1.2
+    }
+   ]
+  }
+ }
+}

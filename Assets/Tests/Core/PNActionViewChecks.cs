@@ -16,6 +16,8 @@ public static class PNActionViewChecks
 {
     public static readonly EveId ProbeAction = EveId.Parse("test:view_probe");
     public static readonly EveId ProbeSkill = EveId.Parse("test:view_probe_skill");
+    // Registered, but not selected by the entity: what a held item's binding brings.
+    public static readonly EveId LentSkill = EveId.Parse("test:view_lent_skill");
 
     public static readonly EveId LookAction = EveId.Parse("test:look_probe");
     public static readonly EveId LookSkill = EveId.Parse("test:look_probe_skill");
@@ -46,6 +48,10 @@ public static class PNActionViewChecks
               'categoryIds':[],'affectedByAttackSpeed':false,
               'action': {'id':'test:view_probe','start':{},'perform':{},'exit':{},'cancel':{}}
             }")));
+            hub.GetOrCreate<EveSkillDefinition>().Register(new EveSkillDefinition(LentSkill, JObject.Parse(@"{
+              'categoryIds':[],'affectedByAttackSpeed':false,
+              'action': {'id':'test:view_probe','start':{},'perform':{},'exit':{},'cancel':{}}
+            }")));
         }
     }
     private sealed class ProbeActionImpl : PNSkillAction
@@ -55,9 +61,10 @@ public static class PNActionViewChecks
         public override void Exit(PNSkillActionContext context) { }
         public override void Cancel(PNSkillActionContext context) { }
     }
-    private sealed class ProbeView : IPNActionView
+    private sealed class ProbeView : IPNActionView, IPNActionViewState
     {
         public static readonly List<ProbeView> All = new List<ProbeView>();
+        public bool IsState(string factKey) => factKey == "state";
         public readonly List<string> Log = new List<string>();
         public double Age, Rate; public bool LastSeek, Leads = true, Hidden; public PNActionViewEnd? Ended; public double Scale;
         public bool Tail; public double[] LastFact;
@@ -262,6 +269,8 @@ public static class PNActionViewChecks
             skill.SetObservedActionPresentation(true);
             string actionId = ProbeAction.ToString();
             Check(skill.CanPresentObservedAction(dataId, actionId), "an Action with a view is drawn by that view on an observer");
+            Check(skill.CanPresentObservedAction(hub.Skills.ResolveIdentity(LentSkill).ToString(), actionId), "so is a skill a binding lent (a held item), which the entity itself never selected");
+            Check(!skill.CanPresentObservedAction("test:no_such_skill", actionId), "a skill this machine's content does not have is not drawn");
             ProbeView.All.Clear();
             var run = new PNActionRunKey(30, 1);
             const double dt = .016;
@@ -280,11 +289,13 @@ public static class PNActionViewChecks
             Check(skill.ActionViewMaxLag >= .099 && skill.ActionViewMaxLag <= .13, "the counter keeps the biggest lag (" + skill.ActionViewMaxLag + ")");
             // a facts arrives, then a big jump: a seek that drops an old one-shot and keeps a fresh one
             skill.PresentObservedFact(run, "old", new[] { 1d }, progress + .02);
+            skill.PresentObservedFact(run, "state", new[] { 1d }, progress + .02);
             skill.PresentObservedFact(run, "fresh", new[] { 1d }, progress + .27);
             progress += .3;
             skill.PresentObservedAction(run, dataId, Vector3.right, progress, true, 1, dt);
             Check(view.LastSeek && Near(view.Age, progress) && skill.ActionViewSeeks == 1, "a 0.3 s lag is a seek: the age is set");
             Check(!view.Log.Contains("fact:old") && view.Log.Contains("fact:fresh") && skill.ActionViewFactsDropped == 1, "after a seek a one-shot older than 0.1 s is dropped, one inside the window is still shown");
+            Check(view.Log.Contains("fact:state"), "a fact the view calls the state of the run is not dropped by a seek");
             // a fact for a future age waits until the view reaches it
             skill.PresentObservedFact(run, "later", new[] { 1d }, progress + dt * 2);
             progress += dt; skill.PresentObservedAction(run, dataId, Vector3.right, progress, true, 1, dt);

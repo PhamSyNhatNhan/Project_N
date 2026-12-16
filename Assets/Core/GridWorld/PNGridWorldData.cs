@@ -280,6 +280,14 @@ public sealed class PNGridWorldData
         if (top != Mixed) return top;
         return mixedTop[gi][(z % GroundFactor) * GroundFactor + x % GroundFactor];
     }
+    // TW4: the same if the top layer of its ground cell were gone (what a dig would lay bare).
+    public ushort GroundUnderTop(int x, int z)
+    {
+        Require(x, z);
+        int gx = x / GroundFactor, gz = z / GroundFactor, px = PNGroundLimits.Lattice * (2 * (x % GroundFactor) + 1) / (2 * GroundFactor), pz = PNGroundLimits.Lattice * (2 * (z % GroundFactor) + 1) / (2 * GroundFactor);
+        for (int i = LayerCount(gx, gz) - 2; i >= 0; i--) if (Covers(gx, gz, i, px, pz)) return Layer(gx, gz, i).Material;
+        return EmptyGround;
+    }
     public string GroundId(int x, int z) { ushort g = GroundAt(x, z); return g == NoGround ? PNGridIds.Void.ToString() : Palette[g]; }
 
     // The ground at an exact POINT (GS3, Docs/GroundSurfacePlan.md 6): the material of the highest layer whose canonical polygon covers the point, in world lattice units (PNGroundLimits.Lattice per ground cell);

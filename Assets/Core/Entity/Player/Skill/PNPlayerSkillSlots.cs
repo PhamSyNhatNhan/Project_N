@@ -70,4 +70,8 @@ public partial class PNPlayerSkill
     // Where this machine's own player points (a mouse on the ground), set every frame by the screen and null when nothing points. Only the owner's machine has one: a skill reads it inside a decision
     // (`Choose`), so the host takes the owner's choice. Never sent by itself.
     public UnityEngine.Vector3? AimPoint { get; set; }
+    // How far the pointer's ray moves over the ground (x, z) per metre of height above AimPoint: where a tall thing's picture is drawn (TW2). Zero with no pointer.
+    public UnityEngine.Vector2 AimRise { get; set; }
+    // Set by the screen while the mouse belongs to it (the bag is open, the pointer is over a button): a press of a mouse button then starts no slot. Releases always go through.
+    public bool PointerTaken { get; set; }
 }

@@ -31,9 +31,15 @@ public sealed class PNGridWorldController : MonoBehaviour
     public PNGridWorldData Data { get; private set; }
     public PNGridEditor Editor { get; private set; }
     public PNGridPlacements Placements { get; private set; }
+    // TW4: the digging of this world's ground, on the host and as a copy on a client; null in a world without `project_n:item_tools`.
+    public PNGroundWork Ground => Placements.Ground;
+    public PNGroundCrackView GroundCracks { get; private set; }
+    public void EnableDigging(PNGroundRules rules) { if (Placements.Ground != null) return; Placements.Ground = new PNGroundWork(Data, Editor, rules, World.Session.Registry); GroundCracks = PNGroundCrackView.Create(Host.transform, Data, Placements.Ground); }
     public PNGridWorldHost Host { get; private set; }
     // The map block of the map this world was made from (spawn points, gates, zones, groups; G9), or null for a world without one. Read by the spawner and the run frame; the save keeps it.
     public PNGridMapMeta Meta { get; set; }
+    // This world has the feature `project_n:item_tools`, on the host and on every client alike (PNGridWorldProvider): its things are outlined for a held tool.
+    public bool ItemTools { get; set; }
     public int TicksWithEdits { get; private set; }
     public int CellsPerFrameLimit { get; set; } = CellsPerFrame;
     // The time one frame may spend applying edits (0 turns the time budget off and applies exactly CellsPerFrameLimit).
@@ -101,6 +107,20 @@ public sealed class PNGridWorldController : MonoBehaviour
     public bool BodyInRegion(PNGridRegion region)
     {
         foreach (var body in Bodies()) if (PNGridBodies.Overlaps(PNGridBodies.Footprint(Data, body.position.x, body.position.z), region)) return true;
+        return false;
+    }
+
+    // TW4: someone (a player, a monster) stands on ground cell (gx, gz) and could not stand on what is under its top layer (water under sand): it is not dug away under them.
+    public bool WouldLoseFooting(int gx, int gz)
+    {
+        int f = Data.GroundFactor; var cell = new PNGridRegion(gx * f, gz * f, gx * f + f - 1, gz * f + f - 1);
+        foreach (var body in Bodies())
+        {
+            var locomotion = body.GetComponent<PNTraversal>()?.Locomotion; if (locomotion == null) continue;
+            var foot = PNGridBodies.Footprint(Data, body.position.x - Host.transform.position.x, body.position.z - Host.transform.position.z); if (!PNGridBodies.Overlaps(foot, cell)) continue;
+            for (int z = Math.Max(foot.Z0, cell.Z0); z <= Math.Min(foot.Z1, cell.Z1); z++) for (int x = Math.Max(foot.X0, cell.X0); x <= Math.Min(foot.X1, cell.X1); x++)
+                if (locomotion.CanStandOn(Host.TerrainAt(x, z)) && !locomotion.CanStandOn(Host.TerrainOfPalette(Data.GroundUnderTop(x, z)))) return true;
+        }
         return false;
     }
 

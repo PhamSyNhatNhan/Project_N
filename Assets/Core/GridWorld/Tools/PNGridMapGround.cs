@@ -159,7 +159,7 @@ public sealed partial class PNGridMapDoc
         for (int gz = 0; gz < Data.GroundRows; gz++) for (int gx = 0; gx < Data.GroundColumns; gx++) all.Add((gx, gz));
         var done = PaintLayer(all, 1, material);
         if (done.Skipped > 0) throw new InvalidOperationException(Data.Palette[material] + " cannot lie on " + Data.Palette[Data.Layer(0, 0, 0).Material] + ".");
-        undo.Clear(); redo.Clear(); Dirty = false;
+        undo.Clear(); redo.Clear(); Dirty = false; Revision++;
     }
 
     // Takes layer `layer` away; the layers above move down. Skips cells without it and cells that would be left with a shaped bottom layer or a refused material order.

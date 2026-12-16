@@ -16,7 +16,7 @@ public sealed class PNUserSettings
     public bool ShowPcBindingLabels { get; private set; }
     // The overlap shadow between the parts of a puppet (schema 6; older files read as Actors).
     public PNPaperShadowMode PaperShadow { get; private set; }
-    // How the ink marks are made: baked into the atlas or live (schema 7; older files read as Baked).
+    // How the ink marks are made: baked into the pages or live (schema 7; older files read as Baked).
     public PNInkMode InkMode { get; private set; }
     // Schema 8 (older files read as: this device's level, the window as the system opened it).
     public PNGroundDetail GroundDetail { get; private set; }

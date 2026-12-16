@@ -154,6 +154,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // Placing and breaking things in a grid world (Docs/SandboxPlan.md G3): both commands go to the world's grid object and the host decides.
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNGridCommands.Place,typeof(PNGridPlaceCommandHandler),()=>new PNGridPlaceCommandHandler(),PNGridCommands.CommandBytes,PNSyncTargets.WorldObject));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNGridCommands.Break,typeof(PNGridBreakCommandHandler),()=>new PNGridBreakCommandHandler(),PNGridCommands.CommandBytes,PNSyncTargets.WorldObject));
+        // TW5 (Docs/ToolWorkPlan.md 4.3): taking a placed thing by hand; the same grid object, the host decides.
+        hub.SyncCommands().Register(new PNSyncCommandDefinition(PNThingPickups.Command,typeof(PNThingPickupCommandHandler),()=>new PNThingPickupCommandHandler(),PNThingPickups.CommandBytes,PNSyncTargets.WorldObject));
         // Containers (Docs/ItemFoundationPlan.md IT2b): a client's moves, with the versions it saw; the test command is test content (RegisterTest).
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.MoveCommand,typeof(PNContainerMoveCommandHandler),()=>new PNContainerMoveCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNDropIds.PickupCommand,typeof(PNDropPickupCommandHandler),()=>new PNDropPickupCommandHandler(),PNSyncLimits.CommandBytes,PNSyncTargets.Session));
@@ -184,7 +186,16 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             hub.GetOrCreate<EveSkillDefinition>().Register(new EveSkillDefinition(entry, new JObject { ["categoryIds"] = new JArray("base:" + category), ["affectedByAttackSpeed"] = entry == EveAttackEntry }));
         }
         hub.Actions().Register(new PNSkillActionDefinition(DamageAction, typeof(PNDamageAction), ValidateEffectAction, PNSkillContextRequirements.Targets).NoView());
+        // One swing of a held tool (Docs/ToolWorkPlan.md TW2; its picture TW3).
+        var toolSwing = new PNSkillActionDefinition(PNToolIds.Action, typeof(PNToolSwingAction), ValidateEffectAction, PNSkillContextRequirements.Direction);
 #if UNITY_5_3_OR_NEWER
+        toolSwing.WithView(PNToolSwingView.Create);
+#else
+        toolSwing.NoView();
+#endif
+        hub.Actions().Register(toolSwing);
+#if UNITY_5_3_OR_NEWER
+        hub.WorkGuards().Register(new PNWorkGuardDefinition(PNWorkGuards.Contents, new PNContentsWorkGuard(), "A thing that holds items is not taken apart, nor is what holds it up."));
         // Work on placed things of a grid world (Docs/SandboxPlan.md): the registered way for a skill to bring things down. Not wired into any existing skill.
         hub.Actions().Register(new PNSkillActionDefinition(WorkAction, typeof(PNWorkAction), ValidateEffectAction, PNSkillContextRequirements.Position).NoView());
         // Puts a locomotion on the skill body for a while (Docs/SandboxPlan.md G12): the registered way for a skill to fly or cross a hole. Not wired into any existing skill.
@@ -275,7 +286,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         {
             var gridDescriptor=new PNGridWorldDescriptor(width,depth,.5f,mapId.ToString(),1);
             worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(worldId+"/v1/"+gridDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(gridDescriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature,PNCarryIds.Feature,PNHeldItemIds.SandboxControls,PNRunFeatures.SkillSync})));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature,PNCarryIds.Feature,PNHeldItemIds.SandboxControls,PNToolIds.Feature,PNRunFeatures.SkillSync})));
         }
         // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>`, so ordinary content and the RulesVersion stay as they are.
         if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
@@ -333,6 +344,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
     {
         var implementation = hub.Actions().Get(data.Id).ImplementationType;
         if (typeof(PNBuffAction).IsAssignableFrom(implementation)) PNBuffAction.Validate(data.Perform, hub);
+        else if (typeof(PNToolSwingAction).IsAssignableFrom(implementation)) PNToolSwingAction.Validate(data, hub);
 #if UNITY_5_3_OR_NEWER
         else if (typeof(PNAreaAction).IsAssignableFrom(implementation)) PNAreaAction.Validate(data.Perform, hub);
         else if (typeof(PNProjectileAction).IsAssignableFrom(implementation)) PNProjectileAction.Validate(data.Perform, hub);
@@ -351,6 +363,8 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
     {
         PNRogueValidation.Validate(hub);
         PNEntityModuleValidation.Validate(hub);
+        // Work, loot, becomes, pickup and tools (Docs/ToolWorkPlan.md TW1), over code and JSON content alike.
+        PNHarvest.Validate(hub);
 #if UNITY_5_3_OR_NEWER
         PNModeCatalog.Validate(hub);
         // A control layout's button sends a registered command to the session (IT6).

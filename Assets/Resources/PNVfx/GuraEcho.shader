@@ -13,6 +13,7 @@ Shader "Project_N/VFX/GuraEcho"
         _Opacity ("Opacity", Float) = 1
         _FxTime ("Action age", Float) = 0
         _Height ("Body height", Float) = .7
+        _ArtPerTexel ("Art pixels under one texel of the puppet's page", Float) = 1
         _Waterline ("Boundary by height only", Float) = 0
         _EdgeLight ("Lit boundary", Float) = 1
         _Fill ("Strength of the inside", Range(0,1)) = 1
@@ -35,6 +36,7 @@ Shader "Project_N/VFX/GuraEcho"
         float4 _MainTex_TexelSize;
 
         CBUFFER_START(UnityPerMaterial)
+        float _ArtPerTexel;
         float _Dissolve;
         float _FromTop;
         float _Opacity;
@@ -108,8 +110,8 @@ Shader "Project_N/VFX/GuraEcho"
             float perMetre = length(fwidth(input.uv * _MainTex_TexelSize.zw)) / max(length(fwidth(input.body)), 1e-6);
             if (_Outline > 0)
             {
-                // The quads carry a clear gutter of 16 texels around the art: the ring has to stay inside it.
-                float2 wide = min(_Outline * perMetre, 14.0) * _MainTex_TexelSize.xy;
+                // The quads carry a clear gutter of 16 art pixels around the art: the ring has to stay inside it.
+                float2 wide = min(_Outline * perMetre, 14.0 / _ArtPerTexel) * _MainTex_TexelSize.xy;
                 float inner = 0, outer = 0;
                 [unroll] for (int i = 0; i < 8; i++)
                 {
@@ -129,7 +131,7 @@ Shader "Project_N/VFX/GuraEcho"
             clip(alpha - .004);
             float light = max(texel.r, max(texel.g, texel.b));
             // The rim of each drawn part, a pixel and a half inside its edge: it keeps the hair, the head and the clothes apart in the water.
-            float2 reach = max(fwidth(input.uv), _MainTex_TexelSize.xy) * 1.6;
+            float2 reach = max(fwidth(input.uv), _MainTex_TexelSize.xy / _ArtPerTexel) * 1.6;
             float inside = min(min(Part(input.uv + float2(reach.x, 0), input.bounds).a, Part(input.uv - float2(reach.x, 0), input.bounds).a),
                 min(Part(input.uv + float2(0, reach.y), input.bounds).a, Part(input.uv - float2(0, reach.y), input.bounds).a));
             float rim = saturate(texel.a - inside);

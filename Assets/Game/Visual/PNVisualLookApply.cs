@@ -3,9 +3,9 @@ using EveEngine;
 using UnityEngine;
 
 // EN: Applies a changed ink or shadow look to the running Hall. The Settings Save raises PNSettingsService.VisualLookChanged; in the Hall this opens the loading cover (a Custom
-//     transition cycle on the same world), rebuilds the atlas set in steps while it is up (PNVisualRuntime.BeginRebuild, driven by PNShaderWarmup.Pump), re-attaches every actor
-//     in one frame and lets the cover lift (the warm-up reports done). In the Title nothing is running: the next content load builds the right set.
-// VI: Áp dụng thay đổi mực/bóng cho Hall đang chạy: màn che, dựng lại bộ atlas theo bước, gắn lại actor, rồi hạ màn che.
+//     transition cycle on the same world), builds the missing pages in steps while it is up (PNVisualRuntime.BeginRebuild, driven by PNShaderWarmup.Pump), re-attaches every actor
+//     in one frame and lets the cover lift (the warm-up reports done). In the Title nothing is running: the next content load builds the right pages.
+// VI: Áp dụng thay đổi mực/bóng cho Hall đang chạy: màn che, dựng các trang còn thiếu theo bước, gắn lại actor, rồi hạ màn che.
 public static class PNVisualLookApply
 {
     public static int Requests { get; private set; }

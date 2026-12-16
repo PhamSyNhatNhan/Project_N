@@ -22,7 +22,7 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
 
     private sealed class WorldDrops
     {
-        public EveWorldContext World; public PNDropList List; public PNGridRandom Random; public bool Saved, Press; public PNGridPlacements Placements; public Action<PNPlacedObject> OnBroke;
+        public EveWorldContext World; public PNDropList List; public PNGridRandom Random; public bool Saved, Press; public PNGridPlacements Placements; public Action<PNPlacedObject> OnBroke; public Action<int, int, PNGroundDefinition> OnDug;
     }
     public EveSessionContext Session { get; }
     private readonly PNContainerService containers;
@@ -65,6 +65,7 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
             catch (FormatException error) { Debug.LogWarning("Drops of " + world.DefinitionId + " were not restored: " + error.Message); }
         }
         if (placements != null) { w.OnBroke = placed => Broken(w, placed); placements.Broke += w.OnBroke; }
+        if (placements?.Ground != null) { w.OnDug = (gx, gz, material) => Dug(w, gx, gz, material); placements.Ground.Dug += w.OnDug; }
         worlds[world.InstanceId] = w;
         return w.List;
     }
@@ -72,6 +73,7 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
     {
         if (world == null || !worlds.TryGetValue(world.InstanceId, out var w)) return;
         if (w.Placements != null && w.OnBroke != null) w.Placements.Broke -= w.OnBroke;
+        if (w.Placements?.Ground != null && w.OnDug != null) w.Placements.Ground.Dug -= w.OnDug;
         worlds.Remove(world.InstanceId);
     }
     public PNDropList ListOf(EveWorldContext world) => world != null && worlds.TryGetValue(world.InstanceId, out var w) ? w.List : null;
@@ -123,8 +125,40 @@ public sealed class PNDropService : IDisposable, IPNGridSaveSection, IPNDropEndp
     {
         var loot = placed.Definition.Settings.Loot; if (loot == null) return;
         var data = PNGridWorldController.Find(w.World)?.Data; float cell = data?.CellSize ?? 1f;
-        var at = new Vector3((placed.X + placed.CellsX * .5f) * cell, 0, (placed.Z + placed.CellsZ * .5f) * cell);
-        Roll(w.World, EveId.Parse(loot), at, null);
+        Give(w, loot, placed.Definition.Id, false, new Vector3((placed.X + placed.CellsX * .5f) * cell, 0, (placed.Z + placed.CellsZ * .5f) * cell));
+    }
+    // TW4: a layer of ground was dug away.
+    private void Dug(WorldDrops w, int gx, int gz, PNGroundDefinition material)
+    {
+        if (material.Loot == null) return;
+        float side = w.Placements.Data.GroundFactor * w.Placements.Data.CellSize;
+        Give(w, material.Loot, material.Id, true, new Vector3((gx + .5f) * side, 0, (gz + .5f) * side));
+    }
+    private void Give(WorldDrops w, PNThingLoot loot, EveId from, bool ground, Vector3 at)
+    {
+        if (loot.Kind == PNThingLootKind.Table) { Roll(w.World, loot.Id, at, null); return; }
+        Rolled++;
+        foreach (var stack in PNHarvest.Roll(Session.Registry, loot, from, ground, n => w.Random.NextInt(n))) Place(w, stack, at, null, 0, false);
+    }
+
+    // TW5: what a bare hand took goes straight into that player's bag; what does not fit (or a person without a bag) leaves it on the ground at the place. A table's `share` is not asked: the hand that took
+    // the thing gets what it gives. Returns how many items went into the bag.
+    public int Hand(EveWorldContext world, long owner, PNThingLoot loot, EveId from, Vector3 at)
+    {
+        if (loot == null || world == null || !worlds.TryGetValue(world.InstanceId, out var w)) return 0;
+        Rolled++; int taken = 0; string person = PNPlayerDirectories.Current.PlayerIdOf(owner); var bag = person == null ? default : PNContainerService.BagOf(person, world);
+        if (person != null) containers.OpenIn(bag, world);
+        foreach (var stack in PNHarvest.Roll(Session.Registry, loot, from, false, n => w.Random.NextInt(n)))
+        {
+            int left = stack.Count;
+            if (person != null && containers.World != null)
+            {
+                var result = containers.World.Apply(new PNItemTransaction(new PNItemAdd(bag, stack, -1, partial: true)));
+                if (result.Ok) left = result.Leftovers.Sum(x => x.Count);
+            }
+            taken += stack.Count - left; if (left > 0) Place(w, stack.WithCount(left), at, null, 0, false);
+        }
+        return taken;
     }
 
     // A player throws items out of their sandbox bag in front of them (the host checks the bag is theirs).

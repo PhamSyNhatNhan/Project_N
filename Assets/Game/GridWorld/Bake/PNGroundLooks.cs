@@ -55,8 +55,8 @@ public static class PNGroundLooks
 
     private static PNGroundBaker.Look Build(EveRegistryHub registry, PNGroundDefinition definition, int size)
     {
-        PNGroundInkDefinition ink = null;
-        if (definition.Look.Ink.IsValid && !registry.GroundInks().TryGet(definition.Look.Ink, out ink)) throw new InvalidDataException("ink " + definition.Look.Ink + " is not registered");
+        PNInkDefinition ink = null;
+        if (definition.Look.Ink.IsValid && !PNInks.TryFind(registry, definition.Look.Ink, out ink)) throw new InvalidDataException("ink " + definition.Look.Ink + " is not registered");
         var loaded = new List<Texture2D>();
         try
         {

@@ -11,7 +11,7 @@ using UnityEngine;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
-//: baked ink atlas vs the dynamic shader. Frames, load-time/memory numbers, and a GPU timing table (dynamic vs baked, overlap shadow off/on).
+//: baked ink pages vs the dynamic shader. Frames, load-time/memory numbers, and a GPU timing table (dynamic vs baked, overlap shadow off/on).
 public static class PNVisualBakeCheck
 {
     private const string Output = "G:/ProjectN_Camera/VisualGpu/Bake";
@@ -26,24 +26,6 @@ public static class PNVisualBakeCheck
         catch (Exception e) { File.WriteAllText(Output + "/result.txt", e.ToString()); UnityEngine.Debug.LogException(e); EditorApplication.Exit(1); }
     }
 
-    // Look tuning: one frame per (stroke softness, hatch strength) at game scale, plus the dynamic reference, into Bake/Sweep.
-    public static void Sweep()
-    {
-        Directory.CreateDirectory(Output + "/Sweep");
-        try
-        {
-            using (var rig = new Rig(false, 1, W, H)) { rig.Camera.orthographicSize = 2.04f; PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; rig.Actors[0].Tick(0); Shot(rig, "Sweep/dynamic", new Rect(0, 0, W, H)); }
-            foreach (var aa in new[] { .2f, .35f, .5f, .75f }) foreach (var hatch in new[] { 1f, .95f, .8f })
-            {
-                var preset = PNInkBake.Preset.Strong; preset.Hatch = hatch; PNInkBake.Current = preset; PNInkBake.HatchSoftness = aa;
-                using (var rig = new Rig(true, 1, W, H)) { rig.Camera.orthographicSize = 2.04f; PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; rig.Actors[0].Tick(0); Shot(rig, "Sweep/b" + aa + "_h" + hatch.ToString("F2"), new Rect(0, 0, W, H)); }
-            }
-            PNInkBake.Current = PNInkBake.Preset.Strong; PNInkBake.HatchSoftness = 1; PNVisualPaperSettings.BakeInk = true;
-            File.WriteAllText(Output + "/Sweep/done.txt", "ok"); EditorApplication.Exit(0);
-        }
-        catch (Exception e) { File.WriteAllText(Output + "/Sweep/done.txt", e.ToString()); UnityEngine.Debug.LogException(e); EditorApplication.Exit(1); }
-    }
-
     internal static EveRegistryHub Hub()
     {
         string root = Application.dataPath + "/StreamingAssets/BaseContent"; PNVisualPacks.Set("project_n", root);
@@ -52,7 +34,7 @@ public static class PNVisualBakeCheck
     }
     internal static void StrongDynamic(Material m)
     {
-        m.SetFloat("_PaperStrength", .025f); m.SetFloat("_OutlineWidth", .55f); m.SetFloat("_ShadowStrength", 0); m.SetFloat("_DrawnAmount", 1); m.SetFloat("_DryInk", .9f);
+        m.SetFloat("_PaperStrength", .025f); m.SetFloat("_OutlineWidth", .55f); m.SetFloat("_DrawnAmount", 1); m.SetFloat("_DryInk", .9f);
         m.SetFloat("_HatchStrength", .95f); m.SetFloat("_HatchCoverage", 1); m.SetFloat("_PigmentStrength", .30f); m.SetFloat("_LineWobble", .7f); m.SetFloat("_LooseOutline", .32f); m.SetFloat("_DryFiber", .12f);
         m.SetVector("_OverlapOffset", new Vector4(2, -3.6f, 0, 0)); m.SetFloat("_OverlapSoftness", .8f);
     }
@@ -70,8 +52,8 @@ public static class PNVisualBakeCheck
             Camera.transform.position = new Vector3(0, 0, -5); Camera.clearFlags = CameraClearFlags.SolidColor; Camera.backgroundColor = new Color(.05f, .06f, .10f, 1);
             cg.AddComponent<UniversalAdditionalCameraData>().SetRenderer(1);
             Target = new RenderTexture(rw, rh, 24); Target.Create(); Camera.targetTexture = Target;
-            var sw = Stopwatch.StartNew(); var atlas = PNVisualRuntime.AtlasFor(Hub); LoadMs = sw.Elapsed.TotalMilliseconds;
             var appearance = Hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starweaver"));
+            var sw = Stopwatch.StartNew(); PNVisualRuntime.PageFor(Hub, appearance, !bake); LoadMs = sw.Elapsed.TotalMilliseconds;
             for (int i = 0; i < count; i++)
             {
                 var go = new GameObject("Starweaver " + i); SceneManager.MoveGameObjectToScene(go, Scene);
@@ -111,23 +93,23 @@ public static class PNVisualBakeCheck
         double dynLoad, bakLoad; int dynW, dynH, bakW, bakH, images; long dynBytes, bakBytes;
         using (var rig = new Rig(false, 1, 768, 1024))
         {
-            var atlas = PNVisualRuntime.AtlasFor(rig.Hub); dynLoad = rig.LoadMs; dynW = atlas.Texture.width; dynH = atlas.Texture.height; images = atlas.ImageCount; dynBytes = (long)dynW * dynH * 4;
-            Require(!atlas.Baked, "dynamic atlas is not baked");
+            var page = rig.Actors[0].Page; dynLoad = rig.LoadMs; dynW = page.Texture.width; dynH = page.Texture.height; images = page.ImageCount; dynBytes = (long)dynW * dynH * 4;
+            Require(page.Live, "the dynamic page is not baked");
             rig.Camera.orthographicSize = .68f; rig.Camera.transform.position = new Vector3(.02f, .48f, -5); PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; rig.Actors[0].Tick(0);
             dynClose = Shot(rig, "dynamic_close", new Rect(0, 0, 768, 1024));
         }
         using (var rig = new Rig(true, 1, 768, 1024))
         {
-            var atlas = PNVisualRuntime.AtlasFor(rig.Hub); bakLoad = rig.LoadMs; bakW = atlas.Texture.width; bakH = atlas.Texture.height; bakBytes = (long)bakW * bakH * 4;
-            Require(atlas.Baked && atlas.ImageCount == images, "baked atlas holds the same images");
+            var page = rig.Actors[0].Page; bakLoad = rig.LoadMs; bakW = page.Texture.width; bakH = page.Texture.height; bakBytes = (long)bakW * bakH * 4;
+            Require(page.Baked && page.ImageCount == images && bakW == dynW && bakH == dynH, "the baked page holds the same images in the same places");
             Require(rig.Actors[0].Renderer.sharedMaterial.IsKeywordEnabled("PN_BAKED"), "material has PN_BAKED");
             rig.Camera.orthographicSize = .68f; rig.Camera.transform.position = new Vector3(.02f, .48f, -5); PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; rig.Actors[0].Tick(0);
             bakClose = Shot(rig, "baked_close", new Rect(0, 0, 768, 1024));
         }
-        sb.AppendLine("images " + images + " | atlas dynamic " + dynW + "x" + dynH + " (" + dynBytes / 1048576.0 + " MB) | baked " + bakW + "x" + bakH + " (" + bakBytes / 1048576.0 + " MB)");
-        sb.AppendLine("atlas build (load) ms: dynamic " + dynLoad.ToString("F0") + " | baked " + bakLoad.ToString("F0") + " (Editor batch, includes PNG decode + pack)");
+        sb.AppendLine("images " + images + " | page dynamic " + dynW + "x" + dynH + " (" + dynBytes / 1048576.0 + " MB) | baked " + bakW + "x" + bakH + " (" + bakBytes / 1048576.0 + " MB)");
+        sb.AppendLine("page build (load) ms: dynamic " + dynLoad.ToString("F0") + " | baked " + bakLoad.ToString("F0") + " (Editor batch, includes PNG decode + pack)");
         double madClose = Mad(dynClose, bakClose); sb.AppendLine("close-up mean abs diff dynamic vs baked (per covered pixel, 0-255): " + madClose.ToString("F1"));
-        Require(bakW <= PNVisualAtlas.MaxSize && bakH <= PNVisualAtlas.MaxSize, "baked atlas fits one page");
+        Require(bakW <= PNVisualPage.MaxSize && bakH <= PNVisualPage.MaxSize, "a page is within its limit");
         using (var rig = new Rig(false, 1, W, H))
         {
             rig.Camera.orthographicSize = 2.04f; PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; rig.Actors[0].Tick(0); dynGame = Shot(rig, "dynamic_game", new Rect(0, 0, 1920, 1080));

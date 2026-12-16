@@ -175,7 +175,7 @@ internal sealed class PNInteractionListView : IDisposable
         var entries = scanner.Entries;
         root.style.display = show && entries.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
         var key = new StringBuilder().Append(PNLocalization.Revision).Append(owner.ShowMobileControls).Append(controls.UsingGamepad);
-        for (int i = 0; i < entries.Count; i++) key.Append('|').Append(entries[i].Item.Target).Append(entries[i].LabelKey).Append(entries[i].Usable).Append(i == scanner.Selected);
+        for (int i = 0; i < entries.Count; i++) key.Append('|').Append(entries[i].Key).Append(entries[i].LabelKey).Append(entries[i].Usable).Append(i == scanner.Selected);
         if (key.ToString() != signature) { signature = key.ToString(); Rebuild(); }
         root.style.opacity = Time.unscaledTime - refused < .12f ? .55f : 1f;
     }
@@ -191,7 +191,7 @@ internal sealed class PNInteractionListView : IDisposable
             if (i == scanner.Selected) row.AddToClassList("pn-interact-row-selected");
             if (!entry.Usable) row.AddToClassList("pn-interact-row-dim");
             if (i == scanner.Selected && entry.Usable && !mobile) { var key = new Label(controls.KeyLabel) { pickingMode = PickingMode.Ignore }; key.AddToClassList("pn-interact-key"); row.Add(key); }
-            var label = new Label(PNLocalization.Text(entry.LabelKey)) { pickingMode = PickingMode.Ignore }; label.AddToClassList("pn-interact-label"); row.Add(label);
+            var label = new Label(entry.Text(game?.Session?.Registry)) { pickingMode = PickingMode.Ignore }; label.AddToClassList("pn-interact-label"); row.Add(label);
             // A gate shows the icon of the kind of room behind it in place of the star (placeholder art, Resources/UI/Icons/RoomKinds); every other entry keeps the star.
             var kindIcon = PNRoomInteractions.KindIcon(entry.LabelKey);
             if (kindIcon != null) { var icon = new VisualElement { name = "interact-kind-icon", pickingMode = PickingMode.Ignore }; icon.AddToClassList("pn-interact-icon"); icon.style.backgroundImage = kindIcon; row.Add(icon); }

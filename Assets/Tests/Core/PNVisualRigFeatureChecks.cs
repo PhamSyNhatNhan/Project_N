@@ -45,8 +45,8 @@ public static partial class PNVisualEditorChecks
         var hub = LoadWithDocuments(baseDirectory, ("creature", creatureJson));
         try
         {
-            var atlas = PNVisualRuntime.AtlasFor(hub);
-            Require(atlas.ImageCount == 16 && atlas.Texture != null, "the atlas packs the 10 humanoid and the 6 creature PNGs (" + atlas.ImageCount + ")"); checks++;
+            var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:creature_test")), false);
+            Require(page.ImageCount == 6, "the page holds the 6 PNGs of the creature (" + page.ImageCount + ")"); checks++;
             var rigDef = hub.Get<PNVisualRigDefinition>().Get(EveId.Parse("project_n:creature_test"));
             Require(!rigDef.Extends.HasValue && rigDef.Resolve(id => hub.Get<PNVisualRigDefinition>().Get(id)).Bones.Count == 13, "the creature rig has its own 13 bones and extends nothing"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(0f, .3f, -5f);
@@ -72,7 +72,7 @@ public static partial class PNVisualEditorChecks
             actor.SetFacingLeft(true); actor.Tick(.01f); stage.Capture(outputDirectory + "/left.png"); var left = PaintedCentroid(stage);
             Require(Mathf.Abs((right.x - Stage.Size * .5f) + (left.x - Stage.Size * .5f)) < 14f, "facing left mirrors the picture about the centre (" + right.x + " vs " + left.x + ")"); checks++;
             actor.SetFacingLeft(false);
-            // the same atlas flavour flip as the settings do: the mesh and the vertex count stay
+            // the same page flavour flip as the settings do: the mesh and the vertex count stay
             int vertices = actor.Mesh.vertexCount; actor.KeyActor = !actor.KeyActor; actor.KeyActor = !actor.KeyActor;
             Require(actor.Mesh.vertexCount == vertices && actor.QuadCount == 8, "a Rebind keeps the mesh"); checks++;
             // no allocation per frame
@@ -141,7 +141,7 @@ public static partial class PNVisualEditorChecks
             var hubB = LoadWithDocuments(baseDirectory, ("creature", WithoutDynamics().ToString())); var actorB = SpawnAppearance(stage, hubB, "project_n:creature_test", out rootB, 20f);
             var hubC = LoadWithDocuments(baseDirectory, ("creature", WithoutSkin().ToString())); var actorC = SpawnAppearance(stage, hubC, "project_n:creature_test", out rootC, 40f);
             var hubD = LoadWithDocuments(baseDirectory, ("creature", WithoutLattice().ToString())); var actorD = SpawnAppearance(stage, hubD, "project_n:creature_test", out rootD, 60f);
-            // the full creature is made LAST: the atlas of the visual runtime belongs to the most recent content, so a frame can only show the actor made with it
+            // every actor holds the page of its own content, so all four keep drawing
             var hubA = LoadWithDocuments(baseDirectory, ("creature", json)); var actorA = SpawnAppearance(stage, hubA, "project_n:creature_test", out rootA);
             var all4 = new[] { actorA, actorB, actorC, actorD };
             Require(actorA.Mesh.vertexCount == actorB.Mesh.vertexCount && actorA.Mesh.vertexCount == actorC.Mesh.vertexCount && actorA.Mesh.vertexCount == actorD.Mesh.vertexCount, "the four variants have the same mesh size"); checks++;

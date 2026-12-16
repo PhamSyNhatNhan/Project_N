@@ -8,7 +8,7 @@ using EveEngine;
 using UnityEditor;
 using UnityEngine;
 
-//: the visual atlas preload (chunked bake under the loading cover) and the warm-up registration of the visual shaders.
+//: the preload of the puppets' pages (chunked bake under the loading cover) and the warm-up registration of the visual shaders.
 public static class PNVisualPreloadCheck
 {
     private const string Output = "G:/ProjectN_Camera/VisualGpu/Preload";
@@ -55,23 +55,29 @@ public static class PNVisualPreloadCheck
             var sw = Stopwatch.StartNew(); bool done = PNVisualRuntime.PreloadStep(6); double ms = sw.Elapsed.TotalMilliseconds; frames++; worst = Math.Max(worst, ms); sum += ms;
             if (done) break; monotonic &= PNVisualRuntime.PreloadDone >= last; last = PNVisualRuntime.PreloadDone; if (frames > 1000) throw new Exception("preload never finished");
         }
-        sb.AppendLine("preload: " + total + " images in " + frames + " steps, total " + sum.ToString("F0") + " ms, longest step " + worst.ToString("F0") + " ms (budget 6 ms + one image; the last step also packs)");
+        sb.AppendLine("preload: " + total + " images in " + frames + " steps, total " + sum.ToString("F0") + " ms, longest step " + worst.ToString("F0") + " ms (budget 6 ms + one image; the first picture of an appearance also packs)");
         Require(frames >= 3 && monotonic, "the bake is spread over several steps");
         Require(!PNVisualRuntime.PreloadActive, "the preload is finished");
-        var atlas = PNVisualRuntime.AtlasFor(hub);
-        Require(atlas.Baked && atlas.ImageCount == total, "AtlasFor returns the preloaded, baked atlas (" + atlas.ImageCount + " images)");
-        Require(ReferenceEquals(atlas, PNVisualRuntime.AtlasFor(hub)), "a second call returns the same atlas, no rebuild");
-        // the same content built in one go gives the same layout
-        var reference = PNVisualAtlas.Build(hub.Get<PNVisualPartDefinition>().Snapshot().Values.Select(p => new System.Collections.Generic.KeyValuePair<string, string>(p.Id.Namespace, p.Image)), true);
-        PNVisualPartDefinition any = hub.Get<PNVisualPartDefinition>().Snapshot().Values.First(p => p.Id.ToString().Contains("starweaver"));
-        Require(atlas.TryGet(any.Id.Namespace, any.Image, out var uvA, out var sizeA) && sizeA.x > 0, "a Starweaver part is in the atlas with its original size");
-        reference.Dispose();
+        var appearances = hub.Get<PNVisualAppearanceDefinition>().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList(); int made = PNVisualPage.All.Count;
+        Require(made == appearances.Count && appearances.Sum(x => PNVisualPage.ImagesOf(hub, x).Count) == total, "one baked page for each of the " + appearances.Count + " appearances, every picture counted (" + made + " pages, " + total + " pictures)");
+        foreach (var each in appearances)
+        {
+            var page = PNVisualRuntime.PageFor(hub, each, false);
+            Require(page.Baked && page.Alive && page.Leases == 1 && page.ImageCount == PNVisualPage.ImagesOf(hub, each).Count && ReferenceEquals(page, PNVisualRuntime.PageFor(hub, each, false)), each.Id + ": PageFor returns the preloaded page, held by the session");
+        }
+        Require(PNVisualPage.All.Count == made, "asking for a preloaded page builds nothing");
+        var star = hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starweaver"));
+        var any = hub.Get<PNVisualPartDefinition>().Snapshot().Values.First(p => p.Id.ToString().Contains("starweaver"));
+        Require(PNVisualRuntime.PageFor(hub, star, false).TryGet(any.Id.Namespace, any.Image, out _, out var size) && size.x > 0, "a Starweaver part is on the Starweaver's page with its original size");
 
-        // ---- an actor binding during a preload finishes it ----
-        PNVisualRuntime.Release(); PNVisualRuntime.BeginPreload(hub); PNVisualRuntime.PreloadStep(1);
+        // ---- an actor binding during a preload finishes its own page, not the rest ----
+        PNVisualRuntime.Release(); Require(PNVisualPage.All.Count == 0, "Release leaves no page behind");
+        PNVisualRuntime.BeginPreload(hub); PNVisualRuntime.PreloadStep(.01);
         Require(PNVisualRuntime.PreloadActive && PNVisualRuntime.PreloadDone > 0, "a preload under way");
-        var forced = PNVisualRuntime.AtlasFor(hub);
-        Require(!PNVisualRuntime.PreloadActive && forced.Baked && forced.ImageCount == total, "AtlasFor finishes a running preload at once (an actor spawned before the cover ended)");
+        var forced = PNVisualRuntime.PageFor(hub, appearances[appearances.Count - 1], false);
+        Require(forced.Alive && PNVisualRuntime.PreloadActive, "PageFor finishes the one page an early actor needs, the preload goes on");
+        while (!PNVisualRuntime.PreloadStep(6)) { }
+        Require(PNVisualRuntime.PreloadDone == PNVisualRuntime.PreloadTotal && PNVisualPage.All.Count == appearances.Count && ReferenceEquals(forced, PNVisualRuntime.PageFor(hub, forced.Appearance, false)), "and makes each page once");
         // ---- Release during a preload, and an empty hub ----
         PNVisualRuntime.Release(); PNVisualRuntime.BeginPreload(hub); PNVisualRuntime.Release();
         Require(!PNVisualRuntime.PreloadActive, "Release cancels a running preload");

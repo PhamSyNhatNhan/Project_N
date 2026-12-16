@@ -21,6 +21,12 @@ public static class PNItemUseIds
     public static readonly EveId EquipmentSource = EveId.Parse("project_n:equipment");
 }
 
+public static class PNItemUseLimits
+{
+    public const float MaxTime = 10f, MaxCooldown = 600f, MinReach = 0.5f, MaxReach = 12f, DefaultReach = 4f;
+    public const int MaxConsume = 99, MaxOperations = 4, MaxModifiers = 8;
+}
+
 // Sorting the slots from `from` on (a bag keeps its quick bar): equal stacks are put together, then the stacks stand in item order with no gaps. Only moves, applied by the same gate.
 public static class PNItemSort
 {

@@ -75,7 +75,8 @@ public sealed partial class PNSkillInvocation
 {
     // `point` names the decision; `compute` is the skill's own choice; `validate` (optional) is the skill's rule for a value a remote owner proposed (game rules only: the framework already checked the
     // value is well formed and, for an entity, that it exists and is within `reach`). `reach` is the planar distance from the skill's entity an entity value must be within (metres; unlimited by default).
-    public T Choose<T>(string point, Func<T> compute, Func<T, bool> validate = null, float reach = float.PositiveInfinity)
+    // `otherwise` (optional): what the authority takes for a remote owner whose choice did not come or was refused, for a choice only the owner's machine can make (where a mouse points); without it: `compute`.
+    public T Choose<T>(string point, Func<T> compute, Func<T, bool> validate = null, float reach = float.PositiveInfinity, Func<T> otherwise = null)
     {
         if (!PNSkillDecisions.IsValidPoint(point)) throw new ArgumentException("A decision point is named with lowercase letters, digits and underscores (at most " + PNSkillDecisions.MaxPointLength + ").", nameof(point));
         if (!PNSkillDecisions.IsSupported(typeof(T))) throw new NotSupportedException("A decision value is a bool, int, string or PNStat, not " + typeof(T).Name + ".");
@@ -93,7 +94,7 @@ public sealed partial class PNSkillInvocation
             {
                 var source = IsEnded || skill == null ? null : skill.DecisionSource;
                 if (source != null && source.TryTake(CastKey, point, out var token) && PNSkillDecisions.TryDecode<T>(token, skill, reach, source.ReachSlack, out var proposed) && (validate == null || validate(proposed))) return proposed;
-                return compute();
+                return otherwise != null && source != null && source.OwnerIsRemote ? otherwise() : compute();
             }
             default: return compute();
         }

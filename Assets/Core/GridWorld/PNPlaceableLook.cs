@@ -12,7 +12,7 @@ using Newtonsoft.Json.Linq;
 //     - size: the picture's width and height in metres (it stands up toward the camera like a puppet); pivot: where its bottom centre stands, metres from the default point (the middle of the
 //       footprint's edge nearest the camera), turned with the thing; lift: raised by so much; top: the height of this thing's top surface in its picture (what stands on its top is lifted by it);
 //       bob: a slow up-and-down in the shader, its phase from the thing's id; flat: lies on the ground instead of standing (a rug), drawn see-through before the puppets.
-//     - ink (PL4b, plan 3.15): the registered placeable ink the pictures are baked with when the atlas is built (always baked, like the ground); without the field DefaultInk, null = no ink.
+//     - ink (PL4b, plan 3.15): the ink (shared registry `inks`) the pictures are baked with when the atlas is built (always baked, like the ground); without the field DefaultInk, null = no ink.
 //     - hatch (plan 10.28): true = the ink's hatching lines are drawn on this thing (as strong as the ink's `hatch` number); absent or false = none, the other marks stay. Refused as true with "ink": null.
 //     - models (PL4c, plan 3.16), instead of pictures: one 3D model per style, really turned (rotate none or four, default four; flip is refused; a style is ONE model, not four). A model is
 //       "models/crate.glb" (glTF .glb or .gltf inside a pack, "ns:path" names the pack) or {"bundle": key or "ns:key", "asset": name} (a Unity asset bundle of the pack's asset catalogue, PC only).
@@ -90,7 +90,7 @@ public sealed class PNPlaceableLook
     // PL4c: the models of a 3D look ([style]); empty for a picture look (and Styles is empty for a model look).
     public IReadOnlyList<PNLookModel> Models { get; }
     public bool IsModel => Models.Count > 0;
-    // The placeable ink its pictures are baked with; not valid (default) when the look has `"ink": null`.
+    // The ink its pictures are baked with; not valid (default) when the look has `"ink": null`.
     public EveId Ink { get; }
     // Whether the ink's hatching lines are drawn on it (default no: large plain things look busy with them).
     public bool Hatch { get; }
@@ -100,7 +100,7 @@ public sealed class PNPlaceableLook
     // (only the slanted shadow, like a puppet: the user found two shadows odd, plan 10.29), false = 0 and 0, {"cast": 0..2 (default 1), "foot": 0..2 (default 0)}. A flat look has no shadow and refuses the field.
     public double ShadowCast { get; } = 1;
     public double ShadowFoot { get; }
-    public static readonly EveId DefaultInk = EveId.Parse("project_n:ink.placeable");
+    public static readonly EveId DefaultInk = PNInkIds.Placeable;
 
     private static readonly string[] Fields = { "pictures", "rotate", "size", "pivot", "lift", "top", "bob", "flat", "ink", "hatch", "models", "shadow", "perspective" };
 
@@ -166,7 +166,7 @@ public sealed class PNPlaceableLook
         var ink = obj["ink"];
         if (ink == null) Ink = DefaultInk;
         else if (ink.Type == JTokenType.Null) Ink = default;
-        else if (ink.Type != JTokenType.String || !EveId.TryParse((string)ink, out var inkId) || !inkId.IsValid) throw new FormatException("look ink is a placeable ink id or null.");
+        else if (ink.Type != JTokenType.String || !EveId.TryParse((string)ink, out var inkId) || !inkId.IsValid) throw new FormatException("look ink is an ink id or null.");
         else Ink = inkId;
         if (obj["hatch"] != null && obj["hatch"].Type != JTokenType.Boolean) throw new FormatException("look hatch is true or false.");
         Hatch = obj["hatch"] != null && (bool)obj["hatch"];

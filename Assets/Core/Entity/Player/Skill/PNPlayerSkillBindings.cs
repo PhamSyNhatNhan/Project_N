@@ -43,6 +43,9 @@ public partial class PNPlayerSkill
     {
         if(Bindings==null||!Bindings.TryGet(slot,out _))return false;
         if(phase!=PNSkillInputPhase.Canceled&&(!CanInput||!isActiveAndEnabled||bindingNeutral.Contains(slot)))return true;
+#if UNITY_5_3_OR_NEWER
+        if(phase!=PNSkillInputPhase.Canceled&&PointerTaken&&ctx.control?.device is Mouse)return true;
+#endif
         var interaction=ctx.interaction is PNRepeatInteraction?PNSkillInteraction.Repeat:ctx.interaction is HoldInteraction?PNSkillInteraction.Hold:ctx.interaction is SlowTapInteraction?PNSkillInteraction.SlowTap:PNSkillInteraction.Tap;
         RequestSlot(slot,new PNSkillInputEvent(phase,interaction));return true;
     }

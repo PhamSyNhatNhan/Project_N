@@ -10,7 +10,7 @@ using UnityEngine;
 //     A picture that cannot be read (missing file, not a PNG) is said once and every definition naming it is drawn as the placeholder marker (a mod's mistake must not stop the game); the base content
 //     is checked by the smoke suite instead. Nothing here is sent or saved.
 //     Ink (PL4b, plan 3.15): an entry is a picture WITH the ink of the look that names it, so one picture used with two inks is baked twice. A picture is always baked when it is loaded (like the
-//     ground, never live): PNInkBake.BakeCopy with the look's registered placeable ink, its strokes sized like the puppets' (the picture's pixels per metre against the puppet art's, times the ink's
+//     ground, never live): PNInkBake.BakeCopy with the look's registered ink, its strokes sized like the puppets' (the picture's pixels per metre against the puppet art's, times the ink's
 //     `scale`). The baked copy is larger by a border on every side so the marks can leave the silhouette; TryGet returns how much (Grow) so the quad grows by the same share. A look with
 //     `"ink": null` is packed as it is. An ink that is not registered is said once and the picture is packed without ink.
 //     A thin picture is ENLARGED to about StrokePixelsPerMetre and kept that size (plan 10.26): hatching lines are 18 mm apart, so a picture of 64 px/m averaged them away when its bake was halved
@@ -119,9 +119,9 @@ public static class PNPlaceableLooks
     {
         grows[entry.Key] = Vector2.zero;
         if (!entry.Ink.IsValid) return texture;
-        if (!registry.PlaceableInks().TryGet(entry.Ink, out var ink))
+        if (!PNInks.TryFind(registry, entry.Ink, out var ink))
         {
-            if (warned.Add("ink|" + entry.Ink)) Debug.LogWarning("Placeable ink " + entry.Ink + " is not registered; pictures that name it are drawn without ink.");
+            if (warned.Add("ink|" + entry.Ink)) Debug.LogWarning("Ink " + entry.Ink + " is not registered; pictures that name it are drawn without ink.");
             return texture;
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();

@@ -1,66 +1,68 @@
 #if UNITY_5_3_OR_NEWER
 using UnityEngine;
 
-// EN: Bakes the marks of the ink look that are fixed to an image (grain, wash, dry ink, hatching, ghost trace, broken contour, cut-edge ink) into a copy of that image, once, when the
-//     visual atlas is built (clone trial). The copy is larger by `Border` transparent pixels on every side so the marks can leave the silhouette. Runs on the GPU with Hidden/PN/VisualInkBake and
-//     reads the result back, so a mod's PNG (the atlas is packed at load, never in the Editor) gets the same look. The same call serves other 2D sprites (world art) later.
-// VI: Nướng các nét cố định theo ảnh (hạt, loang, mực khô, gạch xiên, viền) vào bản sao của ảnh, một lần khi dựng atlas. Bản sao lớn hơn `Border` pixel trong suốt mỗi phía.
+// EN: Draws the marks of the ink look that are fixed to an image (grain, wash, dry ink, hatching, ghost trace, broken contour, cut-edge ink) into a copy of that image, once, on the GPU with
+//     Hidden/PN/VisualInkBake: the pages of the puppets (PNVisualPage), the grounds and the pictures of placed things. It happens at run time, so a mod's PNG gets the same look. The copy has
+//     `Border` transparent pixels on every side so the marks can leave the silhouette.
+// VI: Vẽ các nét cố định theo ảnh (hạt, loang, mực khô, gạch xiên, viền) vào bản sao của ảnh, một lần, trên card hình. Bản sao có viền `Border` pixel trong suốt mỗi phía.
 public static class PNInkBake
 {
     public const int Border = 16;                    // = PNVisualActor's geometry gutter: the actor already reads this much outside the source rect
     public const float ReferenceScale = 6.17f;        // art pixels per screen pixel at the reference game scale (1630 px/m art, about 264 px/m on a 1080p screen)
-    private static Material material;
 
     public struct Preset
     {
         public float Paper, PaperScale, Outline, Sketch, Drawn, DryInk, Hatch, HatchCoverage, Pigment, Wobble, Loose, DryFiber;
         public Color Ink;
-        // The "Strong Ink" values the user chose (clone README).
-        public static Preset Strong => new Preset { Paper = .025f, PaperScale = 3, Outline = .55f, Sketch = .12f, Drawn = 1, DryInk = .9f, Hatch = .95f, HatchCoverage = 1, Pigment = .30f, Wobble = .7f, Loose = .32f, DryFiber = .12f, Ink = new Color(.16f, .12f, .20f, 1) };
     }
-    // Tuned by eye against the dynamic shader at game scale (G:\ProjectN_Camera\VisualGpu\Bake\Sweep): the dynamic hatching reads crisper than the analytic softness suggests (and the atlas has no mips), so
-    // the baked strokes use a softness of .75 and hatch strength .8 (hat-interior luminance spread 8.8 vs 8.8 of the dynamic Strong shader; see HANDOFF).
-    public static Preset Current = WithHatch(Preset.Strong, .8f);
-    public static float HatchSoftness = .75f;         // multiplies the stroke softness of the hatching (1 = one screen pixel at the reference scale)
-    private static Preset WithHatch(Preset p, float hatch) { p.Hatch = hatch; return p; }
+    // Tuned by eye (grounds, pictures of placed things). The puppets have their own number: their pages are drawn down through mips (IK2b), which softens a stroke once more.
+    public const float HatchSoftness = .75f;         // multiplies the stroke softness of the hatching (1 = one screen pixel at the reference scale)
+    public const float PuppetHatchSoftness = 1f;      // one screen pixel at the game scale, as the live ink draws it
 
-    // Returns a new readable texture of (w + 2 Border) x (h + 2 Border). The source is not modified or destroyed.
-    public static Texture2D Bake(Texture2D source, int border = Border)
+    // ---- GPU helpers of the puppets' pages (PNVisualPage): nothing is read back ----
+    public static RenderTexture Temporary(int width, int height, UnityEngine.Experimental.Rendering.GraphicsFormat format)
+    { var t = RenderTexture.GetTemporary(width, height, 0, format); t.filterMode = FilterMode.Bilinear; t.wrapMode = TextureWrapMode.Clamp; return t; }
+    public static void Clear(RenderTexture target) { var previous = RenderTexture.active; for (int level = 0; level < target.mipmapCount; level++) { Graphics.SetRenderTarget(target, level); GL.Clear(false, true, Color.clear); } RenderTexture.active = previous; }
+    // Set by a check: use the drawing path even where the card can copy (OpenGL ES 3.0 phones cannot).
+    public static bool NoCopy;
+    // Puts `part` of `source` (texels) at (x, y) of `target`, texel for texel. `sourceLevel`, `level`: the mip level read and written (part, x and y count in texels of those levels).
+    public static void Place(Texture source, RectInt part, RenderTexture target, int x, int y, int sourceLevel = 0, int level = 0)
     {
-        if (source == null) throw new System.ArgumentNullException(nameof(source));
-        if (material == null)
-        {
-            var shader = Resources.Load<Shader>("PNInkBake"); if (shader == null) shader = Shader.Find("Hidden/PN/VisualInkBake");
-            if (shader == null || !shader.isSupported) throw new System.InvalidOperationException("Shader Hidden/PN/VisualInkBake is missing or unsupported.");
-            material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-        }
-        int w = source.width, h = source.height, W = w + 2 * border, H = h + 2 * border;
-        var pixels = source.GetPixels32(); var padded = new Color32[W * H];     // transparent border
-        for (int y = 0; y < h; y++) System.Array.Copy(pixels, y * w, padded, (y + border) * W + border, w);
-        var enlarged = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-        enlarged.SetPixels32(padded); enlarged.Apply(false);
-        var p = Current;
-        material.SetFloat("_Scale", ReferenceScale); material.SetFloat("_AaScale", HatchSoftness); material.SetFloat("_PaperStrength", p.Paper); material.SetFloat("_PaperScale", p.PaperScale); material.SetFloat("_OutlineWidth", p.Outline);
-        material.SetFloat("_SketchStrength", p.Sketch); material.SetFloat("_DrawnAmount", p.Drawn); material.SetFloat("_DryInk", p.DryInk); material.SetFloat("_HatchStrength", p.Hatch);
-        material.SetFloat("_HatchCoverage", p.HatchCoverage); material.SetFloat("_PigmentStrength", p.Pigment); material.SetFloat("_LineWobble", p.Wobble);
-        material.SetFloat("_LooseOutline", p.Loose); material.SetFloat("_DryFiber", p.DryFiber); material.SetColor("_OutlineColor", p.Ink);
-        var rt = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); var previous = RenderTexture.active;
+        const UnityEngine.Rendering.CopyTextureSupport needed = UnityEngine.Rendering.CopyTextureSupport.Basic | UnityEngine.Rendering.CopyTextureSupport.TextureToRT;
+        if (!NoCopy && (SystemInfo.copyTextureSupport & needed) == needed && source.graphicsFormat == target.graphicsFormat)
+        { Graphics.CopyTexture(source, 0, sourceLevel, part.x, part.y, part.width, part.height, target, 0, level, x, y); return; }
+        var m = GpuMaterial(); var previous = RenderTexture.active; Graphics.SetRenderTarget(target, level); GL.PushMatrix();
         try
         {
-            Graphics.Blit(enlarged, rt, material, 0);
-            RenderTexture.active = rt;
-            var baked = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            baked.ReadPixels(new Rect(0, 0, W, H), 0, 0); baked.Apply(false);
-            return baked;
+            GL.LoadPixelMatrix(0, target.width >> level, 0, target.height >> level); m.SetTexture("_MainTex", source); m.SetFloat("_Level", sourceLevel); m.SetPass(1);
+            float sw = source.width >> sourceLevel, sh = source.height >> sourceLevel, u0 = part.xMin / sw, u1 = part.xMax / sw, v0 = part.yMin / sh, v1 = part.yMax / sh;
+            GL.Begin(GL.QUADS);
+            GL.TexCoord2(u0, v0); GL.Vertex3(x, y, 0); GL.TexCoord2(u0, v1); GL.Vertex3(x, y + part.height, 0);
+            GL.TexCoord2(u1, v1); GL.Vertex3(x + part.width, y + part.height, 0); GL.TexCoord2(u1, v0); GL.Vertex3(x + part.width, y, 0);
+            GL.End();
         }
-        finally
-        {
-            RenderTexture.active = previous; RenderTexture.ReleaseTemporary(rt);
-            if (Application.isPlaying) Object.Destroy(enlarged); else Object.DestroyImmediate(enlarged);
-        }
+        finally { GL.PopMatrix(); RenderTexture.active = previous; }
     }
-    // The raw (live ink) atlas uses the same geometry as the baked one: a copy of the source with `border` transparent pixels on every side, no marks. The source is not modified.
-    public static Texture2D Pad(Texture2D source, int border = Border)
+    // Puts `source` at (x, y) of `target` on every mip level of it: halved `halvings` times for level 0 and once more for each level after it. The colour of a smaller texel is weighted by alpha, so a clear
+    // texel never darkens an edge (a card's own mip generation would). The sides of `source`, x and y divide by every level used.
+    public static void PlaceChain(RenderTexture source, int halvings, RenderTexture target, int x, int y)
+    {
+        var current = source; int last = halvings + target.mipmapCount - 1;
+        try
+        {
+            for (int step = 0; ; step++)
+            {
+                int level = step - halvings; if (level >= 0) Place(current, new RectInt(0, 0, current.width, current.height), target, x >> level, y >> level, 0, level);
+                if (step == last) return;
+                var half = Temporary(current.width / 2, current.height / 2, source.graphicsFormat);
+                try { Graphics.Blit(current, half, GpuMaterial(), 2); } catch { RenderTexture.ReleaseTemporary(half); throw; }
+                if (current != source) RenderTexture.ReleaseTemporary(current); current = half;
+            }
+        }
+        finally { if (current != source) RenderTexture.ReleaseTemporary(current); }
+    }
+    // A copy of the source with `border` transparent pixels on every side, no marks. The source is not modified.
+    private static Texture2D Pad(Texture2D source, int border = Border)
     {
         int w = source.width, h = source.height, W = w + 2 * border, H = h + 2 * border;
         var pixels = source.GetPixels32(); var padded = new Color32[W * H];
@@ -68,39 +70,39 @@ public static class PNInkBake
         var enlarged = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
         enlarged.SetPixels32(padded); enlarged.Apply(false); return enlarged;
     }
-    // The live shader (PN/VisualActor without PN_BAKED) computes the same marks per pixel: this sets its parameters to the Strong preset so a live actor looks like a baked one. The shader's own defaults are NOT the preset.
-    public static void ApplyLive(Material m)
+    // The live shader (PN/VisualActor without PN_BAKED) draws the same marks (PNInkCore.hlsl) per pixel: this gives it the numbers of an ink. The shader's own defaults are NOT an ink.
+    public static void ApplyLive(Material m, Preset p, float scale = 1f)
     {
-        var p = Current;
-        m.SetFloat("_PaperStrength", p.Paper); m.SetFloat("_OutlineWidth", p.Outline); m.SetFloat("_ShadowStrength", 0); m.SetFloat("_DrawnAmount", p.Drawn); m.SetFloat("_DryInk", p.DryInk);
-        m.SetFloat("_HatchStrength", p.Hatch); m.SetFloat("_HatchCoverage", p.HatchCoverage); m.SetFloat("_PigmentStrength", p.Pigment); m.SetFloat("_LineWobble", p.Wobble);
-        m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber);
-        m.SetVector("_OverlapOffset", new Vector4(2, -3.6f, 0, 0)); m.SetFloat("_OverlapSoftness", .8f);
+        Numbers(m, p); m.SetFloat("_InkScale", scale); m.SetVector("_OverlapOffset", new Vector4(2, -3.6f, 0, 0)); m.SetFloat("_OverlapSoftness", .8f);
+    }
+    private static void Numbers(Material m, Preset p)
+    {
+        m.SetFloat("_PaperStrength", p.Paper); m.SetFloat("_PaperScale", p.PaperScale); m.SetFloat("_OutlineWidth", p.Outline); m.SetFloat("_SketchStrength", p.Sketch); m.SetFloat("_DrawnAmount", p.Drawn);
+        m.SetFloat("_DryInk", p.DryInk); m.SetFloat("_HatchStrength", p.Hatch); m.SetFloat("_HatchCoverage", p.HatchCoverage); m.SetFloat("_PigmentStrength", p.Pigment); m.SetFloat("_LineWobble", p.Wobble);
+        m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber); m.SetColor("_OutlineColor", p.Ink);
     }
     // GPU to GPU (Docs/GroundSurfacePlan.md GS4, the ground bake): draws `source` with the ink marks of `preset` into `target` (same size, no border, nothing read back). `scale` is source texels per screen pixel
-    // at the reference game scale (stroke widths); the art-space pattern sizes follow it so they keep their size against the outline as on an actor. `artOrigin`: the texel position of the source's corner in a shared space (world texels for chunks), so neighbouring pictures join without a seam. Uses its own material: the actor path above is unchanged.
-    public static void BakeInto(Texture source, RenderTexture target, Preset preset, float scale, Vector2 artOrigin = default, float hatchSoftness = .75f)
+    // at the reference game scale (stroke widths); the art-space pattern sizes follow it so they keep their size against the outline as on an actor (ReferenceScale = the puppets' own). `artOrigin`: the texel position of the source's corner in a shared space (world texels for chunks), so neighbouring pictures join without a seam.
+    public static void BakeInto(Texture source, RenderTexture target, Preset preset, float scale, Vector2 artOrigin = default, float hatchSoftness = HatchSoftness)
     {
         if (source == null) throw new System.ArgumentNullException(nameof(source));
         if (target == null) throw new System.ArgumentNullException(nameof(target));
         if (!(scale > 0)) throw new System.ArgumentOutOfRangeException(nameof(scale));
-        if (gpuMaterial == null)
-        {
-            var shader = Resources.Load<Shader>("PNInkBake"); if (shader == null) shader = Shader.Find("Hidden/PN/VisualInkBake");
-            if (shader == null || !shader.isSupported) throw new System.InvalidOperationException("Shader Hidden/PN/VisualInkBake is missing or unsupported.");
-            gpuMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-        }
-        var m = gpuMaterial; var p = preset;
-        m.SetFloat("_Scale", scale); m.SetFloat("_ArtPerTexel", ReferenceScale / scale); m.SetFloat("_AaScale", hatchSoftness); m.SetFloat("_PaperStrength", p.Paper); m.SetFloat("_PaperScale", p.PaperScale);
-        m.SetFloat("_OutlineWidth", p.Outline); m.SetFloat("_SketchStrength", p.Sketch); m.SetFloat("_DrawnAmount", p.Drawn); m.SetFloat("_DryInk", p.DryInk); m.SetFloat("_HatchStrength", p.Hatch);
-        m.SetFloat("_HatchCoverage", p.HatchCoverage); m.SetFloat("_PigmentStrength", p.Pigment); m.SetFloat("_LineWobble", p.Wobble); m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber);
-        m.SetColor("_OutlineColor", p.Ink); m.SetVector("_ArtOrigin", artOrigin);
+        var m = GpuMaterial(); Numbers(m, preset);
+        m.SetFloat("_Scale", scale); m.SetFloat("_ArtPerTexel", ReferenceScale / scale); m.SetFloat("_AaScale", hatchSoftness); m.SetVector("_ArtOrigin", artOrigin);
         Graphics.Blit(source, target, m, 0);
     }
     private static Material gpuMaterial;
+    private static Material GpuMaterial()
+    {
+        if (gpuMaterial != null) return gpuMaterial;
+        var shader = Resources.Load<Shader>("PNInkBake"); if (shader == null) shader = Shader.Find("Hidden/PN/VisualInkBake");
+        if (shader == null || !shader.isSupported) throw new System.InvalidOperationException("Shader Hidden/PN/VisualInkBake is missing or unsupported.");
+        return gpuMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+    }
 
-    // The preset of a registered ink (ground or placeable inks share these numbers; `scale` is read separately by the caller).
-    public static Preset PresetOf(PNInkNumbersDefinition ink)
+    // The preset of a registered ink (`scale` is read separately by the caller).
+    public static Preset PresetOf(PNInkDefinition ink)
     {
         if (ink == null) throw new System.ArgumentNullException(nameof(ink));
         float V(string n) => (float)ink.Value(n);
@@ -150,7 +152,6 @@ public static class PNInkBake
 
     public static void Release()
     {
-        if (material != null) { if (Application.isPlaying) Object.Destroy(material); else Object.DestroyImmediate(material); material = null; }
         if (gpuMaterial != null) { if (Application.isPlaying) Object.Destroy(gpuMaterial); else Object.DestroyImmediate(gpuMaterial); gpuMaterial = null; }
     }
 }

@@ -25,12 +25,14 @@ public interface IPNSkillDecisionSource
     bool TryTake(long castKey, string point, out JToken value);
     // The slack (metres) an entity a remote owner named gets over the skill's own reach, for the time the proposal took to arrive.
     float ReachSlack { get; }
+    // The skill's owner is on another machine. False for the host's own player, whose choices are made here.
+    bool OwnerIsRemote { get; }
 }
 
 public partial class PNSkill
 {
     private readonly List<IPNHitReportReceiver> hitReceivers = new List<IPNHitReportReceiver>();
-    // Set on the authority by the component that receives the remote owner's decisions; null for an own or offline player.
+    // Set on the authority by the component that receives a remote owner's decisions (the host's own player has it too: see OwnerIsRemote); null for an offline player.
     public IPNSkillDecisionSource DecisionSource { get; set; }
     // Set on the owner's client by the component that sends the reports.
     public IPNSkillReportSink ReportSink { get; set; }

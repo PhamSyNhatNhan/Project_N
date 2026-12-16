@@ -1,6 +1,6 @@
 // The ink of 3D placed things (Docs/PlaceablePlan.md 3.16b, 10.25, 10.27; PL4c2 B): the 2D ink bake itself (PNInkCore.hlsl, shared with Hidden/PN/VisualInkBake), run every frame on the
 // screen over the full-resolution masks of the "Mask" pass of PN/PlaceableModel, so a model reads like a placeable picture of the same ink. Models without ink (`ink: null`, index 0) are left out.
-//   Pass "Reach" (one low-resolution coverage target, about 64 texels per metre): 1 on the inked models and PN_REACH texels around them, 0 elsewhere; the contour pass skips the rest of the
+//   Pass "Reach" (one low-resolution coverage target, about 64 texels per metre): 1 on the inked models and a margin of 2 to 8 texels around them (as wide as the widest contour needs), 0 elsewhere; the contour pass skips the rest of the
 //     screen with one lookup of it.
 //   Pass "Ink": inside the models, PNInkShade samples the surface colour as sharp as the screen shows it and adds the marks (grain, wash, hatching). The numbers are the ink's table rows.
 //   The contour is a shader of its own, Hidden/PN/PlaceableModelInkRim: it is drawn inside the transparent queue.
@@ -14,7 +14,7 @@ Shader "Hidden/PN/PlaceableModelInk"
     TEXTURE2D_HALF(_PNModelMaskD);    // surface colour
     float4 _PNModelMaskSize;          // full-resolution width, height
     float4 _PNModelReachSize;       // coverage width, height, 1 / width, 1 / height
-    #define PN_REACH 2
+    float4 _PNModelLine;            // z: the margin of the coverage in its texels (PNPlaceableModelInk.ReachTexels); x, y, w: PNPlaceableModelInkPass.hlsl
     ENDHLSL
 
     SubShader
@@ -36,11 +36,11 @@ Shader "Hidden/PN/PlaceableModelInk"
             {
                 int2 texel = int2(input.texcoord * _PNModelReachSize.xy);
                 [branch] if (Inked(FullPixel(texel))) return 1;
-                bool near = false;
-                [unroll] for (int y = -PN_REACH; y <= PN_REACH; y++)
-                [unroll] for (int x = -PN_REACH; x <= PN_REACH; x++)
-                    if (x != 0 || y != 0) near = near || Inked(FullPixel(texel + int2(x, y)));
-                return near ? 1 : 0;
+                int margin = clamp((int)_PNModelLine.z, 2, 8);
+                [loop] for (int y = -margin; y <= margin; y++)
+                [loop] for (int x = -margin; x <= margin; x++)
+                    [branch] if (Inked(FullPixel(texel + int2(x, y)))) return 1;
+                return 0;
             }
             ENDHLSL
         }

@@ -172,7 +172,7 @@ public sealed partial class PNGridMapEditorWindow
     {
         bool selection = Current == Tool.Inspect;
         string key = Current + "|" + (hub == null ? 0 : grounds.Length) + "|" + GroundIndex + "," + BrushShape + "," + BrushVariant + "," + BrushSurface + "|" + ThingIndex + "," + ThingDirection + "," + ThingStyle + "|" + (Doc == null ? 0 : Doc.Meta.Ambience.Count) + "," + AmbiencePlaying
-            + (selection ? "|" + selKind + selName + selA + selB + selC + selD + "," + selCellX + "," + selCellZ + "|" + (Doc == null ? "" : Doc.GetHashCode() + "," + Doc.UndoCount + "," + Doc.RedoCount) : "");
+            + (selection ? "|" + selKind + selName + selA + selB + selC + selD + "," + selCellX + "," + selCellZ + "|" + (Doc == null ? "" : Doc.GetHashCode() + "," + Doc.Revision + "," + Doc.RedoCount) : "");
         if (key == cardKey) return;
         cardKey = key; cardHost.Clear();
         if (hub == null) LoadContent();
@@ -207,7 +207,7 @@ public sealed partial class PNGridMapEditorWindow
         layersScroll.style.display = LayersCollapsed ? DisplayStyle.None : DisplayStyle.Flex;
         layersTitle.text = "Layers" + (Doc == null ? "" : EditLayer >= 0 ? "  ·  painting on layer " + EditLayer : "  ·  " + ModeName(PaintMode, 0).ToLowerInvariant());
         if (LayersCollapsed) return;
-        string key = (Doc == null ? "none" : Doc.GetHashCode() + "|" + Doc.UndoCount + "," + Doc.RedoCount) + "|" + EditLayer + "," + PaintMode + "|" + string.Join("", LockedLayers.Select(v => v ? 1 : 0)) + string.Join("", ShownLayers.Select(v => v ? 1 : 0)) + "|" + string.Join(",", HiddenMaterials.OrderBy(x => x, StringComparer.Ordinal));
+        string key = (Doc == null ? "none" : Doc.GetHashCode() + "|" + Doc.Revision + "," + Doc.RedoCount) + "|" + EditLayer + "," + PaintMode + "|" + string.Join("", LockedLayers.Select(v => v ? 1 : 0)) + string.Join("", ShownLayers.Select(v => v ? 1 : 0)) + "|" + string.Join(",", HiddenMaterials.OrderBy(x => x, StringComparer.Ordinal));
         if (key == layersKey) return;
         layersKey = key; var c = layersScroll.contentContainer; c.Clear();
         LayersBody(c);
@@ -234,7 +234,7 @@ public sealed partial class PNGridMapEditorWindow
     {
         dialog.style.display = dialogOpen ? DisplayStyle.Flex : DisplayStyle.None;
         if (!dialogOpen) return;
-        string key = (Doc == null ? "none" : Doc.GetHashCode() + "|" + Doc.UndoCount + "," + Doc.RedoCount + "|" + Doc.Meta.Spawns.Count + "," + Doc.Meta.Gates.Count + "," + Doc.Meta.Zones.Count + "," + Doc.Meta.Groups.Count) + "|" + Issues.Count + "|" + Stamps.ContainsKey("clip");
+        string key = (Doc == null ? "none" : Doc.GetHashCode() + "|" + Doc.Revision + "," + Doc.RedoCount + "|" + Doc.Meta.Spawns.Count + "," + Doc.Meta.Gates.Count + "," + Doc.Meta.Zones.Count + "," + Doc.Meta.Groups.Count) + "|" + Issues.Count + "|" + Stamps.ContainsKey("clip");
         if (key == dialogKey) return;
         dialogKey = key; dialogBody.Clear();
         if (hub == null) LoadContent();

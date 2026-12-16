@@ -34,6 +34,14 @@ public interface IPNActionView
     void End(PNActionViewEnd kind);
 }
 
+// A view implements this when some of its facts say what the WHOLE run looks like (which item is in the hand) and not what happened at one moment. Such a fact reaches the view however late this machine
+// began to show the run; every other fact keeps the one-shot rule. Local to the machine that draws: nothing on the wire changes.
+// VI: Hình khai dữ kiện nào là trạng thái của cả lượt chạy (đang cầm món gì): dữ kiện đó luôn tới hình, dù máy bắt đầu xem trễ.
+public interface IPNActionViewState
+{
+    bool IsState(string factKey);
+}
+
 public readonly struct PNActionViewBuild
 {
     public readonly PNSkill Skill;

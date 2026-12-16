@@ -6,112 +6,118 @@ using EveEngine;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-// EN: The shared run-time state of the Visual system for one content session: the atlas of every PNG the content uses, and the one material all actors share.
-// VI: Trạng thái chạy dùng chung của hệ Visual cho một content session: atlas và vật liệu chung.
+// EN: The shared run-time state of the Visual system for one content session: the pages (PNVisualPage, one per appearance, ink and flavour) that the loading cover makes and keeps for the session.
+//     Two flavours: baked (the marks are in the picture) and live (the shader draws them). An actor holds its own lease on the page it draws from, so a page dropped here lives until nobody draws it.
+// VI: Trạng thái dùng chung của hệ Visual cho một phiên nội dung: các trang ảnh dựng dưới màn che và giữ suốt phiên.
 public static class PNVisualRuntime
 {
-    // One atlas flavour: `baked` carries the ink marks (shader PN_BAKED), `raw` is the plain image (the shader computes the marks live). Both have the same tile geometry.
-    private sealed class Flavor
-    {
-        public bool Live; public PNVisualAtlas Atlas; public Material Material, NoShadow; public PNVisualAtlas.Builder Builder; public int Total;
-        public readonly Dictionary<Texture, Material> Shaded = new Dictionary<Texture, Material>();
-    }
-    private static Flavor[] flavors = { new Flavor(), new Flavor { Live = true } };
-    private static Flavor[] nextFlavors;                                  // a rebuild under way (PNVisualLookApply); the current set keeps drawing until the swap
-    private static readonly List<Flavor> retired = new List<Flavor>(); private static readonly List<PNVisualShadeSet> retiredShades = new List<PNVisualShadeSet>();
-    private static EveRegistryHub atlasHub, builderHub, rebuildHub;
-    private static readonly Dictionary<string, PNVisualShadeSet> shades = new Dictionary<string, PNVisualShadeSet>(StringComparer.Ordinal);
-    // Bumped when the atlas set is replaced (Rebuild): an actor compares it and re-attaches.
+    private static readonly Dictionary<(PNVisualAppearanceDefinition, EveId, bool), PNVisualPage.Lease> pages = new Dictionary<(PNVisualAppearanceDefinition, EveId, bool), PNVisualPage.Lease>();
+    private static EveRegistryHub session;                       // the content the pages above belong to
+    private static readonly List<PNVisualPageBuilder> queue = new List<PNVisualPageBuilder>(); private static int imageTotal, imageDone;
+    private struct ShadeJob { public PNVisualAppearanceDefinition Appearance; public EveId Build; public bool Live; }
+    private static readonly Queue<ShadeJob> shadeQueue = new Queue<ShadeJob>(); private static int shadeTotal, shadeDone; private static bool shadesDue;
+    private static List<KeyValuePair<EveId, EveId?>> shadeExtra;
+    // Milliseconds each pre-baked shade took in the last preload (appearance + build), for measurements.
+    public static readonly List<double> ShadeTimesMs = new List<double>();
+    // Bumped when a changed look was applied (RebuildStep): an actor compares it and re-attaches.
     public static int Epoch { get; private set; }
-    public static bool TryGetShade(string key, out PNVisualShadeSet set) => shades.TryGetValue(key, out set);
-    public static void StoreShade(string key, PNVisualShadeSet set) => shades[key] = set;
-    private static Flavor Of(bool live) => flavors[live ? 1 : 0];
-    private static Flavor FlavorOf(PNVisualAtlas atlas)
-    {
-        foreach (var f in flavors) if (ReferenceEquals(f.Atlas, atlas)) return f;
-        foreach (var f in retired) if (ReferenceEquals(f.Atlas, atlas)) return f;
-        if (nextFlavors != null) foreach (var f in nextFlavors) if (ReferenceEquals(f.Atlas, atlas)) return f;
-        return Of(!atlas.Baked);
-    }
-    private static List<KeyValuePair<string, string>> CollectImages(EveRegistryHub hub)
-    {
-        var images = new List<KeyValuePair<string, string>>();
-        foreach (var part in hub.Get<PNVisualPartDefinition>().Snapshot().Values)
-        {
-            images.Add(new KeyValuePair<string, string>(part.Id.Namespace, part.Image));
-            foreach (var variant in part.Variants.Values) images.Add(new KeyValuePair<string, string>(part.Id.Namespace, variant));
-        }
-        foreach (var motion in hub.Get<PNVisualMotionDefinition>().Snapshot().Values)
-            foreach (var frame in motion.Frames) images.Add(new KeyValuePair<string, string>(motion.Id.Namespace, frame));
-        return images;
-    }
-    // Which flavours the current settings need: baked ink -> baked; live key actors -> both; live actors/all -> raw. `BakeInk` false (the old switch, kept for checks) means everything raw.
+
+    // The ink an appearance wears.
+    private static PNInkDefinition InkOf(EveRegistryHub hub, PNVisualAppearanceDefinition appearance) => PNInks.Puppet(hub);
+    // Which flavours the current settings need: baked ink -> baked; live key actors -> both; live actors/all -> live. `BakeInk` false (the old switch, kept for checks) means everything live.
     private static bool Needs(bool live)
     {
         if (!PNVisualPaperSettings.BakeInk) return live;
         switch (PNVisualPaperSettings.Ink) { case PNInkMode.Baked: return !live; case PNInkMode.LiveKeyActors: return true; default: return live; }
     }
-    // The atlas of this content session for one flavour (`live` = the raw atlas). Built on demand (the first actor), or ahead of time in steps by the loading cover (BeginPreload + PreloadStep).
-    public static PNVisualAtlas AtlasFor(EveRegistryHub hub, bool live)
+    private static void Adopt(EveRegistryHub hub)
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));
-        var f = Of(live);
-        if (f.Atlas != null && ReferenceEquals(atlasHub, hub)) return f.Atlas;
-        if (f.Builder != null && ReferenceEquals(builderHub, hub))      // a preload is under way: finish it now
-        {
-            var building = f.Builder; f.Builder = null;
-            if (atlasHub != null && !ReferenceEquals(atlasHub, hub)) ReleaseResources();
-            using (building) f.Atlas = building.Finish();
-            atlasHub = hub; return f.Atlas;
-        }
-        if (atlasHub != null && !ReferenceEquals(atlasHub, hub)) Release();
-        f.Atlas = PNVisualAtlas.Build(CollectImages(hub), !live); atlasHub = hub;
-        return f.Atlas;
+        if (ReferenceEquals(session, hub)) return;
+        Release(); session = hub;
     }
-    // The old single-atlas call: the flavour a non-key actor uses under the current settings.
-    public static PNVisualAtlas AtlasFor(EveRegistryHub hub) => AtlasFor(hub, PNVisualPaperSettings.UsesRaw(false));
-    // Loading-cover preload: queue the atlas builds (no work yet), then call PreloadStep every frame with a millisecond budget until it returns true.
-    public static void BeginPreload(EveRegistryHub hub, IEnumerable<KeyValuePair<EveId, EveId?>> extraShades = null)
+    private static void Keep(List<PNVisualPage.Lease> finished)
     {
-        if (hub == null) throw new ArgumentNullException(nameof(hub));
-        if (!hub.Snapshot().ContainsKey(typeof(PNVisualPartDefinition))) return;       // this content has no visual registry (a test hub, a headless run): nothing to preload
-        bool queued = false; imageTotal = 0;
-        foreach (bool live in new[] { false, true })
+        foreach (var lease in finished)
         {
-            var f = Of(live); if (!Needs(live)) continue;
-            if (f.Atlas != null && ReferenceEquals(atlasHub, hub)) continue;
-            if (f.Builder != null && ReferenceEquals(builderHub, hub)) { queued = true; continue; }
-            f.Builder?.Dispose(); f.Builder = new PNVisualAtlas.Builder(CollectImages(hub), !live); f.Total = f.Builder.Total; builderHub = hub; queued = true;
+            var key = (lease.Page.Appearance, lease.Page.Ink.Id, lease.Page.Live);
+            if (pages.ContainsKey(key)) lease.Dispose(); else pages[key] = lease;
         }
-        if (!queued) return;
-        shadeTotal = shadeDone = 0; shadeQueue.Clear(); ShadeTimesMs.Clear();
-        shadeExtra = extraShades == null ? null : new List<KeyValuePair<EveId, EveId?>>(extraShades); shadeHub = hub;
     }
-    private struct ShadeJob { public EveId Appearance; public EveId? Build; public bool Live; }
-    private static readonly Queue<ShadeJob> shadeQueue = new Queue<ShadeJob>(); private static int imageTotal, shadeTotal, shadeDone;
-    private static List<KeyValuePair<EveId, EveId?>> shadeExtra; private static EveRegistryHub shadeHub;
-    // Milliseconds each pre-baked shade took in the last preload (appearance + build), for measurements.
-    public static readonly List<double> ShadeTimesMs = new List<double>();
-    private static bool AnyBuilder() { foreach (var f in flavors) if (f.Builder != null) return true; return false; }
-    public static bool PreloadActive => AnyBuilder() || shadeQueue.Count > 0;
-    public static int PreloadTotal { get { int t = shadeTotal; foreach (var f in flavors) t += f.Total; return t; } }
-    public static int PreloadDone { get { int d = shadeDone; foreach (var f in flavors) d += f.Builder != null ? f.Builder.Done : f.Total; return d; } }
-    private static string ShadeKey(EveId appearance, EveId build, bool live) => appearance + "|" + build + (live ? "|raw" : "|baked");
-    public static string ShadeKey(PNVisualAppearanceDefinition appearance, PNVisualBuildDefinition build, bool live) => ShadeKey(appearance.Id, build.Id, live);
-    // The (appearance, build) pairs that get pre-baked shade tiles: those the characters of the content spawn (body.visual + body.build), plus any given explicitly; once per atlas flavour that exists. Only in the Baked shadow mode.
+    // A page of this session that already has the picture, drawn the same way: most puppets share the humanoid's body pictures.
+    private static PNVisualPage Donor(string image, PNVisualPage wanted)
+    {
+        foreach (var lease in pages.Values) { var page = lease.Page; if (page.Live == wanted.Live && page.Alive && (page.Live || page.Ink.Id == wanted.Ink.Id) && page.Has(image)) return page; }
+        return null;
+    }
+    public static bool TryGetPage(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, bool live, out PNVisualPage page)
+    {
+        page = null; if (!ReferenceEquals(session, hub) || !pages.TryGetValue((appearance, InkOf(hub, appearance).Id, live), out var lease)) return false;
+        page = lease.Page; return true;
+    }
+    // The page of one appearance in one flavour. Built on demand (the first actor), or ahead of time in steps by the loading cover (BeginPreload + PreloadStep). Throws when a picture is missing or
+    // they do not fit one page: that puppet fails, the others do not.
+    public static PNVisualPage PageFor(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, bool live)
+    {
+        if (appearance == null) throw new ArgumentNullException(nameof(appearance));
+        Adopt(hub); if (TryGetPage(hub, appearance, live, out var page)) return page;
+        int queued = queue.FindIndex(x => ReferenceEquals(x.Appearance, appearance) && x.Makes(live));       // its preload is under way: finish this one now
+        if (queued >= 0) { var builder = queue[queued]; queue.RemoveAt(queued); imageDone += builder.Total; using (builder) Keep(builder.Finish()); }
+        else using (var builder = new PNVisualPageBuilder(hub, appearance, InkOf(hub, appearance), !live, live, Donor)) Keep(builder.Finish());
+        return TryGetPage(hub, appearance, live, out page) ? page : throw new InvalidOperationException("No page for " + appearance.Id);
+    }
+
+    // ---- work in steps, shared by the preload (loading cover) and the rebuild (the Settings Save) ----
+    private static bool Enqueue(EveRegistryHub hub)
+    {
+        if (queue.Count == 0 && shadeQueue.Count == 0) { imageTotal = imageDone = shadeTotal = shadeDone = 0; ShadeTimesMs.Clear(); }
+        bool any = queue.Count > 0;
+        foreach (var appearance in hub.Get<PNVisualAppearanceDefinition>().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal))
+        {
+            bool Missing(bool live) => Needs(live) && !TryGetPage(hub, appearance, live, out _) && !queue.Exists(x => ReferenceEquals(x.Appearance, appearance) && x.Makes(live));
+            bool baked = Missing(false), raw = Missing(true); if (!baked && !raw) continue;
+            var builder = new PNVisualPageBuilder(hub, appearance, InkOf(hub, appearance), baked, raw, Donor); queue.Add(builder); imageTotal += builder.Total; any = true;
+        }
+        return any;
+    }
+    private static bool Busy => queue.Count > 0 || shadesDue || shadeQueue.Count > 0;
+    private static int Total => imageTotal + shadeTotal;
+    private static int Done { get { int d = imageDone + shadeDone; foreach (var builder in queue) d += builder.Done; return d; } }
+    // True when nothing is left to do. A failing appearance is reported and skipped; its first actor then fails (and reports) the ordinary way.
+    private static bool Work(double budgetMs)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew(); bool Spent() => clock.Elapsed.TotalMilliseconds >= budgetMs;
+        while (queue.Count > 0)
+        {
+            var builder = queue[0];
+            try
+            {
+                if (!builder.Step(Math.Max(.1, budgetMs - clock.Elapsed.TotalMilliseconds))) return false;
+                queue.RemoveAt(0); imageDone += builder.Total; Keep(builder.Finish());
+            }
+            catch (Exception error) { Debug.LogError(error.Message + "\n" + error); if (queue.Remove(builder)) imageDone += builder.Total; builder.Dispose(); }
+            if (Spent() && Busy) return false;
+        }
+        if (shadesDue) { shadesDue = false; QueueShades(session); if (Spent()) return shadeQueue.Count == 0; }
+        while (shadeQueue.Count > 0)
+        {
+            PreloadOneShade(); if (Spent()) break;       // one pair per step at least; a pair is the unit of work
+        }
+        return shadeQueue.Count == 0;
+    }
+    // The (appearance, build) pairs that get pre-baked shade tiles: those the characters of the content spawn (body.visual + body.build), plus any given explicitly; once per flavour. Only in the Baked shadow mode.
     private static void QueueShades(EveRegistryHub hub)
     {
         shadeQueue.Clear(); shadeTotal = shadeDone = 0;
         if (PNVisualPaperSettings.Mode != PNPaperShadowMode.Baked) return;
-        var seen = new HashSet<string>(StringComparer.Ordinal); var appearances = hub.Get<PNVisualAppearanceDefinition>();
+        var seen = new HashSet<(EveId, EveId, bool)>(); var appearances = hub.Get<PNVisualAppearanceDefinition>();
         void Add(EveId appearance, EveId? build)
         {
-            var def = appearances.Get(appearance); var buildId = build ?? def.Build;
-            foreach (var f in flavors)
+            var def = appearances.Get(appearance); var buildId = hub.Get<PNVisualBuildDefinition>().Get(build ?? def.Build).Id;
+            foreach (bool live in new[] { false, true })
             {
-                if (f.Atlas == null) continue; string key = ShadeKey(def.Id, buildId, f.Live);
-                if (!seen.Add(key) || shades.ContainsKey(key)) continue;
-                shadeQueue.Enqueue(new ShadeJob { Appearance = appearance, Build = build, Live = f.Live });
+                if (!Needs(live) || !TryGetPage(hub, def, live, out var page) || page.TryGetShade(buildId, out _) || !seen.Add((def.Id, buildId, live))) continue;
+                shadeQueue.Enqueue(new ShadeJob { Appearance = def, Build = buildId, Live = live });
             }
         }
         if (hub.Snapshot().ContainsKey(typeof(EveCharacterDefinition)))
@@ -124,162 +130,63 @@ public static class PNVisualRuntime
         shadeTotal = shadeQueue.Count;
     }
     // One pair, with a real actor: the same code that will run at spawn (rest pose, affine maps, GPU bake), so the cached result is exactly what a spawned actor would compute.
-    private static void PreloadOneShade(EveRegistryHub hub)
+    private static void PreloadOneShade()
     {
         var job = shadeQueue.Dequeue(); var clock = System.Diagnostics.Stopwatch.StartNew();
         var go = new GameObject("PN shade preload") { hideFlags = HideFlags.HideAndDontSave };
-        try { var actorComponent = go.AddComponent<PNVisualActor>(); actorComponent.Bind(hub.Get<PNVisualAppearanceDefinition>().Get(job.Appearance), hub, Vector3.zero, job.Build, job.Live); actorComponent.PreloadShade(); }
+        try { var actorComponent = go.AddComponent<PNVisualActor>(); actorComponent.Bind(job.Appearance, session, Vector3.zero, job.Build, job.Live); actorComponent.PreloadShade(); }
+        catch (Exception error) { Debug.LogException(error); }
         finally { UnityEngine.Object.DestroyImmediate(go); shadeDone++; ShadeTimesMs.Add(clock.Elapsed.TotalMilliseconds); }
     }
-    private static void FinishBuilders()
+
+    // ---- Preload ----
+    // Queues the pages (no work yet); then call PreloadStep every frame with a millisecond budget until it returns true.
+    public static void BeginPreload(EveRegistryHub hub, IEnumerable<KeyValuePair<EveId, EveId?>> extraShades = null)
     {
-        var hub = builderHub; if (atlasHub != null && !ReferenceEquals(atlasHub, hub)) ReleaseResources();
-        foreach (var f in flavors) if (f.Builder != null) { var done = f.Builder; f.Builder = null; using (done) f.Atlas = done.Finish(); }
-        builderHub = null; atlasHub = hub; shadeHub = hub; QueueShades(hub);
+        if (hub == null) throw new ArgumentNullException(nameof(hub));
+        if (!hub.Snapshot().ContainsKey(typeof(PNVisualAppearanceDefinition))) return;       // this content has no visual registry (a test hub, a headless run): nothing to preload
+        Adopt(hub); if (!Enqueue(hub)) return;
+        shadesDue = true; shadeExtra = extraShades == null ? null : new List<KeyValuePair<EveId, EveId?>>(extraShades);
     }
-    // True when nothing is left to do. A failure is logged and dropped; the first actor then builds (and reports) it the ordinary way.
-    public static bool PreloadStep(double budgetMs)
-    {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            if (AnyBuilder())
-            {
-                foreach (var f in flavors)
-                {
-                    if (f.Builder == null) continue;
-                    double left = Math.Max(0.1, budgetMs - clock.Elapsed.TotalMilliseconds);
-                    if (!f.Builder.Step(left)) return false;
-                }
-                FinishBuilders();
-                if (clock.Elapsed.TotalMilliseconds >= budgetMs) return shadeQueue.Count == 0;
-            }
-            while (shadeQueue.Count > 0)
-            {
-                PreloadOneShade(shadeHub); if (clock.Elapsed.TotalMilliseconds >= budgetMs) break;       // one pair per step at least; a pair is the unit of work
-            }
-            return shadeQueue.Count == 0;
-        }
-        catch (Exception error) { Debug.LogException(error); foreach (var f in flavors) { f.Builder?.Dispose(); f.Builder = null; } builderHub = null; shadeQueue.Clear(); return true; }
-    }
+    public static bool PreloadActive => !RebuildActive && Busy;
+    public static int PreloadTotal => RebuildActive ? 0 : Total;
+    public static int PreloadDone => RebuildActive ? 0 : Done;
+    public static bool PreloadStep(double budgetMs) => RebuildActive || Work(budgetMs);
 
     // ---- Rebuild (the Settings Save changed the ink or the shadow look in the Hall) ----
-    // BeginRebuild builds the NEW atlas set in steps (RebuildStep, under the loading cover) while the current one keeps drawing; at the swap the new set becomes current, its shade tiles are
-    // baked, and only then every actor re-attaches (PNVisualSystem.RebindAll) and the old resources are destroyed, all in one frame.
+    // BeginRebuild queues what the NEW settings need and do not have (a page already made stays as it is); RebuildStep makes it under the loading cover while the actors keep drawing; at the end
+    // every actor re-attaches (PNVisualSystem.RebindAll) and the flavour nobody needs is dropped, all in one frame.
     public static bool RebuildActive { get; private set; }
-    private static int rebuildPhase;                         // 0 atlases, 1 shades
-    public static int RebuildTotal { get { int t = shadeTotal; if (nextFlavors != null) foreach (var f in nextFlavors) t += f.Total; return t; } }
-    public static int RebuildDone { get { int d = shadeDone; if (nextFlavors != null) foreach (var f in nextFlavors) d += f.Builder != null ? f.Builder.Done : f.Total; return d; } }
+    public static int RebuildTotal => RebuildActive ? Total : 0;
+    public static int RebuildDone => RebuildActive ? Done : 0;
     public static void BeginRebuild(EveRegistryHub hub)
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));
-        if (RebuildActive) CancelRebuild();
-        if (!hub.Snapshot().ContainsKey(typeof(PNVisualPartDefinition))) return;
-        nextFlavors = new[] { new Flavor(), new Flavor { Live = true } }; rebuildHub = hub; rebuildPhase = 0; RebuildActive = true;
-        foreach (var f in nextFlavors) if (Needs(f.Live)) { f.Builder = new PNVisualAtlas.Builder(CollectImages(hub), !f.Live); f.Total = f.Builder.Total; }
-    }
-    private static void CancelRebuild()
-    {
-        if (nextFlavors != null) foreach (var f in nextFlavors) { f.Builder?.Dispose(); f.Builder = null; DisposeFlavor(f); }
-        nextFlavors = null; RebuildActive = false; shadeQueue.Clear();
+        if (!hub.Snapshot().ContainsKey(typeof(PNVisualAppearanceDefinition))) return;
+        Adopt(hub); for (int i = queue.Count - 1; i >= 0; i--) if (!(Needs(false) && queue[i].Makes(false)) && !(Needs(true) && queue[i].Makes(true))) { imageTotal -= queue[i].Total; queue[i].Dispose(); queue.RemoveAt(i); }
+        Enqueue(hub); shadesDue = true; RebuildActive = true;
     }
     // True when the rebuild is finished (the actors already re-attached).
     public static bool RebuildStep(double budgetMs)
     {
         if (!RebuildActive) return true;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            if (rebuildPhase == 0)
-            {
-                foreach (var f in nextFlavors)
-                {
-                    if (f.Builder == null) continue;
-                    if (!f.Builder.Step(Math.Max(0.1, budgetMs - clock.Elapsed.TotalMilliseconds))) return false;
-                }
-                foreach (var f in nextFlavors) if (f.Builder != null) { var done = f.Builder; f.Builder = null; using (done) f.Atlas = done.Finish(); }
-                // swap: the old set is retired (still drawing until the rebind), the new one is current
-                foreach (var f in flavors) if (f.Atlas != null || f.Material != null) retired.Add(f);
-                flavors = nextFlavors; nextFlavors = null; atlasHub = rebuildHub; shadeHub = rebuildHub;
-                retiredShades.AddRange(shades.Values); shades.Clear();
-                QueueShades(rebuildHub); rebuildPhase = 1;
-                if (clock.Elapsed.TotalMilliseconds >= budgetMs) return false;
-            }
-            while (shadeQueue.Count > 0)
-            {
-                PreloadOneShade(shadeHub); if (clock.Elapsed.TotalMilliseconds >= budgetMs) return false;
-            }
-            Epoch++; PNVisualSystem.RebindAll();
-            foreach (var set in retiredShades) set.Dispose(); retiredShades.Clear();
-            foreach (var f in retired) DisposeFlavor(f); retired.Clear(); PNVisualShade.Release();
-            RebuildActive = false; rebuildHub = null; return true;
-        }
-        catch (Exception error) { Debug.LogException(error); CancelRebuild(); return true; }
+        if (!Work(budgetMs)) return false;
+        Epoch++; PNVisualSystem.RebindAll();
+        foreach (var key in pages.Keys.Where(x => !Needs(x.Item3)).ToArray()) { pages[key].Dispose(); pages.Remove(key); }
+        PNVisualShade.Release(); RebuildActive = false; return true;
     }
 
-    private static void Destroy(UnityEngine.Object o) { if (o == null) return; if (Application.isPlaying) UnityEngine.Object.Destroy(o); else UnityEngine.Object.DestroyImmediate(o); }
-    private static void DisposeFlavor(Flavor f)
-    {
-        foreach (var m in f.Shaded.Values) Destroy(m); f.Shaded.Clear();
-        if (f.Atlas != null) { f.Atlas.Dispose(); f.Atlas = null; }
-        Destroy(f.Material); f.Material = null; Destroy(f.NoShadow); f.NoShadow = null;
-    }
-    // `overlapShadow` false returns the twin material with the overlap shadow switched off: an actor on it carries no MaterialPropertyBlock, so the SRP batcher can group it.
-    public static Material MaterialFor(PNVisualAtlas forAtlas, bool overlapShadow = true, Texture shadeTexture = null)
-    {
-        var f = FlavorOf(forAtlas);
-        if (f.Material == null)
-        {
-            var shader = Resources.Load<Shader>("PNVisualActor"); if (shader == null) shader = Shader.Find("PN/VisualActor"); if (shader == null) throw new InvalidOperationException("Shader PN/VisualActor is missing.");
-            f.Material = new Material(shader) { name = f.Live ? "PN Visual Actor (live ink)" : "PN Visual Actor", hideFlags = HideFlags.HideAndDontSave, enableInstancing = false };
-            if (f.Live) PNInkBake.ApplyLive(f.Material);
-        }
-        var material = f.Material;
-        material.SetTexture("_MainTex", forAtlas.Texture);
-        if (forAtlas.Baked) material.EnableKeyword("PN_BAKED"); else material.DisableKeyword("PN_BAKED");   // baked atlas: the shader skips every fixed-to-the-image effect
-        if (shadeTexture != null)           // an appearance with pre-baked shadow tiles: its own material (the same shader), no dynamic shadow
-        {
-            if (!f.Shaded.TryGetValue(shadeTexture, out var shaded) || shaded == null)
-            {
-                shaded = new Material(MaterialFor(forAtlas, false)) { name = "PN Visual Actor (pre-baked shade)", hideFlags = HideFlags.HideAndDontSave };
-                shaded.SetTexture("_ShadeTex", shadeTexture); f.Shaded[shadeTexture] = shaded;
-            }
-            return shaded;
-        }
-        if (!overlapShadow)
-        {
-            if (f.NoShadow == null) f.NoShadow = new Material(material) { name = "PN Visual Actor (no overlap shadow)", hideFlags = HideFlags.HideAndDontSave };
-            RefreshVariants();
-            return f.NoShadow;
-        }
-        return material;
-    }
-    // Copies the shared material's values to the no-shadow twin (call after changing the shared material's properties by code).
-    public static void RefreshVariants()
-    {
-        foreach (var f in flavors) { if (f.NoShadow == null || f.Material == null) continue; f.NoShadow.CopyPropertiesFromMaterial(f.Material); f.NoShadow.SetFloat("_OverlapShadow", 0f); }
-    }
+    // Call after changing a page material's properties by code.
+    public static void RefreshVariants() { foreach (var page in PNVisualPage.All) page.RefreshVariants(); }
+    // Drops the session: the queue and every page nobody draws from any more.
     public static void Release()
     {
-        CancelRebuild();
-        foreach (var f in flavors) { f.Builder?.Dispose(); f.Builder = null; f.Total = 0; }
-        builderHub = null; shadeQueue.Clear(); imageTotal = shadeTotal = shadeDone = 0; shadeExtra = null; ShadeTimesMs.Clear();
-        ReleaseResources();
-    }
-    // The atlases, materials and shade tiles (not the preload counters, the queue or builders: a finishing preload replaces the old resources and keeps going).
-    private static void ReleaseResources()
-    {
-        foreach (var set in shades.Values) set.Dispose(); shades.Clear(); PNVisualShade.Release();
-        foreach (var set in retiredShades) set.Dispose(); retiredShades.Clear();
-        foreach (var f in flavors) DisposeFlavor(f);
-        foreach (var f in retired) DisposeFlavor(f); retired.Clear();
-        atlasHub = null;
+        foreach (var builder in queue) builder.Dispose(); queue.Clear(); shadeQueue.Clear(); shadesDue = RebuildActive = false;
+        imageTotal = imageDone = shadeTotal = shadeDone = 0; shadeExtra = null; ShadeTimesMs.Clear();
+        foreach (var lease in pages.Values) lease.Dispose(); pages.Clear(); session = null; PNVisualShade.Release();
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void Reset()
-    {
-        flavors = new[] { new Flavor(), new Flavor { Live = true } }; nextFlavors = null; retired.Clear(); retiredShades.Clear(); atlasHub = builderHub = rebuildHub = null; shades.Clear(); RebuildActive = false; Epoch = 0;
-    }
+    private static void Reset() { Release(); Epoch = 0; }
 }
 
 // A light on part of a puppet's own paint, for any rig: nothing is redrawn. `Parts` are bone ids (free parts) and slot ids; null = the whole puppet.
@@ -299,10 +206,10 @@ public struct PNVisualGlow
     public float Warning;
 }
 
-// EN: One rig puppet drawn as ONE mesh (a quad per visible part, sorted by layer) on the shared atlas. It owns a PNVisualAnimator (pure pose maths), writes the vertices each
+// EN: One rig puppet drawn as ONE mesh (a quad per visible part, sorted by layer) on the page of its appearance (PNVisualPage). It owns a PNVisualAnimator (pure pose maths), writes the vertices each
 //     tick without allocating, and exposes sockets and the build's capsule. It never touches gameplay: the entity feeds it a state, a phase, a facing and effects.
 //     Camera facing is a PNCameraFacingTarget on the same object, not done here.
-// VI: Một con rối rig vẽ bằng MỘT mesh trên atlas chung. Không đụng gameplay: entity chỉ gửi trạng thái, pha, hướng và hiệu ứng.
+// VI: Một con rối rig vẽ bằng MỘT mesh trên trang ảnh của diện mạo. Không đụng gameplay: entity chỉ gửi trạng thái, pha, hướng và hiệu ứng.
 [ExecuteAlways]                                   // OnDestroy (mesh and registration cleanup) must also run in Edit Mode: previews and checks create actors there
 [DisallowMultipleComponent]
 public sealed class PNVisualActor : MonoBehaviour
@@ -320,7 +227,7 @@ public sealed class PNVisualActor : MonoBehaviour
     private sealed class SkinData { public int[] Bones; public float[] RestSx, RestSy, Qx, Qy, Weight; public int[] Bone; }
     private PNVisualAnimator animator; private PNVisualResolvedRig rig; private PNVisualAppearanceDefinition appearance; private PNVisualBuildDefinition build;
     // Transparent geometry gutter gives the paper edge/shadow room outside the source image.
-    // UV2 bounds stop offset samples from reading a neighbour in the shared atlas.
+    // UV2 bounds stop offset samples from reading a neighbour on the page.
     private const float PaperPadding = 16f;
     private Drawable[] drawables; private Mesh mesh; private Vector3[] vertices; private Vector2[] uv0; private Vector4[] uv1; private Vector4[] uvBounds; private Color32[] colors;
     private Color32[] tintColors; private MeshRenderer meshRenderer; private EveTimeScale clock; private PNCameraFacingTarget facing;
@@ -333,7 +240,7 @@ public sealed class PNVisualActor : MonoBehaviour
     private readonly Vector4[] casterA=new Vector4[MaxPaperCasters],casterB=new Vector4[MaxPaperCasters],casterC=new Vector4[MaxPaperCasters],casterBounds=new Vector4[MaxPaperCasters],casterMeta=new Vector4[MaxPaperCasters];
     private MaterialPropertyBlock paperBlock;private int[] paperIndices;private Vector2[] paperLayer;
     // Caster plan, computed once at Bind: which drawables cast and with how many strips (see BuildCasterPlan). Over the cap it coarsens bent parts, then drops the smallest parts.
-    private int[] casterDrawable, casterStride; private PNVisualAtlas atlasInUse; private bool shadowOn, poseDirty, inView = true; private int settingsVersion = -1;
+    private int[] casterDrawable, casterStride; private PNVisualPage page; private PNVisualPage.Lease pageLease; private bool shadowOn, poseDirty, inView = true; private int settingsVersion = -1;
     private static readonly HashSet<string> casterWarned = new HashSet<string>();
     private Vector3[] restVertices; private Vector2[] restUv; private PNVisualShadeSet shade; private bool shadeOn;      // rest pose snapshot (only for an appearance with casters) and the pre-baked shade tiles
     public bool ShadeActive => shadeOn;
@@ -344,9 +251,20 @@ public sealed class PNVisualActor : MonoBehaviour
     // The player and bosses; the PNPaperShadowMode.KeyActors setting gives the overlap shadow to these only. PNVisualBody sets it for a player; bosses set it when they get a visual.
     public bool KeyActor { get => keyActor; set { if (keyActor == value) return; keyActor = value; Rebind(); } }
     private bool keyActor; private EveRegistryHub hubUsed; private bool? forcedLive; private int epochUsed;
-    // The atlas flavour this actor wants under the current settings: raw (live ink) or baked.
+    // The flavour this actor wants under the current settings: live ink or baked.
     private bool WantsRaw => forcedLive ?? PNVisualPaperSettings.UsesRaw(KeyActor);
-    public bool LiveInk => atlasInUse != null && !atlasInUse.Baked;
+    public bool LiveInk => page != null && page.Live;
+    // The page this puppet draws from. An effect that keeps the picture after the puppet moved on or died (a frozen pose) must Hold() it and dispose the lease at its end.
+    public PNVisualPage Page => page;
+    private void Use(PNVisualPage next) { if (ReferenceEquals(page, next)) return; var held = next.Hold(); pageLease?.Dispose(); pageLease = held; page = next; }
+    // Draws this puppet from a page made elsewhere (the same appearance, e.g. in another ink) instead of the session's own; null gives it back. The caller keeps its own lease while it wants the page.
+    private PNVisualPage shown;
+    public void ShowPage(PNVisualPage other)
+    {
+        if (other != null && !ReferenceEquals(other.Appearance, appearance)) throw new ArgumentException("The page belongs to " + other.Appearance.Id + ", not to " + appearance?.Id + ".", nameof(other));
+        shown = other; Rebind();
+    }
+    internal void DropPage() { pageLease?.Dispose(); pageLease = null; page = null; }
     public int AtlasEpoch => epochUsed;
 
     // ---- strings (Docs/VisualInkStringsPlan.md): what the stars hang this puppet by. Drawn by PNVisualStringSystem, one mesh for every puppet. Presentation only. ----
@@ -366,13 +284,13 @@ public sealed class PNVisualActor : MonoBehaviour
     public void ShowStrings() => strings?.ShowAll();
     public void HideStrings() => strings?.HideAll();
     internal void PulseStringEffects()=>strings?.Hit();
-    // Re-attaches to the atlas the settings want now (a rebuilt atlas set after Save, or a KeyActor flip under "live: player and bosses"). Pose, animator, effects, facing and the mesh stay;
+    // Re-attaches to the page the settings want now (after a Save, or a KeyActor flip under "live: player and bosses"). Pose, animator, effects, facing and the mesh stay;
     // only the uv rects, the material and the shade tiles are redone.
     public void Rebind()
     {
         if (animator == null || hubUsed == null || drawables == null) return;
-        var next = PNVisualRuntime.AtlasFor(hubUsed, WantsRaw);
-        if (ReferenceEquals(next, atlasInUse) && epochUsed == PNVisualRuntime.Epoch) return;
+        var next = shown ?? PNVisualRuntime.PageFor(hubUsed, appearance, WantsRaw);
+        if (ReferenceEquals(next, page) && epochUsed == PNVisualRuntime.Epoch) return;
         var oldUv = new Rect[drawables.Length]; for (int i = 0; i < oldUv.Length; i++) oldUv[i] = drawables[i].Uv; var oldDrawables = drawables;
         BuildDrawables(hubUsed, next);
         for (int i = 0; i < drawables.Length && i < oldDrawables.Length; i++) drawables[i].Skin = oldDrawables[i].Skin;
@@ -386,7 +304,7 @@ public sealed class PNVisualActor : MonoBehaviour
                     restUv[drawables[i].VertexStart + k] = new Vector2(n.x + (u.x - o.x) / o.width * n.width, n.y + (u.y - o.y) / o.height * n.height);
                 }
             }
-        atlasInUse = next; epochUsed = PNVisualRuntime.Epoch; shade = null; shadeOn = false; dirty = true;
+        Use(next); epochUsed = PNVisualRuntime.Epoch; shade = null; shadeOn = false; dirty = true;
         ApplyShadowMode();
         if (vertices != null) { EnsurePose(); WriteMesh(); }
     }
@@ -423,12 +341,12 @@ public sealed class PNVisualActor : MonoBehaviour
         if (appearance.Expression.IsValid) animator.SetExpression(hub.Get<PNVisualExpressionDefinition>().Get(appearance.Expression));
         CapsuleHeight = rigDef.CapsuleHeight * build.CapsuleHeight; CapsuleRadius = rigDef.CapsuleRadius * build.CapsuleRadius;
         hubUsed = hub; forcedLive = forceLive;
-        var atlas = PNVisualRuntime.AtlasFor(hub, WantsRaw); epochUsed = PNVisualRuntime.Epoch;
-        BuildDrawables(hub, atlas);
+        Use(PNVisualRuntime.PageFor(hub, appearance, WantsRaw)); epochUsed = PNVisualRuntime.Epoch;
+        BuildDrawables(hub, page);
         tintColors = new Color32[6];
         for (int i = 0; i < tintColors.Length; i++) tintColors[i] = new Color32(255, 255, 255, 255);
         foreach (var pair in appearance.Colors) { int t = TintIndex(pair.Key); if (t > 0) tintColors[t] = ToColor32(pair.Value); }
-        BuildMesh(atlas); atlasInUse = atlas; BuildCasterPlan(); ApplyShadowMode();
+        BuildMesh(); BuildCasterPlan(); ApplyShadowMode();
         feetY = feetLocal.y;
         var facingTarget = GetComponent<PNCameraFacingTarget>(); if (facingTarget == null) facingTarget = gameObject.AddComponent<PNCameraFacingTarget>();
         facingTarget.FootOffset = 0f; facingTarget.FootAnchor = feetLocal; facing = facingTarget;
@@ -515,12 +433,12 @@ public sealed class PNVisualActor : MonoBehaviour
     }
     private static Color32 ToColor32(PNVisualColor c) => new Color32((byte)Mathf.RoundToInt(Mathf.Clamp01(c.R) * 255f), (byte)Mathf.RoundToInt(Mathf.Clamp01(c.G) * 255f), (byte)Mathf.RoundToInt(Mathf.Clamp01(c.B) * 255f), (byte)Mathf.RoundToInt(Mathf.Clamp01(c.A) * 255f));
 
-    private void BuildDrawables(EveRegistryHub hub, PNVisualAtlas atlas)
+    private void BuildDrawables(EveRegistryHub hub, PNVisualPage from)
     {
         var parts = hub.Get<PNVisualPartDefinition>(); var list = new List<Drawable>(); var hidden = new HashSet<string>(appearance.Hide);
         Drawable Make(PNVisualPartDefinition part)
         {
-            if (!atlas.TryGet(part.Id.Namespace, part.Image, out var uv, out var size)) throw new InvalidOperationException("Visual image is not in the atlas: " + part.Image);
+            if (!from.TryGet(part.Id.Namespace, part.Image, out var uv, out var size)) throw new InvalidOperationException("Visual image is not on the page: " + part.Image);
             var d = new Drawable { Part = part, Namespace = part.Id.Namespace, Uv = uv, Size = size, Tint = part.Tint, Segments = part.Segments, AxisX = part.Axis == PNVisualBendAxis.X, BendBone = -1 };
             if (part.HasGrid)
             {
@@ -531,7 +449,7 @@ public sealed class PNVisualActor : MonoBehaviour
             if (part.Variants.Count > 0)
             {
                 d.Variants = new Dictionary<string, KeyValuePair<Rect, Vector2Int>>(StringComparer.Ordinal);
-                foreach (var v in part.Variants) if (atlas.TryGet(part.Id.Namespace, v.Value, out var vuv, out var vsize)) d.Variants[v.Key] = new KeyValuePair<Rect, Vector2Int>(vuv, vsize);
+                foreach (var v in part.Variants) if (from.TryGet(part.Id.Namespace, v.Value, out var vuv, out var vsize)) d.Variants[v.Key] = new KeyValuePair<Rect, Vector2Int>(vuv, vsize);
             }
             return d;
         }
@@ -567,7 +485,7 @@ public sealed class PNVisualActor : MonoBehaviour
         return order;
     }
 
-    private void BuildMesh(PNVisualAtlas atlas)
+    private void BuildMesh()
     {
         int n = drawables.Length; int vertexCount = n == 0 ? 0 : drawables[n - 1].VertexStart + drawables[n - 1].VertexCount;
         mesh = new Mesh { name = "PN Visual Actor", hideFlags = HideFlags.HideAndDontSave }; mesh.MarkDynamic();
@@ -602,7 +520,7 @@ public sealed class PNVisualActor : MonoBehaviour
         mesh.bounds = new Bounds(new Vector3(0f, CapsuleHeight * .5f, 0f), new Vector3(CapsuleHeight * 2f, CapsuleHeight * 2.5f, .1f));   // fixed: no per-frame bounds work
         var filter = GetComponent<MeshFilter>(); if (filter == null) filter = gameObject.AddComponent<MeshFilter>(); filter.sharedMesh = mesh;
         meshRenderer = GetComponent<MeshRenderer>(); if (meshRenderer == null) meshRenderer = gameObject.AddComponent<MeshRenderer>();
-        meshRenderer.sharedMaterial = PNVisualRuntime.MaterialFor(atlas, true);
+        meshRenderer.sharedMaterial = page.MaterialFor();
         meshRenderer.shadowCastingMode = ShadowCastingMode.Off; meshRenderer.receiveShadows = false;
         meshRenderer.lightProbeUsage = LightProbeUsage.Off; meshRenderer.reflectionProbeUsage = ReflectionProbeUsage.Off; meshRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
     }
@@ -754,7 +672,7 @@ public sealed class PNVisualActor : MonoBehaviour
         position = transform.TransformPoint(local); return true;
     }
 
-    // The posed quad of one slot (local space; top left, top right, bottom right, bottom left) with its atlas uv, for a view that draws over one part.
+    // The posed quad of one slot (local space; top left, top right, bottom right, bottom left) with its page uv, for a view that draws over one part.
     // False when the slot is empty here or is not a plain quad.
     public bool TryCopySlotQuad(string slotId, Vector3[] corners, Vector2[] uvs, out Vector4 bounds, out float alpha)
     {
@@ -805,10 +723,10 @@ public sealed class PNVisualActor : MonoBehaviour
         settingsVersion = PNVisualPaperSettings.Version; var mode = PNVisualPaperSettings.Mode;
         bool dynamicShadow = PNVisualPaperSettings.Wants(mode, KeyActor) && CasterTriangles > 0;
         bool bakedWanted = mode == PNPaperShadowMode.Baked && CasterTriangles > 0;
-        if (bakedWanted && shade == null && restVertices != null && atlasInUse != null) shade = BuildShade();
+        if (bakedWanted && shade == null && restVertices != null && page != null) shade = BuildShade();
         shadeOn = bakedWanted && shade != null && shade.Tiles > 0; shadowOn = dynamicShadow;
-        if (meshRenderer == null || atlasInUse == null) return;
-        var material = PNVisualRuntime.MaterialFor(atlasInUse, dynamicShadow, shadeOn ? shade.Texture : null);
+        if (meshRenderer == null || page == null) return;
+        var material = page.MaterialFor(dynamicShadow, shadeOn ? shade.Texture : null);
         if (!ReferenceEquals(meshRenderer.sharedMaterial, material)) meshRenderer.sharedMaterial = material;
         if (!dynamicShadow) meshRenderer.SetPropertyBlock(null);
         else if (casterDrawable != null) WritePaperCasters();       // switched on mid-life: the block was cleared, so write it now instead of waiting for the next mesh write
@@ -820,8 +738,7 @@ public sealed class PNVisualActor : MonoBehaviour
     // Once per appearance + build (cached): the overlap shadow of the rest pose, computed on the GPU into copies of the receiving parts.
     private PNVisualShadeSet BuildShade()
     {
-        string key = PNVisualRuntime.ShadeKey(appearance, build, !atlasInUse.Baked);
-        if (PNVisualRuntime.TryGetShade(key, out var cached)) return cached;
+        if (page.TryGetShade(build.Id, out var cached)) return cached;
         PNVisualShade.Affine AffineOf(int di)
         {
             var d = drawables[di]; int v = d.VertexStart; int ia = v, ib = v + 1, ic = d.Segments == 1 ? v + 3 : v + 2 * d.Segments;
@@ -853,14 +770,14 @@ public sealed class PNVisualActor : MonoBehaviour
                 if (c.index != i && drawables[c.index].Layer > drawables[i].Layer && c.lo.x < hi.x && c.hi.x > lo.x && c.lo.y < hi.y && c.hi.y > lo.y) receiver.Casters.Add(c.caster);
             if (receiver.Casters.Count > 0) receivers.Add(receiver);
         }
-        var shared = PNVisualRuntime.MaterialFor(atlasInUse, true);
+        var shared = page.MaterialFor();
         var offset = shared.GetVector("_OverlapOffset");
-        var set = PNVisualShade.Bake(atlasInUse.Texture, drawables.Length, receivers, shared.GetFloat("_OverlapShadow"), new Vector2(offset.x, offset.y), shared.GetFloat("_OverlapSoftness"));
-        PNVisualRuntime.StoreShade(key, set); return set;
+        var set = PNVisualShade.Bake(page, drawables.Length, receivers, shared.GetFloat("_OverlapShadow"), new Vector2(offset.x, offset.y), shared.GetFloat("_OverlapSoftness"));
+        page.StoreShade(build.Id, set); return set;
     }
 
-    // Loading-cover preload: compute this appearance + build's pre-baked shade tiles now (cached), if it has casters and the atlas is baked.
-    public void PreloadShade() { if (shade == null && restVertices != null && atlasInUse != null && CasterTriangles > 0) shade = BuildShade(); }
+    // Loading-cover preload: compute this appearance + build's pre-baked shade tiles now (cached), if it has casters.
+    public void PreloadShade() { if (shade == null && restVertices != null && page != null && CasterTriangles > 0) shade = BuildShade(); }
     // Call after changing KeyActor (the setting may now include or exclude this actor).
     public void RefreshShadowMode() => ApplyShadowMode();
 
@@ -1070,7 +987,7 @@ public sealed class PNVisualActor : MonoBehaviour
 
     private void OnDestroy()
     {
-        PNVisualSystem.Unregister(this);
+        PNVisualSystem.Unregister(this); DropPage();
         if (mesh != null) { if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh); mesh = null; }
     }
 }
@@ -1096,20 +1013,21 @@ public static class PNVisualSystem
         if (actors.Count == 0) PNVisualStringSystem.Release();
         if (actors.Count == 0 && runner != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(runner); else UnityEngine.Object.DestroyImmediate(runner); runner = null; }
     }
-    // After an atlas rebuild: every actor re-attaches to the new set, in the same frame.
+    // After a changed look: every actor re-attaches to its new page, in the same frame.
     public static void RebindAll()
     {
         for (int i = actors.Count - 1; i >= 0; i--)
         {
             if (i >= actors.Count) continue; var actor = actors[i];
-            if (actor == null) { actors.RemoveAt(i); continue; }
+            if (actor == null) { actors.RemoveAt(i); actor?.DropPage(); continue; }
             try { actor.Rebind(); } catch (Exception error) { Debug.LogException(error); }
         }
     }
     // Drops entries whose object was destroyed without OnDestroy reaching Unregister (a safety net, and for tests after an aborted run).
-    public static int Prune() { int before = actors.Count; actors.RemoveAll(x => x == null); if (actors.Count == 0) PNVisualStringSystem.Release(); return before - actors.Count; }
+    public static int Prune() { int before = actors.Count; actors.RemoveAll(x => { if (x != null) return false; x?.DropPage(); return true; }); if (actors.Count == 0) PNVisualStringSystem.Release(); return before - actors.Count; }
     public static void Tick()
     {
+        PNVisualPage.RestoreLost();
         // One view-projection per frame; each actor tests its own bounds (puppet + strings) against the view plus a margin, with hysteresis.
         // No camera (nothing to test against): fall back to the renderer's own visibility flag.
         var camera = PNCameraFacing.ResolveCamera(null, Application.isPlaying); bool haveView = camera != null;
@@ -1117,7 +1035,7 @@ public static class PNVisualSystem
         for (int i = actors.Count - 1; i >= 0; i--)
         {
             if (i >= actors.Count) continue; var actor = actors[i];
-            if (actor == null) { actors.RemoveAt(i); continue; }
+            if (actor == null) { actors.RemoveAt(i); actor?.DropPage(); continue; }
             try { actor.Tick(actor.ClockDelta(), haveView ? actor.UpdateInView(viewProjection) : actor.Visible); }
             catch (Exception error) { Debug.LogException(error); }
         }

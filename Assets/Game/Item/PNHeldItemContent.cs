@@ -19,5 +19,13 @@ public static class PNHeldItemContent
             'hits':[{'at':0.12,'value':{'amount':100,'statId':'base:attack_power'}}]},'exit':{},'cancel':{}}}")));
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(PracticeSlashProfile, PracticeSlash, PNHeldStrikeBehavior.Id, new JObject { ["actionDataId"] = PracticeSlash.ToString(), ["reach"] = 3 },
             new PlayerSkillInputConfig { PressImmediately = true }, actionDataIds: new[] { PracticeSlash }));
+        // Tools (Docs/ToolWorkPlan.md 3.3, TW2): one behavior, skill and profile for every item with the part `project_n:tool`; a tool is an item in JSON and nothing else.
+        hub.Get<PNSkillBehaviorDefinition>().Register(new PNSkillBehaviorDefinition(PNHeldToolBehavior.Id, PNHeldToolBehavior.Id, c => new PNHeldToolBehavior(c), PNHeldStrikeBehavior.Validate, PNHeldStrikeBehavior.ValidateReferences));
+        hub.GetOrCreate<EveSkillDefinition>().Register(new EveSkillDefinition(PNToolIds.Skill, JObject.Parse(@"{
+          'categoryIds':[],'affectedByAttackSpeed':false,'skill':{},
+          'action':{'id':'project_n:tool_swing_action','start':{},'perform':{
+            'tags':['base:physical'],'hitAt':0.4,'radius':1.6,'angle':110,'thickness':0.7,'height':0.3,'damageStatId':'base:attack_power','canCrit':false},'exit':{},'cancel':{}}}")));
+        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(PNToolIds.Profile, PNToolIds.Skill, PNHeldToolBehavior.Id, new JObject { ["actionDataId"] = PNToolIds.Skill.ToString(), ["reach"] = 2.5 },
+            new PlayerSkillInputConfig { TapDuration = .15f, HoldMode = PlayerSkillHoldMode.Repeat, RepeatDelay = .16f, RepeatInterval = .05f }, actionDataIds: new[] { PNToolIds.Skill }));
     }
 }

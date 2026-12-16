@@ -97,8 +97,8 @@ public sealed class PNMapStepList
 }
 
 // EN: The decor brush (part 2): a stroke puts decor down around the pointer by a density and a weighted list, through the same rules as the scatter steps (inside the world, not over a wall or a
-//     placed thing, apart from the decor already there by `spacing`); the eraser brush takes the decor within the circle away. Each dab is one undo step; each piece is saved as its own decor.
-// VI: Cọ rải đồ trang trí: quét theo mật độ và danh sách trọng số, cùng luật với bước rải; cọ xoá. Mỗi lần quét một bước hoàn tác; lưu thành từng món.
+//     placed thing, apart from the decor already there by `spacing`); the eraser brush takes the decor within the circle away. Each dab is one undo step, the dabs of one drag together are one (`PNGridMapDoc.InStroke`); each piece is saved as its own decor.
+// VI: Cọ rải đồ trang trí: quét theo mật độ và danh sách trọng số, cùng luật với bước rải; cọ xoá. Cả một nét kéo là một bước hoàn tác; lưu thành từng món.
 public sealed class PNDecorBrush
 {
     public readonly List<(string Id, double Weight)> Things = new List<(string, double)>();

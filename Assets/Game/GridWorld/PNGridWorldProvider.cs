@@ -119,6 +119,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         context.Own(controller.Dispose);
         controller.Meta = meta;
         controller.Editor.GroundRules = groundRules;
+        controller.ItemTools = context.Features.Has(PNToolIds.Feature); if (controller.ItemTools) controller.EnableDigging(groundRules);   // TW4: on a client too (its copy of the half dug cells)
         context.SetGridPlacements(controller.Placements);
         host.gameObject.AddComponent<PNWorldObject>().Configure(PNGridCommands.ObjectKey);
         if (replica && mapEntry != null)
@@ -178,6 +179,12 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             var itemWorld = context.World; context.Own(() => itemUse.Disable(itemWorld));
             // Crafting and process stations (IT7) come with item use.
             if (PNCraftService.Of(context.World.Session) is PNCraftService craft) { craft.Enable(itemWorld); context.Own(() => craft.Disable(itemWorld)); }
+        }
+        // Tools (Docs/ToolWorkPlan.md TW2): the host lets players work things with what they hold.
+        if (!replica && context.Features.Has(PNToolIds.Feature) && PNToolWorkService.Of(context.World.Session) is PNToolWorkService tools)
+        {
+            tools.Enable(context.World);
+            var toolWorld = context.World; context.Own(() => tools.Disable(toolWorld));
         }
         // Carrying and installing (IT6): the host gives the world's players hands and its machines a slot.
         if (!replica && context.Features.Has(PNCarryIds.Feature) && PNCarryService.Of(context.World.Session) is PNCarryService carry)

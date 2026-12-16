@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 // EN: The data side of the placement stream (Docs/SandboxPlan.md, step G9c part 2): what the host tells a client about the placed things of a grid world, and what the client holds until its world applies it.
 //     The cells of a thing that blocks the way already reach the client as chunks; this stream carries the LIST (id, definition, cell, direction, health, key) so a client can draw markers and make the world
-//     objects of interactable things. It is state, not commands: the host compares what the client was told with what it holds now and sends the difference (Add, Remove, Health). Only things inside the client's
+//     objects of interactable things. It is state, not commands: the host compares what the client was told with what it holds now and sends the difference (Add, Remove, Health, Work). Only things inside the client's
 //     interest ring (the chunk ring of the chunk channel, plus one chunk of slack before a thing is taken away again) are sent; a removal is sent whether or not the client was told about the thing, because a
 //     client may have built it from the map by itself. Pure C#: no Mirror, no Unity. The wire message and the pump are in Assets/Coop, the applying side in Assets/Game/GridWorld.
 // VI: Phần dữ liệu của luồng vật đặt (G9c phần 2): host báo gì cho client về vật đặt của world lưới. Ô của vật chắn đường đã tới client qua mảnh; luồng này mang DANH SÁCH để client vẽ marker và dựng world object cho vật
@@ -19,7 +19,9 @@ public static class PNGridPlacementLimits
     public const double ScanSeconds = 0.1;
 }
 
-public enum PNGridPlacementKind : byte { Add = 0, Remove = 1, Health = 2 }
+// Work (TW3): the work left as a share of 255 and the running number of hits; a thing nobody worked costs its two bytes in the Add and nothing after.
+// GroundWork (TW4): the work left of a half dug ground cell; Id is its cell number plus one (PNGroundWork.CellOf), Share 255 = nothing is done there any more, Hits 1 = it was just hit (0 = only how it is, for one who comes later or nearer).
+public enum PNGridPlacementKind : byte { Add = 0, Remove = 1, Health = 2, Work = 3, GroundWork = 4 }
 
 public struct PNGridPlacementItem
 {
@@ -36,12 +38,16 @@ public struct PNGridPlacementItem
     public int Style;
     // Add and Health.
     public int Health;
+    // Add and Work: PNPlacedObject.WorkShare (1 to 255) and WorkHits.
+    public byte Share, Hits;
 
     public static void Validate(PNGridPlacementItem item)
     {
-        if (item.Kind > PNGridPlacementKind.Health) throw new FormatException("A placement item kind is 0 to 2.");
+        if (item.Kind > PNGridPlacementKind.GroundWork) throw new FormatException("A placement item kind is 0 to 4.");
         if (item.Id < 1) throw new FormatException("A placement item needs a positive id.");
         if (item.Kind == PNGridPlacementKind.Remove) return;
+        if (item.Kind != PNGridPlacementKind.Health && item.Share < 1) throw new FormatException("A placement work share is 1 to 255.");
+        if (item.Kind == PNGridPlacementKind.Work || item.Kind == PNGridPlacementKind.GroundWork) return;
         if (item.Health < 0 || item.Health > PNPlaceableLimits.MaxHealth) throw new FormatException("A placement health is 0 to " + PNPlaceableLimits.MaxHealth + ".");
         if (item.Kind == PNGridPlacementKind.Health) return;
         if (string.IsNullOrEmpty(item.Definition) || item.Definition.Length > PNGridPlacementLimits.DefinitionChars) throw new FormatException("A placement definition is 1 to " + PNGridPlacementLimits.DefinitionChars + " characters.");
@@ -53,18 +59,20 @@ public struct PNGridPlacementItem
     }
 }
 
-// What a host keeps for ONE client of ONE grid world: which things it was told about (and their health), and what to send next.
+// What a host keeps for ONE client of ONE grid world: which things it was told about (and their health and work), and what to send next.
 public sealed class PNGridPlacementSender
 {
     private readonly PNGridPlacements placements;
     private readonly PNGridWorldData data;
-    private readonly Dictionary<int, int> known = new Dictionary<int, int>();
+    private struct Told { public int Health; public byte Share, Hits; }
+    private readonly Dictionary<int, Told> known = new Dictionary<int, Told>();
+    private readonly Dictionary<int, byte> knownGround = new Dictionary<int, byte>();   // TW4: the half dug cells it was told, and the share
     private readonly List<PNGridPlacementItem> pending = new List<PNGridPlacementItem>();
     private int pendingFront;
     private readonly List<PNGridPlacementItem> held = new List<PNGridPlacementItem>();
     private readonly List<int> removed = new List<int>();
     private readonly List<(int Distance, int Id)> adds = new List<(int, int)>();
-    private int scanRevision = -1;
+    private int scanRevision = -1, scanGround = -1;
     private long scanFocusKey;
     private long scanTime;
     private bool started;
@@ -80,7 +88,7 @@ public sealed class PNGridPlacementSender
     public bool HasWork => held.Count > 0 || pendingFront < pending.Count;
     public bool Knows(int id) => known.ContainsKey(id);
 
-    // The next packet: up to `maxItems` items, removals first, then new things nearest to the client first, then health changes. Nothing counts as sent until `Commit`; a packet the transport did not take is returned
+    // The next packet: up to `maxItems` items, removals first, then new things nearest to the client first, then health and work changes. Nothing counts as sent until `Commit`; a packet the transport did not take is returned
     // again by the next call. `focus` holds world positions in metres (x, z); with none the world's middle is used. `now` is a Stopwatch tick count. False when there is nothing to send.
     public bool Collect(IReadOnlyList<(float X, float Z)> focus, int maxItems, long now, out List<PNGridPlacementItem> items)
     {
@@ -104,22 +112,28 @@ public sealed class PNGridPlacementSender
         if (held.Count == 0) throw new InvalidOperationException("There is no packet to commit.");
         foreach (var item in held)
         {
-            if (item.Kind == PNGridPlacementKind.Remove) known.Remove(item.Id); else known[item.Id] = item.Health;
+            if (item.Kind == PNGridPlacementKind.GroundWork) { if (item.Share == PNWorkShare.Full) knownGround.Remove(item.Id - 1); else knownGround[item.Id - 1] = item.Share; continue; }
+            if (item.Kind == PNGridPlacementKind.Remove) { known.Remove(item.Id); continue; }
+            known.TryGetValue(item.Id, out var told);
+            if (item.Kind != PNGridPlacementKind.Work) told.Health = item.Health;
+            if (item.Kind != PNGridPlacementKind.Health) { told.Share = item.Share; told.Hits = item.Hits; }
+            known[item.Id] = told;
         }
         pendingFront += held.Count; ItemsSent += held.Count; PacketsSent++; held.Clear();
     }
 
     // Drops what is held and queued (the connection went away or the client asked to start over); the next scan offers everything again.
-    public void Discard() { held.Clear(); pending.Clear(); pendingFront = 0; scanRevision = -1; known.Clear(); started = false; }
+    public void Discard() { held.Clear(); pending.Clear(); pendingFront = 0; scanRevision = scanGround = -1; known.Clear(); knownGround.Clear(); started = false; }
 
     private void Scan(IReadOnlyList<(float X, float Z)> focus, long now)
     {
         var chunks = FocusChunks(focus, out long focusKey);
         bool first = !started;
-        if (!first && placements.Revision == scanRevision && focusKey == scanFocusKey) return;
+        int groundRevision = placements.Ground?.Revision ?? -1;
+        if (!first && placements.Revision == scanRevision && groundRevision == scanGround && focusKey == scanFocusKey) return;
         if (!first && now - scanTime < (long)(PNGridPlacementLimits.ScanSeconds * System.Diagnostics.Stopwatch.Frequency)) return;
         removed.Clear(); adds.Clear();
-        int fromRevision = scanRevision; scanRevision = placements.Revision; scanFocusKey = focusKey; scanTime = now; started = true;
+        int fromRevision = scanRevision; bool groundMoved = !first && groundRevision != scanGround; scanRevision = placements.Revision; scanGround = groundRevision; scanFocusKey = focusKey; scanTime = now; started = true;
 
         // Removals: everything that left the list since the last scan, told or not; if the log no longer reaches back, every thing the client was told of that is not in the list any more.
         if (!first)
@@ -127,15 +141,19 @@ public sealed class PNGridPlacementSender
             if (placements.RemovedSince(fromRevision, removed)) { foreach (int id in removed) pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Remove, Id = id }); }
             else foreach (var pair in known) if (placements.Get(pair.Key) == null) pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Remove, Id = pair.Key });
         }
-        var healths = new List<PNGridPlacementItem>();
+        var changes = new List<PNGridPlacementItem>();
         int interest = PNGridChunkLimits.InterestRadius;
         foreach (var placed in placements.All)
         {
             int distance = Distance(placed, chunks);
-            if (known.TryGetValue(placed.Id, out int health))
+            if (known.TryGetValue(placed.Id, out var told))
             {
                 if (distance > interest + PNGridPlacementLimits.Slack) pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Remove, Id = placed.Id });
-                else if (health != placed.Health) healths.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Health, Id = placed.Id, Health = placed.Health });
+                else
+                {
+                    if (told.Health != placed.Health) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Health, Id = placed.Id, Health = placed.Health });
+                    if (told.Share != placed.WorkShare || told.Hits != placed.WorkHits) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Work, Id = placed.Id, Share = placed.WorkShare, Hits = placed.WorkHits });
+                }
             }
             else if (distance <= interest) adds.Add((distance, placed.Id));
         }
@@ -143,9 +161,22 @@ public sealed class PNGridPlacementSender
         foreach (var add in adds)
         {
             var placed = placements.Get(add.Id);
-            pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Add, Id = placed.Id, Definition = placed.Definition.Id.ToString(), X = placed.X, Z = placed.Z, Direction = placed.Direction, Health = placed.Health, Small = placed.IsSmall, Style = placed.Style, Px = placed.Fine?.X ?? 0, Pz = placed.Fine?.Z ?? 0, Key = placed.Key ?? "" });
+            pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Add, Id = placed.Id, Definition = placed.Definition.Id.ToString(), X = placed.X, Z = placed.Z, Direction = placed.Direction, Health = placed.Health, Share = placed.WorkShare, Hits = placed.WorkHits, Small = placed.IsSmall, Style = placed.Style, Px = placed.Fine?.X ?? 0, Pz = placed.Fine?.Z ?? 0, Key = placed.Key ?? "" });
         }
-        pending.AddRange(healths);
+        pending.AddRange(changes);
+        ScanGround(chunks, interest, groundMoved);
+    }
+    private void ScanGround(List<(int X, int Z)> chunks, int interest, bool moved)
+    {
+        var ground = placements.Ground; if (ground == null) return;
+        int Far(int cell) { var (gx, gz) = ground.At(cell); return Distance(gx * data.GroundFactor, gz * data.GroundFactor, chunks); }
+        void Say(int cell, byte share) => pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.GroundWork, Id = cell + 1, Share = share, Hits = (byte)(moved && share != PNWorkShare.Full ? 1 : 0) });
+        foreach (var pair in knownGround) if (ground.ShareOf(pair.Key) == PNWorkShare.Full || Far(pair.Key) > interest + PNGridPlacementLimits.Slack) Say(pair.Key, PNWorkShare.Full);
+        foreach (var cell in ground.Cells)
+        {
+            byte share = ground.ShareOf(cell); bool told = knownGround.TryGetValue(cell, out var last);
+            if (told ? last != share && Far(cell) <= interest + PNGridPlacementLimits.Slack : Far(cell) <= interest) Say(cell, share);
+        }
     }
 
     private List<(int X, int Z)> FocusChunks(IReadOnlyList<(float X, float Z)> focus, out long key)
@@ -160,9 +191,10 @@ public sealed class PNGridPlacementSender
     }
 
     // Chebyshev distance in chunks from the thing's lowest cell to the nearest focus chunk.
-    private int Distance(PNPlacedObject placed, List<(int X, int Z)> chunks)
+    private int Distance(PNPlacedObject placed, List<(int X, int Z)> chunks) => Distance(placed.X, placed.Z, chunks);
+    private int Distance(int x, int z, List<(int X, int Z)> chunks)
     {
-        int cx = Clamp(placed.X / PNGridWorldLimits.ChunkCells, data.ChunksX), cz = Clamp(placed.Z / PNGridWorldLimits.ChunkCells, data.ChunksZ), best = int.MaxValue;
+        int cx = Clamp(x / PNGridWorldLimits.ChunkCells, data.ChunksX), cz = Clamp(z / PNGridWorldLimits.ChunkCells, data.ChunksZ), best = int.MaxValue;
         foreach (var f in chunks) best = Math.Min(best, Math.Max(Math.Abs(cx - f.X), Math.Abs(cz - f.Z)));
         return best;
     }

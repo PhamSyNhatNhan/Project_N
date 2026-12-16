@@ -308,11 +308,15 @@ public sealed class PNPlacementContent
 {
     private readonly Func<EveId, IPNPlacementRule> rules;
     private readonly Func<string, IReadOnlyList<EveId>> groundTags;
-    public PNPlacementContent(Func<EveId, IPNPlacementRule> rules, Func<string, IReadOnlyList<EveId>> groundTags)
+    private readonly Func<EveId, PNPlaceableDefinition> things;
+    // `things` finds a placeable by its id (what a thing `becomes`); without it nothing becomes anything.
+    public PNPlacementContent(Func<EveId, IPNPlacementRule> rules, Func<string, IReadOnlyList<EveId>> groundTags, Func<EveId, PNPlaceableDefinition> things = null)
     {
+        this.things = things;
         this.rules = rules ?? throw new ArgumentNullException(nameof(rules)); this.groundTags = groundTags ?? throw new ArgumentNullException(nameof(groundTags));
     }
     public IPNPlacementRule Rule(EveId id) => rules(id);
+    public PNPlaceableDefinition Thing(EveId id) => things?.Invoke(id);
     public IReadOnlyList<EveId> GroundTags(string ground) => groundTags(ground) ?? Array.Empty<EveId>();
     public static PNPlacementContent From(EveRegistryHub hub)
     {
@@ -320,7 +324,8 @@ public sealed class PNPlacementContent
         var ruleRegistry = hub.PlacementRules(); var grounds = hub.Grounds();
         // A rule is found by its id or its `base:` alias; an override a mod selected for a base rule is the one used (GetEffective).
         return new PNPlacementContent(id => ruleRegistry.TryGet(id, out _) ? ruleRegistry.GetEffective(ruleRegistry.ResolveIdentity(id)).Rule : null,
-            ground => EveId.TryParse(ground, out var id) && grounds.TryGet(id, out var definition) ? definition.Provides : null);
+            ground => EveId.TryParse(ground, out var id) && grounds.TryGet(id, out var definition) ? definition.Provides : null,
+            id => hub.Instances().TryGet(id, out _) ? hub.Instances().GetEffectiveKind<PNPlaceableDefinition>(id) : null);
     }
 }
 

@@ -46,8 +46,8 @@ public sealed class PNGridMapGroundPreview : IDisposable
         try
         {
             if (parsed.Namespace != "project_n") throw new InvalidOperationException("only the base content's pictures are read here");
-            PNGroundInkDefinition ink = null;
-            if (definition.Look.Ink.IsValid && !hub.GroundInks().TryGet(definition.Look.Ink, out ink)) throw new InvalidDataException("ink " + definition.Look.Ink + " is not registered");
+            PNInkDefinition ink = null;
+            if (definition.Look.Ink.IsValid && !PNInks.TryFind(hub, definition.Look.Ink, out ink)) throw new InvalidDataException("ink " + definition.Look.Ink + " is not registered");
             Texture2D Image(string relative)
             {
                 var path = Path.GetFullPath(Path.Combine(folder, relative));

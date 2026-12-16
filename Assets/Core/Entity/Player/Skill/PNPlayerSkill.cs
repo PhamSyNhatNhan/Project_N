@@ -102,7 +102,7 @@ public partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
         CancelItemUse();
         UnloadPlayerDash();
         DisableButtons();
-        closedSlots.Clear(); slotKeys.Clear(); AimPoint = null;
+        closedSlots.Clear(); slotKeys.Clear(); AimPoint = null; AimRise = default; PointerTaken = false;
         base.Unload();
     }
 

@@ -10,15 +10,15 @@ public static class PNVisualPaperSettings
     public static PNPaperShadowMode Mode { get => mode; set { if (mode == value) return; mode = value; Version++; } }
 
     private static PNInkMode ink = PNInkMode.Baked;
-    // The player's ink choice (PNInkMode, Assets/Core/Settings). Read when the atlas set is built (PNVisualRuntime.Rebuild); it also bumps Version.
+    // The player's ink choice (PNInkMode, Assets/Core/Settings). Read when the pages are built (PNVisualRuntime); it also bumps Version.
     public static PNInkMode Ink { get => ink; set { if (ink == value) return; ink = value; Version++; } }
-    // True when an actor of this kind draws its ink live (raw atlas, shader computes the marks).
+    // True when an actor of this kind draws its ink live (live page, shader computes the marks).
     public static bool IsLive(bool keyActor) { switch (ink) { case PNInkMode.Baked: return false; case PNInkMode.LiveKeyActors: return keyActor; default: return true; } }
 
-    // True when an actor of this kind uses the raw atlas (live ink): `BakeInk` false (the old switch) means every actor.
+    // True when an actor of this kind uses a live page: `BakeInk` false (the old switch) means every actor.
     public static bool UsesRaw(bool keyActor) => !BakeInk || IsLive(keyActor);
 
-    // Bake the image-fixed ink marks into the visual atlas when it is built (default on). Read when the atlas is built: change it, then PNVisualRuntime.Release() to rebuild.
+    // Bake the image-fixed ink marks into the pages when they are built (default on). Read when a page is built: change it, then PNVisualRuntime.Release() to rebuild.
     public static bool BakeInk = true;
 
     // View margin: an actor is prepared (pose evaluated, mesh and casters written) while its bounds are inside the view plus this fraction of the view on each side,

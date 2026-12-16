@@ -1,11 +1,11 @@
 using System;
 
-// EN: The player's choice for the ink marks of a puppet: baked once into the atlas (lightest) or computed live by the shader for the player and bosses, every character, or everything.
+// EN: The player's choice for the ink marks of a puppet: baked once into its page (lightest) or computed live by the shader for the player and bosses, every character, or everything.
 //     Stored in settings.json by id; the renderer reads it through PNVisualPaperSettings.Ink. Machine-local, not coop parity, not content.
-// VI: Lựa chọn mực của con rối: nướng sẵn vào atlas (nhẹ nhất) hoặc shader tính trực tiếp cho người chơi và boss / mọi nhân vật / mọi thứ.
+// VI: Lựa chọn mực của con rối: nướng sẵn vào trang ảnh (nhẹ nhất) hoặc shader tính trực tiếp cho người chơi và boss / mọi nhân vật / mọi thứ.
 public enum PNInkMode
 {
-    Baked = 0,           // baked into the atlas at load (default)
+    Baked = 0,           // baked into the pages at load (default)
     LiveKeyActors = 1,   // live ink for the player and bosses, baked for the rest
     LiveActors = 2,      // live ink for every character
     LiveAll = 3,         // live ink for every character and any other object that opts in (same as LiveActors until such objects exist)

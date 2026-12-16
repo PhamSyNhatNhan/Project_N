@@ -93,7 +93,7 @@ namespace ProjectN.Coop
         }
     }
 
-    // Host -> client (G9c part 2): the placed things of a grid world, as the difference to what the client was told (Add, Remove, Health). Every packet repeats the ticket of the offer; an old one is dropped.
+    // Host -> client (G9c part 2): the placed things of a grid world, as the difference to what the client was told (Add, Remove, Health, Work). Every packet repeats the ticket of the offer; an old one is dropped.
     public struct PNGridPlacementPacket : NetworkMessage
     {
         public PNWorldTicket Ticket;
@@ -103,34 +103,42 @@ namespace ProjectN.Coop
     public static class PNGridPlacementWire
     {
         // The most a packet can hold: the ticket and counts, plus 64 Add items of the longest definition and key.
-        public const int PacketBytes=64*(1+4+2+PNGridPlacementLimits.DefinitionChars+4+4+1+4+2+PNSyncLimits.KeyChars+9)+256;
+        public const int PacketBytes=64*(1+4+2+PNGridPlacementLimits.DefinitionChars+4+4+1+4+2+PNSyncLimits.KeyChars+9+2)+256;
+        // Schema 2 (TW3, NetworkVersion 58): an Add carries the work left and the number of hits, and there is a Work item. Schema 3 (TW4, NetworkVersion 59): a GroundWork item.
+        public const byte Schema=3;
         public static void WriteGridPlacementPacket(this NetworkWriter w,PNGridPlacementPacket p)
         {
             p.Ticket.Validate();if(p.Items==null||p.Items.Length<1||p.Items.Length>PNGridPlacementLimits.MaxItemsPerPacket)throw new FormatException("Grid placement count.");
-            w.WriteByte(1);w.WriteWorldTicket(p.Ticket);w.WriteByte((byte)p.Items.Length);
+            w.WriteByte(Schema);w.WriteWorldTicket(p.Ticket);w.WriteByte((byte)p.Items.Length);
             foreach(var item in p.Items)
             {
                 PNGridPlacementItem.Validate(item);w.WriteByte((byte)item.Kind);w.WriteInt(item.Id);
                 if(item.Kind==PNGridPlacementKind.Remove)continue;
                 if(item.Kind==PNGridPlacementKind.Health){w.WriteInt(item.Health);continue;}
+                if(item.Kind==PNGridPlacementKind.Work){w.WriteByte(item.Share);w.WriteByte(item.Hits);continue;}
+                if(item.Kind==PNGridPlacementKind.GroundWork){w.WriteByte(item.Share);w.WriteByte(item.Hits);continue;}
                 w.WriteString(item.Definition);w.WriteInt(item.X);w.WriteInt(item.Z);w.WriteByte((byte)item.Direction);w.WriteInt(item.Health);w.WriteString(item.Key??string.Empty);
                 w.WriteByte((byte)((item.Small?1:0)|(item.Style<<4)));if(item.Small){w.WriteInt(item.Px);w.WriteInt(item.Pz);}
+                w.WriteByte(item.Share);w.WriteByte(item.Hits);
             }
         }
         public static PNGridPlacementPacket ReadGridPlacementPacket(this NetworkReader r)
         {
             if(r.Remaining>PacketBytes+PNWorldWire.ControlBytes)throw new FormatException("Grid placement packet bound.");
-            if(r.ReadByte()!=1)throw new FormatException("Grid placement packet schema.");
+            if(r.ReadByte()!=Schema)throw new FormatException("Grid placement packet schema.");
             var p=new PNGridPlacementPacket{Ticket=r.ReadWorldTicket()};int count=r.ReadByte();if(count<1||count>PNGridPlacementLimits.MaxItemsPerPacket)throw new FormatException("Grid placement count.");
             p.Items=new PNGridPlacementItem[count];
             for(int i=0;i<count;i++)
             {
                 var item=new PNGridPlacementItem{Kind=(PNGridPlacementKind)r.ReadByte(),Id=r.ReadInt()};
                 if(item.Kind==PNGridPlacementKind.Health)item.Health=r.ReadInt();
+                else if(item.Kind==PNGridPlacementKind.Work){item.Share=r.ReadByte();item.Hits=r.ReadByte();}
+                else if(item.Kind==PNGridPlacementKind.GroundWork){item.Share=r.ReadByte();item.Hits=r.ReadByte();}
                 else if(item.Kind==PNGridPlacementKind.Add)
                 {
                     item.Definition=r.ReadString();item.X=r.ReadInt();item.Z=r.ReadInt();item.Direction=r.ReadByte();item.Health=r.ReadInt();item.Key=r.ReadString();
                     int small=r.ReadByte();if((small&0x0E)!=0)throw new FormatException("Grid placement small flag.");item.Small=(small&1)==1;item.Style=small>>4;if(item.Small){item.Px=r.ReadInt();item.Pz=r.ReadInt();}
+                    item.Share=r.ReadByte();item.Hits=r.ReadByte();
                     if(item.Key.Length==0)item.Key=null;
                 }
                 PNGridPlacementItem.Validate(item);p.Items[i]=item;

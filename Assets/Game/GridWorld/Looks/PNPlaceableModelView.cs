@@ -73,6 +73,8 @@ public sealed class PNPlaceableModelView : IDisposable
         if (!groupOf.TryGetValue(placed.Id, out var key)) return;
         loose[placed.Id] = Time.time + PNPlaceableLookView.ShakeSeconds; groups[key].Dirty = true;
     }
+    // TW3: the cracks of a half worked thing changed.
+    public void Cracked(PNPlacedObject placed) { if (groupOf.TryGetValue(placed.Id, out var key)) groups[key].Dirty = true; }
     public void Reload() { HideGhost(); groups.Clear(); groupOf.Clear(); loose.Clear(); foreach (var p in placements.All) Added(p); decorDirty = true; }
 
     // The decor of a chunk whose look is a model (previews without id, and how far each is lifted), in place of what it had; null or empty = none.
@@ -144,7 +146,7 @@ public sealed class PNPlaceableModelView : IDisposable
                 if (at < ids.Count) placed = placements.Get(ids[at]); else (placed, lift) = group.Decor[at - ids.Count];
                 if (placed == null) { matrices[i] = feet[i] = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.zero); continue; }
                 matrices[i] = MatrixOf(placed, lift, group.Model, out bobs[i], out boxes[i], out shades[i], out feet[i]);
-                things[i] = new Vector4(MaskOf(placed), placed.Definition.Settings.Look.Perspective ? 1 : 0, 0, 0); if (shades[i].w > 0) group.Foot = true;
+                things[i] = new Vector4(MaskOf(placed), placed.Definition.Settings.Look.Perspective ? 1 : 0, PNWorkShare.Crack(placed.WorkShare), PNPlaceableLookView.CrackSeed(placed)); if (shades[i].w > 0) group.Foot = true;
             }
             var block = new MaterialPropertyBlock(); block.SetVectorArray(BobId, bobs); block.SetVectorArray(BoxId, boxes); block.SetVectorArray(ThingId, things); block.SetVectorArray(ShadeAtId, shades); block.SetVector(ShadeBottomId, group.Model.BottomCentre);
             group.Feet.Add(feet);
@@ -260,6 +262,40 @@ public sealed class PNPlaceableModelView : IDisposable
         ghostDepth.GetComponent<MeshFilter>().sharedMesh = model.Mesh; ghostColour.GetComponent<MeshFilter>().sharedMesh = model.Mesh;
         return true;
     }
+    // ---- the outline of what a tool points at (Docs/ToolWorkPlan.md 5, TW3) ----
+    private static readonly int OutlineColourId = Shader.PropertyToID("_OutlineColour"), ShiftId = Shader.PropertyToID("_Shift");
+    private static readonly Vector2[] shifts = { new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1), new Vector2(.7f, .7f), new Vector2(-.7f, .7f), new Vector2(.7f, -.7f), new Vector2(-.7f, -.7f) };
+    private static Material outlineMark, outlineDraw;
+    // Once per frame while it is pointed at; nothing is kept. `pixels`: how wide, on a screen 1080 high. False when its model is not loaded.
+    public bool DrawOutline(PNPlacedObject placed, Color colour, float pixels, Camera camera = null)
+    {
+        var look = placed?.Definition.Settings.Look;
+        if (look == null || !look.IsModel || !PNPlaceableModels.TryGet(look, look.ModelOf(placed.Style), out var model) || model.Mesh == null) return false;
+        if (outlineMark == null)
+        {
+            var shader = Resources.Load<Shader>("PNPlaceableModelOutline"); if (shader == null) return false;
+            outlineMark = new Material(shader) { name = "PN Placeable Model (outline mark)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 4 };
+            outlineMark.SetFloat("_ColorMask", 0); outlineMark.SetFloat("_StencilComp", (float)CompareFunction.Always); outlineMark.SetFloat("_StencilPass", (float)StencilOp.Replace);
+            outlineDraw = new Material(shader) { name = "PN Placeable Model (outline)", hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent + 5 };
+        }
+        var matrix = MatrixOf(placed, 0, model, out var bob, out _, out _, out _);
+        float width = pixels * Mathf.Max(1f, Screen.height / 1080f);
+        var bounds = new Bounds(matrix.MultiplyPoint3x4(model.BottomCentre), Vector3.one * ((float)PNLookLimits.MaxSize * 2 + 4));
+        for (int i = -1; i < shifts.Length; i++)
+        {
+            for (int s = 0; s < model.Materials.Length; s++)
+            {
+                var block = new MaterialPropertyBlock(); block.SetColor(OutlineColourId, colour); block.SetVector(BobId, bob);
+                block.SetVector(GhostBottomId, new Vector4(model.BottomCentre.x, model.BottomCentre.y, model.BottomCentre.z, look.Perspective ? 1 : 0));
+                block.SetVector(ShiftId, i < 0 ? Vector4.zero : (Vector4)(shifts[i] * width));
+                var texture = model.Materials[s].GetTexture("_MainTex"); if (texture != null) block.SetTexture("_MainTex", texture); block.SetFloat("_Cutoff", model.Materials[s].GetFloat("_Cutoff"));
+                var rp = new RenderParams(i < 0 ? outlineMark : outlineDraw) { worldBounds = bounds, matProps = block, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, layer = root.gameObject.layer, camera = camera };
+                Graphics.RenderMesh(rp, model.Mesh, s, matrix);
+            }
+        }
+        return true;
+    }
+
     private void FreeGhostMaterials() { if (ghostMaterials != null) foreach (var m in ghostMaterials) if (m != null) UnityEngine.Object.DestroyImmediate(m); ghostMaterials = null; ghostModel = null; }
 
     public void Dispose() { PNPlaceableModelInk.Remove(this); FreeGhostMaterials(); if (ghost != null) UnityEngine.Object.DestroyImmediate(ghost); ghost = null; decorOf.Clear(); DecorDrawn = 0; groups.Clear(); groupOf.Clear(); loose.Clear(); }

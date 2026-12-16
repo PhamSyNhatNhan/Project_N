@@ -21,7 +21,7 @@ public sealed class PNMapIssue
 public sealed partial class PNGridMapDoc
 {
     public const int MaxUndo = 256, MaxCellsPerSlice = 60000;
-    private sealed class Step { public string Name; public Action Undo, Redo; }
+    private sealed class Step { public string Name; public Action Undo, Redo; public object Stroke; public List<Step> Parts; }
 
     public PNGridWorldDescriptor Descriptor { get; }
     public PNGridWorldData Data { get; }
@@ -32,12 +32,15 @@ public sealed partial class PNGridMapDoc
     public bool Dirty { get; private set; }
     public int UndoCount => undo.Count;
     public int RedoCount => redo.Count;
+    // Goes up with every change, undo and redo (a dab that joins a stroke leaves UndoCount as it is): what a view compares to know that it is old.
+    public int Revision { get; private set; }
     public string LastUndoName => undo.Count == 0 ? null : undo[undo.Count - 1].Name;
 
     private readonly bool[] walkable;
     private readonly Func<string, PNPlaceableDefinition> resolve;
     private readonly List<Step> undo = new List<Step>(), redo = new List<Step>();
     private List<Step> compound;
+    private object joining;
     private readonly List<PNGridRegion> scratch = new List<PNGridRegion>();
 
     // `walkable[i]`: palette entry i can be walked on (and built on). `resolve(id)`: the placeable definition of that id, or null.
@@ -92,8 +95,26 @@ public sealed partial class PNGridMapDoc
     }
     private void Push(Step step)
     {
+        redo.Clear(); Dirty = true; Revision++;
+        if (joining != null)
+        {
+            var last = undo.Count == 0 ? null : undo[undo.Count - 1];
+            if (last != null && ReferenceEquals(last.Stroke, joining)) { last.Parts.Add(step); return; }
+            step = Joined(step, joining);
+        }
         undo.Add(step); if (undo.Count > MaxUndo) undo.RemoveAt(0);
-        redo.Clear(); Dirty = true;
+    }
+    private static Step Joined(Step first, object stroke)
+    {
+        var parts = new List<Step> { first };
+        return new Step { Name = first.Name, Stroke = stroke, Parts = parts, Undo = () => { for (int i = parts.Count - 1; i >= 0; i--) parts[i].Undo(); }, Redo = () => { foreach (var s in parts) s.Redo(); } };
+    }
+    // Runs `body` as a part of a stroke: what calls with the same `stroke` object do one after another is ONE undoable step. Anything done in between (another tool, an undo) ends it: the next part starts a new step.
+    public void InStroke(object stroke, Action body)
+    {
+        if (stroke == null) throw new ArgumentNullException(nameof(stroke));
+        var before = joining; joining = stroke;
+        try { body(); } finally { joining = before; }
     }
     // Runs `body`; everything it does becomes ONE undoable step. A failure inside rolls the already done parts back and rethrows.
     public void Compound(string name, Action body)
@@ -116,13 +137,13 @@ public sealed partial class PNGridMapDoc
     {
         if (undo.Count == 0) return false;
         var step = undo[undo.Count - 1]; undo.RemoveAt(undo.Count - 1);
-        step.Undo(); redo.Add(step); Dirty = true; return true;
+        step.Undo(); redo.Add(step); Dirty = true; Revision++; return true;
     }
     public bool Redo()
     {
         if (redo.Count == 0) return false;
         var step = redo[redo.Count - 1]; redo.RemoveAt(redo.Count - 1);
-        step.Redo(); undo.Add(step); Dirty = true; return true;
+        step.Redo(); undo.Add(step); Dirty = true; Revision++; return true;
     }
 
     // ---- cell edits through the gateway ----

@@ -191,11 +191,23 @@ public partial class PNSkill
     }
 
     // ---- a run this machine only watches (Observed) ----
+    // The data of a run this machine only watches: what this entity selected, or else the registered data. A skill that came with a binding (a held item, a lent profile) is not among the entity's own
+    // data; the machine that runs it reads it from the registry too (PNSkillBehaviorContext.Data). Null = this content has no such data.
+    private readonly Dictionary<EveId, PNSkillData> watchedData = new Dictionary<EveId, PNSkillData>();
+    private PNSkillData WatchedData(EveId id)
+    {
+        if (TryGetSkillData(id, out var own)) return (PNSkillData)own;
+        if (watchedData.TryGetValue(id, out var known)) return known;
+        PNSkillData data;
+        try { data = GetData(id); }
+        catch (KeyNotFoundException) { try { data = PNSkillData.Parse(registry.Skills.GetEffective(registry.Skills.ResolveIdentity(id)).Data); } catch (KeyNotFoundException) { data = null; } }
+        return watchedData[id] = data;
+    }
+
     public bool CanPresentObservedAction(string dataId, string actionId)
     {
         if (!CanUseObservedActionPresentation || !EveId.TryParse(dataId, out var id)) return false;
-        PNSkillData data;
-        try { data = GetData(id); } catch (KeyNotFoundException) { return false; }
+        var data = WatchedData(id);
         if (data == null) return false;
         var definition = registry.Actions().Get(data.Action.Id);
         return definition.HasViewFor(data) && definition.Id.ToString() == actionId;
@@ -221,7 +233,7 @@ public partial class PNSkill
             observedViews.Add(key, item);
             try
             {
-                var data = GetData(EveId.Parse(dataId));
+                var data = WatchedData(EveId.Parse(dataId)) ?? throw new KeyNotFoundException("No Action data for a watched run: " + dataId);
                 item.View = BuildView(data, registry.Actions().Get(data.Action.Id), direction, position, scale);
                 if (item.View != null) { ViewedBySkill.TryGetValue(dataId, out int viewed); ViewedBySkill[dataId] = viewed + 1; if (progress > .1) { ViewedLate++; if (ViewedLateKeys.Count < 64) ViewedLateKeys.Add(key.Cast + ":" + key.Ordinal + "@" + progress.ToString("0.00")); } if (ViewedKeys.Count < 256) ViewedKeys.Add(key.Cast + ":" + key.Ordinal + ":" + dataId); }
             }
@@ -272,7 +284,7 @@ public partial class PNSkill
                 var fact = item.Facts[i];
                 if (fact.Age > age + 1e-9) { i++; continue; }
                 item.Facts.RemoveAt(i);
-                if (PNActionViewPolicy.DropsFact(fact.Age, age, seeking)) { ActionViewFactsDropped++; continue; }
+                if (PNActionViewPolicy.DropsFact(fact.Age, age, seeking) && !(item.View is IPNActionViewState state && state.IsState(fact.Key))) { ActionViewFactsDropped++; continue; }
                 // A melee door is for the hitbox service of the machine being hit, not for the picture: it never reaches the view (V4b).
 #if UNITY_5_3_OR_NEWER
                 if (fact.Key == PNMeleeDoor.Key)

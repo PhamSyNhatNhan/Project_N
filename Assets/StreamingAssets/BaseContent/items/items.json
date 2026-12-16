@@ -13,8 +13,8 @@
         { "id": "project_n:practice_charm", "stage": "test", "tags": ["project_n:equipment", "project_n:accessory"], "parts": [ { "part": "project_n:equip", "data": { "modifiers": [ { "statId": "project_n:health", "value": 50 } ] } } ] }
       ],
       "instances": [
-        { "id": "project_n:placeable_torch", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 5, "loot": "project_n:loot.torch" } },
-        { "id": "project_n:placeable_chest", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "interactable": "project_n:open_chest", "loot": "project_n:loot.chest" } }
+        { "id": "project_n:placeable_torch", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 1, "depth": 1 }, "blocksPath": false, "health": 5, "work": { "types": ["project_n:pickaxe"], "left": 5 }, "loot": "project_n:loot.torch" } },
+        { "id": "project_n:placeable_chest", "factoryId": "project_n:placeable_marker", "data": { "footprint": { "width": 2, "depth": 1 }, "blocksPath": false, "health": 10, "work": { "types": ["project_n:pickaxe"], "left": 20 }, "interactable": "project_n:open_chest", "loot": "project_n:loot.chest" } }
       ]
     }
   }

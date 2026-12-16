@@ -137,7 +137,7 @@ public static class PNSettingsService
     }
     // The shadow and ink looks only change in the title screen and the Hall (a rebuild needs the cover and no run in progress). Everything else is editable anywhere.
     public static bool VisualLookChangeAllowed { get { return PNGameFlow.Phase == PNFlowPhase.Hall; } }   // the Title has no session yet, and Phase falls back to Hall there
-    // What a Save did to the visual look: a rebuild of the atlas set is needed when the ink mode changed (the shadow mode alone only re-selects materials, or re-bakes the shade).
+    // What a Save did to the visual look: a rebuild of the puppet pages is needed when the ink mode changed (the shadow mode alone only re-selects materials, or re-bakes the shade).
     public static bool LookChangedBy(PNUserSettings draft) => draft.InkMode != current.InkMode || draft.PaperShadow != current.PaperShadow;
     // One Save for the whole settings view: validates the draft, applies every part, writes once and notifies once. Returns whether the file was written.
     public static bool Apply(PNUserSettings draft)

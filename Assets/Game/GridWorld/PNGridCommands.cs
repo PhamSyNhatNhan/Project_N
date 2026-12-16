@@ -8,6 +8,7 @@ using UnityEngine;
 //     the host send them to themselves through the same path. The host decides everything: the sender has a living player in that world and is within reach of the cell, the placeable is registered, the cells
 //     are free. A command that fails a check is dropped without a word. Payloads are tiny plain JSON (<= 192 bytes): place {"def","x","z","dir"}, break {"x","z"}. A break is one HIT of `HitDamage`;
 //     what a tool does (more damage) comes with the tools. Clients see the result as cells and chunks once the chunk channel exists (step G8).
+//     In a world with tools (`project_n:item_tools`, ToolWorkPlan TW2) things are placed with items and broken with tools: there both commands only run in a game that loaded test content (the checks).
 //     The handlers only find the world, the controller and the sender's player; the rules are in `ApplyPlace` / `ApplyBreak`, which a test can call with a position.
 // VI: Hai lệnh đồng bộ đặt và gỡ vật trong world lưới (G3). Gửi tới world object `grid`, chạy ở authority; host quyết định mọi thứ. Handler chỉ tìm world, controller và người chơi; luật nằm ở ApplyPlace / ApplyBreak.
 public static class PNGridCommands
@@ -28,7 +29,7 @@ public static class PNGridCommands
         if (worldObject == null || worldObject.Key != ObjectKey || context.Session == null) return false;
         if (!context.Session.Worlds.TryGet(context.Target.World, context.Target.Incarnation, out world) || !world.CanExecute) return false;
         controller = PNGridWorldController.Find(world);
-        if (controller == null) return false;
+        if (controller == null || PNToolWorkService.Of(context.Session)?.IsEnabled(world) == true && !context.Session.Registry.TestPacks.Allows(null)) return false;
         var player = context.Session.Entities.Snapshot(world).FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == context.SenderOwnerId);
         if (player == null) return false;
         var stat = player.GetComponent<PNStat>();

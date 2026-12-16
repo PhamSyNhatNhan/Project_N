@@ -8,10 +8,10 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-// EN: Native checks of the Visual renderer (Docs/VisualPlan.md P3), in a disposable preview scene: the content loads in real Unity, the atlas packs every PNG, one mesh per actor,
+// EN: Native checks of the Visual renderer (Docs/VisualPlan.md P3), in a disposable preview scene: the content loads in real Unity, the page holds every PNG, one mesh per actor,
 //     the shader is supported, the picture really shows the body (pixels are checked, frames are saved for a human to look at), builds change the capsule, facing mirrors, no
 //     per-frame managed allocation, cleanup leaves nothing registered. Frames go to `outputDirectory` (default G:/ProjectN_Camera/VisualP3, the F drive is nearly full).
-// VI: Kiem tra native bo ve Visual trong preview scene: noi dung nap that, atlas, mot mesh moi actor, shader, anh that, build, huong, khong cap phat, don dep.
+// VI: Kiem tra native bo ve Visual trong preview scene: noi dung nap that, trang anh, mot mesh moi actor, shader, anh that, build, huong, khong cap phat, don dep.
 public static partial class PNVisualEditorChecks
 {
     private static void Require(bool condition, string message) { if (!condition) throw new Exception("Visual check failed: " + message); }
@@ -157,7 +157,7 @@ public static partial class PNVisualEditorChecks
         return string.Join(" | ", report);
     }
 
-    // P7: a mod pack adds a part with its own PNG from its own folder: the atlas packs it, paths cannot leave the pack, a missing file is reported by name.
+    // P7: a mod pack adds a part with its own PNG from its own folder: the page of the appearance that wears it holds it, paths cannot leave the pack, a missing file is reported by name.
     public static string RunMod(string workDirectory = "G:/ProjectN_Camera/VisualMod")
     {
         if (EditorApplication.isPlaying) throw new InvalidOperationException("Stop Play Mode first.");
@@ -168,28 +168,35 @@ public static partial class PNVisualEditorChecks
         File.WriteAllBytes(Path.Combine(packDir, "visual", "hat.png"), tex.EncodeToPNG()); File.WriteAllBytes(Path.Combine(workDirectory, "outside", "secret.png"), tex.EncodeToPNG()); UnityEngine.Object.DestroyImmediate(tex);
         string baseJson = File.ReadAllText(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent", "visual", "humanoid.json"));
         string baseDirectory = Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "BaseContent"));
-        string modJson = "{'schemaVersion':1,'extensions':{'project_n':{'visualParts':[{'id':'mymod:hat','image':'visual/hat.png','pivot':[12,16],'tint':'hair'}]}}}".Replace("'", "\"");
+        string modJson = "{'schemaVersion':1,'extensions':{'project_n':{'visualParts':[{'id':'mymod:hat','image':'visual/hat.png','pivot':[12,16],'tint':'hair'}],'visualAppearances':[{'id':'mymod:hatted','rig':'project_n:humanoid','motionSet':'project_n:humanoid_default','build':'project_n:build_normal','colors':{'hair':'#4a3b33','skin':'#ffeddb'},'slots':{'head':'project_n:humanoid_head','hips':'mymod:hat'}}]}}}".Replace("'", "\"");
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory); PNVisualPacks.Set("mymod", packDir);
         try
         {
             var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() },
                 new[] { new EveContentDocument("base", baseJson, "project_n"), new EveContentDocument("mod", modJson, "mymod", dependencies: new[] { "project_n" }) }, null, EveGameRuntime.TestContentOn);
-            var atlas = PNVisualRuntime.AtlasFor(hub);
-            Require(atlas.ImageCount == 11 && atlas.TryGet("mymod", "visual/hat.png", out _, out var size) && size.x == 24 && size.y == 16, "the atlas packs the mod's PNG next to the base ones (11 images, hat 24x16)"); checks++;
+            var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("mymod:hatted")), false);
+            Require(page.ImageCount == 2 && page.TryGet("mymod", "visual/hat.png", out _, out var size) && size.x == 24 && size.y == 16, "the page of the mod's appearance holds the mod's PNG next to the base one (2 images, hat 24x16)"); checks++;
             Require(PNVisualPacks.TryResolve("mymod", "visual/hat.png", out var path) && path.StartsWith(Path.GetFullPath(packDir)), "a pack path resolves inside its own folder"); checks++;
             Require(!PNVisualPacks.TryResolve("mymod", "../outside/secret.png", out _) && !PNVisualPacks.TryResolve("mymod", "visual/../../outside/secret.png", out _), "a path that leaves the pack folder is refused"); checks++;
             Require(!PNVisualPacks.TryResolve("nopack", "visual/hat.png", out _) && !PNVisualPacks.TryResolve(null, "x.png", out _), "an unknown pack resolves nothing"); checks++;
             bool threw = false; try { PNVisualPacks.Read("mymod", "../outside/secret.png"); } catch (FileNotFoundException) { threw = true; }
             Require(threw, "reading outside the pack throws"); checks++;
             PNVisualRuntime.Release(); File.Delete(Path.Combine(packDir, "visual", "hat.png"));
-            string message = null; try { PNVisualRuntime.AtlasFor(hub); } catch (FileNotFoundException e) { message = e.Message; }
-            Require(message != null && message.Contains("mymod") && message.Contains("hat.png"), "a missing PNG is reported with its pack and path: " + message); checks++;
+            string message = null; try { PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("mymod:hatted")), false); } catch (InvalidOperationException e) when (e.InnerException is FileNotFoundException) { message = e.Message; }
+            Require(message != null && message.Contains("mymod") && message.Contains("hat.png") && message.Contains("mymod:hatted"), "a missing PNG is reported with its appearance, pack and path: " + message); checks++;
+            // a picture too large for any page (only its PNG header is read): that appearance fails by name, the preload makes all the others
+            var header = new byte[24]; new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x27, 0x10, 0, 0, 0x27, 0x10 }.CopyTo(header, 0);      // 10000 x 10000: too large at half size too
+            File.WriteAllBytes(Path.Combine(packDir, "visual", "hat.png"), header); var logged = new List<string>(); Application.LogCallback hear = (text, trace, type) => { if (type == LogType.Exception || type == LogType.Error) logged.Add(text); };
+            PNVisualRuntime.Release(); Application.logMessageReceived += hear;
+            try { PNVisualRuntime.BeginPreload(hub); while (!PNVisualRuntime.PreloadStep(50)) { } } finally { Application.logMessageReceived -= hear; }
+            Require(logged.Count == 1 && logged[0].Contains("mymod:hatted") && logged[0].Contains("do not fit"), "an oversized page is reported once, by appearance: " + string.Join(" | ", logged)); checks++;
+            Require(PNVisualPage.All.Count == hub.Get<PNVisualAppearanceDefinition>().Snapshot().Count - 1 && !PNVisualRuntime.PreloadActive && PNVisualRuntime.PreloadDone == PNVisualRuntime.PreloadTotal, "every other appearance got its page"); checks++;
             // content that is not valid is refused before any PNG is read
             bool refused = false; try { new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, new[] { new EveContentDocument("mod", modJson.Replace("visual/hat.png", "../hat.png"), "mymod", dependencies: new[] { "project_n" }) }, null, EveGameRuntime.TestContentOn); } catch (FormatException) { refused = true; }
             Require(refused, "a part whose image path climbs out of the pack is refused at load"); checks++;
         }
         finally { PNVisualRuntime.Release(); PNVisualPacks.Clear(); Directory.Delete(workDirectory, true); }
-        return "PASS " + checks + " Visual mod checks (separate pack folder, atlas, path safety)";
+        return "PASS " + checks + " Visual mod checks (separate pack folder, pages, path safety, oversized page)";
     }
 
     // Starweaver (content written by ArtSource/VisualDemo/export_starweaver.py): the real base content (humanoid + starweaver), drawn in a preview scene in every state, the frames saved for a
@@ -205,8 +212,8 @@ public static partial class PNVisualEditorChecks
             new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starweaver", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starweaver.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         try
         {
-            var atlas = PNVisualRuntime.AtlasFor(hub);
-            Require(atlas.ImageCount == 20 && atlas.Texture != null && atlas.Texture.width <= PNVisualAtlas.MaxSize && atlas.Texture.height <= PNVisualAtlas.MaxSize, "the atlas packs the 10 humanoid and the 10 Starweaver PNGs (" + atlas.ImageCount + ", " + atlas.Texture.width + "x" + atlas.Texture.height + ")"); checks++;
+            var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starweaver")), false);
+            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Value.Contains("starweaver")) && page.Texture.width <= PNVisualPage.MaxSize && page.Texture.height <= PNVisualPage.MaxSize, "the page holds the pictures the Starweaver wears (" + page.ImageCount + ", " + page.Texture.width + "x" + page.Texture.height + ")"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(.05f, .3f, -5f);
             var root = new GameObject("Starweaver root"); SceneManager.MoveGameObjectToScene(root, stage.Scene);
             var visual = new GameObject("Visual"); visual.transform.SetParent(root.transform, false); actor = visual.AddComponent<PNVisualActor>();
@@ -276,8 +283,8 @@ public static partial class PNVisualEditorChecks
             new[] { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n"), new EveContentDocument("starkeeper", File.ReadAllText(Path.Combine(baseDirectory, "visual", "starkeeper.json")), "project_n"), new EveContentDocument("strings", File.ReadAllText(Path.Combine(baseDirectory, "visual", "strings.json")), "project_n") }, null, EveGameRuntime.TestContentOn);
         try
         {
-            var atlas = PNVisualRuntime.AtlasFor(hub);
-            Require(atlas.ImageCount == 14 && atlas.Texture != null, "the atlas packs the 10 humanoid and the 4 Starkeeper PNGs (" + atlas.ImageCount + ")"); checks++;
+            var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starkeeper")), false);
+            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Value.Contains("starkeeper")), "the page holds the pictures the Starkeeper wears (" + page.ImageCount + ")"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(.05f, .3f, -5f);
             var root = new GameObject("Starkeeper root"); SceneManager.MoveGameObjectToScene(root, stage.Scene);
             var visual = new GameObject("Visual"); visual.transform.SetParent(root.transform, false); actor = visual.AddComponent<PNVisualActor>();
@@ -471,9 +478,9 @@ public static partial class PNVisualEditorChecks
         {
             stage = new Stage();
             Require(Shader.Find("PN/VisualActor") != null && Shader.Find("PN/VisualActor").isSupported && Resources.Load<Shader>("PNVisualActor") != null, "the PN/VisualActor shader exists, is supported and is loadable from Resources"); checks++;
-            var atlas = PNVisualRuntime.AtlasFor(hub);
-            Require(atlas.ImageCount == 10 && atlas.Texture != null && atlas.Texture.width <= PNVisualAtlas.MaxSize && atlas.Texture.height <= PNVisualAtlas.MaxSize, "the atlas packs all 10 PNGs of the humanoid (" + atlas.ImageCount + ")"); checks++;
-            Require(ReferenceEquals(atlas, PNVisualRuntime.AtlasFor(hub)), "the atlas is packed once per content session"); checks++;
+            var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:visual_test")), false);
+            Require(page.ImageCount == 10 && page.Texture.width <= PNVisualPage.MaxSize && page.Texture.height <= PNVisualPage.MaxSize, "the page holds all 10 PNGs of the humanoid (" + page.ImageCount + ")"); checks++;
+            Require(ReferenceEquals(page, PNVisualRuntime.PageFor(hub, page.Appearance, false)), "a page is made once per content session"); checks++;
 
             var actor = Spawn(stage, hub); actors.Add(actor);
             Require(actor.QuadCount == 12 && actor.Mesh.vertexCount == 48 && actor.Mesh.GetIndexCount(0) == 72, "one mesh holds the 12 parts of the body (" + actor.QuadCount + " quads)"); checks++;

@@ -319,7 +319,7 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
         try { EndObservedActions(); ClearEntityLooks(); UnloadBindings(); }
         finally {
         try { prepared?.Dispose(); prepared = null; EndActivation(true, PNCastEnd.Unloaded); Effects?.Dispose(); Effects = null; }
-        finally { ReleaseActionRuns(); registry = null;builtInData.Clear(); LastControlDecision = null; base.Unload(); }
+        finally { ReleaseActionRuns(); registry = null;builtInData.Clear();watchedData.Clear(); LastControlDecision = null; base.Unload(); }
         }
     }
 }

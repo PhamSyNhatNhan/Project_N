@@ -277,10 +277,10 @@ internal sealed class PNGuraEchoRush : IDisposable
         else Object.DestroyImmediate(item);
     }
 
-    // The posed mesh of a puppet drawn again as water (Resources/PNVfx/GuraEcho): live over (or just behind) the puppet, or a frozen copy of one pose left where it was. The atlas stays the puppet's.
+    // The posed mesh of a puppet drawn again as water (Resources/PNVfx/GuraEcho): live over (or just behind) the puppet, or a frozen copy of one pose left where it was. The page stays the puppet's; a frozen pose holds it.
     internal sealed class Silhouette : IDisposable
     {
-        private static readonly int MainTex = Shader.PropertyToID("_MainTex"), Dissolve = Shader.PropertyToID("_Dissolve"), FromTop = Shader.PropertyToID("_FromTop"),
+        private static readonly int MainTex = Shader.PropertyToID("_MainTex"), ArtPerTexel = Shader.PropertyToID("_ArtPerTexel"), Dissolve = Shader.PropertyToID("_Dissolve"), FromTop = Shader.PropertyToID("_FromTop"),
             Opacity = Shader.PropertyToID("_Opacity"), FxTime = Shader.PropertyToID("_FxTime"), Height = Shader.PropertyToID("_Height"),
             Waterline = Shader.PropertyToID("_Waterline"), EdgeLight = Shader.PropertyToID("_EdgeLight"), Fill = Shader.PropertyToID("_Fill"), Outline = Shader.PropertyToID("_Outline");
         private readonly GameObject node;
@@ -290,6 +290,7 @@ internal sealed class PNGuraEchoRush : IDisposable
         private readonly bool behind;
         private readonly Mesh frozen;
         private readonly Texture frozenTexture;
+        private readonly PNVisualPage.Lease frozenPage;      // the picture stays while this pose is left behind
         private readonly float frozenHeight;
         private readonly Vector3 frozenPosition;
         private readonly Quaternion frozenRotation;
@@ -307,7 +308,7 @@ internal sealed class PNGuraEchoRush : IDisposable
             frozen = Object.Instantiate(actor.Mesh);
             frozen.hideFlags = HideFlags.HideAndDontSave;
             filter.sharedMesh = frozen;
-            frozenTexture = actor.Renderer.sharedMaterial.GetTexture(MainTex);
+            frozenTexture = actor.Renderer.sharedMaterial.GetTexture(MainTex); frozenPage = actor.Page?.Hold();
             frozenHeight = actor.BodyTopLocal;
             frozenPosition = actor.transform.position + offset;
             frozenRotation = actor.transform.rotation;
@@ -340,20 +341,21 @@ internal sealed class PNGuraEchoRush : IDisposable
             if (actor.Mesh == null) { Hide(); return; }
             filter.sharedMesh = actor.Mesh;
             renderer.sortingOrder = actor.Renderer.sortingOrder + (behind ? 0 : 1);
-            Paint(actor.Renderer.sharedMaterial.GetTexture(MainTex), actor.BodyTopLocal, age, dissolve, fromTop, opacity, waterline, fill, outline);
+            Paint(actor.Renderer.sharedMaterial.GetTexture(MainTex), actor.Page, actor.BodyTopLocal, age, dissolve, fromTop, opacity, waterline, fill, outline);
         }
 
         public void DrawFrozen(float age, float dissolve, bool fromTop, float opacity)
         {
             if (node == null) return;
             node.transform.SetPositionAndRotation(frozenPosition, frozenRotation);
-            Paint(frozenTexture, frozenHeight, age, dissolve, fromTop, opacity, false, 1f, 0f);
+            Paint(frozenTexture, frozenPage?.Page, frozenHeight, age, dissolve, fromTop, opacity, false, 1f, 0f);
         }
 
-        private void Paint(Texture texture, float height, float age, float dissolve, bool fromTop, float opacity, bool waterline, float fill, float outline)
+        private void Paint(Texture texture, PNVisualPage page, float height, float age, float dissolve, bool fromTop, float opacity, bool waterline, float fill, float outline)
         {
             if (opacity <= .001f || dissolve >= .999f) { Hide(); return; }
             block.SetTexture(MainTex, texture);
+            block.SetFloat(ArtPerTexel, page != null ? page.ArtPerTexel : 1f);
             block.SetFloat(Dissolve, dissolve);
             block.SetFloat(FromTop, fromTop ? 1f : 0f);
             block.SetFloat(Opacity, opacity);
@@ -374,6 +376,7 @@ internal sealed class PNGuraEchoRush : IDisposable
             Hide();
             Release(node);
             Release(frozen);
+            frozenPage?.Dispose();
         }
     }
 

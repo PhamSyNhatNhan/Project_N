@@ -25,6 +25,7 @@ public static class PNSkillChoiceChecks
     {
         public readonly List<(string Point, JToken Value)> Waiting = new List<(string, JToken)>();
         public float ReachSlack { get; set; }
+        public bool OwnerIsRemote { get; set; } = true;
         public int Taken;
         public readonly List<long> Asked = new List<long>();
         // `OnlyKey` 0: any cast takes it; otherwise only the cast with that key does (the wire layer's rule)
@@ -131,6 +132,10 @@ public static class PNSkillChoiceChecks
             source.Waiting.Add(("flag", Value(0))); Check(!cast.Choose("flag", () => true), "a bool proposal");
             source.Waiting.Add(("name", Value("empowered_right"))); Check(cast.Choose("name", () => "x") == "empowered_right", "a string proposal");
             source.Waiting.Add(("other", Value(9))); Check(cast.Choose("count", () => 7) == 7 && source.Waiting.Count == 1, "a proposal waits for its own point");
+            source.Waiting.Clear();
+            Check(cast.Choose("count", () => 7, otherwise: () => 0) == 0, "TW2: a remote owner's choice that did not come is `otherwise`, not the host's own compute");
+            source.Waiting.Add(("count", Value(3))); Check(cast.Choose("count", () => 7, otherwise: () => 0) == 3, "TW2: one that came is taken");
+            source.OwnerIsRemote = false; Check(cast.Choose("count", () => 7, otherwise: () => 0) == 7, "TW2: the host's own player computes although it has a source"); source.OwnerIsRemote = true;
 
             JObject Named(long id) => new JObject { ["t"] = id };
             source.Waiting.Add(("target", Named(near.EntityId.Value)));

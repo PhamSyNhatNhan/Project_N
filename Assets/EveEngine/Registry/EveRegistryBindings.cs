@@ -51,7 +51,7 @@ namespace EveEngine
         {
             public EveId Identity;
             public string Owner, ContractVersion, Selection;
-            public bool AllowsOverride;
+            public bool AllowsOverride, FromContent;
             public Func<T, T, bool> Compatible;
             public readonly List<Candidate> Candidates = new List<Candidate>();
         }
@@ -60,9 +60,10 @@ namespace EveEngine
         IEnumerable<(EveId PublicId, EveId Identity)> EveIUntypedRegistry.PublicIds() => bindings.Select(pair => (pair.Key, pair.Value.Identity));
 
         // EN: Only trusted game modules publish concepts; moddable concepts require an explicit contract.
-        // VI: Chỉ module game tin cậy công bố khái niệm; mục cho mod thay cần hợp đồng tường minh.
+        //     `fromContent`: the original is read from content files after the modules ran. A session whose content lacks it (and nobody overrides it) simply does not have the concept.
+        // VI: Chỉ module game tin cậy công bố khái niệm; mục cho mod thay cần hợp đồng tường minh. `fromContent`: bản gốc nằm trong tệp nội dung; thiếu tệp thì bỏ khái niệm đó.
         public void RegisterBase(EveId id, EveId identity, string owner, string contractVersion = "1",
-            Func<T, T, bool> compatible = null)
+            Func<T, T, bool> compatible = null, bool fromContent = false)
         {
             RequireMutable();
             if (!id.IsValid || id.Namespace != "base" || !identity.IsValid || identity.Namespace == "base")
@@ -72,7 +73,7 @@ namespace EveEngine
             if (bindings.ContainsKey(id) || publicIds.ContainsKey(identity))
                 throw new InvalidOperationException($"Duplicate public binding or identity: {id} / {identity}.");
             bindings.Add(id, new Binding { Identity = identity, Owner = owner,
-                ContractVersion = contractVersion, AllowsOverride = compatible != null, Compatible = compatible });
+                ContractVersion = contractVersion, AllowsOverride = compatible != null, Compatible = compatible, FromContent = fromContent });
             publicIds.Add(identity, id);
         }
 
@@ -159,6 +160,9 @@ namespace EveEngine
 
         public void ValidateBindings()
         {
+            if (!IsSealed)
+                foreach (var pair in bindings.Where(x => x.Value.FromContent && x.Value.Candidates.Count == 0 && x.Value.Selection == null && !entries.ContainsKey(x.Value.Identity)).ToArray())
+                { bindings.Remove(pair.Key); publicIds.Remove(pair.Value.Identity); }
             foreach (var pair in bindings)
             {
                 if (!entries.TryGetValue(pair.Value.Identity, out var original))
