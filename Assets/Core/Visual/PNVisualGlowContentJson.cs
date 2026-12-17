@@ -17,7 +17,7 @@ public sealed partial class PNBuffContentBatch
     private void CommitVisualGlows()
     {
         foreach (var d in visualGlows.Values) hub.GetOrCreate<PNVisualGlowDefinition>().Register(d);
-        foreach (var d in visualGlowLooks.Values) hub.GetOrCreate<PNLookDefinition>().Register(d);
+        foreach (var d in visualGlowLooks.Values) hub.RegisterBeside(hub.Get<PNVisualGlowDefinition>(), d.Id, () => hub.GetOrCreate<PNLookDefinition>().Register(d));
     }
 
     private void ParseVisualGlows(JObject root, EveContentExtensionDocument document)

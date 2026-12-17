@@ -213,7 +213,7 @@ public static partial class PNVisualEditorChecks
         try
         {
             var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starweaver")), false);
-            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Value.Contains("starweaver")) && page.Texture.width <= PNVisualPage.MaxSize && page.Texture.height <= PNVisualPage.MaxSize, "the page holds the pictures the Starweaver wears (" + page.ImageCount + ", " + page.Texture.width + "x" + page.Texture.height + ")"); checks++;
+            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Path.Contains("starweaver")) && page.Texture.width <= PNVisualPage.MaxSize && page.Texture.height <= PNVisualPage.MaxSize, "the page holds the pictures the Starweaver wears (" + page.ImageCount + ", " + page.Texture.width + "x" + page.Texture.height + ")"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(.05f, .3f, -5f);
             var root = new GameObject("Starweaver root"); SceneManager.MoveGameObjectToScene(root, stage.Scene);
             var visual = new GameObject("Visual"); visual.transform.SetParent(root.transform, false); actor = visual.AddComponent<PNVisualActor>();
@@ -284,7 +284,7 @@ public static partial class PNVisualEditorChecks
         try
         {
             var page = PNVisualRuntime.PageFor(hub, hub.Get<PNVisualAppearanceDefinition>().Get(EveId.Parse("project_n:starkeeper")), false);
-            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Value.Contains("starkeeper")), "the page holds the pictures the Starkeeper wears (" + page.ImageCount + ")"); checks++;
+            var worn = PNVisualPage.ImagesOf(hub, page.Appearance); Require(page.ImageCount == worn.Count && worn.Exists(x => x.Path.Contains("starkeeper")), "the page holds the pictures the Starkeeper wears (" + page.ImageCount + ")"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(.05f, .3f, -5f);
             var root = new GameObject("Starkeeper root"); SceneManager.MoveGameObjectToScene(root, stage.Scene);
             var visual = new GameObject("Visual"); visual.transform.SetParent(root.transform, false); actor = visual.AddComponent<PNVisualActor>();

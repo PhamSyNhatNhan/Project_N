@@ -37,6 +37,8 @@ namespace EveEngine
         public static EveRegistry<PNGroundShapeRulesDefinition> GroundShapeRules(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesDefinition>();
         public static EveRegistry<PNGroundShapeRulesFactoryDefinition> GroundShapeRuleFactories(this EveRegistryHub hub) => hub.Get<PNGroundShapeRulesFactoryDefinition>();
         public static EveRegistry<PNInkDefinition> Inks(this EveRegistryHub hub) => hub.Get<PNInkDefinition>();   // read with PNInks.TryFind (a pack may replace a base ink)
+        public static EveRegistry<PNInkPatternDefinition> InkPatterns(this EveRegistryHub hub) => hub.Get<PNInkPatternDefinition>();   // read with PNInkPatterns.Of
+        public static EveRegistry<PNVisualInkSwapDefinition> VisualInkSwaps(this EveRegistryHub hub) => hub.Get<PNVisualInkSwapDefinition>();   // each is a look and a Buff presenter of the same id too
         public static EveRegistry<PNWorkTypeDefinition> WorkTypes(this EveRegistryHub hub) => hub.Get<PNWorkTypeDefinition>();
         // What may keep a tool off a placed thing (Docs/ToolWorkPlan.md TW2).
         public static EveRegistry<PNWorkGuardDefinition> WorkGuards(this EveRegistryHub hub) => hub.Get<PNWorkGuardDefinition>();

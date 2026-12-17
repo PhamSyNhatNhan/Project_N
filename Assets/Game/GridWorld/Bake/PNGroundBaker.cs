@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using EveEngine;
 using UnityEngine;
 
 // EN: The ground bake (Docs/GroundSurfacePlan.md 5.1-5.5; GS4 draft, Edit Mode only until the look is approved; GS5 puts it in the game). Builds the picture of one chunk on a canvas that reaches
@@ -44,10 +45,10 @@ public sealed class PNGroundBaker : IDisposable
             Kill(Atlas); Kill(StrokeStraight); Kill(StrokeConvex); Kill(StrokeConcave); Atlas = StrokeStraight = StrokeConvex = StrokeConcave = null;
         }
 
-        // Builds a look from a definition with a `look` block, its ink (or null) and a loader of its surface pictures (all the same size, RGBA). `maxSize` (> 0) halves the pictures (box filter)
+        // Builds a look of `hub` (where the ink's pattern is) from a definition with a `look` block, its ink (or null) and a loader of its surface pictures (all the same size, RGBA). `maxSize` (> 0) halves the pictures (box filter)
         // until they fit: the game asks for TileMetres x its density (1024 px on PC, 256 on a phone), so a picture never holds more detail than the bake can show. `keepReadable` false frees the CPU copy.
         // `drawnImage` (default: `image`) loads the drawn pictures, which `extends` may take from another pack than the surfaces.
-        public static Look Create(PNGroundDefinition definition, PNInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true, Func<string, Texture2D> drawnImage = null)
+        public static Look Create(EveRegistryHub hub, PNGroundDefinition definition, PNInkDefinition ink, Func<string, Texture2D> image, int maxSize = 0, bool keepReadable = true, Func<string, Texture2D> drawnImage = null)
         {
             if (definition?.Look == null) throw new ArgumentException("Ground " + definition?.Id + " has no look.");
             var surfaces = definition.Look.Surfaces;
@@ -71,7 +72,7 @@ public sealed class PNGroundBaker : IDisposable
             var look = new Look { Definition = definition, Surfaces = array, OwnsSurfaces = true, Seed = StableSeed(definition.Id.ToString()) };
             try { LoadDrawn(look, definition.Look.Drawn, drawnImage ?? image, maxSize > 0 ? maxSize / TileMetres : 0, keepReadable); }
             catch { look.Dispose(); throw; }
-            if (ink != null) { look.HasInk = true; look.InkScale = (float)ink.Value("scale"); look.Ink = PNInkBake.PresetOf(ink); }
+            if (ink != null) { look.HasInk = true; look.InkScale = (float)ink.Value("scale"); look.Ink = PNInkBake.PresetOf(hub, ink); }
             return look;
         }
 

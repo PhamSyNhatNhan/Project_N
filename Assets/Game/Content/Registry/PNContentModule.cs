@@ -159,6 +159,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNVisualStringColorDefinition>(); hub.NameRegistry<PNVisualStringColorDefinition>("visual_string_colors");
         hub.GetOrCreate<PNVisualStringStyleDefinition>(); hub.NameRegistry<PNVisualStringStyleDefinition>("visual_string_styles");
         hub.GetOrCreate<PNVisualGlowDefinition>(); hub.NameRegistry<PNVisualGlowDefinition>("visual_glows");
+        hub.GetOrCreate<PNVisualInkSwapDefinition>(); hub.NameRegistry<PNVisualInkSwapDefinition>("visual_ink_swaps");
         hub.GetOrCreate<PNSyncStateDefinition>(); hub.GetOrCreate<PNSyncCommandDefinition>();
         hub.GetOrCreate<PNSharedValueDefinition>(); hub.NameRegistry<PNSharedValueDefinition>("shared_values");
         hub.GetOrCreate<PNRunDefinition>(); hub.NameRegistry<PNRunDefinition>("roguelite_runs");
@@ -210,6 +211,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNGroundShapeRulesFactoryDefinition>(); hub.NameRegistry<PNGroundShapeRulesFactoryDefinition>("groundShapeRuleFactories");
         hub.GetOrCreate<PNGroundShapeRulesDefinition>(); hub.NameRegistry<PNGroundShapeRulesDefinition>("groundShapeRules");
         // Inks of puppets, grounds and placed things (Docs/InkPlan.md IK1): the base inks are JSON (BaseContent/world/inks.json); `base:ink.*` is published here so a pack can replace one.
+        hub.GetOrCreate<PNInkPatternDefinition>(); hub.NameRegistry<PNInkPatternDefinition>("inkPatterns"); PNInkPatterns.PublishBases(hub);
         hub.GetOrCreate<PNInkDefinition>(); hub.NameRegistry<PNInkDefinition>("inks"); PNInks.PublishBases(hub);
         hub.GroundShapeFactories().Register(new PNGroundShapeFactoryDefinition(PNGroundPolygonShapes.FactoryId, typeof(PNGroundPolygonShapes), () => new PNGroundPolygonShapes(), "Polygons and arcs given as data."));
         hub.GroundShapeRuleFactories().Register(new PNGroundShapeRulesFactoryDefinition(PNGroundRulesTable.FactoryId, typeof(PNGroundRulesTable), parameters => new PNGroundRulesTable(parameters), "A table of neighbour masks; the first match wins."));
@@ -252,7 +254,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         foreach (var display in hub.Displays().Snapshot().Values) display.Validate(hub);
         PNContentLists.Validate(hub);
         PNTerrainLayers.Validate(hub);
-        PNGroundValidation.Validate(hub);
+        PNGroundValidation.Validate(hub); PNInkPatterns.Validate(hub); PNInkSwaps.Validate(hub);
         // Building the catalog checks every item: tags, part data, one part per action, no part twice.
         PNItemCatalog.Of(hub);
         PNContainerRegistries.Validate(hub);

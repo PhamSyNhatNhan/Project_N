@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 // EN: The shared run-time state of the Visual system for one content session: the pages (PNVisualPage, one per appearance, ink and flavour) that the loading cover makes and keeps for the session.
 //     Two flavours: baked (the marks are in the picture) and live (the shader draws them). An actor holds its own lease on the page it draws from, so a page dropped here lives until nobody draws it.
 // VI: Trạng thái dùng chung của hệ Visual cho một phiên nội dung: các trang ảnh dựng dưới màn che và giữ suốt phiên.
-public static class PNVisualRuntime
+public static partial class PNVisualRuntime
 {
     private static readonly Dictionary<(PNVisualAppearanceDefinition, EveId, bool), PNVisualPage.Lease> pages = new Dictionary<(PNVisualAppearanceDefinition, EveId, bool), PNVisualPage.Lease>();
     private static EveRegistryHub session;                       // the content the pages above belong to
@@ -23,7 +23,7 @@ public static class PNVisualRuntime
     public static int Epoch { get; private set; }
 
     // The ink an appearance wears.
-    private static PNInkDefinition InkOf(EveRegistryHub hub, PNVisualAppearanceDefinition appearance) => PNInks.Puppet(hub);
+    private static PNInkDefinition InkOf(EveRegistryHub hub, PNVisualAppearanceDefinition appearance) => PNInks.Of(hub, appearance);
     // Which flavours the current settings need: baked ink -> baked; live key actors -> both; live actors/all -> live. `BakeInk` false (the old switch, kept for checks) means everything live.
     private static bool Needs(bool live)
     {
@@ -48,6 +48,7 @@ public static class PNVisualRuntime
     private static PNVisualPage Donor(string image, PNVisualPage wanted)
     {
         foreach (var lease in pages.Values) { var page = lease.Page; if (page.Live == wanted.Live && page.Alive && (page.Live || page.Ink.Id == wanted.Ink.Id) && page.Has(image)) return page; }
+        foreach (var made in inkPages) { var page = made.Lease?.Page; if (page != null && page.Live == wanted.Live && page.Alive && (page.Live || page.Ink.Id == wanted.Ink.Id) && page.Has(image)) return page; }
         return null;
     }
     public static bool TryGetPage(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, bool live, out PNVisualPage page)
@@ -145,7 +146,7 @@ public static class PNVisualRuntime
     {
         if (hub == null) throw new ArgumentNullException(nameof(hub));
         if (!hub.Snapshot().ContainsKey(typeof(PNVisualAppearanceDefinition))) return;       // this content has no visual registry (a test hub, a headless run): nothing to preload
-        Adopt(hub); if (!Enqueue(hub)) return;
+        Adopt(hub); PrepareTemporaryInks(hub); if (!Enqueue(hub)) return;
         shadesDue = true; shadeExtra = extraShades == null ? null : new List<KeyValuePair<EveId, EveId?>>(extraShades);
     }
     public static bool PreloadActive => !RebuildActive && Busy;
@@ -173,6 +174,7 @@ public static class PNVisualRuntime
         if (!Work(budgetMs)) return false;
         Epoch++; PNVisualSystem.RebindAll();
         foreach (var key in pages.Keys.Where(x => !Needs(x.Item3)).ToArray()) { pages[key].Dispose(); pages.Remove(key); }
+        DropInkPages(x => !Needs(x.Live) && x.Leases == 1);
         PNVisualShade.Release(); RebuildActive = false; return true;
     }
 
@@ -183,7 +185,7 @@ public static class PNVisualRuntime
     {
         foreach (var builder in queue) builder.Dispose(); queue.Clear(); shadeQueue.Clear(); shadesDue = RebuildActive = false;
         imageTotal = imageDone = shadeTotal = shadeDone = 0; shadeExtra = null; ShadeTimesMs.Clear();
-        foreach (var lease in pages.Values) lease.Dispose(); pages.Clear(); session = null; PNVisualShade.Release();
+        foreach (var lease in pages.Values) lease.Dispose(); pages.Clear(); DropInkPages(); session = null; PNVisualShade.Release();
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset() { Release(); Epoch = 0; }
@@ -238,7 +240,8 @@ public sealed class PNVisualActor : MonoBehaviour
     // Clone trial: projected caster triangles, restricted to major overlapping paper parts.
     private const int MaxPaperCasters=128;
     private readonly Vector4[] casterA=new Vector4[MaxPaperCasters],casterB=new Vector4[MaxPaperCasters],casterC=new Vector4[MaxPaperCasters],casterBounds=new Vector4[MaxPaperCasters],casterMeta=new Vector4[MaxPaperCasters];
-    private MaterialPropertyBlock paperBlock;private int[] paperIndices;private Vector2[] paperLayer;
+    private MaterialPropertyBlock paperBlock;private int[] paperIndices;private Vector4[] paperLayer;      // uv3: the layer, 1 = drawn from its pre-baked shaded copy, the angle of the hatching in radians (live ink), 1 = the glow channels are there
+   
     // Caster plan, computed once at Bind: which drawables cast and with how many strips (see BuildCasterPlan). Over the cap it coarsens bent parts, then drops the smallest parts.
     private int[] casterDrawable, casterStride; private PNVisualPage page; private PNVisualPage.Lease pageLease; private bool shadowOn, poseDirty, inView = true; private int settingsVersion = -1;
     private static readonly HashSet<string> casterWarned = new HashSet<string>();
@@ -263,6 +266,31 @@ public sealed class PNVisualActor : MonoBehaviour
     {
         if (other != null && !ReferenceEquals(other.Appearance, appearance)) throw new ArgumentException("The page belongs to " + other.Appearance.Id + ", not to " + appearance?.Id + ".", nameof(other));
         shown = other; Rebind();
+    }
+    // ---- a temporary ink (Docs/InkPlan.md 3.7) ----
+    // Puts this puppet in another ink for as long as it is asked for; an invalid id gives back its own. A page that is not there yet is made over the next frames, the puppet keeps its picture until then.
+    // The body picks which ink is worn when there are several (PNVisualBody, IPNInkSurface); this is the last step of it.
+    private EveId askedInk; private PNInkDefinition otherInk;
+    public EveId TemporaryInk => askedInk;
+    public void SetInk(EveId ink)
+    {
+        if (ink == askedInk) return;
+        askedInk = ink; otherInk = null;
+        if (hubUsed == null || appearance == null) return;
+        if (ink.IsValid && PNInks.TryFind(hubUsed, ink, out var found) && found.Id != PNInks.Of(hubUsed, appearance).Id) otherInk = found;
+        Rebind();
+    }
+    internal bool Wants(PNVisualAppearanceDefinition look, PNInkDefinition ink, bool live) => otherInk != null && shown == null && ReferenceEquals(appearance, look) && otherInk.Id == ink.Id && WantsRaw == live;
+    private PNVisualPage WantedPage()
+    {
+        if (shown != null) return shown;
+        bool live = WantsRaw;
+        if (otherInk != null)
+        {
+            var state = PNVisualRuntime.InkPageFor(hubUsed, appearance, otherInk, live, out var made); if (state == PNVisualRuntime.InkPageState.Ready) return made;
+            if (state == PNVisualRuntime.InkPageState.Pending && page != null && page.Live == live) return page;
+        }
+        return PNVisualRuntime.PageFor(hubUsed, appearance, live);
     }
     internal void DropPage() { pageLease?.Dispose(); pageLease = null; page = null; }
     public int AtlasEpoch => epochUsed;
@@ -289,7 +317,7 @@ public sealed class PNVisualActor : MonoBehaviour
     public void Rebind()
     {
         if (animator == null || hubUsed == null || drawables == null) return;
-        var next = shown ?? PNVisualRuntime.PageFor(hubUsed, appearance, WantsRaw);
+        var next = WantedPage();
         if (ReferenceEquals(next, page) && epochUsed == PNVisualRuntime.Epoch) return;
         var oldUv = new Rect[drawables.Length]; for (int i = 0; i < oldUv.Length; i++) oldUv[i] = drawables[i].Uv; var oldDrawables = drawables;
         BuildDrawables(hubUsed, next);
@@ -438,7 +466,7 @@ public sealed class PNVisualActor : MonoBehaviour
         var parts = hub.Get<PNVisualPartDefinition>(); var list = new List<Drawable>(); var hidden = new HashSet<string>(appearance.Hide);
         Drawable Make(PNVisualPartDefinition part)
         {
-            if (!from.TryGet(part.Id.Namespace, part.Image, out var uv, out var size)) throw new InvalidOperationException("Visual image is not on the page: " + part.Image);
+            if (!from.TryGet(part.Id.Namespace, part.Image, out var uv, out var size, part.InkAngle)) throw new InvalidOperationException("Visual image is not on the page: " + part.Image);
             var d = new Drawable { Part = part, Namespace = part.Id.Namespace, Uv = uv, Size = size, Tint = part.Tint, Segments = part.Segments, AxisX = part.Axis == PNVisualBendAxis.X, BendBone = -1 };
             if (part.HasGrid)
             {
@@ -449,7 +477,7 @@ public sealed class PNVisualActor : MonoBehaviour
             if (part.Variants.Count > 0)
             {
                 d.Variants = new Dictionary<string, KeyValuePair<Rect, Vector2Int>>(StringComparer.Ordinal);
-                foreach (var v in part.Variants) if (from.TryGet(part.Id.Namespace, v.Value, out var vuv, out var vsize)) d.Variants[v.Key] = new KeyValuePair<Rect, Vector2Int>(vuv, vsize);
+                foreach (var v in part.Variants) if (from.TryGet(part.Id.Namespace, v.Value, out var vuv, out var vsize, part.InkAngle)) d.Variants[v.Key] = new KeyValuePair<Rect, Vector2Int>(vuv, vsize);
             }
             return d;
         }
@@ -515,7 +543,7 @@ public sealed class PNVisualActor : MonoBehaviour
                 else { tris[t++] = a1; tris[t++] = b1; tris[t++] = b0; tris[t++] = a1; tris[t++] = b0; tris[t++] = a0; }
             }
         }
-        paperIndices=tris;paperLayer=new Vector2[vertexCount];paperBlock=new MaterialPropertyBlock();
+        paperIndices=tris;paperLayer=new Vector4[vertexCount];paperBlock=new MaterialPropertyBlock();
         mesh.vertices = vertices; mesh.triangles = tris; mesh.uv = uv0; mesh.colors32 = colors;
         mesh.bounds = new Bounds(new Vector3(0f, CapsuleHeight * .5f, 0f), new Vector3(CapsuleHeight * 2f, CapsuleHeight * 2.5f, .1f));   // fixed: no per-frame bounds work
         var filter = GetComponent<MeshFilter>(); if (filter == null) filter = gameObject.AddComponent<MeshFilter>(); filter.sharedMesh = mesh;
@@ -905,7 +933,7 @@ public sealed class PNVisualActor : MonoBehaviour
             var effect = new Vector4(flash, fade, grey, 2f);
             if (glowData != null) WriteGlow(d, v, count);
             var bounds = new Vector4(uv.xMin, uv.yMin, uv.xMax, uv.yMax);   // both flavours carry the transparent border (baked: with the marks), so samples may read all of it
-            for (int k = 0; k < count; k++) { colors[v + k] = color; uv1[v + k] = effect; uvBounds[v + k] = bounds; paperLayer[v+k]=new Vector2(d.Layer,shaded?1f:0f); }
+            for (int k = 0; k < count; k++) { colors[v + k] = color; uv1[v + k] = effect; uvBounds[v + k] = bounds; paperLayer[v+k]=new Vector4(d.Layer,shaded?1f:0f,d.Part.InkAngle*Mathf.Deg2Rad,glowData!=null?1f:0f); }
         }
         WriteDissolve(vertices.Length);
         mesh.SetVertices(vertices); mesh.SetUVs(0, uv0); mesh.SetUVs(1, uv1); mesh.SetUVs(2, uvBounds); mesh.SetColors(colors);
@@ -1014,12 +1042,14 @@ public static class PNVisualSystem
         if (actors.Count == 0 && runner != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(runner); else UnityEngine.Object.DestroyImmediate(runner); runner = null; }
     }
     // After a changed look: every actor re-attaches to its new page, in the same frame.
-    public static void RebindAll()
+    public static void RebindAll() => Rebind(null);
+    internal static void Rebind(Predicate<PNVisualActor> which)
     {
         for (int i = actors.Count - 1; i >= 0; i--)
         {
             if (i >= actors.Count) continue; var actor = actors[i];
             if (actor == null) { actors.RemoveAt(i); actor?.DropPage(); continue; }
+            if (which != null && !which(actor)) continue;
             try { actor.Rebind(); } catch (Exception error) { Debug.LogException(error); }
         }
     }
@@ -1027,7 +1057,7 @@ public static class PNVisualSystem
     public static int Prune() { int before = actors.Count; actors.RemoveAll(x => { if (x != null) return false; x?.DropPage(); return true; }); if (actors.Count == 0) PNVisualStringSystem.Release(); return before - actors.Count; }
     public static void Tick()
     {
-        PNVisualPage.RestoreLost();
+        PNVisualPage.RestoreLost(); PNVisualRuntime.StepInkPages();
         // One view-projection per frame; each actor tests its own bounds (puppet + strings) against the view plus a margin, with hysteresis.
         // No camera (nothing to test against): fall back to the renderer's own visibility flag.
         var camera = PNCameraFacing.ResolveCamera(null, Application.isPlaying); bool haveView = camera != null;

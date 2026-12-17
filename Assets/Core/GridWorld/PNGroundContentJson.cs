@@ -23,7 +23,7 @@ public sealed partial class PNBuffContentBatch
     private readonly Dictionary<EveId, PNGroundDefinition> groundMaterials = new Dictionary<EveId, PNGroundDefinition>();
     private readonly Dictionary<EveId, (JObject entry, EveContentExtensionDocument document)> pendingGrounds = new Dictionary<EveId, (JObject, EveContentExtensionDocument)>();
 
-    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(inks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values).Concat(ambienceKinds.Values);
+    private IEnumerable<EveIIdentified> GroundDefinitions => groundShapes.Values.Cast<EveIIdentified>().Concat(groundRules.Values).Concat(inkPatterns.Values).Concat(inks.Values).Concat(placementTags.Values).Concat(groundMaterials.Values).Concat(ambienceKinds.Values);
 
     private void CommitGrounds()
     {

@@ -67,7 +67,7 @@ public static class PNGroundLooks
                 if (!texture.LoadImage(PNVisualPacks.Read(pack, image), false)) throw new InvalidDataException("not a readable PNG: " + image);
                 return texture;
             }
-            var look = PNGroundBaker.Look.Create(definition, ink, image => Picture(definition.SurfacePack, image), size, keepReadable: false, drawnImage: image => Picture(definition.DrawnPack, image));
+            var look = PNGroundBaker.Look.Create(registry, definition, ink, image => Picture(definition.SurfacePack, image), size, keepReadable: false, drawnImage: image => Picture(definition.DrawnPack, image));
             // A `frames` material without a frame for some keys draws those cells baked (GS6); said once per material. The base content has every frame (smoke).
             var missing = PNGroundDrawnGeometry.MissingFrames(definition, PNGroundValidation.RegisteredShapes(registry));
             if (missing.Count > 0 || look.UnusableFrames > 0)

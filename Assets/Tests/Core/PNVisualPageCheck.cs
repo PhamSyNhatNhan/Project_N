@@ -52,7 +52,7 @@ public static class PNVisualPageCheck
             {
                 PNVisualRuntime.Release(); var page = PNVisualRuntime.PageFor(hub, appearance, live); alone[(appearance.Id.ToString(), live)] = Read(page);
                 if (live) continue;
-                long area = 0; foreach (var image in PNVisualPage.ImagesOf(hub, appearance)) { page.TryGet(image.Key, image.Value, out _, out var size); area += (long)(size.x + 32) * (size.y + 32) / (page.ArtPerTexel * page.ArtPerTexel); }
+                long area = 0; foreach (var image in PNVisualPage.ImagesOf(hub, appearance)) { page.TryGet(image.Space, image.Path, out _, out var size, image.InkAngle); area += (long)(size.x + 32) * (size.y + 32) / (page.ArtPerTexel * page.ArtPerTexel); }
                 Require(page.Texture.mipmapCount == 4 && page.ArtPerTexel == 2, appearance.Id + ": half the size of the pictures, four levels"); double full = Cover(Level(page.Texture, 0));
                 for (int level = 1; level < 4; level++) { double cover = Cover(Level(page.Texture, level)); Require(Math.Abs(cover - full) < .003, appearance.Id + ": level " + level + " covers as much as the page: " + cover.ToString("F4") + ", " + full.ToString("F4")); }
                 used += area; texels += (long)page.Texture.width * page.Texture.height;

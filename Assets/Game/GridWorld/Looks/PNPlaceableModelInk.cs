@@ -1,5 +1,6 @@
 #if UNITY_5_3_OR_NEWER
 using System.Collections.Generic;
+using EveEngine;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -26,12 +27,12 @@ public static class PNPlaceableModelInk
     // the margin of the coverage for the widest contour in use: half its width pressed hard, the wander of the hand and of the second trace (reference pixels), a quarter spare for what stands nearer than the focus
     internal static int ReachTexels { get; private set; } = MinReachTexels;
     private static int ReachOf(float width, float wander) => Mathf.Clamp(Mathf.CeilToInt((width * .65f + wander) * 1.25f / ReferencePixelsPerMetre * ReachMetreTexels), MinReachTexels, MaxReachTexels);
-    private static readonly float[] lines = new float[MaxInks + 1]; private static float widest;
-    public const int MaxInks = 31;
+    private static float widest;
+    public const int MaxInks = 23;                  // 24 x 8 vectors: a phone may give a shader only 224
     private static readonly List<PNPlaceableModelView> views = new List<PNPlaceableModelView>();
     private static readonly Dictionary<Camera, Passes> passes = new Dictionary<Camera, Passes>();
     private static readonly Dictionary<string, int> inkRows = new Dictionary<string, int>(System.StringComparer.Ordinal);
-    private static readonly Vector4[] table = new Vector4[(MaxInks + 1) * 4];
+    private static readonly Vector4[] table = new Vector4[(MaxInks + 1) * Rows]; private const int Rows = 8; private static PNInkPatternImages patterns;
     private static bool subscribed, warnedFull;
     public static bool Enabled = true;
     // How models sit beside drawn pictures (Docs/PlaceablePlan.md 10.31, PNPlaceableModelSolid.hlsl): how much of the perspective inside one thing is removed (0..1; not on a look with
@@ -44,24 +45,27 @@ public static class PNPlaceableModelInk
     public static Vector2Int ReachSizeLastFrame { get; private set; }
 
     // The table row of an ink (1..MaxInks), filled from its numbers the first time; 0 when the table is full (the model is then drawn without ink, said once).
-    public static int IndexOf(string key, PNInkDefinition ink, bool hatch)
+    public static int IndexOf(string key, EveRegistryHub hub, PNInkDefinition ink, bool hatch)
     {
         if (ink == null) return 0;
         if (hatch) key += "|hatch";   // an ink with and without its hatching lines is two rows
         if (inkRows.TryGetValue(key, out var row)) return row;
         if (inkRows.Count >= MaxInks) { if (!warnedFull) { warnedFull = true; Debug.LogWarning("More than " + MaxInks + " inks on 3D models; the rest are drawn without ink."); } return 0; }
         row = inkRows.Count + 1; inkRows[key] = row;
-        var p = PNInkBake.PresetOf(ink); if (!hatch) p.Hatch = 0;
-        table[row * 4] = new Vector4(p.Paper, p.PaperScale, p.Outline, p.Sketch);
-        table[row * 4 + 1] = new Vector4(p.Drawn, p.DryInk, p.Hatch, p.HatchCoverage);
-        table[row * 4 + 2] = new Vector4(p.Pigment, p.Wobble, p.Loose, p.DryFiber);
+        var p = PNInkBake.PresetOf(hub, ink); if (!hatch) p.Hatch = 0;
+        table[row * Rows] = new Vector4(p.Paper, p.PaperScale, p.Outline, p.Sketch);
+        table[row * Rows + 1] = new Vector4(p.Drawn, p.DryInk, p.Hatch, p.HatchCoverage);
+        table[row * Rows + 2] = new Vector4(p.Pigment, p.Wobble, p.Loose, p.DryFiber);
         var linear = p.Ink.linear;   // the bake sets this colour with SetColor, which converts it; a vector array is sent as it is
-        float scale = (float)ink.Value("scale"); table[row * 4 + 3] = new Vector4(linear.r, linear.g, linear.b, scale);
-        lines[row] = WidthOf(ink); widest = Mathf.Max(widest, lines[row]); if (lines[row] > 0) ReachTexels = Mathf.Max(ReachTexels, ReachOf(lines[row], (p.Wobble + (p.Loose > 0 ? 2 : 0)) * p.Drawn * scale));
+        float scale = (float)ink.Value("scale"); table[row * Rows + 3] = new Vector4(linear.r, linear.g, linear.b, scale);
+        table[row * Rows + 4] = p.Pattern; table[row * Rows + 5] = p.Shape; if (p.Images != null) patterns = p.Images;
+        table[row * Rows + 7] = new Vector4(p.Cross.x, p.Cross.y, p.Cross.z, p.Pressure);
+        float line = WidthOf(ink); table[row * Rows + 6] = new Vector4(p.PatternColour.x, p.PatternColour.y, p.PatternColour.z, line);
+        widest = Mathf.Max(widest, line); if (line > 0) ReachTexels = Mathf.Max(ReachTexels, ReachOf(line, (p.Wobble + (p.Loose > 0 ? 2 : 0)) * p.Drawn * scale));
         return row;
     }
     // Called when the models are released (a new content session can register different inks under the same ids).
-    public static void ResetInks() { inkRows.Clear(); System.Array.Clear(table, 0, table.Length); System.Array.Clear(lines, 0, lines.Length); widest = 0; ReachTexels = MinReachTexels; warnedFull = false; }
+    public static void ResetInks() { inkRows.Clear(); System.Array.Clear(table, 0, table.Length); patterns = null; widest = 0; ReachTexels = MinReachTexels; warnedFull = false; }
 
     internal static void Add(PNPlaceableModelView view)
     {
@@ -93,7 +97,7 @@ public static class PNPlaceableModelInk
         pair.Mask.Camera = camera;
         pair.Ink.GroundY = 0; int layer = 0;
         foreach (var view in views) if (view.Root != null && (camera.cullingMask & (1 << view.Root.gameObject.layer)) != 0 && view.groups.Count > 0) { pair.Ink.GroundY = view.Root.position.y; layer = view.Root.gameObject.layer; break; }
-        Shader.SetGlobalVectorArray("_PNInkTable", table); Shader.SetGlobalFloatArray("_PNInkLine", lines); Shader.SetGlobalVector("_PNModelLine", new Vector4(widest, LineWidth, ReachTexels, InkPass.FocusOf(camera, pair.Ink.GroundY)));
+        Shader.SetGlobalVectorArray("_PNInkRows", table); Shader.SetGlobalTexture(PNInkPatternImages.Property, PNInkPatternImages.TextureOf(patterns)); Shader.SetGlobalVector("_PNModelLine", new Vector4(widest, LineWidth, ReachTexels, InkPass.FocusOf(camera, pair.Ink.GroundY)));
         additional.scriptableRenderer.EnqueuePass(pair.Mask);
         additional.scriptableRenderer.EnqueuePass(pair.Ink);
         if (pair.Rim == null) return;

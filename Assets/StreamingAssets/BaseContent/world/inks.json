@@ -3,6 +3,14 @@
  "stage": "release",
  "extensions": {
   "project_n": {
+   "inkPatterns": [
+    {
+     "id": "project_n:pattern.hatch",
+     "description": "The ordinary hatching: slanted pen strokes, one in three kept on bright paint, a second layer across them on dark paint. An ink that names no pattern has this one (Docs/InkPlan.md IK3b).",
+     "kind": "lines",
+     "cross": { "angle": 70, "below": 0.12 }
+    }
+   ],
    "inks": [
     {
      "id": "project_n:ink.puppet",

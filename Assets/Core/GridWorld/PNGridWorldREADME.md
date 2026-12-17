@@ -161,6 +161,7 @@ G12b: terrains give A* nodes a tag and each locomotion a tag mask (`PNTerrainLay
 
 ## Baked ground in the game (Docs/GroundSurfacePlan.md GS4 export + GS5; RulesVersion project_n:232)
 
+- Hatching marks can be any registered pattern (`inkPatterns`, see PNVisualREADME, Docs/InkPlan.md IK3b): the ink names it. On a ground it is anchored to the world, so it runs on over chunks, and needs an ink with `hatch` above 0; on a placed thing it needs `look.hatch`.
 - The base materials, inks and surface pictures are in `StreamingAssets/BaseContent/world/grounds.json` and `world/ground/*.png`. The palette is sorted by id, so `bedrock` is first: an unfilled world (a client replica before its chunks arrive) shows bedrock.
 - `PNGroundLooks` (`Assets/Game/GridWorld/Bake`) loads one Texture2DArray per material with a `look`, read through `PNVisualPacks` from the material's own pack and downscaled to 16 m x density. A material whose picture fails is logged once and drawn in its placeholder colour.
 - `PNGroundView` sits on the host root. Each chunk near the view focus gets its own baked RenderTexture (with mips), set on the chunk renderer through a MaterialPropertyBlock. The ground material is `PN/GroundSurface`, which falls back to the vertex placeholder colour while a chunk is not baked.

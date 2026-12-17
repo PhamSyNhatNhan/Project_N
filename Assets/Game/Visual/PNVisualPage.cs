@@ -45,12 +45,13 @@ public sealed class PNVisualPage
     public int ArtPerTexel => layout.ArtPerTexel;
     public int Leases { get; private set; }
     internal readonly PNInkBake.Preset Preset; internal readonly float InkScale;
-    private readonly Layout layout; private readonly List<KeyValuePair<string, string>> images;
+    internal readonly Layout Places; internal readonly List<PNVisualPageImage> Images;
+    private Layout layout => Places; private List<PNVisualPageImage> images => Images;
     private bool restoreFailed;
 
-    internal PNVisualPage(PNVisualAppearanceDefinition appearance, PNInkDefinition ink, bool live, Layout layout, List<KeyValuePair<string, string>> images)
+    internal PNVisualPage(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, PNInkDefinition ink, bool live, Layout layout, List<PNVisualPageImage> images)
     {
-        Appearance = appearance; Ink = ink; Live = live; this.layout = layout; this.images = images; Preset = PNInkBake.PresetOf(ink); InkScale = (float)ink.Value("scale");
+        Appearance = appearance; Ink = ink; Live = live; Places = layout; Images = images; Preset = PNInkBake.PresetOf(hub, ink); InkScale = (float)ink.Value("scale");
         Texture = NewTexture("PN Visual page " + appearance.Id + (live ? " (live ink)" : ""), layout.Width, layout.Height, layout.ArtPerTexel); all.Add(this);
     }
     // A clear texture on the card with the mip levels the border allows: the last one has Grid art pixels a texel.
@@ -65,11 +66,12 @@ public sealed class PNVisualPage
     // Texels a tile takes for a picture side of `art` pixels: its two borders and the padding, up to the grid.
     internal static int Box(int art, int artPerTexel) => (art + 2 * PNInkBake.Border + Padding + Grid - 1) / Grid * Grid / artPerTexel;
 
-    public static string Key(string contentNamespace, string path) => contentNamespace + "|" + path;
+    // The same picture on two parts that are hatched at different angles (PNVisualPartDefinition.InkAngle) is on the page twice.
+    public static string Key(string contentNamespace, string path, float inkAngle = 0) => contentNamespace + "|" + path + (inkAngle == 0 ? "" : "|" + inkAngle.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     // The picture's own rect: the 16 px border sits around it.
-    public bool TryGet(string contentNamespace, string path, out Rect uv, out Vector2Int size)
+    public bool TryGet(string contentNamespace, string path, out Rect uv, out Vector2Int size, float inkAngle = 0)
     {
-        bool found = layout.Tiles.TryGetValue(Key(contentNamespace, path), out var tile); uv = tile.Uv; size = tile.Size; return found;
+        bool found = layout.Tiles.TryGetValue(Key(contentNamespace, path, inkAngle), out var tile); uv = tile.Uv; size = tile.Size; return found;
     }
     internal bool Has(string key) => layout.Tiles.ContainsKey(key);
     internal bool Alive => Texture != null && Texture.IsCreated();
@@ -130,9 +132,9 @@ public sealed class PNVisualPage
 
     // ---- drawing ----
     // Draws one picture into every page of `pages` (they share the layout). A page in the session that already has this picture in the same ink gives its tile; otherwise the PNG is read, once for all.
-    internal static void Draw(KeyValuePair<string, string> image, IReadOnlyList<PNVisualPage> pages, Func<string, PNVisualPage, PNVisualPage> donor)
+    internal static void Draw(PNVisualPageImage image, IReadOnlyList<PNVisualPage> pages, Func<string, PNVisualPage, PNVisualPage> donor)
     {
-        string key = Key(image.Key, image.Value); RenderTexture padded = null; const int border = PNInkBake.Border;
+        string key = image.Key; RenderTexture padded = null; const int border = PNInkBake.Border;
         try
         {
             foreach (var page in pages)
@@ -153,7 +155,7 @@ public sealed class PNVisualPage
                     var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave };
                     try
                     {
-                        if (!texture.LoadImage(PNVisualPacks.Read(image.Key, image.Value), true)) throw new InvalidDataException("Not a readable PNG: " + key);
+                        if (!texture.LoadImage(PNVisualPacks.Read(image.Space, image.Path), true)) throw new InvalidDataException("Not a readable PNG: " + key);
                         if (texture.width != tile.Size.x || texture.height != tile.Size.y) throw new InvalidDataException("The size in the PNG header is wrong: " + key);
                         PNInkBake.Place(texture, new RectInt(0, 0, texture.width, texture.height), padded, border, border);
                     }
@@ -161,7 +163,7 @@ public sealed class PNVisualPage
                 }
                 if (page.Live) { PNInkBake.PlaceChain(padded, halvings, page.Texture, tile.X, tile.Y); continue; }
                 var inked = PNInkBake.Temporary(w, h, Format);
-                try { PNInkBake.BakeInto(padded, inked, page.Preset, PNInkBake.ReferenceScale * page.InkScale, default, PNInkBake.PuppetHatchSoftness); PNInkBake.PlaceChain(inked, halvings, page.Texture, tile.X, tile.Y); }
+                try { PNInkBake.BakeInto(padded, inked, page.Preset.Turned(image.InkAngle), PNInkBake.ReferenceScale * page.InkScale, default, PNInkBake.PuppetHatchSoftness); PNInkBake.PlaceChain(inked, halvings, page.Texture, tile.X, tile.Y); }
                 finally { RenderTexture.ReleaseTemporary(inked); }
             }
         }
@@ -189,25 +191,25 @@ public sealed class PNVisualPage
     }
 
     // The pictures an appearance can show: the parts on its slots and free parts, with their variants.
-    public static List<KeyValuePair<string, string>> ImagesOf(EveRegistryHub hub, PNVisualAppearanceDefinition appearance)
+    public static List<PNVisualPageImage> ImagesOf(EveRegistryHub hub, PNVisualAppearanceDefinition appearance)
     {
-        var parts = hub.Get<PNVisualPartDefinition>(); var list = new List<KeyValuePair<string, string>>(); var seen = new HashSet<string>(StringComparer.Ordinal); var hidden = new HashSet<string>(appearance.Hide);
-        void One(string space, string path) { if (seen.Add(Key(space, path))) list.Add(new KeyValuePair<string, string>(space, path)); }
-        void Add(EveId id) { var part = parts.Get(id); One(part.Id.Namespace, part.Image); foreach (var variant in part.Variants.Values) One(part.Id.Namespace, variant); }
+        var parts = hub.Get<PNVisualPartDefinition>(); var list = new List<PNVisualPageImage>(); var seen = new HashSet<string>(StringComparer.Ordinal); var hidden = new HashSet<string>(appearance.Hide);
+        void One(string space, string path, float angle) { var image = new PNVisualPageImage(space, path, angle); if (seen.Add(image.Key)) list.Add(image); }
+        void Add(EveId id) { var part = parts.Get(id); One(part.Id.Namespace, part.Image, part.InkAngle); foreach (var variant in part.Variants.Values) One(part.Id.Namespace, variant, part.InkAngle); }
         foreach (var slot in appearance.Slots) if (!hidden.Contains(slot.Key)) Add(slot.Value);
         foreach (var free in appearance.Free) Add(free.Part);
         return list;
     }
 
     // Places the pictures (sizes from the PNG headers) on the smallest page a skyline packing finds; the same pictures always give the same page.
-    internal static Layout Arrange(List<KeyValuePair<string, string>> images, int artPerTexel)
+    internal static Layout Arrange(List<PNVisualPageImage> images, int artPerTexel)
     {
         var sizes = new Vector2Int[images.Count]; var boxes = new Vector2Int[images.Count];
         for (int i = 0; i < images.Count; i++)
         {
-            sizes[i] = PNVisualPacks.ReadSize(images[i].Key, images[i].Value);
+            sizes[i] = PNVisualPacks.ReadSize(images[i].Space, images[i].Path);
             if (Mathf.Max(sizes[i].x, sizes[i].y) + 3 * Grid > SystemInfo.maxTextureSize)       // it is inked at its full size first
-                throw new InvalidOperationException("its picture " + Key(images[i].Key, images[i].Value) + " (" + sizes[i].x + " x " + sizes[i].y + ") is too large for this graphics card");
+                throw new InvalidOperationException("its picture " + images[i].Key + " (" + sizes[i].x + " x " + sizes[i].y + ") is too large for this graphics card");
             boxes[i] = new Vector2Int(Box(sizes[i].x, artPerTexel), Box(sizes[i].y, artPerTexel));
         }
         var at = Pack(boxes, "pictures", out int width, out int height);
@@ -215,7 +217,7 @@ public sealed class PNVisualPage
         for (int i = 0; i < images.Count; i++)
         {
             float x = at[i].x + PNInkBake.Border / (float)artPerTexel, y = at[i].y + PNInkBake.Border / (float)artPerTexel;
-            layout.Tiles[Key(images[i].Key, images[i].Value)] = new Tile { X = at[i].x, Y = at[i].y, Size = sizes[i],
+            layout.Tiles[images[i].Key] = new Tile { X = at[i].x, Y = at[i].y, Size = sizes[i],
                 Uv = Rect.MinMaxRect(x / width, y / height, (x + sizes[i].x / (float)artPerTexel) / width, (y + sizes[i].y / (float)artPerTexel) / height) };
         }
         return layout;
@@ -263,21 +265,33 @@ public sealed class PNVisualPage
     }
 }
 
+// One picture of a page: the namespace of its pack, the path in it, and the degrees its hatching is turned by.
+public readonly struct PNVisualPageImage
+{
+    public readonly string Space, Path; public readonly float InkAngle;
+    public PNVisualPageImage(string space, string path, float inkAngle) { Space = space; Path = path; InkAngle = inkAngle; }
+    public string Key => PNVisualPage.Key(Space, Path, InkAngle);
+}
+
 // The pages of one appearance in one ink, made in steps: Step draws pictures until the time budget is spent (at least one per call). The loading cover calls it a few milliseconds per frame.
 public sealed class PNVisualPageBuilder : IDisposable
 {
-    private readonly List<KeyValuePair<string, string>> images; private readonly bool baked, live; private readonly Func<string, PNVisualPage, PNVisualPage> donor;
+    private readonly List<PNVisualPageImage> images; private readonly bool baked, live; private readonly Func<string, PNVisualPage, PNVisualPage> donor; private readonly EveRegistryHub hub;
     private List<PNVisualPage.Lease> leases; private readonly List<PNVisualPage> pages = new List<PNVisualPage>(); private int index;
     public PNVisualAppearanceDefinition Appearance { get; }
     public PNInkDefinition Ink { get; }
     public int Total => images.Count;
     public int Done => index;
     public bool Makes(bool liveInk) => liveInk ? live : baked;
-    public PNVisualPageBuilder(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, PNInkDefinition ink, bool baked, bool live, Func<string, PNVisualPage, PNVisualPage> donor = null)
+    private readonly PNVisualPage.Layout places;
+    // `like`: a page of the same appearance in another ink or flavour. Its pictures and their places are used, so none is measured or packed again.
+    public PNVisualPageBuilder(EveRegistryHub hub, PNVisualAppearanceDefinition appearance, PNInkDefinition ink, bool baked, bool live, Func<string, PNVisualPage, PNVisualPage> donor = null, PNVisualPage like = null)
     {
         Appearance = appearance ?? throw new ArgumentNullException(nameof(appearance)); Ink = ink ?? throw new ArgumentNullException(nameof(ink));
         if (!baked && !live) throw new ArgumentException("A page is baked or live.");
-        images = PNVisualPage.ImagesOf(hub, appearance); this.baked = baked; this.live = live; this.donor = donor;
+        if (like != null && !ReferenceEquals(like.Appearance, appearance)) throw new ArgumentException("The page is of another appearance.", nameof(like));
+        if (like != null && like.ArtPerTexel == PNVisualPage.DefaultArtPerTexel) places = like.Places;
+        this.hub = hub; images = places != null ? like.Images : PNVisualPage.ImagesOf(hub, appearance); this.baked = baked; this.live = live; this.donor = donor;
     }
     // True when every picture is drawn. A failure names the appearance: the others are not touched by it.
     public bool Step(double budgetMs)
@@ -285,15 +299,21 @@ public sealed class PNVisualPageBuilder : IDisposable
         var clock = System.Diagnostics.Stopwatch.StartNew(); int done = 0;
         try
         {
-            if (leases == null)
-            {
-                var layout = PNVisualPage.Arrange(images, PNVisualPage.DefaultArtPerTexel); leases = new List<PNVisualPage.Lease>();
-                foreach (bool liveInk in new[] { false, true }) if (Makes(liveInk)) { var page = new PNVisualPage(Appearance, Ink, liveInk, layout, images); pages.Add(page); leases.Add(page.Hold()); }
-            }
+            MakePages();
             while (index < images.Count && (done == 0 || clock.Elapsed.TotalMilliseconds < budgetMs)) { PNVisualPage.Draw(images[index], pages, donor); index++; done++; }
         }
-        catch (Exception error) { Dispose(); throw new InvalidOperationException("Visual page of " + Appearance.Id + " cannot be built: " + error.Message, error); }
+        catch (Exception error) { throw Failed(error); }
         return index >= images.Count;
+    }
+    // The empty pages (and the picture of the ink's pattern); Step does it first when nobody did.
+    public bool Opened => leases != null;
+    public void Open() { try { MakePages(); } catch (Exception error) { throw Failed(error); } }
+    private Exception Failed(Exception error) { Dispose(); return new InvalidOperationException("Visual page of " + Appearance.Id + " cannot be built: " + error.Message, error); }
+    private void MakePages()
+    {
+        if (leases != null) return;
+        var layout = places ?? PNVisualPage.Arrange(images, PNVisualPage.DefaultArtPerTexel); leases = new List<PNVisualPage.Lease>();
+        foreach (bool liveInk in new[] { false, true }) if (Makes(liveInk)) { var page = new PNVisualPage(hub, Appearance, Ink, liveInk, layout, images); pages.Add(page); leases.Add(page.Hold()); }
     }
     // The finished pages, each with one lease the caller now owns.
     public List<PNVisualPage.Lease> Finish() { while (!Step(double.MaxValue)) { } var result = leases; leases = new List<PNVisualPage.Lease>(); return result; }

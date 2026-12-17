@@ -26,6 +26,7 @@ public sealed class PNInkEditorContent
     public EveRegistryHub Hub { get; private set; }
     public string PackFolder { get; private set; }          // the pack whose files are edited
     public List<PNInkFile.Entry> Inks { get; private set; }  // of that pack
+    public List<PNInkFile.Entry> Patterns { get; private set; }
     private IReadOnlyList<EveContentPack> packs;
 
     private sealed class Samples : EveIContentModule
@@ -50,7 +51,7 @@ public sealed class PNInkEditorContent
         if (!File.Exists(Path.Combine(SampleFolder, "models", "crate.glb"))) { PNPlaceablePlaceholderArt.WriteAll(SampleFolder, t => t.EncodeToPNG()); PNPlaceablePlaceholderModels.WriteGlb(SampleFolder); }
         var source = new PNGameContentSource(baseFolder, modsFolder, enabled); var content = new PNInkEditorContent { packs = source.ReadPacks(), PackFolder = string.IsNullOrEmpty(mod) ? baseFolder : Path.Combine(modsFolder, mod) };
         content.Hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), new Samples() }, source.ReadDocuments(content.packs).ToArray(), null, EveGameRuntime.TestContentOn);
-        content.Inks = PNInkFile.Find(content.PackFolder);
+        content.Inks = PNInkFile.Find(content.PackFolder); content.Patterns = PNInkFile.FindPatterns(content.PackFolder);
         return content;
     }
     public static List<string> Mods(string modsFolder = null)
@@ -65,15 +66,16 @@ public sealed class PNInkEditorContent
 // One state of the inks: the registered ones, with `Edited` in the place of the ink that has its id, and of the inks in `triedOn` (what it is tried on although the game does not).
 public sealed class PNInkSide
 {
-    private readonly EveRegistryHub hub; private readonly HashSet<EveId> triedOn = new HashSet<EveId>(); public readonly PNInkDefinition Edited;
-    public PNInkSide(EveRegistryHub hub, PNInkDefinition edited, IEnumerable<EveId> triedOn = null)
-    { this.hub = hub; Edited = edited; foreach (var id in triedOn ?? Enumerable.Empty<EveId>()) if (id.IsValid && hub.Inks().TryGet(id, out _)) this.triedOn.Add(hub.Inks().GetEffective(id).Id); }
+    private readonly EveRegistryHub hub; private readonly HashSet<EveId> triedOn = new HashSet<EveId>(); public readonly PNInkDefinition Edited; public readonly PNInkPatternDefinition Pattern;      // `Pattern`: what the edited ink has instead of the registered pattern it names; null = that one
+    public PNInkSide(EveRegistryHub hub, PNInkDefinition edited, IEnumerable<EveId> triedOn = null, PNInkPatternDefinition pattern = null)
+    { this.hub = hub; Edited = edited; Pattern = pattern; foreach (var id in triedOn ?? Enumerable.Empty<EveId>()) if (id.IsValid && hub.Inks().TryGet(id, out _)) this.triedOn.Add(hub.Inks().GetEffective(id).Id); }
     // What something that names `id` wears here; null = `id` is not an ink.
     public PNInkDefinition Of(EveId id)
     {
         if (!id.IsValid || !hub.Inks().TryGet(id, out _)) return null;
         var ink = hub.Inks().GetEffective(id); return Edited != null && (ink.Id == Edited.Id || triedOn.Contains(ink.Id)) ? Edited : ink;
     }
+    public PNInkPatternDefinition PatternOf(PNInkDefinition ink) => Edited != null && ReferenceEquals(ink, Edited) ? Pattern : null;
     public bool Wears(EveId id) => Edited != null && ReferenceEquals(Of(id), Edited);
 }
 
@@ -184,7 +186,7 @@ public sealed class PNInkStage : IDisposable
 
     // The ink ids the things of a tile name.
     public IEnumerable<EveId> Subjects(PNInkTile tile)
-        => tile == PNInkTile.Puppet ? new[] { PNInkIds.Puppet } : tile == PNInkTile.Ground ? grounds.Select(x => x.Look.Ink) : shownThings[KindOf(tile)].Select(x => x.Settings.Look.Ink);
+        => tile == PNInkTile.Puppet ? bodies.Select(x => x.Appearance.Ink) : tile == PNInkTile.Ground ? grounds.Select(x => x.Look.Ink) : shownThings[KindOf(tile)].Select(x => x.Settings.Look.Ink);
     // All the ink ids a tile can show: the ground they stand on is in the picture too.
     public IEnumerable<EveId> Worn(PNInkTile tile)
         => Subjects(tile).Concat((tile == PNInkTile.Ground ? grounds.Select(Under) : new[] { Floor }).Select(id => Hub.Grounds().Get(EveId.Parse(id)).Look.Ink));
@@ -199,9 +201,10 @@ public sealed class PNInkStage : IDisposable
         if (host == null) throw new InvalidOperationException("No ground was chosen.");
         if (target.depth < 24) throw new ArgumentException("The target needs a depth and stencil buffer.", nameof(target));
         var clock = System.Diagnostics.Stopwatch.StartNew(); var active = RenderTexture.active; var mode = PNVisualPaperSettings.Mode;
-        content.PublishPacks(); NewCamera();
+        content.PublishPacks(); NewCamera(); var tryOn = PNInkPatterns.TryOn;
         try
         {
+            PNInkPatterns.TryOn = side.PatternOf;
             host.gameObject.SetActive(true); foreach (var b in bodies) b.Root.SetActive(tile == PNInkTile.Puppet); things.gameObject.SetActive(tile == PNInkTile.Picture || tile == PNInkTile.Model);
             InkGround(side); Vector3 at;
             if (tile == PNInkTile.Puppet)
@@ -251,7 +254,7 @@ public sealed class PNInkStage : IDisposable
         }
         finally
         {
-            camera.targetTexture = null; DropCamera(); RenderTexture.active = active; PNVisualPaperSettings.Mode = mode; foreach (var b in bodies) if (b.Root != null) b.Root.SetActive(false); if (host != null) host.gameObject.SetActive(false);
+            PNInkPatterns.TryOn = tryOn; camera.targetTexture = null; DropCamera(); RenderTexture.active = active; PNVisualPaperSettings.Mode = mode; foreach (var b in bodies) if (b.Root != null) b.Root.SetActive(false); if (host != null) host.gameObject.SetActive(false);
             LastMilliseconds = clock.Elapsed.TotalMilliseconds;
         }
     }
@@ -262,7 +265,7 @@ public sealed class PNInkStage : IDisposable
 
     private void InkPuppet(Body body, PNInkSide side, int slot)
     {
-        var ink = side.Of(PNInkIds.Puppet) ?? PNInks.Puppet(Hub); var page = body.Pages[slot]?.Page;
+        var ink = side.Of(body.Appearance.Ink) ?? PNInks.Of(Hub, body.Appearance); var page = body.Pages[slot]?.Page;
         if (page != null && ReferenceEquals(page.Ink, ink) && page.Live == Live) { body.Actor.ShowPage(page); return; }
         WithSize(() =>
         {
@@ -277,7 +280,7 @@ public sealed class PNInkStage : IDisposable
         foreach (var id in data.Palette)
         {
             var look = looks[id]; var ink = side.Of(look.Definition.Look.Ink); look.HasInk = ink != null; if (ink == null) continue;
-            look.Ink = PNInkBake.PresetOf(ink); look.InkScale = (float)ink.Value("scale");
+            look.Ink = PNInkBake.PresetOf(Hub, ink); look.InkScale = (float)ink.Value("scale");
         }
         for (int i = 0; i < data.ChunkCount; i++) groundView.BakeChunk(i);
         groundState = state;
@@ -313,7 +316,7 @@ public sealed class PNInkStage : IDisposable
                 var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave }; loaded.Add(texture);
                 if (!texture.LoadImage(PNVisualPacks.Read(pack, path), false)) throw new InvalidDataException("not a readable PNG: " + path); return texture;
             }
-            return looks[id] = PNGroundBaker.Look.Create(definition, null, path => Image(definition.SurfacePack, path), PNGroundLooks.PictureSizeFor(GroundDensity), keepReadable: false, drawnImage: path => Image(definition.DrawnPack, path));
+            return looks[id] = PNGroundBaker.Look.Create(Hub, definition, null, path => Image(definition.SurfacePack, path), PNGroundLooks.PictureSizeFor(GroundDensity), keepReadable: false, drawnImage: path => Image(definition.DrawnPack, path));
         }
         finally { foreach (var t in loaded) UnityEngine.Object.DestroyImmediate(t); }
     }

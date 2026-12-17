@@ -93,6 +93,9 @@ namespace EveEngine
             try { register(this); } finally { stage = previous; }
         }
 
+        // What an entry registers beside itself (a glow is also a look of the same id) belongs to the entry's stage. Call after the entry itself is registered.
+        public void RegisterBeside<T>(EveRegistry<T> registry, EveId id, Action register) where T : class, EveIIdentified => RunStage(registry.MarkOf(id).Stage, _ => register());
+
         // The JSON loader says what it is about to commit; the registry takes the mark when the entry arrives.
         internal void Announce(EveIRegistry registry, EveId id, EveEntryMark mark) => announced.Add((registry, id), mark);
         internal void RequireAnnouncedEntries()

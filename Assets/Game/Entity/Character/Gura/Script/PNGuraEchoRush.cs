@@ -397,7 +397,7 @@ internal sealed class PNGuraEchoRush : IDisposable
             child.transform.SetParent(root.transform, false);
             actor = child.AddComponent<PNVisualActor>();
             var facing = source.GetComponent<PNCameraFacingTarget>();
-            actor.Bind(source.Appearance, source.Hub, facing != null ? facing.FootAnchor : Vector3.zero, source.BuildId);
+            actor.Bind(source.Appearance, source.Hub, facing != null ? facing.FootAnchor : Vector3.zero, source.BuildId); actor.SetInk(source.TemporaryInk);
             PNVisualSystem.Unregister(actor);
             var own = child.GetComponent<PNCameraFacingTarget>();
             if (own != null) own.enabled = false;      // it takes the turn of the live puppet instead

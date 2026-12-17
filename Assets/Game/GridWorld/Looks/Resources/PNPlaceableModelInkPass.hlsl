@@ -5,9 +5,11 @@
 #define PN_PLACEABLE_MODEL_INK_PASS
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 TEXTURE2D(_PNModelReach); SAMPLER(sampler_linear_clamp);
-float4 _PNInkTable[128];          // per ink i: rows 4i..4i+3 = (paper, paperScale, outline, sketch), (drawn, dryInk, hatch, hatchCoverage), (pigment, wobble, loose, dryFiber), (ink rgb, scale)
+#define PN_INK_ROWS 8
+#define PN_INK_MAX 24            // PNPlaceableModelInk.MaxInks + 1
+float4 _PNInkRows[PN_INK_MAX * PN_INK_ROWS];          // per ink i: rows 8i..8i+7 = (paper, paperScale, outline, sketch), (drawn, dryInk, hatch, hatchCoverage), (pigment, wobble, loose, dryFiber), (ink rgb, scale), the pattern's two vectors (PNInkBake.Preset), (pattern colour,
+                                  // width of the contour in reference pixels: PNPlaceableModelInk.WidthOf, 0 = none), (second lines: direction, below; pressure)
 float _PNModelInkPixels;          // screen pixels per reference pixel at eye depth 1
-float _PNInkLine[32];             // per ink: width of the contour, in reference pixels (PNPlaceableModelInk.WidthOf); 0 = none
 #ifdef PN_INK_RIM
 float4 _PNModelLine;              // the widest of them, the width of the ordinary ink, the margin of the reach, eye depth of the camera's focus (PNPlaceableModelInk.shader declares it for its own passes)
 #endif
@@ -23,14 +25,18 @@ float4 PNInkSample(float2 uv)
 #include "../../../Visual/Resources/PNInkCore.hlsl"
 PNInkParams InkOf(int ink, out float scale)
 {
-    float4 r0 = _PNInkTable[ink * 4], r1 = _PNInkTable[ink * 4 + 1], r2 = _PNInkTable[ink * 4 + 2], r3 = _PNInkTable[ink * 4 + 3];
+    ink *= PN_INK_ROWS; float4 r0 = _PNInkRows[ink], r1 = _PNInkRows[ink + 1], r2 = _PNInkRows[ink + 2], r3 = _PNInkRows[ink + 3];
     PNInkParams p;
     p.Paper = r0.x; p.PaperScale = r0.y; p.Outline = r0.z; p.Sketch = r0.w;
     p.Drawn = r1.x; p.DryInk = r1.y; p.Hatch = r1.z; p.HatchCoverage = r1.w;
     p.Pigment = r2.x; p.Wobble = r2.y; p.Loose = r2.z; p.DryFiber = r2.w;
     p.AaScale = .75; p.OutlineColor = float4(r3.rgb, 1); scale = r3.w;
+    p.Pattern = _PNInkRows[ink + 4]; p.Shape = _PNInkRows[ink + 5]; p.PatternColour = _PNInkRows[ink + 6].rgb;
+    p.Cross = _PNInkRows[ink + 7]; p.Pressure = p.Cross.w;
     return p;
 }
+// The contour of a model was always drawn by an uneven hand: an ink that says nothing about the pressure (0) keeps that, another number replaces it.
+float HandOf(PNInkParams p) { return p.Pressure > 0 ? p.Pressure : 1; }
 // an orthographic camera: depth buffer linear between the planes, and one scale at every depth (carried at depth 1, see InkPass)
 float SceneEyeDepth(int2 pixel)
 {
@@ -68,7 +74,7 @@ float CreaseCover(float2 at, float2 art, float thing, float pixelsPerReference, 
     int2 pixel = ClampPixel(int2(floor(at))); float4 centre = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
     if (abs(centre.x - thing) > .5) return 0;
     float3 normal = FaceNormal(LOAD_TEXTURE2D(_PNModelMaskC, pixel));
-    float wide = _PNModelSolid.z * .5 * pixelsPerReference * lerp(.6, 1.35, PNInkNoise(art / 60 + 5)), radius = max(.6, wide), cover = 0;
+    float wide = _PNModelSolid.z * .5 * pixelsPerReference * PNInkHand(art, HandOf(p), .6, 1.35), radius = max(.6, wide), cover = 0;
     [loop] for (int ring = 2; ring >= 0; ring--)
     {
         float r = max(.35, radius + (ring - 1) * .4); bool other = false;
@@ -82,7 +88,7 @@ half4 frag(Varyings input) : SV_Target
 {
     float2 uv = input.texcoord; int2 pixel = int2(uv * _PNModelMaskSize.xy);
     half4 c = LOAD_TEXTURE2D(_PNModelMaskC, pixel); int ink = InkIndex(c);
-    [branch] if (ink <= 0 || ink >= 32 || Dotted(c, pixel)) return 0;
+    [branch] if (ink <= 0 || ink >= PN_INK_MAX || Dotted(c, pixel)) return 0;
     float4 here = LOAD_TEXTURE2D(_PNModelMaskA, pixel);
     float scene = SceneEyeDepth(pixel);
     [branch] if (scene < here.y - .05) return 0;   // something stands in front (a picture, a wall)
@@ -92,7 +98,7 @@ half4 frag(Varyings input) : SV_Target
     float2 dx = float2(pixelsPerReference * scale / _PNModelMaskSize.x, 0), dy = float2(0, pixelsPerReference * scale / _PNModelMaskSize.y);
     float footprint = _PNInkReferenceScale / pixelsPerReference;             // art pixels per screen pixel (6.17 at the reference zoom)
     PNInkOwnColour = LOAD_TEXTURE2D(_PNModelMaskD, pixel).rgb;
-    float4 marked = PNInkShade(uv, dx, dy, here.zw, footprint, 1, p);
+    p.PatternPixel = footprint; float4 marked = PNInkShade(uv, dx, dy, here.zw, footprint, 1, p);
     [branch] if (_PNModelSolid.z > 0)
         marked.rgb = lerp(marked.rgb, lerp(PNInkOwnColour * .35, p.OutlineColor.rgb, .7), CreaseCover(pixel + .5, here.zw, here.x, pixelsPerReference, scale, p));
     return half4(marked.rgb, 1);
@@ -164,14 +170,14 @@ half4 frag(RimVaryings input, out float depth : SV_Depth) : SV_Target
     // and where the thing itself is hidden at the pixel the line is carried from: there the models' own depth is in the scene, so no slack is needed. Without this, something standing less
     // than the slack in front of the thing let its whole contour through.
     [branch] if (SceneEyeDepth(ownerAt) < owner.y - .05) PN_NO_LINE
-    int ink = min(InkIndex(c), 31); float lineWidth = _PNInkLine[ink];
+    int ink = min(InkIndex(c), PN_INK_MAX - 1); float lineWidth = _PNInkRows[ink * PN_INK_ROWS + 6].w;
     [branch] if (lineWidth <= 0) PN_NO_LINE
     float scale; PNInkParams p = InkOf(ink, scale);
     float pixelsPerReference = PixelsPerReference(owner.y);
     float2 art = owner.zw + (at - ownerAt - .5) * (_PNInkReferenceScale / pixelsPerReference);   // carried from the owner's pixel: 1630 art pixels per metre
     // the hand: the line moves (the bake's wobble) and presses harder or lighter along its way
     float2 wobble = (float2(PNInkNoise(art / 17), PNInkNoise(art / 19 + 31)) - .5) * (p.Wobble * p.Drawn * 2 * pixelsPerReference * scale);
-    float wide = lineWidth * .5 * pixelsPerReference, radius = max(.75, wide) * lerp(.75, 1.3, PNInkNoise(art / 60 + 5));
+    float wide = lineWidth * .5 * pixelsPerReference, radius = max(.75, wide) * PNInkHand(art, HandOf(p), .75, 1.3);
     float alpha = LineCover(at + wobble, radius, owner) * (1 - p.Sketch * (.5 + PNInkNoise(art / 28) - .5));
     float faint = saturate(max(wide / .75, lineWidth / _PNModelLine.y));   // a line thinner than the ordinary one and than the thinnest drawn fades instead of stopping there
     // the broken second contour of the bake: the same edge drawn once more, shifted, in dashes

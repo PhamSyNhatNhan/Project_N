@@ -57,7 +57,7 @@ public sealed class PNGridMapGroundPreview : IDisposable
                 if (!texture.LoadImage(File.ReadAllBytes(path), false)) throw new InvalidDataException("not a readable PNG: " + relative);
                 return texture;
             }
-            looks[id] = look = PNGroundBaker.Look.Create(definition, ink, Image, PNGroundLooks.PictureSizeFor(PixelsPerMetre), keepReadable: false);
+            looks[id] = look = PNGroundBaker.Look.Create(hub, definition, ink, Image, PNGroundLooks.PictureSizeFor(PixelsPerMetre), keepReadable: false);
             return look;
         }
         catch (Exception error) { Debug.LogWarning("Ground " + id + " is shown in its flat colour: " + error.Message); return null; }

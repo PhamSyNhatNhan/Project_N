@@ -36,7 +36,7 @@ public static class PNInkEditorCheck
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling) throw new InvalidOperationException("Idle Edit Mode required.");
         if (Resources.FindObjectsOfTypeAll<PNInkEditorWindow>().Length > 0) throw new InvalidOperationException("Close the Ink Editor window first: it shares the pictures this check loads and drops.");
-        var said = new List<string>(); void Hear(string text, string trace, LogType type) { if (type != LogType.Log) said.Add(text); }
+        var said = new List<string>(); void Hear(string text, string trace, LogType type) { if (type != LogType.Log && !text.Contains("is drawn as ordinary hatching")) said.Add(text); }
         Application.logMessageReceived += Hear; try { return Checked(directory, said); } finally { Application.logMessageReceived -= Hear; }
     }
     private static string Checked(string directory, List<string> said)
@@ -124,7 +124,7 @@ public static class PNInkEditorCheck
             // an edit stays while another ink is open; each ink opens on what wears it; the saved side never changes
             foreach (var found in window.Inks.ToList())
             {
-                Check(window.SelectInk(found.Id) && !window.TryingOn && window.hasUnsavedChanges, found.Id + " opens on what wears it"); while (window.Step()) { }
+                Check(window.SelectInk(found.Id) && (window.Temporary.Any() ? window.Kind == PNInkTile.Puppet : !window.TryingOn) && window.hasUnsavedChanges, found.Id + " opens on what wears it"); while (window.Step()) { }
                 foreach (PNInkTile tile in Enum.GetValues(typeof(PNInkTile)))
                 {
                     window.Revert(); window.ShowKind(tile); while (window.Step()) { } var asIs = Read(window.PictureOf(false)); window.Set("loose", 1); window.Set("outline", 1.5); while (window.Step()) { }
@@ -155,19 +155,90 @@ public static class PNInkEditorCheck
                 Check(window.Saved.Value("wobble") == 1.11 && PNInkFile.Colour(window.Saved) == "#010203" && window.Saved.Id.ToString() == ink && File.ReadAllText(file) != before, ink + ": the window shows what it saved"); while (window.Step()) { }
                 window.Set("wobble", wobble); Check(window.Save() && window.Saved.Value("wobble") == wobble, ink + ": and back");
             }
+            Patterns(window, scratch, directory, w, h); Hand(window, directory, w, h); Angles(copy, mods, directory, w, h);
             PNInkEditorContent.BaseFolderOverride = PNInkEditorContent.ModsFolderOverride = null;
             // closed from inside an editor update, its own update still comes once: it must not load everything again
             var late = (Action)Delegate.CreateDelegate(typeof(Action), window, "Pump"); UnityEngine.Object.DestroyImmediate(window); late(); Check(window.Stage == null, "a closed window loads nothing"); window = null;
         }
         finally
         {
-            PNInkEditorContent.BaseFolderOverride = PNInkEditorContent.ModsFolderOverride = null; PNInks.TryOn = null; stage?.Dispose(); second?.Dispose(); if (window != null) UnityEngine.Object.DestroyImmediate(window); foreach (var t in new[] { small, again, screen }) if (t != null) { t.Release(); UnityEngine.Object.DestroyImmediate(t); }
+            PNInkEditorContent.BaseFolderOverride = PNInkEditorContent.ModsFolderOverride = null; PNInks.TryOn = null; PNInkPatterns.TryOn = null; stage?.Dispose(); second?.Dispose(); if (window != null) UnityEngine.Object.DestroyImmediate(window); foreach (var t in new[] { small, again, screen }) if (t != null) { t.Release(); UnityEngine.Object.DestroyImmediate(t); }
             PNVisualRuntime.Release(); if (Directory.Exists(scratch)) Directory.Delete(scratch, true);
         }
         var left = Resources.FindObjectsOfTypeAll<GameObject>().Where(g => g.name.StartsWith("PN ink editor") || g.name == "PN Grid World" || g.name == "PN Placeable Looks").Select(g => g.name).ToList();
-        Check(left.Count == 0 && PNVisualPage.All.Count <= pagesBefore && PNInks.TryOn == null, "nothing is left: " + string.Join(", ", left) + ", pages " + PNVisualPage.All.Count); Check(active.isDirty == dirty && active.rootCount == roots, "the open scene is untouched"); Check(Hash(real) == realHash, "the project's inks were not written");
+        Check(left.Count == 0 && PNVisualPage.All.Count <= pagesBefore && PNInks.TryOn == null && PNInkPatterns.TryOn == null, "nothing is left: " + string.Join(", ", left) + ", pages " + PNVisualPage.All.Count); Check(active.isDirty == dirty && active.rootCount == roots, "the open scene is untouched"); Check(Hash(real) == realHash, "the project's inks were not written");
         Check(said.Count == 0, said.Count + " errors or warnings were logged, the first: " + said.FirstOrDefault());
         return "PASS " + checks + " ink editor checks\n" + report;
+    }
+    // IK3b: a pattern on an ink, an imported picture, the numbers of a pattern; on the copy of the mod the window has open.
+    private static void Patterns(PNInkEditorWindow window, string scratch, string directory, int w, int h)
+    {
+        const string ink = "ink_mod:ink.mine"; void Draw() { while (window.Step()) { } } Color32[] Side(bool edited, string save = null) { Draw(); return Read(window.PictureOf(edited), save == null ? null : Path.Combine(directory, save + ".png")); }
+        Check(window.SelectInk(ink), "the mod's ink is open"); window.Resize(w, h); window.ZoomTo(2); window.Set("hatch", 1.2); var plain = Side(true);
+        foreach (PNInkTile tile in Enum.GetValues(typeof(PNInkTile)))
+        {
+            window.ShowKind(tile); if (tile == PNInkTile.Picture) window.Show(new[] { "ink_sample:crate_picture" }); var ordinary = Side(true); var saved = Side(false);
+            foreach (var name in new[] { "test_dots", "test_stars", "test_waves", "test_threads" }) { window.SetPattern("project_n:pattern." + name); var with = Side(true, "pattern_" + tile + "_" + name); Check(window.Problem == "" && Compare(ordinary, with).Differ > w * h / 200 && Compare(saved, Side(false)).Differ == 0, name + " shows on " + tile + ", on the edited side only: " + Compare(ordinary, with)); }
+            window.SetPattern("project_n:pattern.hatch"); Check(Compare(ordinary, Side(true)).Differ == 0, tile + ": back to the ordinary hatching");
+        }
+        window.ShowKind(PNInkTile.Puppet); window.Look(PNInkScreen.Pc1080, true); window.SetPattern("project_n:pattern.hatch"); var live = Side(true); window.SetPattern("project_n:pattern.test_dots"); Check(Compare(live, Side(true, "pattern_live_dots")).Differ > 0, "the ink drawn every frame shows it too"); window.Look(PNInkScreen.Pc1080, false); window.SetPattern("project_n:pattern.hatch");
+
+        byte[] Png(int wide, int tall, Func<int, int, bool> dark) { var t = new Texture2D(wide, tall, TextureFormat.RGBA32, false); for (int y = 0; y < tall; y++) for (int x = 0; x < wide; x++) t.SetPixel(x, y, dark(x, y) ? Color.black : Color.white); var bytes = t.EncodeToPNG(); UnityEngine.Object.DestroyImmediate(t); return bytes; }
+        string Put(string name, byte[] bytes) { var path = Path.Combine(scratch, name); File.WriteAllBytes(path, bytes); return path; }
+        string pack = Path.Combine(scratch, "Mods", "ink_mod"), file = window.Inks.First(x => x.Id == ink).Path, before = File.ReadAllText(file); string[] Pictures() => Directory.Exists(Path.Combine(pack, "patterns")) ? Directory.GetFiles(Path.Combine(pack, "patterns")) : new string[0];
+        foreach (var (name, bytes, says) in new[] { ("wide.png", Png(64, 32, (x, y) => x < 8), "square"), ("small.png", Png(8, 8, (x, y) => x < 4), "16 to 512"), ("empty.png", Png(64, 64, (x, y) => false), "no ink"), ("text.png", new byte[] { 1, 2, 3 }, "PNG"), ("torn.png", Png(60, 60, (x, y) => (x + y) % 16 < 8), "does not join") })
+            Check(!window.ImportPattern(Put(name, bytes)) && window.Problem.Contains(says) && File.ReadAllText(file) == before && Pictures().Length == 0, name + " is refused and nothing is written: " + window.Problem);
+        var good = Put("My Checks!.png", Png(64, 64, (x, y) => (x / 8 + y / 8) % 2 == 0)); Check(window.ImportPattern(good) && window.Pattern == "ink_mod:pattern.my_checks" && window.hasUnsavedChanges && window.Edited.Value("hatch") == 1.2 && Pictures().Length == 1, "a picture is imported, put on the ink, and the open edit stays: " + window.Problem + window.Pattern);
+        Check(window.Saved.Pattern == PNInkPatternIds.Hatch && Compare(plain, Side(true, "pattern_imported")).Differ > 0, "the ink has it on the edited side, unsaved"); var small = Side(true); window.SetOfPattern("size", .3); window.SetPatternColour(new Color32(200, 30, 60, 255)); Check(window.EditedPattern.Value("size") == .3 && Compare(small, Side(true, "pattern_imported_large")).Differ > 0, "its numbers are edited in place");
+        window.Revert(); Check(window.Pattern == "project_n:pattern.hatch" && !window.hasUnsavedChanges, "revert"); window.Set("hatch", 1.2); window.SetPattern("ink_mod:pattern.my_checks"); Check(Compare(small, Side(true)).Differ == 0, "and the pattern's own numbers went back with it"); window.SetOfPattern("size", .3); window.SetPatternColour(new Color32(200, 30, 60, 255)); var edited = Side(true);
+        Check(window.Save() && !window.hasUnsavedChanges && window.Saved.Pattern.ToString() == "ink_mod:pattern.my_checks", "saved: " + window.Problem); Check(Compare(edited, Side(false)).Step <= 1 && Compare(edited, Side(true)).Step <= 1, "the saved side now is what was edited");
+        Check(window.ImportPattern(good) && window.Pattern == "ink_mod:pattern.my_checks_2" && Pictures().Length == 2, "the same name again gets a number"); window.Revert();
+        try { window.SetPattern("project_n:pattern.hatch"); window.SetOfPattern("spacing", 10); Check(false, "another pack's pattern is not edited here"); } catch (InvalidOperationException) { checks++; }
+        // a picture that is gone: said once, ordinary hatching
+        window.SetPattern("ink_mod:pattern.my_checks"); window.Revert(); foreach (var picture in Pictures()) File.Delete(picture);
+        int heard = 0; void Broken(string text, string trace, LogType type) { if (type == LogType.Warning && text.Contains("ordinary hatching")) heard++; } Application.logMessageReceived += Broken;
+        try { Check(window.LoadContent("ink_mod") && window.Problem == "", "content with a missing picture loads"); var missing = Side(false); window.SetPattern("project_n:pattern.hatch"); Check(Compare(missing, Side(true)).Differ == 0 && heard == 2, "drawn with the ordinary hatching, said once for each: " + heard); } finally { Application.logMessageReceived -= Broken; }
+        window.Revert();
+    }
+    // IK3c: the pressure of the hand and the second layer of lines, from the window to the file and back.
+    private static void Hand(PNInkEditorWindow window, string directory, int w, int h)
+    {
+        const string ink = "ink_mod:ink.mine", lines = "ink_mod:pattern.lines"; Color32[] Side(bool edited, string save = null) { while (window.Step()) { } return Read(window.PictureOf(edited), save == null ? null : Path.Combine(directory, save + ".png")); }
+        string file = window.Inks.First(x => x.Id == ink).Path; PNInkFile.Change(file, text => PNInkFile.AddPattern(text, lines, new Newtonsoft.Json.Linq.JObject { ["kind"] = "lines", ["cross"] = new Newtonsoft.Json.Linq.JObject() }));
+        Check(window.LoadContent("ink_mod") && window.SelectInk(ink), "the mod with a pattern of lines: " + window.Problem); window.SetPattern("project_n:pattern.hatch"); window.Set("hatch", 1.2); window.Resize(w, h); window.ZoomTo(2);
+        foreach (var tile in new[] { PNInkTile.Puppet, PNInkTile.Ground })
+        {
+            window.ShowKind(tile); if (tile == PNInkTile.Puppet) window.Show(new[] { "project_n:starreaper" }); var plain = Side(true); window.Set("pressure", 1); Check(window.Edited.Value("pressure") == 1 && Compare(plain, Side(true, "hand_" + tile)).Differ > 0, "pressure shows on " + tile); window.Set("pressure", 3); Check(window.Edited.Value("pressure") == 1, "pressure is at most 1");
+            window.Set("pressure", 0); Check(Compare(plain, Side(true)).Differ == 0, "and 0 is an even line again");
+        }
+        window.ShowKind(PNInkTile.Puppet); var ordinary = Side(true); window.SetPattern(lines); Check(Compare(ordinary, Side(true)).Differ == 0, "a pattern of lines with the default second layer is the ordinary hatching"); window.SetOfPattern("cross", 0); var layered = ordinary; ordinary = Side(true); Check(Compare(layered, ordinary).Differ > 0, "the second layer of the base hatching shows");
+        window.SetOfPattern("crossAngle", 20); Check(window.EditedPattern.Value("crossAngle") == 70, "no second layer, no angle of it"); window.SetOfPattern("cross", .2); window.SetOfPattern("crossAngle", 50); Check(Compare(ordinary, Side(true, "cross")).Differ > 0 && window.EditedPattern.Value("cross") == .2 && window.EditedPattern.Value("crossAngle") == 50, "the second layer shows");
+        window.Look(PNInkScreen.Pc1080, true); Side(true, "cross_live"); window.Look(PNInkScreen.Pc1080, false); window.Set("pressure", .5); var edited = Side(true); Check(window.Save() && !window.hasUnsavedChanges && window.Saved.Value("pressure") == .5, "saved: " + window.Problem); Check(Compare(edited, Side(false)).Step <= 1 && File.ReadAllText(file).Contains("\"cross\": { \"angle\": 50, \"below\": 0.2 }"), "and reads back as it was edited");
+        window.SetOfPattern("cross", 0); window.Set("pressure", 0); Check(window.Save() && !window.hasUnsavedChanges && Compare(ordinary, Side(false)).Step <= 1, "and taken away: " + window.Problem);
+    }
+    // IK3c: a part hatched at its own angle, baked and live; one picture on two parts at two angles is on the page twice.
+    private static void Angles(string copy, string mods, string directory, int w, int h)
+    {
+        PNInkEditorContent Content() => PNInkEditorContent.Load(null, copy, mods); string file = Path.Combine(copy, "visual", "starweaver.json"), original = File.ReadAllText(file), text = System.Text.RegularExpressions.Regex.Replace(original, "\"inkAngle\": [-0-9.]+,", ""); File.WriteAllText(file, text); RenderTexture target = Target(w, h);
+        Color32[] Picture(PNInkEditorContent content, bool live, string name) { using (var stage = new PNInkStage(content, PNInkScreen.Pc1080)) { stage.ShowGround(PNInkStage.Grounds(content.Hub).First(x => x.Id.Path == "stone")); stage.ShowPuppet(PNInkStage.Puppets(content.Hub).First(x => x.Id.Path == "starweaver")); stage.Live = live; stage.Render(PNInkTile.Puppet, new PNInkSide(content.Hub, null), 0, target, 2); return Read(target, Path.Combine(directory, name + ".png")); } }
+        try
+        {
+            var straight = Content(); Color32[] baked = Picture(straight, false, "angle_0"), live = Picture(straight, true, "angle_0_live");
+            foreach (int angle in new[] { 75, -30 })
+            {
+                File.WriteAllText(file, text.Replace("\"id\": \"project_n:starweaver_hat\",", "\"id\": \"project_n:starweaver_hat\", \"inkAngle\": " + angle + ",")); var turned = Content();
+                foreach (var (was, now, name) in new[] { (baked, Picture(turned, false, "angle_" + angle), "baked"), (live, Picture(turned, true, "angle_" + angle + "_live"), "live") })
+                {
+                    // the marks move, the paint stays (uv3 of the mesh once leaked into the glow: the part turned magenta)
+                    double shift = Math.Max(Math.Abs(was.Average(c => c.r) - now.Average(c => c.r)), Math.Abs(was.Average(c => c.g) - now.Average(c => c.g))); Check(Compare(was, now).Differ > 100 && shift < .5, "the hat hatched at " + angle + ", " + name + ": " + Compare(was, now) + ", mean shift " + shift.ToString("F2"));
+                }
+            }
+            File.WriteAllText(file, text.Replace("\"image\": \"visual/starweaver/cloak_right.png\",", "\"image\": \"visual/starweaver/cloak_left.png\", \"inkAngle\": 60,")); var shared = Content(); shared.PublishPacks(); var puppet = PNInkStage.Puppets(shared.Hub).First(x => x.Id.Path == "starweaver");
+            var leases = new PNVisualPageBuilder(shared.Hub, puppet, PNInks.Puppet(shared.Hub), true, false).Finish();
+            try { var page = leases[0].Page; const string image = "visual/starweaver/cloak_left.png"; Check(page.TryGet("project_n", image, out var first, out var size) && page.TryGet("project_n", image, out var second, out var same, 60) && first != second && size == same && !page.TryGet("project_n", image, out _, out _, 30), "one picture at two angles has two places on the page"); }
+            finally { foreach (var lease in leases) lease.Dispose(); }
+        }
+        finally { File.WriteAllText(file, original); target.Release(); UnityEngine.Object.DestroyImmediate(target); }
     }
     private static string Version(string pack) => (string)Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(pack, "manifest.json")))["version"];
 }

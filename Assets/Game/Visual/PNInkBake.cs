@@ -1,4 +1,5 @@
 #if UNITY_5_3_OR_NEWER
+using EveEngine;
 using UnityEngine;
 
 // EN: Draws the marks of the ink look that are fixed to an image (grain, wash, dry ink, hatching, ghost trace, broken contour, cut-edge ink) into a copy of that image, once, on the GPU with
@@ -14,6 +15,18 @@ public static class PNInkBake
     {
         public float Paper, PaperScale, Outline, Sketch, Drawn, DryInk, Hatch, HatchCoverage, Pigment, Wobble, Loose, DryFiber;
         public Color Ink;
+        // The pattern of the hatching (PNInkPatternDefinition), as PNInkCore.hlsl reads it. Pattern: 0 = lines or 1 + the layer of the picture, the direction (x, y) the marks are counted along, the art
+        // pixels from one to the next. Shape: half width, waver, one line in N on bright paint, wear. PatternColour: what the paint is multiplied towards (linear).
+        public Vector4 Pattern, Shape, PatternColour;
+        // Cross: the direction of the second layer of lines and the brightness it starts under (0 = none). Pressure: PNInkDefinition `pressure`.
+        public Vector4 Cross; public float Pressure;
+        public PNInkPatternImages Images;
+        // The same marks turned by `degrees` (PNVisualPartDefinition.InkAngle).
+        public Preset Turned(float degrees)
+        {
+            if (degrees == 0) return this; var p = this; float c = Mathf.Cos(degrees * Mathf.Deg2Rad), s = Mathf.Sin(degrees * Mathf.Deg2Rad);
+            p.Pattern.y = Pattern.y * c - Pattern.z * s; p.Pattern.z = Pattern.y * s + Pattern.z * c; p.Cross.x = Cross.x * c - Cross.y * s; p.Cross.y = Cross.x * s + Cross.y * c; return p;
+        }
     }
     // Tuned by eye (grounds, pictures of placed things). The puppets have their own number: their pages are drawn down through mips (IK2b), which softens a stroke once more.
     public const float HatchSoftness = .75f;         // multiplies the stroke softness of the hatching (1 = one screen pixel at the reference scale)
@@ -80,6 +93,7 @@ public static class PNInkBake
         m.SetFloat("_PaperStrength", p.Paper); m.SetFloat("_PaperScale", p.PaperScale); m.SetFloat("_OutlineWidth", p.Outline); m.SetFloat("_SketchStrength", p.Sketch); m.SetFloat("_DrawnAmount", p.Drawn);
         m.SetFloat("_DryInk", p.DryInk); m.SetFloat("_HatchStrength", p.Hatch); m.SetFloat("_HatchCoverage", p.HatchCoverage); m.SetFloat("_PigmentStrength", p.Pigment); m.SetFloat("_LineWobble", p.Wobble);
         m.SetFloat("_LooseOutline", p.Loose); m.SetFloat("_DryFiber", p.DryFiber); m.SetColor("_OutlineColor", p.Ink);
+        m.SetVector("_HatchPattern", p.Pattern); m.SetVector("_HatchShape", p.Shape); m.SetVector("_HatchColour", p.PatternColour); m.SetVector("_HatchCross", p.Cross); m.SetFloat("_Pressure", p.Pressure); m.SetTexture(PNInkPatternImages.Property, PNInkPatternImages.TextureOf(p.Images));
     }
     // GPU to GPU (Docs/GroundSurfacePlan.md GS4, the ground bake): draws `source` with the ink marks of `preset` into `target` (same size, no border, nothing read back). `scale` is source texels per screen pixel
     // at the reference game scale (stroke widths); the art-space pattern sizes follow it so they keep their size against the outline as on an actor (ReferenceScale = the puppets' own). `artOrigin`: the texel position of the source's corner in a shared space (world texels for chunks), so neighbouring pictures join without a seam.
@@ -101,16 +115,24 @@ public static class PNInkBake
         return gpuMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
     }
 
-    // The preset of a registered ink (`scale` is read separately by the caller).
-    public static Preset PresetOf(PNInkDefinition ink)
+    // The preset of an ink of `hub`, with its pattern (`scale` is read separately by the caller).
+    public static Preset PresetOf(EveRegistryHub hub, PNInkDefinition ink)
     {
         if (ink == null) throw new System.ArgumentNullException(nameof(ink));
         float V(string n) => (float)ink.Value(n);
+        var pattern = PNInkPatterns.Of(hub, ink); PNInkPatternImages images = null; int layer = -1;
+        if (!pattern.IsLines) { images = PNInkPatternImages.Of(hub); layer = images.LayerOf(pattern); if (layer < 0) { pattern = PNInkPatterns.Ordinary(hub); images = null; } }
+        double turn = (pattern.Value("angle") + (pattern.IsLines ? 90 : 0)) * System.Math.PI / 180; float W(string n) => (float)pattern.Value(n);
+        double across = turn + (pattern.IsLines ? W("crossAngle") * System.Math.PI / 180 : 0);
+        var colour = ((Color)new Color32(pattern.Red, pattern.Green, pattern.Blue, 255)).linear;
         return new Preset
         {
             Paper = V("paper"), PaperScale = V("paperScale"), Outline = V("outline"), Sketch = V("sketch"), Drawn = V("drawn"), DryInk = V("dryInk"), Hatch = V("hatch"),
             HatchCoverage = V("hatchCoverage"), Pigment = V("pigment"), Wobble = V("wobble"), Loose = V("loose"), DryFiber = V("dryFiber"),
-            Ink = new Color32(ink.InkRed, ink.InkGreen, ink.InkBlue, ink.InkAlpha)
+            Ink = new Color32(ink.InkRed, ink.InkGreen, ink.InkBlue, ink.InkAlpha),
+            Pattern = new Vector4(layer + 1, (float)System.Math.Cos(turn), (float)System.Math.Sin(turn), pattern.IsLines ? W("spacing") : W("size") * PNInkPatternDefinition.ArtPixelsPerMetre),
+            Shape = pattern.IsLines ? new Vector4(W("width"), W("waver"), W("light"), W("wear")) : new Vector4(0, 0, 1, W("wear")), PatternColour = new Vector4(colour.r, colour.g, colour.b, 0), Images = images,
+            Cross = pattern.IsLines && W("cross") > 0 ? new Vector4((float)System.Math.Cos(across), (float)System.Math.Sin(across), W("cross"), 0) : Vector4.zero, Pressure = V("pressure")
         };
     }
 

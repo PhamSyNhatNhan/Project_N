@@ -237,7 +237,7 @@ public static class PNPlaceableModels
             else if (bundleTextures != null && bundleTextures[s] != null) texture = Copy(bundleTextures[s], ink, extent);
             if (texture != null) { result.Textures.Add(texture); material.SetTexture("_MainTex", texture); TextureBytes += (long)texture.width * texture.height * 4 * 4 / 3; }
             // PL4c2 B: the whole ink is the 2D bake run on the screen (PNPlaceableModelInk); the material only names the ink's row in its table (0 = no ink)
-            material.SetFloat("_InkIndex", ink != null ? PNPlaceableModelInk.IndexOf(entry.Ink.ToString(), ink, entry.Hatch) : 0);
+            material.SetFloat("_InkIndex", ink != null ? PNPlaceableModelInk.IndexOf(entry.Ink.ToString(), registry, ink, entry.Hatch) : 0);
             result.Materials[s] = material;
         }
         return result;

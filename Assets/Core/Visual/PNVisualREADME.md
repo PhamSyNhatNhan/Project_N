@@ -91,13 +91,19 @@ The ink look is a player setting next to the shadow (`inkMode` in `settings.json
 `LiveAll`). Shadow and ink are INDEPENDENT: every shadow choice works with every ink choice. Both change only in the Title and the Hall (`PNSettingsService.VisualLookChangeAllowed`); the Settings view locks the
 two rows with a reason in a run and in a lobby.
 
-**Inks** (RulesVersion project_n:271, Mod API 11, Docs/InkPlan.md IK1). One registry `inks` (`PNInkDefinition`, JSON field `inks`) for puppets, grounds and placed things: `id`, `description`, `color` and 13
-numbers; a field left out takes the number of the puppets' ink. Base inks: `BaseContent/world/inks.json` (`project_n:ink.puppet`, `ink.placeable`, `ink.ground_light / _medium / _strong`). Any of them may be named by
-any ground or placed thing; every puppet wears `ink.puppet` (one ink per appearance is IK3b). A pack replaces a base ink through `base:ink.*` (JSON `overrides` with registry `inks`, or
+**Inks** (RulesVersion project_n:271, Mod API 11, Docs/InkPlan.md IK1). One registry `inks` (`PNInkDefinition`, JSON field `inks`) for puppets, grounds and placed things: `id`, `description`, `color` and 14
+numbers (`pressure`, 0 to 1: how unevenly the hand presses along the contour; 0 = an even line, except on 3D models, whose contour is uneven unless another number is given); a field left out takes the number of the puppets' ink. Base inks: `BaseContent/world/inks.json` (`project_n:ink.puppet`, `ink.placeable`, `ink.ground_light / _medium / _strong`). Any of them may be named by
+any ground or placed thing. A puppet names its own in `visualAppearances[].ink`: no field = `ink.puppet`, `null` = no ink (`PNInks.None`); read it with `PNInks.Of(hub, appearance)`. A pack replaces a base ink through `base:ink.*` (JSON `overrides` with registry `inks`, or
 `context.Override<PNInkDefinition>`), so readers ask `PNInks.TryFind` / `PNInks.Puppet`, never `hub.Inks().TryGet`. The `base:` names are published in code before the JSON is read (`RegisterBase(..., fromContent: true)`):
 content without the file just has no such name, and puppets then take the default numbers. A new base ink goes into both the JSON and `PNInkIds.Base`. The picture is compared with `Tests/Core/PNInkBaseline.cs`.
 
-**Ink editor** (`Tools/Project N/Ink Editor`, Edit Mode, Docs/InkPlan.md IK3a): the numbers and colour of the inks of a pack, with a row of what wears the chosen one, saved against edited, drawn by the game's own
+**Ink patterns** (RulesVersion project_n:272, Docs/InkPlan.md IK3b). Registry `inkPatterns` (`PNInkPatternDefinition`, `PNInkPattern.cs`): the shape of the hatching marks; an ink names one in `pattern` (no field =
+`project_n:pattern.hatch`, the ordinary strokes, replaceable as `base:pattern.hatch`). Kind `lines`: `spacing, angle, width, waver, light`; kind `image`: `image` (a square PNG of 16 to 512 that repeats, black = ink, `"ns:path"` names
+another pack), `lightImage`, `size` (metres on a puppet), `angle`; both: `wear`, `color`. Kind `lines` may have `cross: { angle, below }` (InkPlan IK3c): a second layer, `angle` degrees from the first, on paint darker than `below`; the base hatching has one (70, 0.12). No base part uses `inkAngle` and no base ink `pressure`. `visualParts[].inkAngle` turns the marks of one part (degrees, counterclockwise); a picture on two parts at two angles is on the page twice. Where the marks are strong stays with the ink's `hatch` and `hatchCoverage`; a ground ink has `hatch` 0 and a placed thing needs `look.hatch`,
+so a pattern there shows nothing until that is set. On grounds and placed things marks grow with the strokes of the ink. At most 32 pictures; they share one texture array per content session (`PNInkPatternImages`). A picture
+that cannot be used is said once and drawn as ordinary hatching. Read with `PNInkPatterns.Of(hub, ink)`; `PNInkBake.PresetOf(hub, ink)` carries it to all ink shaders (`PNInkMarks` in `PNInkCore.hlsl`).
+
+**Ink editor** (`Tools/Project N/Ink Editor`, Edit Mode, Docs/InkPlan.md IK3a): the pattern of an ink, the numbers of the pack's own patterns, import of a pattern picture; the numbers and colour of the inks of a pack, with a row of what wears the chosen one, saved against edited, drawn by the game's own
 code and camera. Save rewrites only the changed values in the ink's own file (`PNInkFile`); for the base pack raise RulesVersion by hand. Check: `PNInkEditorCheck.Run(dir)` (Tests/Core/Editor), with the window closed.
 
 A `PNVisualPage` (InkPlan IK2a, 2026-12-17) holds the pictures of ONE appearance in ONE ink on one GPU-only `RenderTexture`, baked (shader `PN_BAKED`) or live (the plain pictures), with its materials and shade tiles.
@@ -172,6 +178,16 @@ Content, `extensions.project_n.visualGlows`:
 - Optional `"warning": { "state": "<Ability state>", "seconds": 2 }` blinks in the last seconds of that state (Gura does not use it). It blinks only where the Ability is known (the host and the owner); others see a steady glow.
 - A puppet that never glowed keeps its vertex layout (uv4..uv7 are made on the first glow).
 - A body without a puppet draws nothing.
+
+## Ink swaps: another ink for a while (2026-12-17, RulesVersion 274, InkPlan IK4)
+
+Content, `extensions.project_n.visualInkSwaps`: `{ "id": "my_pack:charmed_ink", "ink": "my_pack:ink.charmed", "priority": 10 }` (`priority` -100..100, default 0; at most 256 swaps).
+
+- Every swap is also a **look** and a **Buff presenter** of the same ID. Name it in a Buff's `"presenter"`, in `stateEffects[].look`, `perform.look` or `skill.SetLook`. No code, no network data.
+- Several at once: the higher `priority` wins, then the newer; when it goes, the next one shows, then the puppet's own ink. The stack is on `PNVisualBody` (`IPNInkSurface`), so a remade puppet keeps it.
+- The new page is baked one picture a frame while the old one stays, and shown in one frame (`PNVisualInkPages.cs`). 4 such pages are kept on PC, 1 on a phone; a page that is worn or leased (frozen silhouette) is never dropped. A page that fails is logged once and the puppet keeps its ink.
+- A look asked for by the owner's own skill shows on the owner's machine from its own `SetLook`, not from the replicated picture.
+- A body without a puppet changes nothing. Checks: `PNVisualInkSwapCheck` (Editor), `PNInkSwapCoopChecks` (Player, `.utmp/Items/RunInkSwapCoop.ps1`).
 
 ## Not done
 

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "inkPatterns": [
+        {"id": "project_n:pattern.test_dots", "description": "Temporary sample (InkPlan IK3b): printed dots, smaller on bright paint.", "kind": "image", "image": "patterns/test_dots.png", "lightImage": "patterns/test_dots_light.png", "size": 0.1, "wear": 0},
+        {"id": "project_n:pattern.test_stars", "description": "Temporary sample (InkPlan IK3b): small hand-drawn stars.", "kind": "image", "image": "patterns/test_stars.png", "size": 0.085, "angle": 12, "wear": 0},
+        {"id": "project_n:pattern.test_waves", "description": "Temporary sample (InkPlan IK3b): overlapping wave scales in blue ink.", "kind": "image", "image": "patterns/test_waves.png", "size": 0.12, "wear": 0, "color": "#12306e"},
+        {"id": "project_n:pattern.test_threads", "description": "Temporary sample (InkPlan IK3b): wide wavering upright lines.", "kind": "lines", "spacing": 22, "angle": 90, "width": 0.09, "waver": 0.6, "light": 2, "wear": 0.5}
+      ]
+    }
+  }
+}

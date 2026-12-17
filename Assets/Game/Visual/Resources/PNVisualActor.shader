@@ -27,6 +27,12 @@ Shader "PN/VisualActor"
         _ArtPerTexel ("Art pixels under one texel of the page (PNVisualPage)", Float) = 1
         _InkScale ("Stroke width multiplier (the ink's scale)", Float) = 1
         _OverlapShadow ("Overlap-only paper shadow", Range(0, 0.6)) = 0.34
+        [NoScaleOffset] _PNInkPatterns ("Ink pattern pictures", 2DArray) = "" {}
+        _HatchPattern ("Pattern: picture, direction, spacing", Vector) = (0, .8, .6, 30)
+        _HatchShape ("Pattern: width, waver, one in N, wear", Vector) = (.018, .12, 3, 1)
+        _HatchColour ("Pattern colour (linear)", Vector) = (0, 0, 0, 0)
+        _HatchCross ("Pattern: second lines: direction, below", Vector) = (0, 0, 0, 0)
+        _Pressure ("Uneven pressure of the hand", Range(0, 1)) = 0
         _OverlapOffset ("Overlap shadow (screen px)", Vector) = (2,-3.6,0,0)
         _OverlapSoftness ("Overlap shadow softness (screen px)", Range(0,2)) = 0.8
     }
@@ -41,21 +47,25 @@ Shader "PN/VisualActor"
         CBUFFER_START(UnityPerMaterial)
         float _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _InkScale, _ArtPerTexel;
         float _DrawnAmount, _DryInk, _HatchStrength, _PigmentStrength, _LineWobble, _HatchCoverage;
-        float _LooseOutline, _DryFiber;
+        float _LooseOutline, _DryFiber, _Pressure;
         float _OverlapShadow,_OverlapSoftness;float4 _OverlapOffset;
-        float4 _OutlineColor;
+        float4 _OutlineColor, _HatchPattern, _HatchShape, _HatchColour, _HatchCross;
         CBUFFER_END
-        float _PaperCasterCount;
+        // A block of its own (10 KB; the least a card must take is 16): as loose uniforms they were 640 vectors, and a phone on OpenGL ES may allow only 224.
+        CBUFFER_START(PNPaperCasters)
         float4 _PaperCasterA[128],_PaperCasterB[128],_PaperCasterC[128],_PaperCasterBounds[128],_PaperCasterMeta[128];
-        struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3; half4 color : COLOR; float4 glow : TEXCOORD4; float4 glowKey : TEXCOORD5; float4 glowColor : TEXCOORD6; float4 glowCore : TEXCOORD7; };
-        struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float2 layer : TEXCOORD3;float2 localXY:TEXCOORD4; half4 color : COLOR; float4 glow : TEXCOORD5; half4 glowKey : TEXCOORD6; half4 glowColor : TEXCOORD7; half4 glowCore : TEXCOORD8; };
+        float _PaperCasterCount;
+        CBUFFER_END
+        struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float4 layer : TEXCOORD3; half4 color : COLOR; float4 glow : TEXCOORD4; float4 glowKey : TEXCOORD5; float4 glowColor : TEXCOORD6; float4 glowCore : TEXCOORD7; };
+        struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float4 effect : TEXCOORD1; float4 bounds : TEXCOORD2; float3 layer : TEXCOORD3;float2 localXY:TEXCOORD4; half4 color : COLOR; float4 glow : TEXCOORD5; half4 glowKey : TEXCOORD6; half4 glowColor : TEXCOORD7; half4 glowCore : TEXCOORD8; };
         Varyings vert(Attributes input)
         {
             Varyings output;
             output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
             output.uv = input.uv; output.effect = input.effect; output.color = input.color; output.bounds = input.bounds;
-            output.layer=input.layer;output.localXY=input.positionOS.xy;
-            output.glow = input.glow; output.glowKey = input.glowKey; output.glowColor = input.glowColor; output.glowCore = input.glowCore;
+            output.layer=input.layer.xyz;output.localXY=input.positionOS.xy;
+            // A mesh without the glow channels does not read as 0 here: the card gets the channel before them (uv3). uv3.w says whether they are there.
+            output.glow = input.layer.w > .5 ? input.glow : 0; output.glowKey = input.glowKey; output.glowColor = input.glowColor; output.glowCore = input.glowCore;
 #if !defined(UNITY_COLORSPACE_GAMMA)
             half3 c = input.color.rgb; output.color.rgb = c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);   // sRGB -> linear: part colours are authored as sRGB hex (#ffeddb), the framebuffer is linear
 #endif
@@ -221,7 +231,9 @@ Shader "PN/VisualActor"
             PNInkParams p;
             p.Paper = _PaperStrength; p.PaperScale = _PaperScale; p.Outline = _OutlineWidth; p.Sketch = _SketchStrength; p.Drawn = _DrawnAmount; p.DryInk = _DryInk;
             p.Hatch = _HatchStrength; p.HatchCoverage = _HatchCoverage; p.Pigment = _PigmentStrength; p.Wobble = _LineWobble; p.Loose = _LooseOutline; p.DryFiber = _DryFiber;
-            p.AaScale = 1; p.OutlineColor = _OutlineColor;
+            p.AaScale = 1; p.OutlineColor = _OutlineColor; p.Pattern = _HatchPattern; p.Shape = _HatchShape; p.PatternColour = _HatchColour.rgb; p.Cross = _HatchCross; p.Pressure = _Pressure;
+            [branch] if (input.layer.z != 0) { float2 turn; sincos(input.layer.z, turn.y, turn.x); p.Pattern.yz = PNInkTurn(p.Pattern.yz, turn); p.Cross.xy = PNInkTurn(p.Cross.xy, turn); }      // the part's own angle (PNVisualPartDefinition.InkAngle); a baked page has it in the picture
+            p.PatternPixel = max(length(dx * size.zw), length(dy * size.zw)) * _ArtPerTexel;
             half4 inked = PNInkShade(input.uv, dx * _InkScale, dy * _InkScale, (input.uv - input.bounds.xy) * size.zw * _ArtPerTexel / _InkScale,
                 max(length(dx * size.zw), length(dy * size.zw)) * _ArtPerTexel, size.xy * 10 / _ArtPerTexel, p);
             half3 rgb = inked.rgb;

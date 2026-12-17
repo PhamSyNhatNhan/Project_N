@@ -266,9 +266,13 @@ public sealed class PNVisualPartDefinition : EveIIdentified
     // R3/R4: a gridded part is drawn as GridCols x GridRows cells (0 = no grid); the lattice (LatticeCols x LatticeRows control points, 0 = none) is moved by the motions' deform tracks; Skin ties the grid to bones.
     public int GridCols { get; } public int GridRows { get; } public int LatticeCols { get; } public int LatticeRows { get; } public PNVisualSkin Skin { get; }
     public bool HasGrid => GridCols > 0;
+    // Degrees the hatching marks of this part are turned by (counterclockwise on the picture, 0 to 360), on top of the angle of the ink's pattern: hair, cloak and sleeve need not be hatched alike.
+    public float InkAngle { get; }
     public PNVisualPartDefinition(EveId id, string image, float pivotX, float pivotY, PNVisualTint tint, IDictionary<string, string> variants, int segments = 1, PNVisualBendAxis axis = PNVisualBendAxis.Y,
-        int gridCols = 0, int gridRows = 0, int latticeCols = 0, int latticeRows = 0, PNVisualSkin skin = null)
+        int gridCols = 0, int gridRows = 0, int latticeCols = 0, int latticeRows = 0, PNVisualSkin skin = null, float inkAngle = 0)
     {
+        if (float.IsNaN(inkAngle) || inkAngle < -360 || inkAngle > 360) throw new FormatException("part " + id + " inkAngle must be -360..360.");
+        InkAngle = (inkAngle % 360 + 360) % 360;
         if (gridCols != 0 || gridRows != 0)
         {
             if (gridCols < 1 || gridCols > PNVisualLimits.MaxGridCells || gridRows < 1 || gridRows > PNVisualLimits.MaxGridCells) throw new FormatException("part " + id + " grid must be 1.." + PNVisualLimits.MaxGridCells + " cells each way.");
@@ -518,11 +522,13 @@ public sealed class PNVisualAppearanceDefinition : EveIIdentified
     public IReadOnlyDictionary<string, float[]> SocketOverrides { get; }
     // The strings the stars hang this puppet by (at most PNVisualStringLimits.MaxPerPuppet); empty for a puppet without strings.
     public IReadOnlyList<PNVisualStringEntry> Strings { get; }
+    // The ink this puppet is drawn with (registry `inks`); no field = the ink of all puppets, null = none (an invalid id). Read with PNInks.Of.
+    public EveId Ink { get; }
     public PNVisualAppearanceDefinition(EveId id, EveId rig, EveId motionSet, EveId build, EveId expression, IDictionary<string, PNVisualColor> colors, IDictionary<string, EveId> slots,
-        IEnumerable<PNVisualFreePart> free, IEnumerable<string> hide, float blushAlpha, IDictionary<string, float[]> socketOverrides, IEnumerable<PNVisualStringEntry> strings = null)
+        IEnumerable<PNVisualFreePart> free, IEnumerable<string> hide, float blushAlpha, IDictionary<string, float[]> socketOverrides, IEnumerable<PNVisualStringEntry> strings = null, EveId? ink = null)
     {
         if (!id.IsValid || !rig.IsValid || !motionSet.IsValid || !build.IsValid) throw new FormatException("appearance needs an id, rig, motionSet and build.");
-        Id = id; Rig = rig; MotionSet = motionSet; Build = build; Expression = expression;
+        Id = id; Rig = rig; MotionSet = motionSet; Build = build; Expression = expression; Ink = ink ?? PNInkIds.Puppet;
         var c = new Dictionary<string, PNVisualColor>(); if (colors != null) foreach (var p in colors) c.Add(PNVisualLimits.Name(p.Key, "color channel"), p.Value);
         Colors = c;
         var s = new Dictionary<string, EveId>(); if (slots != null) foreach (var p in slots) { if (!p.Value.IsValid) throw new FormatException("appearance slot needs a part id."); s.Add(PNVisualLimits.Name(p.Key, "appearance slot"), p.Value); }

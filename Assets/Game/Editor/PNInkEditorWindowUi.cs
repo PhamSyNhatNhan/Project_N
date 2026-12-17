@@ -15,23 +15,30 @@ public sealed partial class PNInkEditorWindow
     // The slider of each number; the field beside it takes the whole range the content allows.
     private static readonly Dictionary<string, (float Min, float Max, string Label, string Tip)> Sliders = new Dictionary<string, (float, float, string, string)>
     {
-        { "outline", (0, 1.5f, "Width", "Width of the contour.") }, { "wobble", (0, 2, "Wobble", "How much the contour wanders.") }, { "loose", (0, 1, "Loose", "How far the contour leaves the silhouette and breaks.") },
+        { "outline", (0, 1.5f, "Width", "Width of the contour.") }, { "pressure", (0, 1, "Pressure", "The hand presses harder and lighter along the contour. 0 = an even line; the contour of a 3D model is uneven at 0 too, a small number evens it.") }, { "wobble", (0, 2, "Wobble", "How much the contour wanders.") }, { "loose", (0, 1, "Loose", "How far the contour leaves the silhouette and breaks.") },
         { "sketch", (0, 1, "Second trace", "Strength of the faint second trace beside the contour.") }, { "drawn", (0, 1, "Drawn", "How much the contour follows the drawn marks instead of a plain edge.") }, { "scale", (.25f, 4, "Stroke scale", "Multiplies the widths of all strokes.") },
-        { "hatch", (0, 1.5f, "Strength", "Strength of the hatching. Grounds and placed things show it only when they ask for it.") }, { "hatchCoverage", (0, 2, "Coverage", "How much of the picture is hatched.") },
+        { "hatch", (0, 1.5f, "Strength", "Strength of the pattern. 0 = none, as on the grounds; a placed thing shows it only when its look has hatch.") }, { "hatchCoverage", (0, 2, "Coverage", "How much of the picture is hatched.") },
         { "dryInk", (0, 1.5f, "Missing ink", "Ink missing inside dark strokes, as from a dry pen.") }, { "dryFiber", (0, 1, "Fibres", "Fine fibres in the dry ink.") },
         { "paper", (0, .2f, "Grain", "Strength of the paper grain.") }, { "paperScale", (.5f, 10, "Grain size", "Size of the paper grain.") }, { "pigment", (0, 1, "Uneven paint", "Uneven paint inside a colour.") },
     };
+    private static readonly Dictionary<string, (float Min, float Max, string Label, string Tip)> PatternSliders = new Dictionary<string, (float, float, string, string)>
+    {
+        { "spacing", (8, 120, "Spacing", "From one line to the next: 1630 are a metre on a puppet.") }, { "angle", (-180, 180, "Angle", "Degrees, counterclockwise.") }, { "width", (.005f, .25f, "Line width", "Half a line, as a share of the spacing.") },
+        { "waver", (0, 1, "Waver", "How far a line wanders, in spacings.") }, { "light", (1, 8, "Thinned", "On bright paint one line in this many is kept.") }, { "size", (.02f, .6f, "Size", "Metres one picture covers on a puppet.") },
+        { "wear", (0, 1, "Wear", "0 = whole marks, 1 = broken at random as a pen does.") },
+        { "cross", (0, 1, "Cross below", "Paint darker than this gets a second layer of lines across the first. 0 = none.") }, { "crossAngle", (-180, 180, "Cross angle", "Degrees from the first lines to the second.") },
+    };
     private static readonly (string Title, string[] Numbers)[] Groups =
     {
-        ("Outline", new[] { "outline", "wobble", "loose", "sketch", "drawn", "scale" }), ("Hatching", new[] { "hatch", "hatchCoverage" }), ("Dry ink", new[] { "dryInk", "dryFiber" }), ("Paper and paint", new[] { "paper", "paperScale", "pigment" }),
+        ("Outline", new[] { "outline", "pressure", "wobble", "loose", "sketch", "drawn", "scale" }), ("Pattern", new[] { "hatch", "hatchCoverage" }), ("Dry ink", new[] { "dryInk", "dryFiber" }), ("Paper and paint", new[] { "paper", "paperScale", "pigment" }),
     };
     private static readonly (PNInkTile Tile, string Label)[] Kinds = { (PNInkTile.Puppet, "Puppets"), (PNInkTile.Ground, "Grounds"), (PNInkTile.Picture, "Pictures"), (PNInkTile.Model, "3D models") };
     private static readonly string[] ScreenNames = { "1080p", "4K", "Phone" };
     private static readonly Color ChangedColor = new Color(1f, .72f, .3f);
 
-    private sealed class Row { public string Number; public Label Label; public Slider Slider; public DoubleField Field; public Button Back; }
+    private sealed class Row { public Func<Draft> Of; public int Index; public Label Label; public Slider Slider; public DoubleField Field; public Button Back; }
     private readonly List<Row> rows = new List<Row>(); private readonly List<(string Id, VisualElement Dot)> dots = new List<(string, VisualElement)>(); private readonly List<(Button Button, Func<bool> On)> toggles = new List<(Button, Func<bool>)>();
-    private IMGUIContainer canvas; private ColorField colourField; private Button colourBack, saveButton, revertButton, zoomButton; private Label noteLabel; private int drag; private Vector2 dragFrom, panFrom;
+    private IMGUIContainer canvas; private ColorField colourField; private ColorField patternColour; private Button patternButton, patternBack, patternColourBack, colourBack, saveButton, revertButton, zoomButton; private Label noteLabel; private int drag; private Vector2 dragFrom, panFrom;
 
     private void CreateGUI() { RebuildUi(); }
     private void RepaintCanvas() { canvas?.MarkDirtyRepaint(); }
@@ -47,7 +54,7 @@ public sealed partial class PNInkEditorWindow
     private static Button Tip(Button button, string tip) { button.tooltip = tip; button.style.flexShrink = 0; return button; }
     private Button Toggle(string text, string tip, Func<bool> on, Action click) { var b = Tip(UI.Chip(text, click, on()), tip); toggles.Add((b, on)); return b; }
     private static string Short(string id) => id.StartsWith("project_n:", StringComparison.Ordinal) ? id.Substring(10) : id;
-    private static string InkName(string id) { var name = Short(id); int at = name.IndexOf("ink.", StringComparison.Ordinal); name = (at >= 0 ? name.Remove(at, 4) : name).Replace('_', ' '); return name.Length > 0 ? char.ToUpperInvariant(name[0]) + name.Substring(1) : id; }
+    private static string InkName(string id) { var name = Short(id); foreach (var kind in new[] { "ink.", "pattern." }) { int at = name.IndexOf(kind, StringComparison.Ordinal); if (at >= 0) name = name.Remove(at, kind.Length); } name = name.Replace('_', ' '); return name.Length > 0 ? char.ToUpperInvariant(name[0]) + name.Substring(1) : id; }
     // A menu under a chip.
     private static Button Pick(string text, string tip, Action<GenericMenu> fill)
     {
@@ -56,7 +63,7 @@ public sealed partial class PNInkEditorWindow
 
     private void Build()
     {
-        var root = rootVisualElement; root.Clear(); rows.Clear(); dots.Clear(); toggles.Clear(); canvas = null; colourField = null; colourBack = saveButton = revertButton = zoomButton = null; noteLabel = null; root.style.backgroundColor = UI.Back; root.style.flexDirection = FlexDirection.Column;
+        var root = rootVisualElement; root.Clear(); rows.Clear(); dots.Clear(); toggles.Clear(); canvas = null; colourField = null; colourBack = patternButton = patternBack = patternColourBack = saveButton = revertButton = zoomButton = null; patternColour = null; noteLabel = null; root.style.backgroundColor = UI.Back; root.style.flexDirection = FlexDirection.Column;
         if (EditorApplication.isPlayingOrWillChangePlaymode) { root.Add(Message("The ink editor works in Edit Mode. It comes back when Play Mode stops.")); return; }
         root.Add(TopBar());
         if (content == null || stage == null || draft == null)
@@ -82,7 +89,7 @@ public sealed partial class PNInkEditorWindow
     private bool MayLeave()
     {
         if (!hasUnsavedChanges) return true;
-        int answer = EditorUtility.DisplayDialogComplex("Ink Editor", "Changed and not saved: " + string.Join(", ", drafts.Where(x => x.Changed).Select(x => InkName(x.id))) + ".", "Save", "Cancel", "Discard"); return answer == 2 || answer == 0 && Save();
+        int answer = EditorUtility.DisplayDialogComplex("Ink Editor", "Changed and not saved: " + string.Join(", ", drafts.Concat(patterns).Where(x => x.Changed).Select(x => InkName(x.id))) + ".", "Save", "Cancel", "Discard"); return answer == 2 || answer == 0 && Save();
     }
 
     private VisualElement InkList()
@@ -137,23 +144,40 @@ public sealed partial class PNInkEditorWindow
             var line = new VisualElement { tooltip = tip }; line.style.flexDirection = FlexDirection.Row; line.style.alignItems = Align.Center; line.style.height = 22; name = UI.Label(label); name.style.width = 88; name.style.flexShrink = 0; line.Add(name); panel.Add(line); return line;
         }
         Button Back(VisualElement line, Action click) { var b = Tip(UI.Chip("↺", click), "Back to the saved value"); var s = b.style; s.marginRight = 0; s.marginLeft = 4; s.paddingLeft = 5; s.paddingRight = 5; s.paddingTop = 1; s.paddingBottom = 1; line.Add(b); return b; }
+        void Number(Func<Draft> of, int i, string number, (float Min, float Max, string Label, string Tip) s, Action<string, double> set)
+        {
+            double saved = of().was[i]; float was = (float)saved; var line = Line(s.Label, s.Tip + "\nSaved: " + saved + "   (" + number + ")", out var name); var row = new Row { Of = of, Index = i, Label = name };
+            row.Slider = new Slider(Mathf.Min(s.Min, was), Mathf.Max(s.Max, was)); row.Slider.style.flexGrow = 1; row.Slider.style.marginLeft = 0; row.Slider.style.marginRight = 6; row.Slider.RegisterValueChangedCallback(e => set(number, Math.Round(e.newValue, s.Max <= .6f ? 3 : s.Max > 4 ? 0 : 2))); line.Add(row.Slider);
+            row.Field = new DoubleField { isDelayed = true }; UI.Skin(row.Field); row.Field.style.width = 46; row.Field.style.flexShrink = 0; row.Field.RegisterValueChangedCallback(e => { set(number, e.newValue); SyncUi(); }); line.Add(row.Field);
+            row.Back = Back(line, () => set(number, of().was[i])); rows.Add(row);
+        }
         foreach (var (title, numbers) in Groups)
         {
-            Title(title);
-            foreach (var number in numbers)
-            {
-                int i = Array.IndexOf(PNInkDefinition.Numbers, number); var s = Sliders[number]; float was = (float)draft.was[i]; var line = Line(s.Label, s.Tip + "\nSaved: " + draft.was[i] + "   (" + number + ")", out var name); var row = new Row { Number = number, Label = name };
-                row.Slider = new Slider(Mathf.Min(s.Min, was), Mathf.Max(s.Max, was)); row.Slider.style.flexGrow = 1; row.Slider.style.marginLeft = 0; row.Slider.style.marginRight = 6; row.Slider.RegisterValueChangedCallback(e => Set(number, Math.Round(e.newValue, s.Max <= .5f ? 3 : 2))); line.Add(row.Slider);
-                row.Field = new DoubleField { isDelayed = true }; UI.Skin(row.Field); row.Field.style.width = 46; row.Field.style.flexShrink = 0; row.Field.RegisterValueChangedCallback(e => { Set(number, e.newValue); SyncUi(); }); line.Add(row.Field);
-                row.Back = Back(line, () => Set(number, draft.was[i])); rows.Add(row);
-            }
+            Title(title); foreach (var number in numbers) Number(() => draft, Array.IndexOf(PNInkDefinition.Numbers, number), number, Sliders[number], Set); if (title != "Pattern") continue;
+            var line = Line("Marks", "The shape of the marks (registry inkPatterns)\nSaved: " + draft.wasPattern, out _); patternButton = Pick(InkName(draft.pattern), draft.pattern, PatternMenu); patternButton.style.flexGrow = 1; line.Add(patternButton); patternBack = Back(line, () => SetPattern(draft.wasPattern));
+            var own = PatternDraft; if (own == null) continue; var names = Registered(own.id).Numbers; for (int i = 0; i < names.Count; i++) Number(() => PatternDraft ?? own, i, names[i], PatternSliders[names[i]], SetOfPattern);
+            var tint = Line("Mark colour", "What the marks turn the paint towards; they never make it lighter\nSaved: " + PNInkFile.Colour(Registered(own.id)), out _); patternColour = new ColorField { showAlpha = false }; patternColour.style.flexGrow = 1; patternColour.style.marginLeft = 0; patternColour.RegisterValueChangedCallback(e => SetPatternColour(e.newValue)); tint.Add(patternColour); patternColourBack = Back(tint, () => SetPatternColour(own.wasColour));
+            int users = content.Hub.Inks().Snapshot().Values.Count(x => x.Pattern.ToString() == own.id && x.Id.ToString() != inkId); if (users > 0) { var shared = UI.Label("These marks are shared with " + users + (users == 1 ? " other ink." : " other inks."), true); shared.style.fontSize = 11; panel.Add(shared); }
         }
         Title("Colour"); var colourLine = Line("Ink", "The colour of every stroke\nSaved: " + PNInkFile.Colour(saved), out _); colourField = new ColorField(); colourField.style.flexGrow = 1; colourField.style.marginLeft = 0; colourField.RegisterValueChangedCallback(e => SetColour(e.newValue)); colourLine.Add(colourField); colourBack = Back(colourLine, () => SetColour(draft.wasColour));
         noteLabel = UI.Label("", true); noteLabel.style.marginTop = 14; noteLabel.style.marginBottom = 12; panel.Add(noteLabel); return panel;
     }
+    private void PatternMenu(GenericMenu menu)
+    {
+        string pack = EveId.Parse(draft.id).Namespace;     // of the pack itself or of the game: another mod's would need a dependency
+        foreach (var p in content.Hub.InkPatterns().Snapshot().Values.Where(x => x.Id.Namespace == pack || x.Id.Namespace == "project_n").OrderBy(x => x.Id != PNInkPatternIds.Hatch).ThenBy(x => x.Id.ToString(), StringComparer.Ordinal)) { string to = p.Id.ToString(); menu.AddItem(new GUIContent(InkName(to)), to == draft.pattern, () => SetPattern(to)); }
+        menu.AddSeparator(""); menu.AddItem(new GUIContent("Import a picture..."), false, AskPattern); menu.AddItem(new GUIContent("Read the pictures again"), false, () => LoadContent(mod));
+    }
+    private void AskPattern()
+    {
+        var path = EditorUtility.OpenFilePanel("A square PNG that repeats, " + PNInkPatternDefinition.MinPicture + " to " + PNInkPatternDefinition.MaxPicture + " pixels: black is ink", "", "png"); if (string.IsNullOrEmpty(path)) return;
+        var wrong = Judge(System.IO.File.ReadAllBytes(path), out bool refused); if (refused) { EditorUtility.DisplayDialog("Ink Editor", wrong, "OK"); return; }
+        if (wrong.Length == 0 || EditorUtility.DisplayDialog("Ink Editor", wrong, "Import anyway", "Cancel")) ImportPattern(path, true);
+    }
     private string WornText()
     {
         var by = new List<string>(); foreach (var (tile, label) in Kinds) { int n = Choices(tile).Count(x => x.Wears && !x.Id.StartsWith(PNInkEditorContent.SamplePack + ":", StringComparison.Ordinal)); if (n > 0) by.Add(n + " " + (tile == PNInkTile.Model ? label : label.ToLowerInvariant())); }
+        if (Temporary.Any()) by.Add("a puppet for a while (" + string.Join(", ", Temporary.Select(Short)) + ")");
         return by.Count > 0 ? "Worn by " + string.Join(", ", by) : "Nothing in the loaded content wears it";
     }
 
@@ -163,13 +187,15 @@ public sealed partial class PNInkEditorWindow
         if (draft == null || saveButton == null) return;
         foreach (var r in rows)
         {
-            int i = Array.IndexOf(PNInkDefinition.Numbers, r.Number); bool changed = draft.numbers[i] != draft.was[i]; r.Slider.SetValueWithoutNotify((float)draft.numbers[i]); r.Field.SetValueWithoutNotify(draft.numbers[i]);
+            var d = r.Of(); int i = r.Index; if (d == null || i >= d.numbers.Length) continue; bool changed = d.numbers[i] != d.was[i]; r.Slider.SetValueWithoutNotify((float)d.numbers[i]); r.Field.SetValueWithoutNotify(d.numbers[i]);
             r.Label.style.color = changed ? ChangedColor : UI.Text; r.Back.style.visibility = changed ? Visibility.Visible : Visibility.Hidden;
         }
         colourField?.SetValueWithoutNotify(draft.colour); if (colourBack != null) colourBack.style.visibility = draft.colour.Equals(draft.wasColour) ? Visibility.Hidden : Visibility.Visible;
+        if (patternButton != null) { patternButton.style.color = draft.pattern == draft.wasPattern ? UI.Text : ChangedColor; patternBack.style.visibility = draft.pattern == draft.wasPattern ? Visibility.Hidden : Visibility.Visible; }
+        if (patternColour != null && PatternDraft != null) { patternColour.SetValueWithoutNotify(PatternDraft.colour); patternColourBack.style.visibility = PatternDraft.colour.Equals(PatternDraft.wasColour) ? Visibility.Hidden : Visibility.Visible; }
         foreach (var (id, dot) in dots) dot.style.visibility = drafts.Any(x => x.id == id && x.Changed) ? Visibility.Visible : Visibility.Hidden;
         foreach (var (button, on) in toggles) { bool now = on(); button.style.backgroundColor = now ? UI.Accent : UI.Field; button.style.color = now || !(button.userData is bool dim && dim) ? UI.Text : UI.Dim; }
-        int count = drafts.Count(x => x.Changed); saveButton.text = count > 1 ? "Save " + count + " inks" : "Save"; saveButton.SetEnabled(count > 0); revertButton.SetEnabled(draft.Changed); if (zoomButton != null) zoomButton.text = zoom + "x  ▾";
+        int count = drafts.Concat(patterns).Count(x => x.Changed); saveButton.text = count > 1 ? "Save " + count + " changes" : "Save"; saveButton.SetEnabled(count > 0); revertButton.SetEnabled(draft.Changed || PatternDraft?.Changed == true); if (zoomButton != null) zoomButton.text = zoom + "x  ▾";
         if (noteLabel != null) { noteLabel.text = error.Length > 0 ? error : note; noteLabel.style.color = error.Length > 0 ? new Color(1f, .5f, .45f) : UI.Dim; }
         RepaintCanvas();
     }
@@ -212,7 +238,7 @@ public sealed partial class PNInkEditorWindow
             var style = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, fontSize = 11 }; style.normal.textColor = UI.Text; var room = style.CalcSize(new GUIContent(text)); var box = new Rect(right ? x - room.x - 14 : x, 10, room.x + 14, 20);
             GUI.DrawTexture(box, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(.08f, .09f, .11f, .8f), 0, 5); GUI.Label(box, text, style);
         }
-        string edited = (TryingOn ? "Edited, only tried on here" : "Edited") + (draft != null && !draft.Changed ? " (no change yet)" : ""); Tag("Saved", 10, false); if (sideBySide) Tag(edited, area.width - wide + 10, false); else Tag(edited, area.width - 10, true);
+        string edited = (TryingOn ? "Edited, only tried on here" : "Edited") + (draft != null && !draft.Changed && PatternDraft?.Changed != true ? " (no change yet)" : ""); Tag("Saved", 10, false); if (sideBySide) Tag(edited, area.width - wide + 10, false); else Tag(edited, area.width - 10, true);
     }
 }
 #endif

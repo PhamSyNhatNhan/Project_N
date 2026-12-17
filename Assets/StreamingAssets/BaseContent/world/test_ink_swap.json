@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "inks": [
+        {"id": "project_n:ink.test_charmed", "description": "Temporary sample (InkPlan IK4): the ink of a charmed puppet, small stars in violet.", "color": "#7a2f8f", "pattern": "project_n:pattern.test_stars", "paper": 0.025, "paperScale": 3, "outline": 0.55, "sketch": 0.12, "drawn": 1, "dryInk": 0.9, "hatch": 0.9, "hatchCoverage": 1, "pigment": 0.3, "wobble": 0.7, "loose": 0.32, "dryFiber": 0.12, "scale": 1},
+        {"id": "project_n:ink.test_cursed", "description": "Temporary sample (InkPlan IK4): the ink of a cursed puppet, printed dots.", "color": "#1d3a2a", "pattern": "project_n:pattern.test_dots", "paper": 0.025, "paperScale": 3, "outline": 0.6, "sketch": 0.12, "drawn": 1, "dryInk": 0.9, "hatch": 0.9, "hatchCoverage": 1, "pigment": 0.3, "wobble": 0.7, "loose": 0.32, "dryFiber": 0.12, "scale": 1}
+      ],
+      "visualInkSwaps": [
+        {"id": "project_n:test_charmed_ink", "ink": "project_n:ink.test_charmed", "priority": 10},
+        {"id": "project_n:test_cursed_ink", "ink": "project_n:ink.test_cursed"}
+      ],
+      "buffs": [
+        {
+          "id": "project_n:test_charmed",
+          "factoryId": "project_n:buff_stat_template",
+          "data": {"duration": 60, "clock": "Game", "statId": "base:attack_power", "value": 0, "group": 0, "maximumStacks": 1},
+          "tags": ["project_n:buff"],
+          "multipleInstances": false, "maximumInstances": 1, "scope": "Target", "canDispel": true, "showInUI": false,
+          "presenter": "project_n:test_charmed_ink"
+        }
+      ]
+    }
+  }
+}

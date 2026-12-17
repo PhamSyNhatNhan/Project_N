@@ -8,8 +8,14 @@ using UnityEngine;
 //     entity drive the puppet's states (position and replicated health, so a replica needs nothing extra on the wire). A character without `body.visual` is untouched. The factory calls Begin after configuring an entity and Clear when it returns to the pool.
 // VI: Gắn con rối rig lên entity có `body.visual`: tắt sprite cũ, vẽ bằng PNVisualActor, capsule theo build, bóng theo build, chuyển động/bị đánh/chết của entity điều khiển trạng thái.
 [DisallowMultipleComponent]
-public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
+public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface, IPNInkSurface
 {
+    // Temporary inks asked for by looks and Buff presenters (PNVisualInkSwap.cs). Kept here, not on the puppet, so they carry over to a puppet made later; a body without one shows nothing.
+    private readonly PNInkSwapStack inks = new PNInkSwapStack();
+    public int AddInk(PNVisualInkSwapDefinition swap) { int handle = inks.Add(swap); WearInk(); return handle; }
+    public void RemoveInk(int handle) { if (inks.Remove(handle)) WearInk(); }
+    private void WearInk() { if (actor != null) actor.SetInk(inks.Worn?.Ink ?? default); }
+
     // Glows asked for by looks (PNGlowLook): the puppet draws and animates them.
     public bool GlowReady => actor != null;
     public int AddGlow(PNVisualGlowDefinition glow, Func<double?> remaining)
@@ -105,7 +111,7 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
     public bool Begin(EveCharacterDefinition character, EveRegistryHub hub)
     {
         if (character == null) throw new ArgumentNullException(nameof(character)); if (hub == null) throw new ArgumentNullException(nameof(hub));
-        if (actor != null) Clear();
+        if (actor != null) ReleaseBody();
         var body = PNBodySettings.Parse(character.Data);
         if (!body.Visual.HasValue) return false;
         var appearance = hub.Get<PNVisualAppearanceDefinition>().Get(body.Visual.Value);
@@ -144,6 +150,7 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
         // The string style's entrance says how the puppet waits for its strings (slumped, or standing while only the strings come down); the entity's presence says when (it no longer starts by itself).
         stringEntrance = actor.HasStrings ? actor.Strings.Entrance(hub, appearance) : PNVisualStringStyleDefinition.EntranceNone;
         presence = null; presenceLooked = false; presenceHidden = false; shownPhase = -1; presenceGrey = loricaGrey = ownGrey = 0f; ownFlash = ownDissolve = 0f; presenceLift = Vector3.zero; groundShadow = null;
+        WearInk();
         return true;
     }
 
@@ -251,7 +258,8 @@ public sealed class PNVisualBody : MonoBehaviour, IPNGlowSurface
 
     private void OnSkillFaced(Vector2 direction) => FaceAction(new Vector3(direction.x, 0f, direction.y));
 
-    public void Clear()
+    public void Clear() { inks.Clear(); ReleaseBody(); }
+    private void ReleaseBody()
     {
         if (skillFacing != null) skillFacing.SkillFaced -= OnSkillFaced;
         skillFacing = null;

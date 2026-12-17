@@ -12,7 +12,13 @@ struct PNInkParams
 {
     float Paper, PaperScale, Outline, Sketch, Drawn, DryInk, Hatch, HatchCoverage, Pigment, Wobble, Loose, DryFiber, AaScale;
     float4 OutlineColor;
+    // the pattern of the hatching (PNInkBake.Preset): (0 = lines, else 1 + layer of the picture; direction x, y; art pixels per mark), (half width, waver, one in N on bright paint, wear), colour
+    float4 Pattern, Shape; float3 PatternColour;
+    float4 Cross;        // a second layer of lines: direction x, y, the brightness it starts under (0 = none)
+    float Pressure;      // how unevenly the hand presses along the contour (0 = not at all)
+    float PatternPixel;   // art pixels per pixel of what is drawn into (`footprint` of a bake is that of the game's screen): which mip of a pattern picture is read
 };
+Texture2DArray _PNInkPatterns; SamplerState sampler_PNInkPatterns;   // PNInkPatternImages: 256 x 256, red = ink on dark paint, green = on bright paint
 
 float PNInkHash(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
 float PNInkNoise(float2 p)
@@ -22,12 +28,41 @@ float PNInkNoise(float2 p)
 }
 float PNInkLum(float4 c) { return dot(c.rgb, float3(.2126, .7152, .0722)) * c.a; }
 
+// How much ink the pattern puts at `art`: x on dark paint, y on bright paint.
+float2 PNInkMarks(float2 art, float footprint, PNInkParams p)
+{
+    float along = (art.x * p.Pattern.y + art.y * p.Pattern.z) / p.Pattern.w;
+    [branch] if (p.Pattern.x > .5)
+    {
+        float2 at = float2(along, (art.y * p.Pattern.y - art.x * p.Pattern.z) / p.Pattern.w);
+        return _PNInkPatterns.SampleLevel(sampler_PNInkPatterns, float3(at, round(p.Pattern.x) - 1), max(0, log2(max(p.PatternPixel / p.Pattern.w * 256, 1e-4)))).rg;
+    }
+    float strokeCoord = along + p.Shape.y * PNInkNoise(art / 26);
+    float dist = abs(frac(strokeCoord) - .5);
+    float aa = max(footprint * (abs(p.Pattern.y) + abs(p.Pattern.z)) / p.Pattern.w * p.AaScale, .008);   // fwidth(strokeCoord): the dynamic shader softens the strokes by one screen pixel
+    float stroke = 1 - smoothstep(p.Shape.x, p.Shape.x + aa, dist);
+    return float2(stroke, stroke * (1 - step(.5, fmod(abs(floor(strokeCoord)), p.Shape.z))));
+}
+
+// The second layer of lines (kind lines only): the spacing, width and waver of the first, in its own direction.
+float PNInkCross(float2 art, float footprint, PNInkParams p)
+{
+    float dist = abs(frac((art.x * p.Cross.x + art.y * p.Cross.y) / p.Pattern.w + p.Shape.y * PNInkNoise(art / 26 + 53)) - .5);
+    float aa = max(footprint * (abs(p.Cross.x) + abs(p.Cross.y)) / p.Pattern.w * p.AaScale, .008);
+    return 1 - smoothstep(p.Shape.x, p.Shape.x + aa, dist);
+}
+// How wide the hand draws a contour at `art`, against an even line: from `light` to `hard` times as wide. The contour of a picture is a third as wide as that of a 3D model, so the same hand (about a
+// screen pixel between light and hard) is a larger share of it.
+float PNInkHand(float2 art, float pressure, float light, float hard) { return lerp(1, lerp(light, hard, PNInkNoise(art / 60 + 5)), pressure); }
+float2 PNInkTurn(float2 way, float2 turn) { return float2(way.x * turn.x - way.y * turn.y, way.x * turn.y + way.y * turn.x); }      // turn: cosine, sine
+
 float4 PNInkShade(float2 uv, float2 dx, float2 dy, float2 art, float footprint, float2 maxStep, PNInkParams p)
 {
     float2 wobble = float2(PNInkNoise(art / 17), PNInkNoise(art / 19 + 31)) - .5;
     float2 drawUv = uv + (dx * wobble.x + dy * wobble.y) * (p.Wobble * p.Drawn * 2);
     float4 texel = PNInkSample(drawUv);
-    float2 ex = clamp(dx * p.Outline, -maxStep, maxStep), ey = clamp(dy * p.Outline, -maxStep, maxStep);
+    float hand = p.Outline * PNInkHand(art, p.Pressure, .4, 2.2);
+    float2 ex = clamp(dx * hand, -maxStep, maxStep), ey = clamp(dy * hand, -maxStep, maxStep);
     float edge = 0;
     if (p.Outline > 0)
         edge = max(max(PNInkSample(drawUv + ex).a, PNInkSample(drawUv - ex).a), max(PNInkSample(drawUv + ey).a, PNInkSample(drawUv - ey).a));
@@ -48,21 +83,17 @@ float4 PNInkShade(float2 uv, float2 dx, float2 dy, float2 art, float footprint, 
         rgb *= 1 + wash * p.Pigment * p.Drawn;
         float tonal = smoothstep(.025, .07, lum) * (1 - smoothstep(.18, .45, lum));
         float patch = smoothstep(.43, .65, PNInkNoise(art / 95 + 19));
-        float strokeCoord = (art.x * .8 + art.y * .6) / 30 + .12 * PNInkNoise(art / 26);
-        float dist = abs(frac(strokeCoord) - .5);
-        float aa = max(footprint * (.8 + .6) / 30 * p.AaScale, .008);   // fwidth(strokeCoord): the dynamic shader softens the strokes by one screen pixel
-        float stroke = 1 - smoothstep(.018, .018 + aa, dist);
-        float broken = smoothstep(.23, .42, PNInkNoise(art / 12 + 3));
+        float2 marks = PNInkMarks(art, footprint, p);
+        [branch] if (p.Cross.z > 0) marks = max(marks, PNInkCross(art, footprint, p) * (1 - smoothstep(p.Cross.z * .5, p.Cross.z, lum)));
+        float broken = lerp(1, smoothstep(.23, .42, PNInkNoise(art / 12 + 3)), p.Shape.w);
         float brightness = smoothstep(.18, .82, lum);
-        float oneInThree = 1 - step(.5, fmod(abs(floor(strokeCoord)), 3));
-        float density = lerp(1, oneInThree, brightness);
         float allTonal = lerp(.95, .30, brightness) * smoothstep(.008, .035, lum);
         float allPatch = .35 + .65 * patch;
         float minNeighbour = min(min(dot(n0.rgb, float3(.2126,.7152,.0722)), dot(n1.rgb, float3(.2126,.7152,.0722))), min(dot(n2.rgb, float3(.2126,.7152,.0722)), dot(n3.rgb, float3(.2126,.7152,.0722))));
         float nearFineInk = brightness * (1 - smoothstep(.025, .08, minNeighbour));
-        float allHatch = allTonal * allPatch * density * (1 - nearFineInk * .85);
-        float hatch = lerp(tonal * patch, allHatch, p.HatchCoverage);
-        rgb *= 1 - stroke * hatch * broken * p.Hatch * p.Drawn;
+        float allHatch = allTonal * allPatch * lerp(marks.x, marks.y, brightness) * (1 - nearFineInk * .85);
+        float hatch = lerp(tonal * patch * marks.x, allHatch, p.HatchCoverage);
+        rgb *= 1 - hatch * broken * p.Hatch * p.Drawn * (1 - p.PatternColour);
         float4 ghost = PNInkSample(drawUv + dx * .95 + dy * .55);
         float ghostLum = dot(ghost.rgb, float3(.2126, .7152, .0722));
         float trace = (1 - smoothstep(.025, .07, ghostLum)) * ghost.a * smoothstep(.08, .22, lum);

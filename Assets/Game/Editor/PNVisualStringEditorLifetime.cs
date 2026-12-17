@@ -19,7 +19,7 @@ public static class PNVisualStringEditorLifetime
         if (state == PlayModeStateChange.ExitingPlayMode || state == PlayModeStateChange.ExitingEditMode) Release();
         else if (state == PlayModeStateChange.EnteredEditMode) CleanOrphans();
     }
-    private static void Release() { PNVisualStringSystem.Release(); CleanOrphans(); PNVisualRuntime.Release(); PNVisualPage.ReleaseAll(); }
+    private static void Release() { PNVisualStringSystem.Release(); CleanOrphans(); PNVisualRuntime.Release(); PNVisualPage.ReleaseAll(); PNInkPatternImages.Release(); PNGroundLooks.Release(); PNPlaceableLooks.Release(); }      // the pictures of grounds and things are tens of MB each: forgotten at every reload they filled the memory
     public static void CleanOrphans()
     {
         var current = PNVisualStringSystem.Renderer;

@@ -24,6 +24,12 @@ Shader "Hidden/PN/VisualInkBake"
         _DryFiber ("Dry colour flecks", Float) = 0.12
         _AaScale ("Hatch stroke softness multiplier", Float) = 1
         _ArtPerTexel ("Art pixels per texel (pattern sizes)", Float) = 1
+        [NoScaleOffset] _PNInkPatterns ("Ink pattern pictures", 2DArray) = "" {}
+        _HatchPattern ("Pattern: picture, direction, spacing", Vector) = (0, .8, .6, 30)
+        _HatchShape ("Pattern: width, waver, one in N, wear", Vector) = (.018, .12, 3, 1)
+        _HatchColour ("Pattern colour (linear)", Vector) = (0, 0, 0, 0)
+        _HatchCross ("Pattern: second lines: direction, below", Vector) = (0, 0, 0, 0)
+        _Pressure ("Uneven pressure of the hand", Float) = 0
         _ArtOrigin ("Texel position of the source origin (world-anchored patterns)", Vector) = (0, 0, 0, 0)
     }
     SubShader
@@ -37,8 +43,8 @@ Shader "Hidden/PN/VisualInkBake"
             #pragma target 3.5
             #include "UnityCG.cginc"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
-            float _AaScale, _ArtPerTexel, _Scale, _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber;
-            float4 _OutlineColor; float4 _ArtOrigin;
+            float _AaScale, _ArtPerTexel, _Scale, _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber, _Pressure;
+            float4 _OutlineColor; float4 _ArtOrigin, _HatchPattern, _HatchShape, _HatchColour, _HatchCross;
             float4 PNInkSample(float2 uv)
             {
                 float2 lo = _MainTex_TexelSize.xy * .5, hi = 1 - lo;
@@ -55,7 +61,7 @@ Shader "Hidden/PN/VisualInkBake"
                 PNInkParams p;
                 p.Paper = _PaperStrength; p.PaperScale = _PaperScale; p.Outline = _OutlineWidth; p.Sketch = _SketchStrength; p.Drawn = _DrawnAmount; p.DryInk = _DryInk;
                 p.Hatch = _HatchStrength; p.HatchCoverage = _HatchCoverage; p.Pigment = _PigmentStrength; p.Wobble = _LineWobble; p.Loose = _LooseOutline; p.DryFiber = _DryFiber;
-                p.AaScale = _AaScale; p.OutlineColor = _OutlineColor;
+                p.AaScale = _AaScale; p.OutlineColor = _OutlineColor; p.Pattern = _HatchPattern; p.Shape = _HatchShape; p.PatternColour = _HatchColour.rgb; p.PatternPixel = _ArtPerTexel; p.Cross = _HatchCross; p.Pressure = _Pressure;
                 return PNInkShade(uv, dx, dy, art, _Scale * _ArtPerTexel, _MainTex_TexelSize.xy * 10, p);
             }
             ENDCG

@@ -132,7 +132,7 @@ public static class PNPlaceableLooks
         float scale = PNInkBake.ReferenceScale * pixelsPerMetre * enlarge / PuppetPixelsPerMetre * (float)ink.Value("scale");
         int border = Mathf.Clamp(Mathf.CeilToInt(PNInkBake.Border * scale / PNInkBake.ReferenceScale / enlarge), 2, PNInkBake.Border);
         LastEnlarge = enlarge;
-        var preset = PNInkBake.PresetOf(ink); if (!entry.Hatch) preset.Hatch = 0;   // hatching only where the look asks for it (plan 10.28)
+        var preset = PNInkBake.PresetOf(registry, ink); if (!entry.Hatch) preset.Hatch = 0;   // hatching only where the look asks for it (plan 10.28)
         var baked = PNInkBake.BakeCopy(texture, preset, scale, border, 1, enlarge);
         Bleed(baked, BleedTexels * enlarge);   // as wide, in source texels, as for a picture that is not enlarged: the smaller mip levels reach that far
         grows[entry.Key] = new Vector2((float)border / texture.width, (float)border / texture.height);
