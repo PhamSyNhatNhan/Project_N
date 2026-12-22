@@ -21,6 +21,7 @@ public static class PNAbilityReplicaProjection
     public static void Validate(PNAbilityReplicaItem item, PNAbilityDefinition definition)
     {
         if (item.Maximum < 1 || item.Amount > item.Maximum) throw new FormatException("Ability amount.");
+        if (item.Source.Length != 0 && definition.Scope != PNBuffInstanceScope.Source) throw new FormatException("Ability source.");
         if (definition.Kind != PNAbilityKind.State && (item.Index != 0 || item.Transient)) throw new FormatException("Singleton Ability instance.");
         if (definition.Kind == PNAbilityKind.Counter && item.HasConfiguration && (item.Grants.Sum(g => (long)g.Amount) != item.Amount || item.Active || item.CooldownRemaining != 0)) throw new FormatException("Counter grant state.");
         if (definition.Kind == PNAbilityKind.Cooldown && (item.HasDuration || item.Grants.Count > 0 || item.Transient || item.Active && (item.Amount == item.Maximum || item.CooldownRemaining <= 0))) throw new FormatException("Cooldown state.");
@@ -137,6 +138,6 @@ public static class PNAbilityReplicaProjection
             amount = active ? 1 : 0;
         }
         return new PNAbilityReplicaItem(truth.Id, truth.Index, amount, maximum, active, remaining, timed, duration,
-            baseCd, flat, percent, auto, grants, truth.Transient, truth.HeldParts);
+            baseCd, flat, percent, auto, grants, truth.Transient, truth.HeldParts, truth.Source);
     }
 }

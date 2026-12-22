@@ -22,6 +22,7 @@ public sealed class PNAbilitySnapshot
     public EveId Id { get; }
     public PNAbilityHandle Handle { get; }
     public PNAbilityKind Kind { get; }
+    public string Source { get; }
     public int? Amount { get; }
     public int? Maximum { get; }
     public bool IsActive { get; }
@@ -32,7 +33,7 @@ public sealed class PNAbilitySnapshot
     internal PNAbilitySnapshot(PNAbility ability)
     {
         HeldParts = ability.Owner?.HeldParts(ability) ?? PNAbilityHoldParts.None;
-        Id = ability.Id; Handle = ability.Handle; Kind = ability.Definition.Kind;
+        Id = ability.Id; Handle = ability.Handle; Kind = ability.Definition.Kind; Source = ability.Source;
         Amount = ability.Amount; Maximum = ability.Maximum; IsActive = ability.IsActive;
         CooldownRemaining = ability.CooldownRemaining; DurationRemaining = ability.DurationRemaining;
     }
@@ -60,6 +61,8 @@ public abstract partial class PNAbility
     public PNAbilityDefinition Definition { get; }
     public EveId Id => Definition.Id;
     public PNAbilityHandle Handle { get; }
+    // The item copy a `scope: Source` Cooldown counts for; empty for every other Ability and for a body's own.
+    public string Source { get; internal set; } = "";
     public bool IsAttached => owner != null;
     public virtual int? Amount => null;
     public virtual int? Maximum => null;
@@ -74,6 +77,8 @@ public abstract partial class PNAbility
     protected void Changed(PNAbilityChangeReason reason, PNAbilitySnapshot before, int? quantity = null)
     {
         owner.RecordPredictionWrite(this);
+        // A copy that is put away recovers in silence: observers follow the Ability in use.
+        if (owner.IsPutAway(this)) return;
         if (owner.ComposingPrediction && before != null && before.Amount == Amount && before.Maximum == Maximum && before.IsActive == IsActive
             && (before.CooldownRemaining == 0) == (CooldownRemaining == 0) && before.DurationRemaining.HasValue == DurationRemaining.HasValue) return;
         owner.Notify(new PNAbilityChange(reason, before, Snapshot(), quantity));

@@ -135,6 +135,14 @@ namespace EveEngine
         public T GetEffective(EveId id)
             => publicIds.TryGetValue(id, out var publicId) ? Get(publicId) : Get(id);
 
+        // EN: Registered to replace another definition, but another provider was selected: nothing uses it through a public ID.
+        // VI: Đăng ký để thay một định nghĩa khác nhưng không được chọn.
+        public bool IsUnusedReplacement(EveId id)
+        {
+            var asked = bindings.Where(pair => pair.Value.Candidates.Any(candidate => candidate.Target == id)).ToArray();
+            return asked.Length != 0 && asked.All(pair => ResolveCandidate(pair.Key, pair.Value).Target != id);
+        }
+
         private Candidate ResolveCandidate(EveId id, Binding binding)
         {
             if (binding.Selection == binding.Owner)

@@ -24,6 +24,9 @@ public readonly struct PNAbilityReplicaItem
     public bool Transient { get; }
     // The parts the authority holds (Docs/AbilityHoldPlan.md); the receiver does not run them.
     public PNAbilityHoldParts HeldParts { get; }
+    // The item copy in use (a `scope: Source` Cooldown); empty for every other Ability.
+    private readonly string source;
+    public string Source => source ?? "";
     private readonly IReadOnlyList<PNAbilityReplicaGrant> grants;
     public IReadOnlyList<PNAbilityReplicaGrant> Grants => grants ?? Array.Empty<PNAbilityReplicaGrant>();
     public double ActualCooldown => PNAbilityDefinition.CalculateCooldown(BaseCooldown, ReductionFlat, ReductionPercent);
@@ -34,11 +37,11 @@ public readonly struct PNAbilityReplicaItem
         if (double.IsNaN(cooldownRemaining) || double.IsInfinity(cooldownRemaining) || cooldownRemaining < 0 || double.IsNaN(durationRemaining) || double.IsInfinity(durationRemaining) || durationRemaining < 0)
             throw new ArgumentOutOfRangeException(nameof(cooldownRemaining), "Times must be finite and not negative.");
         Id = id; Index = index; Amount = amount; Maximum = maximum; Active = active; CooldownRemaining = cooldownRemaining; HasDuration = hasDuration; DurationRemaining = durationRemaining;
-        HasConfiguration = false; BaseCooldown = ReductionFlat = ReductionPercent = 0; AutoRecover = false; Transient = false; grants = null; HeldParts = PNAbilityHoldParts.None;
+        HasConfiguration = false; BaseCooldown = ReductionFlat = ReductionPercent = 0; AutoRecover = false; Transient = false; grants = null; HeldParts = PNAbilityHoldParts.None; source = null;
     }
     public PNAbilityReplicaItem(EveId id, int index, int amount, int maximum, bool active, double cooldownRemaining,
         bool hasDuration, double durationRemaining, double baseCooldown, double reductionFlat, double reductionPercent,
-        bool autoRecover, IEnumerable<PNAbilityReplicaGrant> grants, bool transient = false, PNAbilityHoldParts heldParts = PNAbilityHoldParts.None)
+        bool autoRecover, IEnumerable<PNAbilityReplicaGrant> grants, bool transient = false, PNAbilityHoldParts heldParts = PNAbilityHoldParts.None, string source = "")
         : this(id, index, amount, maximum, active, cooldownRemaining, hasDuration, durationRemaining)
     {
         PNAbilityDefinition.RequireSeconds(baseCooldown, true);
@@ -48,7 +51,7 @@ public readonly struct PNAbilityReplicaItem
             throw new ArgumentException("Bounded unique counter grants required.");
         HasConfiguration = true; BaseCooldown = baseCooldown; ReductionFlat = reductionFlat; ReductionPercent = reductionPercent;
         if ((heldParts & ~PNAbilityHolds.Every) != 0) throw new ArgumentOutOfRangeException(nameof(heldParts));
-        AutoRecover = autoRecover; Transient = transient; this.grants = Array.AsReadOnly(copy); HeldParts = heldParts;
+        AutoRecover = autoRecover; Transient = transient; this.grants = Array.AsReadOnly(copy); HeldParts = heldParts; this.source = PNAbilityCollection.RequireSource(source);
     }
     internal PNAbilityReplicaItem WithConfiguration(PNAbilityDefinition definition)
         => HasConfiguration ? this : new PNAbilityReplicaItem(Id, Index, Amount, Maximum, Active, CooldownRemaining,
@@ -56,7 +59,7 @@ public readonly struct PNAbilityReplicaItem
             definition.Kind == PNAbilityKind.Counter && Amount > 0 ? new[] { new PNAbilityReplicaGrant(1, Amount, HasDuration ? DurationRemaining : (double?)null) } : null);
     internal PNAbilityReplicaItem Copy(int amount, bool active, double remaining, bool timed, double duration, IEnumerable<PNAbilityReplicaGrant> values)
         => new PNAbilityReplicaItem(Id, Index, amount, Maximum, active, remaining, timed, duration,
-            BaseCooldown, ReductionFlat, ReductionPercent, AutoRecover, values, Transient, HeldParts);
+            BaseCooldown, ReductionFlat, ReductionPercent, AutoRecover, values, Transient, HeldParts, Source);
 }
 
 public sealed partial class PNAbilityCollection
@@ -89,7 +92,7 @@ public sealed partial class PNAbilityCollection
         Batch(() =>
         {
             foreach (var item in items)
-                if (byId.TryGetValue(item.Id, out var list) && item.Index < list.Length) { list[item.Index].ApplyReplica(item); applied++; }
+                if (byId.TryGetValue(item.Id, out var list) && item.Index < list.Length && list[item.Index].Source == item.Source) { list[item.Index].ApplyReplica(item); applied++; }
         });
         return applied;
     }
@@ -102,7 +105,10 @@ public sealed partial class PNAbilityCollection
             for (int i = 0; i < pair.Value.Length; i++)
                 if (pair.Value[i].Index != i || i > 0 && d.Kind != PNAbilityKind.State) throw new FormatException("Ability instance order.");
         }
-        foreach (var group in Instances.GroupBy(a => a.Id))
+        // Per item copy: the image names the one in use; the one it replaces here goes on counting put away.
+        foreach (var d in definitions.Values.Where(d => d.Scope == PNBuffInstanceScope.Source).ToArray())
+        { SwitchCopy(d, rows.TryGetValue(d.Id, out var used) ? used[0].Source : null); rows.Remove(d.Id); }
+        foreach (var group in Instances.Where(a => a.Definition.Scope == PNBuffInstanceScope.Target).GroupBy(a => a.Id))
         {
             rows.TryGetValue(group.Key, out var wanted); int count = wanted?.Length ?? 0;
             foreach (var extra in group.Skip(count).ToArray())
@@ -129,7 +135,7 @@ public abstract partial class PNAbility
 public sealed partial class PNAbilityCooldown
 {
     internal override PNAbilityReplicaItem CaptureReplica(int index) => new PNAbilityReplicaItem(Id, index, current, maximum, recovering, remaining, false, 0,
-        baseCooldown, reduceFlat, reducePercent, autoRecover, null, false, CapturedHeld);
+        baseCooldown, reduceFlat, reducePercent, autoRecover, null, false, CapturedHeld, Source);
     internal override void ApplyReplica(PNAbilityReplicaItem item)
     {
         var before = Snapshot(); ImageHeld = item.HeldParts; maximum = Math.Max(1, item.Maximum); current = Math.Min(item.Amount, maximum);

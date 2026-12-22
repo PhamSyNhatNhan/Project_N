@@ -94,7 +94,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
         if (skill?.Bindings != null) foreach (var pair in skill.Bindings.Snapshot().OrderBy(p => p.Key.ToString(), StringComparer.Ordinal)) bindings[pair.Key.ToString()] = pair.Value.ToString();
         // `x`: the cast the authority is still running (0: none). The owner keeps what its guess of that cast wrote ahead of this image.
         var running = sync.IsAuthority ? skill?.CurrentInvocation : null;
-        return new JObject { ["v"] = 4, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
+        return new JObject { ["v"] = 5, ["e"] = sample.Epoch.ToString("N"), ["w"] = (world?.InstanceId ?? sample.Epoch).ToString("N"),
             ["n"] = world?.Incarnation ?? 1, ["i"] = target.Entity.Value, ["g"] = target.Generation, ["t"] = sample.Local,
             ["c"] = new JArray(values.Game, values.Entity, values.Raw), ["q"] = new JArray(rates.Game, rates.Entity, rates.Raw),
             ["k"] = skill?.LastCastKey ?? 0, ["x"] = running != null && !running.IsEnded ? running.CastKey : 0L, ["r"] = GetComponent<PNSkillRemoteInput>()?.CaptureOwnerResult() ?? new JObject { ["ack"] = 0, ["p"] = 0, ["rej"] = new JArray() },
@@ -102,7 +102,7 @@ public sealed class PNSkillOwnerView : MonoBehaviour, IPNSyncEntityListener, IPN
     }
     public static List<PNAbilityReplicaItem> Parse(JToken value, out IReadOnlyDictionary<EveId, EveId> bindings)
     {
-        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 4 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema4.");
+        if (!(value is JObject o) || PNAbilityReplicaWire.Integer(o["v"]) != 5 || !(o["b"] is JObject b) || b.Count > 32) throw new FormatException("Ability owner schema5.");
         GuidId(o["e"]); GuidId(o["w"]);
         if (PNAbilityReplicaWire.Long(o["n"]) < 1 || PNAbilityReplicaWire.Long(o["i"]) < 1 || PNAbilityReplicaWire.Long(o["g"]) < 1 || PNAbilityReplicaWire.Long(o["k"]) < 0 || PNAbilityReplicaWire.Long(o["x"]) < 0) throw new FormatException("Ability owner identity.");
         PNAbilityReplicaWire.Nonnegative(o["t"]); Vector(o["c"]); Vector(o["q"]); PNSkillRemoteInput.ValidateOwnerResult(o["r"]);

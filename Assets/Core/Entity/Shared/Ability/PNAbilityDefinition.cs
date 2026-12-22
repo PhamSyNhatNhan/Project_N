@@ -34,6 +34,8 @@ public sealed class PNAbilitySettings
     public PNAbilityReapply Reapply;
     public PNAbilityCooldownStart CooldownStart;
     public bool ApplyCooldownReduction;
+    // A Cooldown counts once per entity (Target) or once per item copy that brings it (Source), Docs/AbilitySourcePlan.md 2.3.
+    public PNBuffInstanceScope Scope;
     // The icon's numbers, in the four corners of a Buff icon (Docs/AbilitySourcePlan.md 2.2).
     public bool ShowCountdown = true;
     public PNBuffCountdownSlot CountdownSlot = PNBuffCountdownSlot.BottomRight;
@@ -66,6 +68,9 @@ public sealed class PNAbilityDefinition
     // EN: Its cooldown follows the entity's cooldown reduction (PNAbilityManager keeps the number). Off unless declared; a State's duration never follows it.
     // VI: Giờ hồi đi theo chỉ số giảm hồi chiêu của thân. Không khai thì không; thời hạn của State không bao giờ bị rút ngắn.
     public bool ApplyCooldownReduction { get; }
+    // EN: Target: the entity has one. Source: a Cooldown with one instance per item copy (the source its binding was given); only the copy in use is seen as "the" Ability, the others recover put away.
+    // VI: Target: mỗi thân một bản. Source: Cooldown có một bản riêng cho từng món đồ; chỉ bản của món đang dùng được xem là Ability đó, các bản khác cất đi và vẫn hồi.
+    public PNBuffInstanceScope Scope { get; }
     // EN: Where the icon writes the time left (null: nowhere) and the amount (null: a State has none). Presentation only.
     // VI: Góc icon ghi thời gian còn lại (null: không ghi) và số lượng (null: State không có). Chỉ để hiển thị.
     public PNBuffCountdown Countdown { get; }
@@ -89,6 +94,14 @@ public sealed class PNAbilityDefinition
             throw new ArgumentException("Counter abilities do not recover automatically.");
         if (settings.ApplyCooldownReduction && settings.Kind == PNAbilityKind.Counter)
             throw new ArgumentException("Counter abilities have no cooldown to reduce.");
+        RequireEnum(settings.Scope);
+        if (settings.Scope == PNBuffInstanceScope.Source)
+        {
+            if (settings.Kind != PNAbilityKind.Cooldown) throw new ArgumentException("Ability " + Id + ": only a Cooldown can be counted per item copy (scope Source).");
+            // A full copy is forgotten and a new one starts full, so a different starting amount would never hold.
+            if (settings.InitialAmount != settings.Maximum) throw new ArgumentException("Ability " + Id + ": a Cooldown with scope Source starts full; declare initialAmount equal to maximum.");
+        }
+        Scope = settings.Scope;
         RequireEnum(settings.CountdownSlot); RequireEnum(settings.AmountSlot);
         if (settings.HasAmountSlot && settings.Kind == PNAbilityKind.State) throw new ArgumentException("State abilities have no amount to show.");
         ApplyCooldownReduction = settings.ApplyCooldownReduction;
@@ -142,7 +155,7 @@ public sealed class PNAbilityDefinition
         {
             if (!(token is JObject item)) throw new FormatException("Ability definition must be an object.");
             var kind = ReadEnum(item, "kind", PNAbilityKind.Cooldown, true);
-            string[] common = { "id", "kind", "clock", "showInUI", "iconPath", "displayOrder", "countdown" };
+            string[] common = { "id", "kind", "clock", "showInUI", "iconPath", "displayOrder", "countdown", "scope" };
             string[] fields = kind == PNAbilityKind.Cooldown
                 ? new[] { "maximum", "initialAmount", "autoRecover", "cooldown", "recovery", "applyCooldownReduction", "amountSlot" }
                 : kind == PNAbilityKind.Counter
@@ -171,6 +184,7 @@ public sealed class PNAbilityDefinition
                 Reapply = ReadEnum(item, "reapply", PNAbilityReapply.Keep),
                 CooldownStart = ReadEnum(item, "cooldownStart", PNAbilityCooldownStart.OnActivate),
                 ApplyCooldownReduction = ReadBool(item, "applyCooldownReduction", false),
+                Scope = ReadEnum(item, "scope", PNBuffInstanceScope.Target),
                 ShowCountdown = item["countdown"] == null || countdown != null, CountdownSlot = countdown?.Slot ?? PNBuffCountdownSlot.BottomRight,
                 HasAmountSlot = item["amountSlot"] != null, AmountSlot = ReadEnum(item, "amountSlot", PNBuffCountdownSlot.TopLeft)
             };

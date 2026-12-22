@@ -27,6 +27,7 @@ public sealed partial class PNAbilityCollection : IDisposable
     public event Action<PNAbilityChange> Changed;
     public event Action<Exception> ObserverFailed;
     public bool IsDisposed => disposed;
+    // Every Ability of the entity as it is now; for a `scope: Source` Cooldown the copy in use, if one is (the others are in PutAwayCopies).
     public IReadOnlyList<PNAbility> Instances => instances.Values.OrderBy(a => a.Handle.Instance).ToList().AsReadOnly();
     public IReadOnlyList<PNAbilityDefinition> Definitions => definitions.Values.OrderBy(d => d.Id).ToList().AsReadOnly();
 
@@ -56,8 +57,8 @@ public sealed partial class PNAbilityCollection : IDisposable
         RequireMutable(); PNAbilityDefinition.CalculateCooldown(0, 0, percent);
         CooldownReduction = percent;
         bool stale = false;
-        foreach (var ability in instances.Values) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) { stale = true; break; }
-        if (stale) Batch(() => { foreach (var ability in Instances) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) ability.FollowReduction(percent); });
+        foreach (var ability in instances.Values.Concat(putAway.Values)) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) { stale = true; break; }
+        if (stale) Batch(() => { foreach (var ability in Everything()) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) ability.FollowReduction(percent); });
     }
     internal double ReductionFor(PNAbilityDefinition definition) => definition.ApplyCooldownReduction ? CooldownReduction : 0;
     public PNAbility Define(PNAbilityDefinition definition)
@@ -83,11 +84,12 @@ public sealed partial class PNAbilityCollection : IDisposable
     {
         RequireMutable();
         if (!definitions.TryGetValue(id, out var definition)) throw new KeyNotFoundException("Unknown ability: " + id);
+        if (definition.Scope == PNBuffInstanceScope.Source && Find(id).Count == 0) { UseCopy(id, ""); return Find(id)[0]; }
         if (definition.Kind != PNAbilityKind.State && Find(id).Count != 0)
             throw new InvalidOperationException("Counter/cooldown IDs have exactly one runtime instance per entity.");
         PNAbility created = null; Batch(() => created = Create(definition, false)); return created;
     }
-    private PNAbility Create(PNAbilityDefinition definition, bool transient)
+    private PNAbility Create(PNAbilityDefinition definition, bool transient, string source = "")
     {
         var handle = new PNAbilityHandle(ownerId, checked(++nextInstance));
         PNAbility ability;
@@ -97,7 +99,7 @@ public sealed partial class PNAbilityCollection : IDisposable
             case PNAbilityKind.Counter: ability = new PNAbilityCounter(this, definition, handle); break;
             default: ability = new PNAbilityState(this, definition, handle, transient); break;
         }
-        instances.Add(handle, ability);
+        ability.Source = source; instances.Add(handle, ability);
         Notify(new PNAbilityChange(PNAbilityChangeReason.Created, null, ability.Snapshot()));
         return ability;
     }
@@ -110,7 +112,7 @@ public sealed partial class PNAbilityCollection : IDisposable
         return instances.Values.Where(a => a.Id == id).OrderBy(a => a.Handle.Instance).ToList().AsReadOnly();
     }
     public bool TryGet(PNAbilityHandle handle, out PNAbility ability)
-    { ability = null; return !disposed && instances.TryGetValue(handle, out ability); }
+    { ability = null; return !disposed && (instances.TryGetValue(handle, out ability) || putAway.TryGetValue(handle, out ability)); }
     public PNAbility Get(PNAbilityHandle handle)
     {
         RequireMutable(); if (!TryGet(handle, out var ability)) throw new KeyNotFoundException("Stale or foreign ability handle.");
@@ -192,7 +194,8 @@ public sealed partial class PNAbilityCollection : IDisposable
     }
     public bool Remove(PNAbilityHandle handle)
     {
-        RequireMutable(); if (!instances.TryGetValue(handle, out var ability)) return false;
+        RequireMutable(); if (putAway.TryGetValue(handle, out var stored)) { putAway.Remove(handle); stored.Detach(); return true; }
+        if (!instances.TryGetValue(handle, out var ability)) return false;
         var before = ability.Snapshot(); instances.Remove(handle); ability.Detach();
         Notify(new PNAbilityChange(PNAbilityChangeReason.Removed, before, null)); return true;
     }
@@ -200,12 +203,13 @@ public sealed partial class PNAbilityCollection : IDisposable
     {
         RequireMutable(); Batch(() =>
         {
+            DropPutAway(_ => true);
             foreach (var ability in Instances)
                 if (ability is PNAbilityState state && state.Transient) Remove(ability.Handle); else ability.Reset();
         });
     }
     public void ClearInstances()
-    { RequireMutable(); Batch(() => { foreach (var ability in Instances) Remove(ability.Handle); }); }
+    { RequireMutable(); Batch(() => { DropPutAway(_ => true); foreach (var ability in Instances) Remove(ability.Handle); }); }
 
     // EN: Precheck all costs, commit all changes, then notify. No action or cancellation policy implied.
     // VI: Kiểm tra mọi chi phí, ghi toàn bộ rồi thông báo; không quyết định action hay chính sách hủy.
@@ -248,7 +252,7 @@ public sealed partial class PNAbilityCollection : IDisposable
         PNAbilityDefinition.RequireSeconds(entityScale, true);
         if (double.IsNaN(rawScale) || double.IsInfinity(rawScale)) throw new ArgumentOutOfRangeException(nameof(rawScale));
         if (advancing || dispatching) throw new InvalidOperationException("Ability clock cannot advance recursively or inside a change notification.");
-        var work = Instances;
+        var work = Everything();
         var localDelta = new PNAbilityClockValues(gameDeltaTime, gameDeltaTime * entityScale, gameDeltaTime * Math.Max(0, rawScale));
         var truthDelta = authorityDelta ?? localDelta;
         var deltas = work.Select(a => truthDelta.Read(a.Definition.Clock)).ToArray();
@@ -267,6 +271,7 @@ public sealed partial class PNAbilityCollection : IDisposable
                 for (int i = 0; i < work.Count; i++) work[i].Advance(deltas[i], held[i]);
                 foreach (var state in work.OfType<PNAbilityState>())
                     if (state.Transient && !state.IsActive && state.CooldownRemaining == 0 && !IsReplica) Remove(state.Handle);
+                if (putAway.Count != 0) DropPutAway(IsFull);
             }
             finally { advancing = false; }
         });
@@ -305,7 +310,7 @@ public sealed partial class PNAbilityCollection : IDisposable
         if (disposed) return;
         disposed = true;
         predictionLayers.Clear(); predictionTruth = null; prediction = null; ClearHolds();
-        foreach (var ability in instances.Values) ability.Detach();
-        instances.Clear(); definitions.Clear(); notices.Clear(); Changed = null; ObserverFailed = null;
+        foreach (var ability in instances.Values.Concat(putAway.Values)) ability.Detach();
+        instances.Clear(); putAway.Clear(); definitions.Clear(); notices.Clear(); Changed = null; ObserverFailed = null;
     }
 }

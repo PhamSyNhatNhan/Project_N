@@ -60,10 +60,16 @@ trả receipt/Lease. Một request nhiều ô publish atomically. Own lease ngay
 Pending thì theo Completed. Priority cao thắng, bằng thì grant sequence mới hơn. Dispose
 idempotent, gỡ đúng nguồn. Không chain SkillId hoặc sửa registry đã seal.
 
+Theo từng món (RulesVersion 276, `Docs/AbilitySourcePlan.md` 2.3): `PNSkillOverrideRequest(..., source: "mã món")` nói hồ sơ
+đến từ món nào. Ability `scope: Source` của hồ sơ khi đó đếm theo món ấy; behavior không biết gì. `source` null: không nêu món,
+ô giữ món của lease bên dưới (vd state đổi nút trong lúc cầm). Cùng hồ sơ nhưng khác món vẫn là một lần đổi:
+`PNSkillBindingChange.ChangedSlots` nêu ô đó, còn `Previous`/`Current` giống nhau. Cast chạy tiếp sau khi đổi món
+(FinishCurrent) giữ bản của món cũ tới khi xong. Chưa món đồ nào truyền `source` (SC2c của `Docs/SandboxControlsPlan.md`).
+
 Queue256/drain64 chặn cycle; exhaustion fault resolver, retire leases, CancelCurrent,
 complete pending receipts với lỗi, từ chối slot input đến reload. Observer lỗi không retry.
 Behavior transient theo profile+slot; exact calls có context riêng. Ability cache theo entity,
-chia sẻ khi cùng ID/schema/death policy; hidden cooldown vẫn tick, re-equip không reset.
+chia sẻ khi cùng ID/schema/death policy (hai hồ sơ, hay hồ sơ và nhân vật, khai lệch nhau là lỗi lúc nạp, nêu cả hai nơi); hidden cooldown vẫn tick, re-equip không reset.
 Selected Ability tạo trước input đầu; HUD chỉ đọc selected profiles và state entity-wide.
 
 RequestSlot resolve Started và pin gesture; RequestExact gọi profile cụ thể. Bool trả về

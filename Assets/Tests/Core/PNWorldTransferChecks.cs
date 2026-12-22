@@ -84,6 +84,9 @@ public static class PNWorldTransferChecks
             var rabilities=replaced.GetComponent<PNAbilityManager>().Abilities;
             var cd=rabilities.Define(new PNAbilitySettings{Id="fixture:cooldown",Kind=PNAbilityKind.Cooldown,Maximum=2,InitialAmount=2,Cooldown=11,AutoRecover=true}.Create());cd.TryConsume();
             var removed=rabilities.Define(new PNAbilitySettings{Id="fixture:declared_only",Kind=PNAbilityKind.State}.Create());rabilities.Remove(removed.Handle);
+            // AB2: 300 item copies still recovering go along, each with its own time.
+            var shot=EveId.Parse("fixture:copied_shot");rabilities.EnsureBindingAbility(new PNAbilitySettings{Id=shot.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=1,InitialAmount=1,Cooldown=600,Scope=PNBuffInstanceScope.Source}.Create());
+            for(int i=0;i<300;i++){rabilities.UseCopy(shot,"item"+i);rabilities.GetCooldown(shot).TryConsume();rabilities.Advance(.01);}rabilities.PutAwayCopy(shot);
             var snapshot=rabilities.CaptureCheckpoint();
             var replacedTransfer=transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(),new[]{replaced},b,"chunk-1","player",replacementTemplate:"base:scene_spawn"));
             Pump(()=>replacedTransfer.IsTerminal&&!replacedTransfer.CleanupPending);
@@ -92,6 +95,10 @@ public static class PNWorldTransferChecks
             var restored=session.Entities.Snapshot(b).Single(x=>x.LoadContext.Identity.OwnerId==2);
             Check(restored!=replaced&&restored.GetComponent<PNStat>().GetCurrent(PNContentIds.Health)==rhp,"replacement restores pure authoritative HP before activating new actor");
             Check(Newtonsoft.Json.Linq.JToken.DeepEquals(snapshot,restored.GetComponent<PNAbilityManager>().Abilities.CaptureCheckpoint()),"replacement preserves ability charge recovery timers and configuration");
+            {
+                var arrived=restored.GetComponent<PNAbilityManager>().Abilities;Check(arrived.PutAwayCopies.Count==300&&arrived.Find(shot).Count==0,"replacement carries every recovering item copy, none in hand");
+                double left=((PNAbilityCooldown)arrived.PutAwayCopies[7]).CooldownRemaining;arrived.UseCopy(shot,"item7");Check(arrived.GetCooldown(shot).CooldownRemaining==left&&arrived.GetCooldown(shot).Current==0,"taken in hand there, a copy goes on from its own time");arrived.PutAwayCopy(shot);
+            }
             Check(restored.GetComponent<PNMove>().FacingDirection==-1,"replacement preserves movement facing and passive locomotion state");
             scheduler.RetirePublished(restored);Pump(()=>session.Entities.Snapshot(b).All(x=>x.LoadContext.Identity.OwnerId!=2));
             // ---- entity modules (Docs/EntityModulePlan.md E3): a kept entity is not built again, so a world that gives it other modules needs a replacement ----

@@ -94,7 +94,7 @@ public sealed partial class PNAbilityCollection
         if (!IsReplica) throw new InvalidOperationException("Only a replica of the authority's Abilities is written as a guess.");
         if (prediction != null) throw new InvalidOperationException("A prediction scope is already open.");
         if (predictionLayers.Count >= 64) throw new InvalidOperationException("Prediction scope limit exceeded.");
-        if (predictionLayers.Count == 0) { predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; }
+        if (predictionLayers.Count == 0) { predictionTruth = Everything().ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; }
         prediction = new PNAbilityPredictionScope(this); predictionLayers.Add(prediction); return prediction;
     }
     internal void EndPrediction(PNAbilityPredictionScope scope) { if (ReferenceEquals(prediction, scope)) prediction = null; }
@@ -127,11 +127,11 @@ public sealed partial class PNAbilityCollection
             foreach (var scope in predictionLayers.ToArray())
                 if (scope.CastKey > 0 && scope.CastKey <= capturedCastKey)
                 {
-                    if (scope.CastKey == runningCastKey) running.Add(scope); else scope.AcceptImage();
+                    if (scope.CastKey == runningCastKey) running.Add(scope); else { accepted.AddRange(scope.Writes); scope.AcceptImage(); }
                     SettleGuesses(scope);
                 }
             ahead = running.ToArray();
-            try { result = ApplyReplica(copy); } finally { ahead = null; }
+            try { result = ApplyReplica(copy); } finally { ahead = null; accepted.Clear(); }
         });
         // A layer still guessing a hold stays until the authority answers its cast.
         predictionLayers.RemoveAll(s => !s.IsRecording && s.Writes.Count == 0 && !HasLiveGuesses(s));
@@ -148,7 +148,9 @@ public sealed partial class PNAbilityCollection
             Batch(() =>
             {
                 count = ApplyReplicaCore(items);
-                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; ForgetEndedGuesses();
+                var kept = PutAwayTruth();
+                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); foreach (var p in kept) predictionTruth.Add(p.Key, p.Value);
+                truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; ForgetEndedGuesses();
                 if (ahead != null) foreach (var layer in ahead) layer.KeepAhead(predictionTruth);
                 RecomposePrediction();
             });
@@ -162,17 +164,7 @@ public sealed partial class PNAbilityCollection
         bool was = composingPrediction; composingPrediction = true;
         try
         {
-            // The truth ages by the authority's clocks, less the spans this machine's guessed holds stood a part still (Docs/AbilityHoldPlan.md 6).
-            var state = predictionTruth.Where(p => p.Key.IsAttached).ToDictionary(p => p.Key, p =>
-            {
-                var definition = p.Key.Definition; double elapsed = ReplicaTruthClocks.Since(truthAt, definition.Clock);
-                var parts = PNAbilityHolds.PartsOf(definition.Kind);
-                var first = definition.Kind == PNAbilityKind.State ? PNAbilityHoldParts.Duration : definition.Kind == PNAbilityKind.Counter ? PNAbilityHoldParts.Expiry : PNAbilityHoldParts.None;
-                var second = parts & ~first;
-                double primary = first == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(p.Key, first, truthAtLocal, ClockValues));
-                double secondary = second == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(p.Key, second, truthAtLocal, ClockValues));
-                return PNAbilityReplicaProjection.Advance(p.Value, definition, primary, secondary);
-            });
+            var state = predictionTruth.Where(p => p.Key.IsAttached).ToDictionary(p => p.Key, p => AgedTruth(p.Key, p.Value));
             var written = new HashSet<PNAbility>();
             foreach (var write in predictionLayers.SelectMany(s => s.Writes).OrderBy(w => w.Order))
                 if (state.TryGetValue(write.Ability, out var current))
@@ -181,6 +173,17 @@ public sealed partial class PNAbilityCollection
             Batch(() => { foreach (var p in state) p.Key.ApplyReplica(p.Value); });
         }
         finally { composingPrediction = was; }
+    }
+    // The truth ages by the authority's clocks, less the spans this machine's guessed holds stood a part still (Docs/AbilityHoldPlan.md 6).
+    private PNAbilityReplicaItem AgedTruth(PNAbility ability, PNAbilityReplicaItem truth)
+    {
+        var definition = ability.Definition; double elapsed = ReplicaTruthClocks.Since(truthAt, definition.Clock);
+        var parts = PNAbilityHolds.PartsOf(definition.Kind);
+        var first = definition.Kind == PNAbilityKind.State ? PNAbilityHoldParts.Duration : definition.Kind == PNAbilityKind.Counter ? PNAbilityHoldParts.Expiry : PNAbilityHoldParts.None;
+        var second = parts & ~first;
+        double primary = first == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(ability, first, truthAtLocal, ClockValues));
+        double secondary = second == PNAbilityHoldParts.None ? elapsed : Math.Max(0, elapsed - GuessedCover(ability, second, truthAtLocal, ClockValues));
+        return PNAbilityReplicaProjection.Advance(truth, definition, primary, secondary);
     }
     internal void RecordPredictionWrite(PNAbility ability) { if (!composingPrediction) prediction?.Complete(ability); }
     // A replica that may not write now and has no guess open: ending a state is the authority's to do (PNAbilityState.End). A held authority is not this: it still refuses.

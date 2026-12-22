@@ -272,6 +272,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNMapPlaytest.Register(hub,worlds,ShellView);
 #endif
         PNRoomMaps.RegisterTest(hub);
+        PNTestCopyShotBehavior.Register(hub);
         // The test_star room (PlaceablePlan PL11): a trial world beside the real star room, with scattered floating decor and petals; the real room is untouched.
         {
             var testStar=PNRoomMaps.TestStarDescriptor();var testStarId=EveId.Parse(PNRoomMaps.TestStarWorldId);

@@ -34,6 +34,12 @@ public partial class PNSkill
     private readonly Dictionary<EveId,bool> stateDeathPolicies=new Dictionary<EveId,bool>();
     private readonly HashSet<EveId> bindingAbilityIds=new HashSet<EveId>();
     private readonly Queue<PNSkillBindingChange> bindingChanges=new Queue<PNSkillBindingChange>();
+    // `scope: Source` Abilities (Docs/AbilitySourcePlan.md 2.3): every one a profile of this body declared, and the copies the running cast began with. The authority picks the copy in use from the item its slot
+    // was given; a cast that outlives the swap keeps its own copy until it ends. The owner's machine is told by the image.
+    // VI: Ability đếm theo từng món: máy chủ chọn bản đang dùng theo món đã gắn vào nút; chiêu chạy dở giữ bản của nó tới khi xong.
+    private readonly HashSet<EveId> copyAbilityIds=new HashSet<EveId>();
+    private readonly Dictionary<EveId,string> executingCopies=new Dictionary<EveId,string>();
+    private bool copiesStale;
     private BehaviorState inputBehavior,executingBehavior;
     private EveId inputSlot,executingSlot;
     private PNSkillInputPhase inputPhase;
@@ -103,13 +109,37 @@ public partial class PNSkill
         foreach(var id in Bindings.Snapshot().Values.Distinct())
         {
             var profile=BindingProfile(id);
-            foreach(var definition in profile.Abilities)
-            {
-                if(!Abilities.Instances.Any(x=>x.Id==definition.Id))Abilities.DefineBindingAbility(definition);
-                stateSchemas[definition.Id]=PNSkillBindingProfile.AbilitySchema(definition);bindingAbilityIds.Add(definition.Id);
-            }
+            foreach(var definition in profile.Abilities)EnsureBindingAbility(definition);
         }
+        copiesStale=true;SyncAbilityCopies();
         RefreshBindingView();
+    }
+    private void EnsureBindingAbility(PNAbilityDefinition definition)
+    {
+        Abilities.EnsureBindingAbility(definition);if(definition.Scope==PNBuffInstanceScope.Source)copyAbilityIds.Add(definition.Id);
+        stateSchemas[definition.Id]=PNSkillBindingProfile.AbilitySchema(definition);bindingAbilityIds.Add(definition.Id);
+    }
+    private void SyncAbilityCopies()
+    {
+        // Not writable at this moment (the body is held for a transfer): asked again with the next step.
+        if(!copiesStale||Bindings==null||copyAbilityIds.Count!=0&&(Abilities.IsReplica||!Abilities.MayMutate))return;
+        copiesStale=false;if(copyAbilityIds.Count==0)return;
+        var wanted=new Dictionary<EveId,(string Source,int Order)>();
+        foreach(var pair in Bindings.Snapshot())
+        {
+            Bindings.TryGetSource(pair.Key,out var source,out int order);
+            foreach(var definition in BindingProfile(pair.Value).Abilities)
+                if(definition.Scope==PNBuffInstanceScope.Source&&(!wanted.TryGetValue(definition.Id,out var other)||order>other.Order))wanted[definition.Id]=(source,order);
+        }
+        if(executingBehavior!=null)foreach(var pair in executingCopies)
+            if(!wanted.TryGetValue(pair.Key,out var next)||next.Source!=pair.Value){wanted[pair.Key]=(pair.Value,int.MaxValue);copiesStale=true;}
+        foreach(var id in copyAbilityIds)if(wanted.TryGetValue(id,out var copy))Abilities.UseCopy(id,copy.Source);else Abilities.PutAwayCopy(id);
+    }
+    private void BeginExecuting(BehaviorState value,EveId slot)
+    {
+        executingBehavior=value;executingSlot=slot;executingCopies.Clear();
+        if(copyAbilityIds.Count!=0)foreach(var definition in value.Profile.Abilities)
+            if(definition.Scope==PNBuffInstanceScope.Source)foreach(var used in Abilities.Find(definition.Id))executingCopies[definition.Id]=used.Source;
     }
     private void LoadBindings(EveId character)
     {
@@ -184,8 +214,9 @@ public partial class PNSkill
         var profile=registry.Get<PNSkillBindingProfile>().GetEffective(id);ValidateBindingProfile(id);PrepareBindingProfiles(new Dictionary<EveId,EveId>{{slot,id}});
         foreach(var definition in profile.Abilities)
         {
-            if(!Abilities.Instances.Any(x=>x.Id==definition.Id))Abilities.DefineBindingAbility(definition);
-            stateSchemas[definition.Id]=PNSkillBindingProfile.AbilitySchema(definition);bindingAbilityIds.Add(definition.Id);
+            EnsureBindingAbility(definition);
+            // Asked for without a slot: nothing brought it, so it counts for the body itself.
+            if(!slot.IsValid&&definition.Scope==PNBuffInstanceScope.Source&&!Abilities.IsReplica&&Abilities.Find(definition.Id).Count==0)Abilities.UseCopy(definition.Id,"");
         }
         if(!slot.IsValid)return bindingBehaviors[profile.Id];
         if(!slotBehaviors.TryGetValue((profile.Id,slot),out var value))
@@ -219,6 +250,7 @@ public partial class PNSkill
     {
         if(Bindings==null||Bindings.IsFaulted||bindingsDisposed||input.Phase!=PNSkillInputPhase.Canceled&&!AllowsBindingInput)return false;
         if(!Bindings.TryGet(slot,out var profile))return false;
+        SyncAbilityCopies();
         BehaviorState value;
         if(input.Phase==PNSkillInputPhase.Started)
         {
@@ -253,18 +285,19 @@ public partial class PNSkill
     {
         EnsureSelectedBindingAbilities();
         RefreshBindingView();
-        foreach(var slot in change.Previous.Keys.Where(slot=>change.Current[slot]!=change.Previous[slot]).ToArray())
+        foreach(var slot in change.ChangedSlots)
         {
             CancelGesture(slot,true);
             if(executingSlot==slot&&change.Transition==PNSkillTransition.CancelCurrent)CancelBindingExecution();
         }
+        SyncAbilityCopies();
         UpdateBindingSelections();
         foreach(Action<PNSkillBindingChange> observer in BindingChanged?.GetInvocationList()??Array.Empty<Delegate>())try{observer(change);}catch(Exception e){BindingError(e);}
     }
     internal bool BeginBindingExecution(PNSkillBehaviorContext context)
     {
         if(inputBehavior==null||inputPhase==PNSkillInputPhase.Canceled||!ReferenceEquals(inputBehavior.Context,context)||executingBehavior!=null||!CanBeginBindingExecution||!AllowsBindingInput||inputSlot.IsValid&&(Bindings==null||!Bindings.TryGet(inputSlot,out var selected)||BindingProfile(selected).Id!=context.Profile.Id)||!CanActivateSkill(context.Profile.EntrySkillId))return false;
-        BeginActivation(context.Profile.EntrySkillId);executingBehavior=inputBehavior;executingSlot=inputSlot;return true;
+        BeginActivation(context.Profile.EntrySkillId);BeginExecuting(inputBehavior,inputSlot);return true;
     }
     internal bool IsBindingContextExecuting(PNSkillBehaviorContext context)=>ReferenceEquals(executingBehavior?.Context,context);
     internal void CommitBindingExecution(PNSkillBehaviorContext context,IEnumerable<PNStat> targets,Vector3? direction)
@@ -272,7 +305,7 @@ public partial class PNSkill
     internal void EndBindingExecution(PNSkillBehaviorContext context,bool cancelled)
     {if(executingBehavior==null||!ReferenceEquals(executingBehavior.Context,context))return;executingBehavior=null;executingSlot=default;EndActivation(cancelled);}
     protected void TrackLegacyBindingExecution()
-    {if(inputBehavior!=null&&LegacyBindingBusy){executingBehavior=inputBehavior;executingSlot=inputSlot;}}
+    {if(inputBehavior!=null&&LegacyBindingBusy)BeginExecuting(inputBehavior,inputSlot);}
     // The Dash cutting a running cast: only a cast that says so, and only from a slot input other than its own. A Dash another machine pressed gets a little more time (its way here may jitter).
     protected const float DashCutSlack = .15f;
     protected void CutBindingForDash()
@@ -294,7 +327,7 @@ public partial class PNSkill
     protected void AdvancePredictedBindings(float delta){if(IsPredictedBindingRunning)AdvanceBindings(delta);}
     protected void AdvanceBindings(float delta)
     {
-        BeforeBindingTick();if(bindingsTicking||bindingsDisposed||!IsReady||!HasGameplayAuthority&&!IsPredictedBindingRunning)return;if(bindingsSuspended)UpdateBindingSelections();bindingsTicking=true;
+        BeforeBindingTick();if(bindingsTicking||bindingsDisposed||!IsReady||!HasGameplayAuthority&&!IsPredictedBindingRunning)return;if(HasGameplayAuthority)SyncAbilityCopies();if(bindingsSuspended)UpdateBindingSelections();bindingsTicking=true;
         try{var value=executingBehavior;if(value!=null){value.Behavior.Advance(delta);if(ReferenceEquals(executingBehavior,value)&&CurrentInvocation==null&&!LegacyBindingBusy){executingBehavior=null;executingSlot=default;}}}
         catch(Exception error){CancelBindingExecution();BindingError(error);}finally{bindingsTicking=false;}
     }
@@ -302,14 +335,14 @@ public partial class PNSkill
     private void BindingDeath(PNDamageResult result)
     {
         try{CancelBindingInputs();}finally{SuspendBindingSelections();}
-        foreach(var id in bindingBehaviors.Values.Where(x=>x.Profile.ResetAbilitiesOnDeath).SelectMany(x=>x.Profile.Abilities).Select(x=>x.Id).Distinct())foreach(var ability in Abilities.Instances.Where(x=>x.Id==id).ToArray())ability.Reset();
+        foreach(var id in bindingBehaviors.Values.Where(x=>x.Profile.ResetAbilitiesOnDeath).SelectMany(x=>x.Profile.Abilities).Select(x=>x.Id).Distinct())Abilities.Reset(id);
     }
     private void UnloadBindings()
     {
         var failures=new List<Exception>();
         bindingsDisposed=true;try{CancelBindingInputs();}finally{
             var stat=GetComponent<PNStat>();if(stat!=null)stat.Died-=BindingDeath;
-            Bindings?.Dispose();Bindings=null;foreach(var value in bindingBehaviors.Values.Concat(slotBehaviors.Values))try{value.Dispose();}catch(Exception e){failures.Add(e);}bindingBehaviors.Clear();slotBehaviors.Clear();gestures.Clear();borrowedGestures.Clear();gestureInteractions.Clear();bindingChanges.Clear();stateSchemas.Clear();stateDeathPolicies.Clear();bindingAbilityIds.Clear();bindingAbilityView=selectedAbilityView=Array.Empty<EveId>();BindingChanged=null;
+            Bindings?.Dispose();Bindings=null;foreach(var value in bindingBehaviors.Values.Concat(slotBehaviors.Values))try{value.Dispose();}catch(Exception e){failures.Add(e);}bindingBehaviors.Clear();slotBehaviors.Clear();gestures.Clear();borrowedGestures.Clear();gestureInteractions.Clear();bindingChanges.Clear();stateSchemas.Clear();stateDeathPolicies.Clear();bindingAbilityIds.Clear();copyAbilityIds.Clear();executingCopies.Clear();copiesStale=false;bindingAbilityView=selectedAbilityView=Array.Empty<EveId>();BindingChanged=null;
         }
         if(failures.Count>0)throw new AggregateException("Skill binding cleanup failed.",failures);
     }

@@ -125,6 +125,34 @@ appropriate. PerStack can retain surplus into further periods. It does not chang
 the configured cooldown or reduction and does nothing when no recovery is active.
 Skill owns any gameplay trigger (e.g. Eve Attack hit -1s, Skill activation -2s Ulti).
 
+## One cooldown per item copy (`scope`)
+
+`scope` on a Cooldown takes the Buff's two words (RulesVersion276 / Mod API13 /
+NetworkVersion60, `Docs/AbilitySourcePlan.md` 2.3). `Target`, the default: the entity
+has one, whatever brings it. `Source`: one per item copy, so five equal weapons each
+have their own shot. A State or a Counter refuses `Source`, and a `Source` Cooldown
+starts full (`initialAmount` equals `maximum`). A copy is named by a text of up to 64
+characters; the empty text is the entity's own.
+
+One copy at a time is in use, and only that one is the Ability: `GetCooldown(id)`,
+`Instances`, the icon and the skill's code see it alone. Nothing in hand: no copy is
+in use and `GetCooldown` fails. The others are in `PutAwayCopies`; they go on
+recovering, follow cooldown reduction and holds, send no `Changed` notice, and are
+forgotten once full. There is no limit on their number. A swap is told as `Removed`
+then `Created`, with `Source` in the snapshots. `Reset(id)` and `ResetAll` reset every
+copy. A checkpoint carries them all (one record per definition).
+
+A skill never chooses the copy. The binding layer does (`PNSkillOverrideRequest`
+`source`, see PNSkillBindingREADME); `UseCopy` / `PutAwayCopy` are its calls and need
+the authority.
+
+Network: the owner's image has the copy in use only, still one row per Ability; the
+row's optional 15th column is its source, because two equal weapons are otherwise the
+same to the owner. The owner's machine puts the copy it had away and keeps counting
+it by itself, including a shot it guessed and the host accepted. That count is for
+display: a shot the host cast with another copy than the owner guessed with is
+corrected when the copy is in hand again.
+
 ## Counter
 
 `Add(amount, optionalDuration)` returns the accepted clamped quantity; excess is
@@ -201,7 +229,7 @@ mutate for a moment; disposing twice or after unload is harmless. Unload ends ev
 hold. Checkpoints store no holds; live holds keep covering what they cover.
 
 Network: the authority holds for real. Each owner image row (`skill_owner` image `v` 3,
-`v` 4 since NetworkVersion50; 14th column) carries the parts the authority holds; the owner's projection and its
+`v` 4 since NetworkVersion50, `v` 5 since NetworkVersion60; 14th column) carries the parts the authority holds; the owner's projection and its
 ticking between images skip them. A hold made on the owner's replica is a guess
 (`IsGuess`), allowed only inside a guessed cast (an open prediction scope) and bound to
 that cast's layer. It adds to the image until the authority answers: an image whose

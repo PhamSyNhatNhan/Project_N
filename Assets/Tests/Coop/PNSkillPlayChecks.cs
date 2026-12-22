@@ -152,6 +152,7 @@ namespace ProjectN.Coop.Tests
             if (PNAbilityTimePlayChecks.Enabled) { yield return PNAbilityTimePlayChecks.Run(folder, name, e1); yield break; }
             if (PNGuraFinisherPeerChecks.Enabled) { yield return PNGuraFinisherPeerChecks.Run(folder, name, e1); yield break; }
             if (PNAbilityHoldPlayChecks.Enabled) { yield return PNAbilityHoldPlayChecks.Run(folder, name, e1); yield break; }
+            if (PNAbilityCopyPlayChecks.Enabled) { yield return PNAbilityCopyPlayChecks.Run(folder, name, e1); yield break; }
             if (PNTimeBaselineChecks.Enabled) { yield return PNTimeBaselineChecks.Run(folder, name, e1); yield break; }
             // ---- owner-only block ----
             if (!host)

@@ -14,6 +14,7 @@ using UnityEngine.InputSystem.LowLevel;
 namespace ProjectN.Coop.Tests
 {
     // Opt-in real peers; declarations are passive entity-local test state, no content overrides.
+    // Run it with Eve: her Dash starts on the press. Gura's starts on the release (a held key is her water coat), so the immediate-input part fails with her by design.
     public static class PNAbilityTimePlayChecks
     {
         public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-ability-time");
@@ -112,7 +113,7 @@ namespace ProjectN.Coop.Tests
                                 }
                                 else
                                 {
-                                    if(!skill.IsPredictingDash||remote.PredictedCount!=inputCount+1||skill.DashRecovery.Current!=inputCharges-1)throw new Exception("T4 Keyboard Dash lost immediate prediction");
+                                    if(!skill.IsPredictingDash||remote.PredictedCount!=inputCount+1||skill.DashRecovery.Current!=inputCharges-1)throw new Exception("T4 Keyboard Dash lost immediate prediction: predicting="+skill.IsPredictingDash+" guesses="+(remote.PredictedCount-inputCount)+" charges="+inputCharges+"->"+skill.DashRecovery.Current+" key="+keyboard[Key.K].isPressed+" action="+skill.PC.Controller.Dash.phase+" canInput="+skill.CanInput+" after="+(sample.Local-inputAt).ToString("0.000"));
                                     InputSystem.QueueStateEvent(keyboard,new KeyboardState());
                                     inputGuess=true; Mark("ability-immediate-input");
                                 }

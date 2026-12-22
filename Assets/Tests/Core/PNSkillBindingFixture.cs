@@ -9,7 +9,9 @@ public sealed class PNSkillBindingFixtureModule:EveIContentModule,EveIContentFin
 {
     public static readonly EveId Behavior=EveId.Parse("fixture:charge_logic"),Profile=EveId.Parse("fixture:charge"),
         Hybrid=EveId.Parse("fixture:hybrid"), Recovery=EveId.Parse("fixture:recovery"),Entry=EveId.Parse("fixture:entry"), Buff=EveId.Parse("fixture:binding_buff"),
-        Borrow=EveId.Parse("fixture:borrow");
+        Borrow=EveId.Parse("fixture:borrow"),
+        // The same charge counted per item copy (Docs/AbilitySourcePlan.md AB2).
+        Copied=EveId.Parse("fixture:copied"),CopiedRecovery=EveId.Parse("fixture:copied_recovery");
     public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
@@ -17,9 +19,12 @@ public sealed class PNSkillBindingFixtureModule:EveIContentModule,EveIContentFin
         entry["categoryIds"]=new JArray("base:attack","base:skill");entry["affectedByAttackSpeed"]=false;
         hub.Skills.Register(new EveSkillDefinition(Entry,entry));
         hub.Get<PNSkillBehaviorDefinition>().Register(new PNSkillBehaviorDefinition(Behavior,Behavior,c=>new PNSkillChargeFixture(c)));
-        foreach(var id in new[]{Profile,Hybrid,EveId.Parse("fixture:death_reset")})hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(id,Entry,Behavior,
+        foreach(var id in new[]{Profile,Hybrid})hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(id,Entry,Behavior,
             input:new PlayerSkillInputConfig{CanTap=false,HoldMode=PlayerSkillHoldMode.Hold,HoldDuration=.1f},
-            actionDataIds:new[]{PNGameplayContentModule.PlayerDash},abilities:new[]{new PNAbilitySettings{Id=Recovery.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=2,InitialAmount=2,Cooldown=3,Clock=PNAbilityClock.Game,ShowInUI=true}.Create()},resetAbilitiesOnDeath:id.Path=="death_reset"));
+            actionDataIds:new[]{PNGameplayContentModule.PlayerDash},abilities:new[]{new PNAbilitySettings{Id=Recovery.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=2,InitialAmount=2,Cooldown=3,Clock=PNAbilityClock.Game,ShowInUI=true}.Create()},resetAbilitiesOnDeath:false));
+        hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(Copied,Entry,Behavior,new JObject{["recovery"]=CopiedRecovery.ToString()},
+            new PlayerSkillInputConfig{CanTap=false,HoldMode=PlayerSkillHoldMode.Hold,HoldDuration=.1f},actionDataIds:new[]{PNGameplayContentModule.PlayerDash},
+            abilities:new[]{new PNAbilitySettings{Id=CopiedRecovery.ToString(),Kind=PNAbilityKind.Cooldown,Maximum=1,InitialAmount=1,Cooldown=30,Clock=PNAbilityClock.Game,ShowInUI=true,Scope=PNBuffInstanceScope.Source}.Create()},resetAbilitiesOnDeath:true));
         // The same charge behavior, taking the Skill slot's presses while it runs (Docs/SkillSlotBorrowPlan.md).
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(Borrow,Entry,Behavior,
             input:new PlayerSkillInputConfig{CanTap=false,HoldMode=PlayerSkillHoldMode.Hold,HoldDuration=.1f},
@@ -53,7 +58,7 @@ public sealed class PNSkillChargeFixture:PNSkillBehavior
         if(input.Phase==PNSkillInputPhase.Started){InputStarts++;charging=true;return;}
         if(input.Phase==PNSkillInputPhase.Canceled){charging=false;return;}
         if(!charging||action!=null)return;
-        var recovery=context.Abilities.GetCooldown(PNSkillBindingFixtureModule.Recovery);
+        var recovery=context.Abilities.GetCooldown(context.Profile.Data?["recovery"] is JToken id?EveId.Parse(id.Value<string>()):PNSkillBindingFixtureModule.Recovery);
         if(!recovery.CanConsume()||!context.TryBegin())return;
         charging=false;
         try

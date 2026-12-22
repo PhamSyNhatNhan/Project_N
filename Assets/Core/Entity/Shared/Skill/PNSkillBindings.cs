@@ -9,9 +9,11 @@ public sealed class PNSkillOverrideRequest
     public int Priority {get;}
     public PNSkillTransition ApplyTransition {get;}
     public PNSkillTransition ReleaseTransition {get;}
+    // The item copy that brings these profiles (null: none is named). Their Abilities with `scope: Source` count for that copy (Docs/AbilitySourcePlan.md 2.3).
+    public string Source {get;}
     public PNSkillOverrideRequest(IEnumerable<KeyValuePair<EveId,EveId>> slots,int priority=0,
-        PNSkillTransition apply=PNSkillTransition.FinishCurrent,PNSkillTransition release=PNSkillTransition.FinishCurrent)
-    {Slots=new PNSkillBaseBindings(EveId.Parse("project_n:request"),slots).Slots;if(Slots.Count==0||!Enum.IsDefined(typeof(PNSkillTransition),apply)||!Enum.IsDefined(typeof(PNSkillTransition),release))throw new ArgumentException("Invalid override request.");Priority=priority;ApplyTransition=apply;ReleaseTransition=release;}
+        PNSkillTransition apply=PNSkillTransition.FinishCurrent,PNSkillTransition release=PNSkillTransition.FinishCurrent,string source=null)
+    {Source=source==null?null:source.Length!=0?PNAbilityCollection.RequireSource(source):throw new ArgumentException("An override's source is a name or null.");Slots=new PNSkillBaseBindings(EveId.Parse("project_n:request"),slots).Slots;if(Slots.Count==0||!Enum.IsDefined(typeof(PNSkillTransition),apply)||!Enum.IsDefined(typeof(PNSkillTransition),release))throw new ArgumentException("Invalid override request.");Priority=priority;ApplyTransition=apply;ReleaseTransition=release;}
 }
 public enum PNSkillBindingReceiptStatus { Pending, Applied, Failed }
 public sealed class PNSkillBindingReceipt
@@ -46,8 +48,10 @@ public sealed class PNSkillBindingChange
     public IReadOnlyDictionary<EveId,EveId> Previous {get;}
     public IReadOnlyDictionary<EveId,EveId> Current {get;}
     public PNSkillTransition Transition {get;}
-    internal PNSkillBindingChange(long revision,IDictionary<EveId,EveId> previous,IDictionary<EveId,EveId> current,PNSkillTransition transition)
-    {Revision=revision;Previous=Freeze(previous);Current=Freeze(current);Transition=transition;}
+    // The slots that changed: another profile, or the same profile brought by another item copy.
+    public IReadOnlyCollection<EveId> ChangedSlots {get;}
+    internal PNSkillBindingChange(long revision,IDictionary<EveId,EveId> previous,IDictionary<EveId,EveId> current,PNSkillTransition transition,IEnumerable<EveId> otherCopies=null)
+    {ChangedSlots=Array.AsReadOnly(previous.Keys.Where(slot=>!current.TryGetValue(slot,out var now)||now!=previous[slot]).Union(otherCopies??Array.Empty<EveId>()).ToArray());Revision=revision;Previous=Freeze(previous);Current=Freeze(current);Transition=transition;}
     private static IReadOnlyDictionary<EveId,EveId> Freeze(IDictionary<EveId,EveId> values)=>new System.Collections.ObjectModel.ReadOnlyDictionary<EveId,EveId>(new Dictionary<EveId,EveId>(values));
 }
 // Resolver owns selection only. Gameplay execution remains in PNSkill/behavior.
@@ -55,6 +59,8 @@ public sealed class PNSkillBindingState:IDisposable
 {
     private readonly Dictionary<EveId,EveId> bases;
     private Dictionary<EveId,EveId> current;
+    // Slots brought by a named item copy, with the order of the override that names it (a later one wins where two bring the same Ability).
+    private Dictionary<EveId,(string Source,int Order)> sources=new Dictionary<EveId,(string,int)>();
     private readonly List<PNSkillBindingLease> leases=new List<PNSkillBindingLease>();
     private readonly Queue<(Action Run,Action<Exception> Abort)> pending=new Queue<(Action,Action<Exception>)>();
     private readonly Func<bool> authority;
@@ -69,6 +75,9 @@ public sealed class PNSkillBindingState:IDisposable
     public event Action<Exception> Failed;
     public IReadOnlyDictionary<EveId,EveId> Snapshot()=>new System.Collections.ObjectModel.ReadOnlyDictionary<EveId,EveId>(new Dictionary<EveId,EveId>(current));
     public bool TryGet(EveId slot,out EveId profile)=>current.TryGetValue(slot,out profile);
+    // The item copy the slot's profile comes from; false for the body's own.
+    public bool TryGetSource(EveId slot,out string source,out int order)
+    {bool found=sources.TryGetValue(slot,out var value);source=found?value.Source:"";order=found?value.Order:-1;return found;}
     public PNSkillBindingState(IEnumerable<KeyValuePair<EveId,EveId>> slots,Action<EveId> validate,Func<bool> authority=null,Action<IReadOnlyDictionary<EveId,EveId>> prepare=null)
     {this.prepare=prepare;bases=new Dictionary<EveId,EveId>();this.validate=validate??throw new ArgumentNullException(nameof(validate));this.authority=authority??(()=>true);foreach(var pair in slots){this.validate(pair.Value);bases.Add(pair.Key,pair.Value);}this.prepare?.Invoke(bases);current=new Dictionary<EveId,EveId>(bases);}
     public PNSkillBindingReceipt AcquireOverride(string owner,PNSkillOverrideRequest request)
@@ -98,9 +107,17 @@ public sealed class PNSkillBindingState:IDisposable
     private void Publish(PNSkillTransition transition)
     {
         var selected=new Dictionary<EveId,EveId>(bases);
-        foreach(var lease in leases.Where(x=>x.IsActive).OrderBy(x=>x.Request.Priority).ThenBy(x=>x.Sequence))foreach(var pair in lease.Request.Slots)selected[pair.Key]=pair.Value;
-        if(selected.All(x=>current.TryGetValue(x.Key,out var value)&&value==x.Value))return;
-        var previous=current;current=selected;var change=new PNSkillBindingChange(checked(++Revision),previous,current,transition);
+        var named=new Dictionary<EveId,(string Source,int Order)>();int order=0;
+        foreach(var lease in leases.Where(x=>x.IsActive).OrderBy(x=>x.Request.Priority).ThenBy(x=>x.Sequence))
+        {
+            // An override that names no copy (a state that changes a button) leaves the slot to the copy it had.
+            foreach(var pair in lease.Request.Slots){selected[pair.Key]=pair.Value;if(lease.Request.Source!=null)named[pair.Key]=(lease.Request.Source,order);}
+            order++;
+        }
+        string Copy(Dictionary<EveId,(string Source,int Order)> from,EveId slot)=>from.TryGetValue(slot,out var value)?value.Source:null;
+        var otherCopies=named.Keys.Union(sources.Keys).Where(slot=>Copy(named,slot)!=Copy(sources,slot)).ToArray();sources=named;
+        if(otherCopies.Length==0&&selected.All(x=>current.TryGetValue(x.Key,out var value)&&value==x.Value))return;
+        var previous=current;current=selected;var change=new PNSkillBindingChange(checked(++Revision),previous,current,transition,otherCopies);
         foreach(Action<PNSkillBindingChange> observer in Changed?.GetInvocationList()??Array.Empty<Delegate>())try{observer(change);}catch(Exception e){Report(e);}
     }
     private void Report(Exception error){foreach(Action<Exception> observer in Failed?.GetInvocationList()??Array.Empty<Delegate>())try{observer(error);}catch{}}
