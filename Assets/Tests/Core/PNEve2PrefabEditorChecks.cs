@@ -18,7 +18,7 @@ public static class PNEve2PrefabEditorChecks
         Check(eve2Parts.Length == eveParts.Length, "Eve 2 has the same number of components as Eve");
         Check(eve2.GetComponent<PNEve2Skill>() != null && eve2.GetComponent<PNEve2Stat>() != null, "Eve 2 carries its own skill and stat classes");
         Check(eve2.GetComponent<EveCharacterSkill>() == null && eve2.GetComponent<EveCharacterStat>() == null, "Eve 2 does not inherit Eve's skill or stat classes");
-        Check(eve2.GetComponent<PNPlayerSkill>() is PNEve2Skill && eve2.GetComponent<PNPlayerStat>() is PNEve2Stat && typeof(PNEve2Skill).BaseType == typeof(PNPlayerSkill) && typeof(PNEve2Stat).BaseType == typeof(PNPlayerStat), "they derive directly from the ordinary player skill and stat");
+        Check(eve2.GetComponent<PNPlayerSkill>() is PNEve2Skill && eve2.GetComponent<PNPlayerStat>() is PNEve2Stat && typeof(PNEve2Skill).BaseType == typeof(PNRogueliteSkill) && typeof(PNEve2Stat).BaseType == typeof(PNPlayerStat), "they derive directly from the ordinary player skill and stat");
         Check(new SerializedObject(eve2.GetComponent<PNEve2Stat>()).FindProperty("characterId").stringValue == "project_n:eve_2" && new SerializedObject(eve2.GetComponent<PNEve2Skill>()).FindProperty("characterId").stringValue == "project_n:eve_2", "both components point at the project_n:eve_2 character");
         Check(eve.GetComponent<PNEve2Skill>() == null && eve.GetComponent<PNEve2Stat>() == null, "the Eve prefab is untouched");
         Check(eve2.GetComponents<PNPlayerSkill>().Length == 1 && eve2.GetComponents<PNPlayerStat>().Length == 1, "one skill and one stat component, not two");

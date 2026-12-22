@@ -51,11 +51,12 @@ public sealed class PNSparklePlayReview : MonoBehaviour
         oldSettings=InputSystem.settings;oldFlags=oldSettings.hideFlags;if(oldFlags==HideFlags.HideAndDontSave)oldSettings.hideFlags=HideFlags.DontSave;
         settings=Instantiate(oldSettings);InputSystem.settings=settings;settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;
         settings.editorInputBehaviorInPlayMode=InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
-        foreach(var skill in FindObjectsByType<PNPlayerSkill>(FindObjectsSortMode.None))
+        foreach(var skill in FindObjectsByType<PNRogueliteSkill>(FindObjectsSortMode.None))
             foreach(var action in new[]{skill.PC.Controller.Attack,skill.PC.Controller.Skill,skill.PC.Controller.Ulti,skill.PC.Controller.Dash,skill.PC.Controller.Burst})
                 if(action.enabled){enabledActions.Add(action);action.Disable();}
         fixture=SceneManager.CreateScene("Disposable shimmer fixture");var obj=new GameObject("Shimmer fixture player");obj.SetActive(false);SceneManager.MoveGameObjectToScene(obj,fixture);
-        obj.AddComponent<EveEntityIdentity>().Assign(new EveEntityId(998771),EveId.Parse("project_n:eve"),90771);
+        // The HUD shows only entities of the local world.
+        var identity=obj.AddComponent<EveEntityIdentity>();identity.Assign(new EveEntityId(998771),EveId.Parse("project_n:eve"),90771);if(PNLocalWorldContext.Current?.World!=null)identity.BindWorld(PNLocalWorldContext.Current.World,"test:sparkle");
         obj.AddComponent<PNAbilityManager>();stat=obj.AddComponent<PNPlayerStat>().AsPlayer();obj.AddComponent<EveEntityLoader>().Load(EveRegistrySession.Current);obj.SetActive(true);
         stat.SetCurrent(PNContentIds.Health,stat.GetMax(PNContentIds.Health));
         ui.LocalOwnerId=90771;ui.LocalPlayerId=stat.EntityId;ui.ShowMobileControls=true;ui.SetTestExpanded(false);Time.timeScale=1;ui.RefreshUI();
@@ -94,7 +95,7 @@ public sealed class PNSparklePlayReview : MonoBehaviour
         stat.SetCurrent(PNContentIds.Health,max*.2);ui.RefreshUI();ui.CloseMenu();yield return new WaitForSecondsRealtime(.7f);
         Check(Count("healthSparkles")==0,"HP changes under menu do not replay burst after close");
         ui.LocalPlayerId=previousPlayer;ui.LocalOwnerId=previousOwner;ui.RefreshUI();Check(Count("healthSparkles")==0,"Switching HUD entity establishes baseline without burst");
-        ui.enabled=false;yield return null;ui.enabled=true;ui.RefreshUI();yield return new WaitForSecondsRealtime(.2f);
+        ui.enabled=false;yield return null;ui.enabled=true;ui.Bind(EveRegistrySession.Context);ui.RefreshUI();yield return new WaitForSecondsRealtime(.2f);
         Check(ui.HudRoot.Q("hud-avatar-sparkles").childCount==28 && Count("avatarSparkles")==0,"Disable/rebuild creates one clean fixed pool");
         Check(Resources.FindObjectsOfTypeAll<Texture2D>().Count(t=>t.name=="Sparkle filled blur" || t.name=="Sparkle hollow blur")==2,"Disable/rebuild releases old blur masks without texture leaks");
         Status="PASS "+checks+" native UI sparkle checks";

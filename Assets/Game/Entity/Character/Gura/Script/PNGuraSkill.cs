@@ -10,7 +10,7 @@ using UnityEngine;
 //     it raises the next-strike flag (the next Attack press is the third strike). Death takes every Ability of her moveset back to its start (the coat gives no flag). The states are Ability state, so the flag and the coat follow the entity on every machine.
 // VI: Class skill rieng cua Gura: moi o la binding dang ky; Dash dung logic chung voi du lieu Dash cua Gura. Tap = Dash thuong; giu = Dash mot lan + ao nuoc den khi buong (toi da theo thoi luong), ao tat moi cap co.
 [DisallowMultipleComponent]
-public class PNGuraSkill : PNPlayerSkill
+public class PNGuraSkill : PNRogueliteSkill
 {
     protected override bool UsesCharacterBindings => true;
     protected override EveId PlayerDashSkillId => PNGuraContent.DashSkill;

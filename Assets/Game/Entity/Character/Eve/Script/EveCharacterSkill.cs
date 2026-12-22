@@ -8,7 +8,7 @@ using UnityEngine;
 #if UNITY_5_3_OR_NEWER
 [DefaultExecutionOrder(100)]
 #endif
-public partial class EveCharacterSkill : PNPlayerSkill
+public partial class EveCharacterSkill : PNRogueliteSkill
 {
     private EveSweepAction attack;
 

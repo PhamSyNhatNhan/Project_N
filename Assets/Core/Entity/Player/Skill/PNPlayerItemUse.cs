@@ -9,6 +9,8 @@ using EveEngine;
 public partial class PNPlayerSkill
 {
     public static readonly EveId ItemUseSkillId = EveId.Parse("project_n:player_use_item");
+    public override IEnumerable<EveId> BuiltInSkillIds => new[] { ItemUseSkillId };
+    public override IEnumerable<Type> Dependencies => new[] { typeof(PNAbilityManager), typeof(PNStat), typeof(PNControlManager) };
     private Func<PNSkillActionContext, bool> itemUseComplete;
     private Action<bool> itemUseEnded;
     private PNCastTrack itemUseTrack;
@@ -23,7 +25,7 @@ public partial class PNPlayerSkill
     {
         if (complete == null) throw new ArgumentNullException(nameof(complete));
         if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0f) throw new ArgumentOutOfRangeException(nameof(seconds));
-        if (!HasGameplayAuthority || !isActiveAndEnabled || !IsReady || IsUsingItem || IsDashing || CurrentInvocation != null) return false;
+        if (!HasGameplayAuthority || !isActiveAndEnabled || !IsReady || IsUsingItem || BuiltInSkillBusy || CurrentInvocation != null) return false;
         if (!CanActivateSkill(ItemUseSkillId)) return false;
         BeginActivation(ItemUseSkillId);
         itemUseComplete = complete; itemUseEnded = ended; itemUseTime = itemUseLeft = seconds;

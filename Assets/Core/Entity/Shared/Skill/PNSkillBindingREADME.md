@@ -29,7 +29,7 @@ SelectionChanged và context.SelectionResources dành cho subscription/effect ch
 được chọn; deselect trả scope này trong khi cast FinishCurrent vẫn giữ owner riêng. SlotId
 được cung cấp trong context; Resources giữ tài nguyên thuộc toàn lifetime behavior.
 
-Mod không cần EveCharacterSkill. PNPlayerSkill có Dash fallback. Subclass chọn character
+Mod không cần EveCharacterSkill. PNRogueliteSkill có Dash fallback. Subclass chọn character
 mapping bằng UsesCharacterBindings=true. Eve dùng adapter với moveset context chung.
 
 Legacy shared-player Dash profile dành cho shared Dash implementation; Eve dùng profile

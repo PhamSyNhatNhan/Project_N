@@ -210,7 +210,7 @@ namespace ProjectN.Coop.Tests
                     log("cut-to-owner",new{before});
                     yield return Wait(()=>(bool)Read(view,"Prepared")&&Read(view,"Active").ToString()=="Host"&&(uint)Read(state,"ClockRequest")>before&&subject.MovementBaselineApplied&&!subject.MovementHeld,"same-binding Presentation to Host cut and actual owner recovery");
                     Mark("client1-view-observer-host-pass");log("cut-owner-prepared",new{request=Read(state,"ClockRequest")});
-                    var skill=subject.GetComponent<PNPlayerSkill>();var remote=subject.GetComponent<PNSkillRemoteInput>();
+                    var skill=subject.GetComponent<PNRogueliteSkill>();var remote=subject.GetComponent<PNSkillRemoteInput>();
                     yield return Wait(()=>skill.CanInput&&skill.PC.Controller.Dash.enabled&&skill.DashRecovery.Current>0,"actual InputActions after role cut");
                     var background=InputSystem.settings.backgroundBehavior;
                     InputSystem.settings.backgroundBehavior=InputSettings.BackgroundBehavior.IgnoreFocus;

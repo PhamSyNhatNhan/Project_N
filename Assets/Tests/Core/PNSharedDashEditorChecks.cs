@@ -7,7 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-public class PNSharedDashEditorProbe : PNPlayerSkill
+public class PNSharedDashEditorProbe : PNRogueliteSkill
 {
     public void TickDash(float delta)=>AdvancePlayerDash(delta);
     public void InitializeInput()=>Awake();

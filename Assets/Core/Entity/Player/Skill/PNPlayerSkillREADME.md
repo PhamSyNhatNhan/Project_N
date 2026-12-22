@@ -3,7 +3,21 @@
 Rules75: [binding override](../../Shared/Skill/PNSkillBindingREADME.md) routes semantic
 input to the chosen behavior. Profile owns interaction; changed action requires neutral.
 
-`PNPlayerSkill : PNSkill` giữ khung input PlayerSkill gốc cho Attack, Skill, Ulti,
+## Two classes (2026-12-22, `Docs/SandboxControlsPlan.md` SC1)
+
+- `PNPlayerSkill` (abstract) is what every player-driven body shares, whatever its buttons are: when it may take
+  input, the menu block, one InputAction per slot that goes to the slot's binding, slots closed for a while, layout
+  keys, the aim point, using an item, and the order everything advances in. It names no button.
+- `PNRogueliteSkill : PNPlayerSkill` is the five buttons, the shared Dash and the overridable input hooks below. Every
+  playable character's skill class derives from this one. The sandbox gets a class of its own in SC2.
+- Code outside asks the base: `Slots`, `ActionOf(slot)` (null before the input exists or for a slot the body does not
+  have), `HasHeldMenuInput`. `PC` and the five configs exist on `PNRogueliteSkill` only.
+- A subclass of the base answers `Slots`, `ActionOf`, `InputConfigOf`, `HasInput`, `CreateInput`, `DisposeInput`,
+  `DefaultBindings`, and may add built-in skills through `LoadBuiltInSkills`, `UnloadBuiltInSkills`,
+  `CancelBuiltInSkills`, `AdvanceBuiltInSkills(delta, predicted)`, `BuiltInSkillBusy` (an item is not used meanwhile),
+  `BuiltInSkillIds`. The prefabs serialize the five configs by field name: do not rename them.
+
+`PNRogueliteSkill` giữ khung input PlayerSkill gốc cho Attack, Skill, Ulti,
 Dash, Burst. Vòng đời input và vòng đời Action độc lập. Hook mặc định rỗng;
 skill nhân vật tự override để nối tới Action. Không tự chuyển trạng thái Action,
 không thêm combo/cooldown hoặc dependency Move.

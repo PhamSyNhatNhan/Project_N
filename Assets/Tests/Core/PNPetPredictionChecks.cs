@@ -80,6 +80,7 @@ public static class PNPetPredictionChecks
         try
         {
             EveRegistrySession.Begin(); EveRegistrySession.Start(hub, EveSessionRole.Client, EveContentCompatibility.Create(hub, docs, "test:g7_pet"));
+            PNAbilityOwnerFixture.Attach();
             typeof(EveSessionContext).GetMethod("AdmitLocalOwner", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(EveRegistrySession.Context, new object[] { owner });
             var areaRoot = new GameObject("g7 area manager"); SceneManager.MoveGameObjectToScene(areaRoot, scene); areaRoot.AddComponent<PNAreaManager>().Initialize(EveRegistrySession.Context);
             var actor = new GameObject("g7 client Eve 2"); actor.SetActive(false); SceneManager.MoveGameObjectToScene(actor, scene); actor.layer = PNLayers.Player;
@@ -90,7 +91,7 @@ public static class PNPetPredictionChecks
             var view = actor.AddComponent<PNSkillOwnerView>(); var remote = actor.AddComponent<PNSkillRemoteInput>();
             service.RegisterObject(target, skill); view.OnBound(service, target); remote.OnBound(service, target);
             var bindings = new JObject { [PNSkillSlots.Attack.ToString()] = PNSummonGameplayContent.Eve2SlashProfile.ToString(), [PNSkillSlots.Skill.ToString()] = PNSummonGameplayContent.Eve2PetProfile.ToString(),[PNSkillSlots.Dash.ToString()] = "project_n:binding_player_dash" };
-            service.ReceiveState(target, PNSkillOwnerView.State, 1, 1, new JObject { ["a"] = new JArray(), ["b"] = bindings });
+            service.ReceiveState(target, PNSkillOwnerView.State, 2, 1, PNAbilityOwnerFixture.Image(view, new JObject { ["a"] = new JArray(), ["b"] = bindings }));
             long rev = 10; void Refuse(long refusedKey) { service.ReceiveState(target, PNSkillRemoteInput.ResultState, 1, (ulong)(++rev), new JObject { ["ack"] = 0, ["p"] = 0, ["rej"] = new JArray((object)new JArray(refusedKey, "declined")) }); }
             var replicaAbilities = actor.GetComponent<PNAbilityManager>().Abilities; int Charges() { var items = replicaAbilities.CaptureReplica(); foreach (var item in items) if (item.Id == PNSummonGameplayContent.Eve2PetReady) return item.Amount; throw new Exception("the replica has no pet cooldown; it holds: " + string.Join(", ", items.Select(x => x.Id.ToString()))); }
             Check(remote.IsActive, "the client Eve 2 is bound");

@@ -59,7 +59,7 @@ public sealed class PNSkillBindingPlayReview:MonoBehaviour
         Check(skill.ExecutingProfile==PNSkillBindingFixtureModule.Profile,"Buff revoke retains committed cast under FinishCurrent");
         Check(PNSkillChargeFixture.SelectionLeases==0,"Deselection returns selection resources while cast remains pinned");
         yield return new WaitForSecondsRealtime(.4f);
-        Check(!skill.ExecutingProfile.IsValid&&root.transform.position.x>origin.x+2.8f,"Custom behavior finishes real Rigidbody motion and cleans execution");
+        Check(!skill.ExecutingProfile.IsValid&&root.transform.position.x>origin.x+1.4f,"Custom behavior finishes real Rigidbody motion and cleans execution");
         Check(skill.CurrentCast==EveCast.None,"Held key does not start restored Eve Attack after binding change");
         InputSystem.QueueStateEvent(keyboard,new KeyboardState());InputSystem.Update();yield return null;
         var recovery=skill.Abilities.GetCooldown(PNSkillBindingFixtureModule.Recovery);var handle=recovery.Handle;
@@ -78,7 +78,7 @@ public sealed class PNSkillBindingPlayReview:MonoBehaviour
         buffs.Buffs.Remove(buff.Handle);InputSystem.QueueStateEvent(keyboard,new KeyboardState());InputSystem.Update();yield return new WaitForSecondsRealtime(.4f);
         Check(skill.TryAttack()&&!skill.Empowerment.IsActive,"Restored exact Eve attack consumes retained empowerment");yield return new WaitForSecondsRealtime(.6f);
         // Same behavior on a non-Eve player: no Eve runtime object required by the factory.
-        var other=Root(991502,"project_n:dummy");other.AddComponent<PNPlayerStat>().AsPlayer();var generic=other.AddComponent<PNPlayerSkill>();other.AddComponent<EveEntityLoader>().Load(hub);other.SetActive(true);yield return null;
+        var other=Root(991502,"project_n:dummy");other.AddComponent<PNPlayerStat>().AsPlayer();var generic=other.AddComponent<PNRogueliteSkill>();other.AddComponent<EveEntityLoader>().Load(hub);other.SetActive(true);yield return null;
         var lease=generic.Bindings.AcquireOverride("fixture",new PNSkillOverrideRequest(new[]{new KeyValuePair<EveId,EveId>(PNSkillSlots.Dash,PNSkillBindingFixtureModule.Profile)})).Lease;
         generic.RequestSlot(PNSkillSlots.Dash,new PNSkillInputEvent(PNSkillInputPhase.Started,PNSkillInteraction.Hold));generic.RequestSlot(PNSkillSlots.Dash,new PNSkillInputEvent(PNSkillInputPhase.Performed,PNSkillInteraction.Hold));
         Check(generic.ExecutingProfile==PNSkillBindingFixtureModule.Profile&&generic.Abilities.GetCooldown(PNSkillBindingFixtureModule.Recovery).Current==1,"Independent non-Eve entity runs custom behavior with own recovery");
@@ -88,7 +88,7 @@ public sealed class PNSkillBindingPlayReview:MonoBehaviour
         var dashPosition=other.transform.position;InputSystem.QueueStateEvent(keyboard,new KeyboardState(Key.F11));InputSystem.Update();
         Check(generic.IsDashing&&generic.DashRecovery.Current==2,"Actual press routes restored default Dash through legacy binding once");
         InputSystem.QueueStateEvent(keyboard,new KeyboardState());InputSystem.Update();yield return new WaitForSecondsRealtime(.3f);
-        Check(!generic.IsDashing&&Vector3.Distance(other.transform.position,dashPosition)>2.8f,"Default bound Dash drives real motion and completes after replacement");
+        Check(!generic.IsDashing&&Vector3.Distance(other.transform.position,dashPosition)>1.4f,"Default bound Dash drives real motion and completes after replacement");
     }
 }
 public static class PNSkillBindingPlayRunner

@@ -86,10 +86,10 @@ public sealed class PNRoomFlow
         return output;
     }
 
-    // Every player of the room is dead.
+    // Every player of the room is dead. A cleared room counts too (a shop, a rest room, the wait at the gates): the dead cannot take a gate, so the run would never end.
     public IReadOnlyList<PNRoomCommand> AllPlayersDead()
     {
-        if (Phase != PNRoomPhase.Waiting && Phase != PNRoomPhase.Countdown && Phase != PNRoomPhase.Combat) return None;
+        if (Phase != PNRoomPhase.Waiting && Phase != PNRoomPhase.Countdown && Phase != PNRoomPhase.Combat && Phase != PNRoomPhase.Cleared) return None;
         Phase = PNRoomPhase.Defeated;
         return new[] { new PNRoomCommand(PNRoomCommandKind.Defeat) };
     }

@@ -22,7 +22,8 @@ internal sealed class PNPcControls : IDisposable
     private readonly PNSparkleGlyph centreStar;
     private readonly Slot[] slots=new Slot[5];
     private bool disposed;
-    private PNPlayerSkillControls boundControls;
+    // One of the body's actions: another one means another body, or a body that made its input again.
+    private InputAction boundInput;
     internal PNPcControls(PNUiRuntime owner,VisualElement host)
     {
         this.owner=owner;
@@ -63,19 +64,18 @@ internal sealed class PNPcControls : IDisposable
     internal void Refresh(PNStat player)
     {
         if(disposed)return;
-        var skill=player!=null?player.GetComponent<PNPlayerSkill>():null;var actions=skill?.PC?.Controller;
-        if(!ReferenceEquals(boundControls,skill?.PC)){Reset();boundControls=skill?.PC;}
+        var skill=player!=null?player.GetComponent<PNPlayerSkill>():null;var input=skill!=null&&skill.Slots.Count>0?skill.ActionOf(skill.Slots[0]):null;
+        if(!ReferenceEquals(boundInput,input)){Reset();boundInput=input;}
         bool dead=PNVitals.TryRead(player,PNContentIds.Health,out _,out _,out var isDead)&&isDead;
         bool show=PNSettingsService.Current.ShowPcControls&&!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)&&!owner.ShowMobileControls&&
-            player!=null&&actions!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.BagOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
+            player!=null&&input!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.BagOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
         bool labels=PNSettingsService.Current.ShowPcBindingLabels;
         for(int i=0;i<slots.Length;i++)
         {
             // A control layout hides the slots it takes away; a slot that became a command button shows that button's key.
             var slotId=PNSkillSlots.Player[i];bool shown=owner.Controls==null||owner.Controls.Shows(slotId);
             slots[i].Button.style.display=shown?DisplayStyle.Flex:DisplayStyle.None;slots[i].Key.style.display=shown&&labels?DisplayStyle.Flex:DisplayStyle.None;
-            InputAction action=actions==null?null:i==0?actions.Attack:i==1?actions.Skill:i==2?actions.Ulti:i==3?actions.Dash:actions.Burst;
-            slots[i].Binding.Bind(owner.Controls?.ActionFor(slotId)??action);
+            slots[i].Binding.Bind(owner.Controls?.ActionFor(slotId)??(skill!=null?skill.ActionOf(slotId):null));
         }
         root.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
         if(!show){Reset();return;}
@@ -103,7 +103,7 @@ internal sealed class PNPcControls : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;PNSettingsService.Changed-=ApplyStyle;PNMobileStyleCatalog.Changed-=ApplyStyle;InputSystem.onActionChange-=ActionChanged;
-        Reset();boundControls=null;foreach(var slot in slots)slot.Binding.Bind(null);root.RemoveFromHierarchy();
+        Reset();boundInput=null;foreach(var slot in slots)slot.Binding.Bind(null);root.RemoveFromHierarchy();
     }
 }
 #endif

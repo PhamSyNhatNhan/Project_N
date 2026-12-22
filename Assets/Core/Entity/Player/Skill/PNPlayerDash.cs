@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -19,11 +20,18 @@ public sealed class PNPlayerDashSettings
 }
 // EN: Shared player logic uses pre-registered Dash content; every entity owns its charges.
 // VI: Logic player dùng dữ liệu Dash đăng ký sẵn; mỗi entity giữ lượng hồi riêng.
-public partial class PNPlayerSkill
+public partial class PNRogueliteSkill
 {
     protected virtual EveId PlayerDashSkillId => EveId.Parse("base:player_dash");
-    public override IEnumerable<EveId> BuiltInSkillIds => new[]{PlayerDashSkillId,ItemUseSkillId};
-    public override IEnumerable<Type> Dependencies => new[]{typeof(PNAbilityManager),typeof(PNStat),typeof(PNControlManager)};
+    protected virtual EveId DefaultDashBindingProfile => EveId.Parse("project_n:binding_player_dash");
+    protected override IEnumerable<KeyValuePair<EveId,EveId>> DefaultBindings => new[]{new KeyValuePair<EveId,EveId>(PNSkillSlots.Dash,DefaultDashBindingProfile)};
+    public override IEnumerable<EveId> BuiltInSkillIds => new[]{PlayerDashSkillId}.Concat(base.BuiltInSkillIds);
+    protected override void LoadBuiltInSkills() => LoadPlayerDash();
+    protected override void UnloadBuiltInSkills() => UnloadPlayerDash();
+    protected override void CancelBuiltInSkills() => CancelPlayerDash();
+    protected override void AdvanceBuiltInSkills(float delta,bool predicted){if(!predicted||IsPredictingDash)AdvancePlayerDash(delta);}
+    protected override bool BuiltInSkillBusy => IsDashing;
+    protected override bool LegacyBindingBusy => IsDashing;
     public PNPlayerDashSettings DashSettings { get; private set; }
     public PNAbilityCooldown DashRecovery { get; private set; }
     public bool IsDashing => playerDash!=null;
@@ -33,13 +41,12 @@ public partial class PNPlayerSkill
     private PNSkillActionContext playerDashContext;
     private PNStat playerDashStats;
     private PNAbilityCollection playerDashAbilities;
-    private EveTimeScale playerDashClock;
     private double playerDashCdr=double.NaN;
     private void LoadPlayerDash()
     {
         DashSettings=PNPlayerDashSettings.Parse(GetData(PlayerDashSkillId));
         playerDashAbilities=Abilities;DashRecovery=playerDashAbilities.GetCooldown(DashSettings.RecoveryId);
-        playerDashStats=GetComponent<PNStat>();playerDashClock=GetComponent<EveTimeScale>();
+        playerDashStats=GetComponent<PNStat>();
         if(playerDashStats==null || !playerDashStats.IsInitialized)throw new InvalidOperationException("Player Dash needs initialized stats.");
         playerDashStats.Died+=OnPlayerDashDeath;playerDashAbilities.Changed+=OnPlayerDashAbilityChange;
         SyncPlayerDashCooldown();
@@ -150,12 +157,6 @@ public partial class PNPlayerSkill
     {
         CancelPlayerDash();if(playerDashStats!=null)playerDashStats.Died-=OnPlayerDashDeath;
         if(playerDashAbilities!=null)playerDashAbilities.Changed-=OnPlayerDashAbilityChange;
-        playerDashAbilities=null;playerDashStats=null;playerDashClock=null;playerDashCdr=double.NaN;DashRecovery=null;DashSettings=null;
-    }
-    protected override void Update()
-    {
-        if(!HasGameplayAuthority){if(IsPredictingDash)AdvancePlayerDash(playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime);AdvancePredictedBindings(playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime);return;}
-        var delta = playerDashClock!=null&&playerDashClock.isActiveAndEnabled?playerDashClock.DeltaTime:Time.deltaTime;
-        AdvanceAuxiliaryEffects(delta); AdvancePlayerDash(delta); AdvanceItemUse(delta); AdvanceBindings(delta);
+        playerDashAbilities=null;playerDashStats=null;playerDashCdr=double.NaN;DashRecovery=null;DashSettings=null;
     }
 }

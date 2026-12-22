@@ -102,7 +102,7 @@ namespace ProjectN.Coop.Tests
                             if(owner&&phase=="normal"&&!inputGuess&&view.Prepared&&abilities.GetCooldown(Ids[0]).CooldownRemaining>0)
                             {
                                 // Real binding input remains immediate while timed authority rows reconcile.
-                                var skill=subject.GetComponent<PNPlayerSkill>(); var remote=subject.GetComponent<PNSkillRemoteInput>();
+                                var skill=subject.GetComponent<PNRogueliteSkill>(); var remote=subject.GetComponent<PNSkillRemoteInput>();
                                 if(!skill.PC.Controller.Dash.enabled)throw new Exception("T4 ready image did not arm Keyboard InputAction");
                                 if(inputStep==0)
                                 {

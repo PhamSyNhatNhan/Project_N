@@ -16,7 +16,8 @@ internal sealed class PNControlButtons : IDisposable
     private readonly PNUiRuntime owner;
     private readonly List<(PNControlButton Button, InputAction Action)> actions = new List<(PNControlButton, InputAction)>();
     private PNControlLayoutDefinition built;
-    private PNPlayerSkillControls builtFor;
+    // The body and one of its actions: a body that made its input again has new actions.
+    private PNPlayerSkill builtFor; private InputAction builtInput;
     private bool listening;
     // The layout the screen shows now (null: the player's own controls).
     public PNControlLayoutDefinition Layout { get; private set; }
@@ -37,7 +38,7 @@ internal sealed class PNControlButtons : IDisposable
         var body = player != null ? player.GetComponent<EveEntityLoader>() : null;
         var skill = player != null ? player.GetComponent<PNPlayerSkill>() : null;
         Layout = game != null && game.ControlLayouts != null && body != null ? game.ControlLayouts.Applied(body) : null;
-        if (!ReferenceEquals(built, Layout) || !ReferenceEquals(builtFor, skill?.PC)) Build(Layout, skill?.PC);
+        if (!ReferenceEquals(built, Layout) || !ReferenceEquals(builtFor, skill) || !ReferenceEquals(builtInput, FirstAction(skill))) Build(Layout, skill);
         bool allowed = actions.Count > 0 && game != null && game.Sync != null && skill != null && skill.CanInput && !player.IsDead && !owner.MenuOpen && !owner.RogueModalOpen && !owner.BagOpen
             && !owner.TestExpanded && Time.timeScale > 0f && (Application.isFocused || PNBagView.IgnoreFocus);
         if (allowed != listening)
@@ -64,14 +65,15 @@ internal sealed class PNControlButtons : IDisposable
         return false;
     }
 
-    private void Build(PNControlLayoutDefinition layout, PNPlayerSkillControls controls)
+    private static InputAction FirstAction(PNPlayerSkill skill) => skill == null || skill.Slots.Count == 0 ? null : skill.ActionOf(skill.Slots[0]);
+    private void Build(PNControlLayoutDefinition layout, PNPlayerSkill skill)
     {
         Clear();
-        built = layout; builtFor = controls;
-        if (layout == null || controls == null) return;
+        built = layout; builtFor = skill; builtInput = FirstAction(skill);
+        if (layout == null || builtInput == null) return;
         foreach (var button in layout.Buttons)
         {
-            var slot = SlotAction(controls, button.Slot); if (slot == null) continue;
+            var slot = skill.ActionOf(button.Slot); if (slot == null) continue;
             var action = new InputAction("Layout " + button.Command, InputActionType.Button);
             if (button.Key != null) action.AddBinding(button.Key);
             foreach (var binding in slot.bindings)
@@ -83,16 +85,11 @@ internal sealed class PNControlButtons : IDisposable
             actions.Add((button, action));
         }
     }
-    private static InputAction SlotAction(PNPlayerSkillControls controls, EveId slot)
-    {
-        var c = controls.Controller;
-        return slot == PNSkillSlots.Attack ? c.Attack : slot == PNSkillSlots.Skill ? c.Skill : slot == PNSkillSlots.Ultimate ? c.Ulti : slot == PNSkillSlots.Dash ? c.Dash : slot == PNSkillSlots.Burst ? c.Burst : null;
-    }
     private void Clear()
     {
         foreach (var entry in actions) entry.Action.Dispose();
         actions.Clear(); listening = false;
     }
-    public void Dispose() { Clear(); built = null; builtFor = null; Layout = null; }
+    public void Dispose() { Clear(); built = null; builtFor = null; builtInput = null; Layout = null; }
 }
 #endif

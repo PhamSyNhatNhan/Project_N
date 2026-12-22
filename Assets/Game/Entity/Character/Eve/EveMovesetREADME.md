@@ -91,9 +91,9 @@ registers project_n:player_dash / base:player_dash before any entity is created.
 Default data is distance1.5, duration.16, ignoreEntities=true, three entity-owned
 PerStack charges recovering5s, Game clock, opt-in entity CDR. Compatible registry
 Action and default Dash data overrides are supported; all definitions are validated
-before entities load. The logic stays in PNPlayerSkill, not a registered skill class.
+before entities load. The logic stays in PNRogueliteSkill, not a registered skill class.
 
-PNSkill.BuiltInSkillIds lets PNPlayerSkill select registered shared content even
+PNSkill.BuiltInSkillIds lets PNRogueliteSkill select registered shared content even
 when a character has no authored skills. PNAbilityManager loads these selected
 shared Ability templates before Skill, deduplicating shared/character skill IDs.
 It still rejects duplicate Ability definitions; runtime charges are never global.
@@ -103,7 +103,7 @@ skills. Shared data is parsed per entity, never mutated at invocation time.
 Eve selects base:eve_dash with its existing eve_dash_ready Ability and JSON distance,
 duration/collision parameters; its Ability definitions are unchanged.
 Eve only supplies interruption/face/VFX callbacks: Dash can interrupt ordinary
-casts, never Ulti. PNPlayerSkill owns immediate-press Dash, movement/last movement
+casts, never Ulti. PNRogueliteSkill owns immediate-press Dash, movement/last movement
 direction, charge spending/CDR/recovery and invocation cancellation/lifecycle.
 
 Eve JSON adds eve_skill_rush, eve_empowered_rush, eve_repeat_rush,

@@ -216,7 +216,7 @@ internal sealed class PNBagView : IDisposable
 
     // The mouse's left button, or the attack button of a pad or of the phone's screen (TW6): what the press began on counts for all of them.
     private bool Swinging(PNPlayerSkill skill)
-        => !phone && !pad ? Mouse.current != null && Mouse.current.leftButton.isPressed : skill != null && skill.PC != null && skill.PC.Controller.Attack.IsPressed();
+        => !phone && !pad ? Mouse.current != null && Mouse.current.leftButton.isPressed : skill != null && skill.ActionOf(PNSkillSlots.Attack) is InputAction attack && attack.IsPressed();
 
     private bool InputAllowed => Time.timeScale > 0f && actor != null && PNLocalPlayerInput.Allows(actor);
 

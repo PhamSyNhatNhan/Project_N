@@ -56,7 +56,8 @@ public static class EveMovesetPlayModeChecks
                 System.Threading.Thread.Sleep(25);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState()); InputSystem.Update();
             }
-            Check(skill.PC.Controller.Ulti.bindings.Any(b => b.effectivePath == "<Gamepad>/rightShoulder"), "Ulti gamepad binding conflicts with Jump.");
+            // Players have no Jump input any more, so the ultimate is on the pad button every character uses (the mobile layout sends it too).
+            Check(skill.PC.Controller.Ulti.bindings.Any(b => b.effectivePath == "<Gamepad>/buttonNorth"), "Ulti is not on the gamepad's north button.");
             Tap(Key.J); Check(skill.CurrentCast == EveCast.Attack, "J Tap failed: ready=" + skill.IsReady + "; loader=" + loader.IsReady + "; trace=" + skill.InputTrace + "; enabled=" + skill.PC.Controller.Attack.enabled + "; delay=" + skill.AttackInput.RepeatDelay); skill.Tick(.4f);
             Tap(Key.U); Check(skill.CurrentCast == EveCast.Skill, "U Tap failed.");
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.K)); InputSystem.Update();

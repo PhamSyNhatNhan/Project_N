@@ -90,7 +90,7 @@ public static class PNSkillBindingDllChecks
             var root=new GameObject("DLL binding player");roots.Add(root);root.SetActive(false);
             root.AddComponent<EveEntityIdentity>().Assign(new EveEntityId(id),EveId.Parse("project_n:dummy"),0);
             root.AddComponent<DummyStat>();root.AddComponent<PNAbilityManager>();root.AddComponent<Rigidbody>().useGravity=false;
-            var skill=root.AddComponent<PNPlayerSkill>();var loader=root.AddComponent<EveEntityLoader>();loaders.Add(loader);loader.Load(hub);root.SetActive(true);return skill;
+            var skill=root.AddComponent<PNRogueliteSkill>();var loader=root.AddComponent<EveEntityLoader>();loaders.Add(loader);loader.Load(hub);root.SetActive(true);return skill;
 #else
             var skill=new PNSharedDashProbe();var loader=new EveTestLoader();loaders.Add(loader);var identity=new EveEntityIdentity();identity.Assign(new EveEntityId(id),EveId.Parse("project_n:dummy"),0);
             MonoBehaviour[] parts={skill,loader,identity,new DummyStat(),new PNAbilityManager(),new Rigidbody()};foreach(var part in parts){part.Components=parts;part.gameObject.SetActive(true);}skill.InitializeInput();loader.Load(hub);return skill;

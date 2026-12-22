@@ -248,7 +248,7 @@ namespace ProjectN.Coop.Tests
             string beforeCast=Path.Combine(folder,"client1-pre-transfer-cast");
             if(peer=="client1")
             {
-                var skill=subject.GetComponent<PNPlayerSkill>();var remote=subject.GetComponent<PNSkillRemoteInput>();
+                var skill=subject.GetComponent<PNRogueliteSkill>();var remote=subject.GetComponent<PNSkillRemoteInput>();
                 yield return WaitTime(()=>subject.GetComponent<PNSkillOwnerView>().Prepared&&skill.CanInput&&!remote.PredictionPaused,"T4 pre-transfer owner image/input");
                 skill.RequestSlot(PNSkillSlots.Dash,new PNSkillInputEvent(PNSkillInputPhase.Started,PNSkillInteraction.Tap));
                 skill.RequestSlot(PNSkillSlots.Dash,new PNSkillInputEvent(PNSkillInputPhase.Performed,PNSkillInteraction.Tap));
@@ -259,7 +259,7 @@ namespace ProjectN.Coop.Tests
             {
                 yield return WaitTime(()=>File.Exists(beforeCast),"T4 owner cast before transfer");
                 long input=long.Parse(File.ReadAllText(beforeCast),CultureInfo.InvariantCulture);
-                yield return WaitTime(()=>subject.GetComponent<PNSkillRemoteInput>().AckedKey>=input&&subject.GetComponent<PNSkill>().LastCastKey>0&&!subject.GetComponent<PNPlayerSkill>().IsDashing,"T4 authority completed pre-transfer cast");
+                yield return WaitTime(()=>subject.GetComponent<PNSkillRemoteInput>().AckedKey>=input&&subject.GetComponent<PNSkill>().LastCastKey>0&&!subject.GetComponent<PNRogueliteSkill>().IsDashing,"T4 authority completed pre-transfer cast");
                 destination=game.Worlds.Create(source.DefinitionId,Guid.Empty,1,game.Worlds.Get(source).Features.Ids);
                 yield return WaitTime(()=>destination.State==EveWorldState.Ready||destination.State==EveWorldState.Paused,"transfer destination ready");
                 File.WriteAllText(marker+".pending",destination.InstanceId.ToString());File.Move(marker+".pending",marker);
@@ -321,9 +321,9 @@ namespace ProjectN.Coop.Tests
             if(!host)yield return WaitTime(()=>manager.ClientWorldReady(source.InstanceId)&&manager.ReadWorldPresentationClock(source.InstanceId,out _) == PNClockRead.Ready,"source clock after return");
             if(peer=="client1")
             {
-                yield return WaitTime(()=>EveRegistrySession.Context.Entities.Snapshot().Any(x=>x.LoadContext.Identity.OwnerId==1&&x.LoadContext.Identity.World.InstanceId==source.InstanceId&&x.GetComponent<PNSkillOwnerView>()?.Prepared==true&&x.GetComponent<PNPlayerSkill>().CanInput&&x.GetComponent<PNPlayerSkill>().PC.Controller.Dash.enabled),"T4 owner Ability and InputActions restored after A-B-A");
+                yield return WaitTime(()=>EveRegistrySession.Context.Entities.Snapshot().Any(x=>x.LoadContext.Identity.OwnerId==1&&x.LoadContext.Identity.World.InstanceId==source.InstanceId&&x.GetComponent<PNSkillOwnerView>()?.Prepared==true&&x.GetComponent<PNRogueliteSkill>().CanInput&&x.GetComponent<PNRogueliteSkill>().PC.Controller.Dash.enabled),"T4 owner Ability and InputActions restored after A-B-A");
                 var returned=EveRegistrySession.Context.Entities.Snapshot().Single(x=>x.LoadContext.Identity.OwnerId==1&&x.LoadContext.Identity.World.InstanceId==source.InstanceId);
-                var skill=returned.GetComponent<PNPlayerSkill>();var remote=returned.GetComponent<PNSkillRemoteInput>();
+                var skill=returned.GetComponent<PNRogueliteSkill>();var remote=returned.GetComponent<PNSkillRemoteInput>();
                 yield return WaitTime(()=>!remote.PredictionPaused&&skill.DashRecovery.Current>0,"T4 post-transfer prediction enabled");
                 int count=skill.DashRecovery.Current;
                 skill.RequestSlot(PNSkillSlots.Dash,new PNSkillInputEvent(PNSkillInputPhase.Started,PNSkillInteraction.Tap));

@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using EveEngine;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 // EN: Input/time lock of the mode menu. Same behaviour as the pause menu (local owner's movement and skills gated, mobile input reset,
 //     game time frozen only in an offline session, presses made under the menu ignored until physically released) but a separate
@@ -63,26 +62,13 @@ internal sealed class PNMenuLock
         }
     }
 
-    private static bool Held_(InputAction action)
-    {
-        if (action == null) return false;
-        foreach (var control in action.controls) if (control.EvaluateMagnitude() > .2f) return true;
-        return false;
-    }
-
-    private static bool Held_(PNPlayerSkill skill)
-    {
-        var c = skill.PC?.Controller;
-        return c != null && (Held_(c.Attack) || Held_(c.Skill) || Held_(c.Ulti) || Held_(c.Dash) || Held_(c.Burst));
-    }
-
     private void Neutral()
     {
         for (int i = moves.Count - 1; i >= 0; i--)
             if (moves[i] == null || !moves[i].HasHeldMenuInput)
             { if (moves[i] != null) moves[i].MenuInputBlocked = false; moves.RemoveAt(i); }
         for (int i = skills.Count - 1; i >= 0; i--)
-            if (skills[i] == null || !Held_(skills[i]))
+            if (skills[i] == null || !skills[i].HasHeldMenuInput)
             { if (skills[i] != null) skills[i].MenuInputBlocked = false; skills.RemoveAt(i); }
     }
 

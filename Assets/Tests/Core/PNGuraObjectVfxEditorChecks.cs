@@ -990,7 +990,9 @@ public static class PNGuraObjectVfxEditorChecks
                 var dashHold = new PNSkillInputEvent(PNSkillInputPhase.Performed, PNSkillInteraction.Repeat);
                 var dashRelease = new PNSkillInputEvent(PNSkillInputPhase.Canceled, PNSkillInteraction.Repeat);
                 var abilities = gura.GetComponent<PNAbilityManager>();
-                var dashStep = typeof(PNPlayerSkill).GetMethod("AdvancePlayerDash", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                // Edit Mode runs no OnEnable, which is what resumes the Buffs of a body loaded while switched off; the coat's speed is a Buff.
+                gura.GetComponent<PNBuffManager>().Buffs.Suspend(false);
+                var dashStep = typeof(PNRogueliteSkill).GetMethod("AdvancePlayerDash", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 bool Coat() => GuraResources.IsOn(skill.Abilities, PNGuraContent.WaterCoat);
                 bool Flag() => GuraResources.IsOn(skill.Abilities, PNGuraContent.NextFour);
                 void Settle() { for (int i = 0; i < 60; i++) dashStep.Invoke(skill, new object[] { 1f / 60f }); }

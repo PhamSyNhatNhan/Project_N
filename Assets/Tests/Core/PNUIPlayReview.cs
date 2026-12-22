@@ -71,7 +71,9 @@ public sealed class PNUIPlayReview : MonoBehaviour
     private PNStat Entity(long id,bool player,Vector3 position)
     {
         var obj=Root("UI fixture "+id); obj.transform.position=position;
-        obj.AddComponent<EveEntityIdentity>().Assign(new EveEntityId(id),EveId.Parse(player?"project_n:eve":"project_n:dummy"),id);
+        // The UI shows only entities of the local world.
+        var identity=obj.AddComponent<EveEntityIdentity>(); identity.Assign(new EveEntityId(id),EveId.Parse(player?"project_n:eve":"project_n:dummy"),id);
+        if(PNLocalWorldContext.Current?.World!=null) identity.BindWorld(PNLocalWorldContext.Current.World,"test:combat_ui");
         PNStat stat=player?(PNStat)obj.AddComponent<PNPlayerStat>().AsPlayer():obj.AddComponent<PNEnemyStat>();
         if(player) obj.AddComponent<PNAbilityManager>();
         obj.AddComponent<EveEntityLoader>().Load(EveRegistrySession.Current); obj.SetActive(true);
@@ -138,7 +140,8 @@ public sealed class PNUIPlayReview : MonoBehaviour
         var stack=camera.GetUniversalAdditionalCameraData().cameraStack;
         ui.enabled=false; yield return null;
         Check(stack.Count==0 && camera.cullingMask==mask,"Disable releases owned camera and restores its layer mask");
-        ui.enabled=true; ui.ViewCamera=camera; ui.LocalOwnerId=997001; ui.LocalPlayerId=players[0].EntityId;
+        // Disabling ends the UI's binding to the session (and clears the camera and the player), so enabling alone builds nothing.
+        ui.enabled=true; ui.Bind(EveRegistrySession.Context); ui.ViewCamera=camera; ui.LocalOwnerId=997001; ui.LocalPlayerId=players[0].EntityId;
         ui.RefreshUI(); yield return null;
         Check(ui.HudPlayer==players[0] && ui.WorldCount>=2,"Reenable rebuilds UI from current entity state");
         Status="PASS "+checks+" native UI checks";

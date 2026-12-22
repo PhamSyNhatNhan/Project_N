@@ -7,7 +7,7 @@ The prototype-only descriptions below are historical. No UI/projectile added.
 ## Tiếng Việt
 
 Nhân vật Eve của bản game mới nằm tại `Assets/Game/Entity/Character/Eve`.
-`EveCharacterStat : PNPlayerStat` và `EveCharacterSkill : PNPlayerSkill` được nạp
+`EveCharacterStat : PNPlayerStat` và `EveCharacterSkill : PNRogueliteSkill` được nạp
 qua `EveEntityLoader` với định nghĩa `project_n:eve`. Script và thư mục được chuyển
 từ EveTest, giữ nguyên GUID để scene ErMode tiếp tục tham chiếu.
 

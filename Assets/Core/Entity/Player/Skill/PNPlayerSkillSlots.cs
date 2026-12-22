@@ -17,13 +17,13 @@ public partial class PNPlayerSkill
     {
         var wanted = new HashSet<EveId>(slots ?? Enumerable.Empty<EveId>());
         if (closedSlots.SetEquals(wanted)) return;
-        var changed = PNSkillSlots.Player.Where(x => closedSlots.Contains(x) != wanted.Contains(x)).ToArray();
+        var changed = Slots.Where(x => closedSlots.Contains(x) != wanted.Contains(x)).ToArray();
         closedSlots.Clear(); closedSlots.UnionWith(wanted);
         foreach (var slot in changed)
         {
-            var action = pc == null ? null : SlotAction(slot);
+            var action = ActionOf(slot);
             // Disabling ends the interaction in progress (its release passes); enabling again does not fire for a key that stays down.
-            if (action != null) { action.Disable(); Apply(action, BindingInput(slot, SlotConfig(slot))); }
+            if (action != null) { action.Disable(); Apply(action, BindingInput(slot, InputConfigOf(slot))); }
             if (closedSlots.Contains(slot)) ReleaseSlot(slot);
         }
     }
@@ -34,14 +34,14 @@ public partial class PNPlayerSkill
     public string SlotKey(EveId slot) => slotKeys.TryGetValue(slot, out var key) ? key : null;
     public void SetSlotKeys(IReadOnlyDictionary<EveId, string> keys)
     {
-        var wanted = keys == null ? new Dictionary<EveId, string>() : keys.Where(x => PNSkillSlots.Player.Contains(x.Key) && !string.IsNullOrEmpty(x.Value)).ToDictionary(x => x.Key, x => x.Value);
+        var wanted = keys == null ? new Dictionary<EveId, string>() : keys.Where(x => Slots.Contains(x.Key) && !string.IsNullOrEmpty(x.Value)).ToDictionary(x => x.Key, x => x.Value);
         if (wanted.Count == slotKeys.Count && wanted.All(x => slotKeys.TryGetValue(x.Key, out var have) && have == x.Value)) return;
-        var changed = PNSkillSlots.Player.Where(x => SlotKey(x) != (wanted.TryGetValue(x, out var k) ? k : null)).ToArray();
+        var changed = Slots.Where(x => SlotKey(x) != (wanted.TryGetValue(x, out var k) ? k : null)).ToArray();
         slotKeys.Clear(); foreach (var pair in wanted) slotKeys.Add(pair.Key, pair.Value);
         foreach (var slot in changed)
         {
-            var action = pc == null ? null : SlotAction(slot);
-            if (action != null) { action.Disable(); Apply(action, BindingInput(slot, SlotConfig(slot))); }
+            var action = ActionOf(slot);
+            if (action != null) { action.Disable(); Apply(action, BindingInput(slot, InputConfigOf(slot))); }
             ReleaseSlot(slot);
         }
     }
@@ -62,8 +62,8 @@ public partial class PNPlayerSkill
 #endif
     private EveId SlotOf(InputAction action)
     {
-        if (pc == null || action == null) return default;
-        foreach (var slot in PNSkillSlots.Player) if (ReferenceEquals(SlotAction(slot), action)) return slot;
+        if (action == null) return default;
+        foreach (var slot in Slots) if (ReferenceEquals(ActionOf(slot), action)) return slot;
         return default;
     }
 

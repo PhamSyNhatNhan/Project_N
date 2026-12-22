@@ -148,7 +148,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
 
         var containers = PNContainerService.Of(session); var carry = PNCarryService.Of(session);
         var controller = PNGridWorldController.Find(grid);
-        var skill = body.GetComponent<PNPlayerSkill>();
+        var skill = body.GetComponent<PNRogueliteSkill>();
         string me = PNPlayerProfileService.PlayerId;
         var hands = PNCarryService.HandsOf(me, grid);
         bool Holding() => containers.World.TryGet(hands, out var c) && c[0] != null;

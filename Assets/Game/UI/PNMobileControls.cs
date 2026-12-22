@@ -136,10 +136,8 @@ internal sealed class PNMobileControls : IDisposable
         foreach(var control in controls)
         {
             if(control.Channel==null)continue;
-            var actions=skill?.PC?.Controller;
-            InputAction action=actions==null?null:control.Channel=="Attack"?actions.Attack:
-                control.Channel=="Skill"?actions.Skill:control.Channel=="Ulti"?actions.Ulti:
-                control.Channel=="Dash"?actions.Dash:actions.Burst;
+            var slotId=PNSkillSlots.Player[(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel)];
+            InputAction action=skill!=null?skill.ActionOf(slotId):null;
             string path=action==null?control.DefaultPath:"";
             if(action!=null)foreach(var binding in action.bindings)
                 if(!binding.isComposite && !binding.isPartOfComposite &&
@@ -147,7 +145,6 @@ internal sealed class PNMobileControls : IDisposable
                 { path=binding.effectivePath; break; }
             if(control.Input.controlPath!=path){Release(control);control.Input.Configure(path);}
             // A control layout hides the buttons of the slots it takes away.
-            var slotId=PNSkillSlots.Player[(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel)];
             var wanted=owner.Controls==null||owner.Controls.Shows(slotId)?DisplayStyle.Flex:DisplayStyle.None;
             if(control.Element.style.display!=wanted){Release(control);control.Sparkles?.Clear();control.Element.style.display=wanted;}
         }

@@ -42,11 +42,11 @@ public static class PNGameSkillBindings
 }
 public sealed class PNLegacySkillBehavior:PNSkillBehavior
 {
-    private readonly PNPlayerSkill player;
+    private readonly PNRogueliteSkill player;
     private readonly EveId slot;
     public PNLegacySkillBehavior(PNSkillBehaviorContext context)
     {
-        player=context.Skill as PNPlayerSkill??throw new InvalidOperationException("Legacy player behavior requires PNPlayerSkill.");
+        player=context.Skill as PNRogueliteSkill??throw new InvalidOperationException("Legacy player behavior requires PNRogueliteSkill.");
         var data=PNBuffContentBatch.Object(context.Profile.Data);slot=EveId.Parse(PNBuffContentBatch.String(data,"slot"));
         if(PNBuffContentBatch.Bool(data,"eve")&&!(player is EveCharacterSkill))throw new InvalidOperationException("Eve profile requires Eve moveset.");
         if(!PNBuffContentBatch.Bool(data,"eve")&&player is EveCharacterSkill)throw new InvalidOperationException("Shared-player Dash profile requires the shared Dash implementation; use the Eve Dash profile for Eve.");

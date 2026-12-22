@@ -106,7 +106,7 @@ namespace ProjectN.Coop.Tests
                 Check(EveRegistrySession.Context.Role==EveSessionRole.Offline,"Offline entry");
                 Check(FindObjectsByType<PNPlayerMove>().Length==1,"one factory player; all="+string.Join(";",FindObjectsByType<PNPlayerMove>(FindObjectsInactive.Include).Select(x=>x.name+":"+x.gameObject.activeInHierarchy+":"+x.transform.parent)));
                 move=FindAnyObjectByType<PNPlayerMove>();start=move.transform.position;
-                Check(move.PC!=null&&move.GetComponent<PNPlayerSkill>().PC!=null,"explicit input initialization");
+                Check(move.PC!=null&&move.GetComponent<PNRogueliteSkill>().PC!=null,"explicit input initialization");
                 Check(move.isActiveAndEnabled&&move.GetComponent<EveEntityLoader>().IsReady,"activation after Ready");
                 // The scene no longer carries the pre-director CameraManager; the director owns the camera and must show the entered world.
                 var cameraState=PNCameraServices.Resolve(EveRegistrySession.Context).State;

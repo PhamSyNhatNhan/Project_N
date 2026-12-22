@@ -37,7 +37,8 @@ internal sealed class PNPauseMenu : IDisposable
     internal VisualElement SafeArea => safe;
     // The star itself: the flow UI lays it out with the buttons beside it (Hall and lobby top-right row).
     internal Button ToggleButton => toggle;
-    internal float ToggleSize { get { float w = toggle.resolvedStyle.width; return float.IsFinite(w) && w > 0 ? w : 56; } }
+    // The size FitSafeArea picks (a phone's is larger). The Hall's row takes it from here, never from the resolved width: that is still the old size on the frame it changes, and the row would write it back for good.
+    internal float ToggleSize { get; private set; } = 56;
 
     public PNPauseMenu(PNUiRuntime owner, VisualElement root)
     {
@@ -286,7 +287,7 @@ internal sealed class PNPauseMenu : IDisposable
         system.style.left=w*(available<700?.09f:.17f)-300;system.style.top=h*(h<w*.8f?.54f:.36f)-300;
         float artScale=Mathf.Clamp(h/520,.8f,1.5f);system.style.scale=new Scale(new Vector2(artScale,artScale));
         bool mobile=PNMobilePlatform.IsMobile(simulatedScreen) || owner.ShowMobileControls;
-        toggle.style.width=mobile?64:56;toggle.style.height=mobile?64:56;
+        ToggleSize=mobile?64:56;toggle.style.width=ToggleSize;toggle.style.height=ToggleSize;
     }
     private void AcquireLocalInput()
     {
@@ -300,17 +301,6 @@ internal sealed class PNPauseMenu : IDisposable
             if(skill!=null && !skills.Contains(skill)){skills.Add(skill);skill.MenuInputBlocked=true;}
         }
     }
-    private static bool Held(InputAction action)
-    {
-        if(action==null)return false;
-        foreach(var control in action.controls)if(control.EvaluateMagnitude()>.2f)return true;
-        return false;
-    }
-    private static bool Held(PNPlayerSkill skill)
-    {
-        var c=skill.PC?.Controller;
-        return c!=null && (Held(c.Attack)||Held(c.Skill)||Held(c.Ulti)||Held(c.Dash)||Held(c.Burst));
-    }
     private void ReleaseNeutralInput()
     {
         // Ignore presses made under the overlay; rearm only after physical release.
@@ -318,7 +308,7 @@ internal sealed class PNPauseMenu : IDisposable
             if(moves[i]==null || !moves[i].HasHeldMenuInput)
             { if(moves[i]!=null)moves[i].MenuInputBlocked=false;moves.RemoveAt(i); }
         for(int i=skills.Count-1;i>=0;i--)
-            if(skills[i]==null || !Held(skills[i]))
+            if(skills[i]==null || !skills[i].HasHeldMenuInput)
             { if(skills[i]!=null)skills[i].MenuInputBlocked=false;skills.RemoveAt(i); }
     }
     private void RestoreTime() { if(!ownsTime)return; ownsTime=false;Time.timeScale=previousTime; }

@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using EveEngine;
 using UnityEngine;
 using UnityEditor;
 using UnityEngine.InputSystem;
@@ -69,7 +70,7 @@ public sealed class PNMobilePlayReview : MonoBehaviour
     {
         EditorApplication.update-=Pump;
         if(!initialized)return;
-        if(ui!=null){ui.ShowMobileControls=previousPreview;ui.enabled=previousEnabled;if(ui.enabled)ui.RefreshUI();}
+        if(ui!=null){ui.ShowMobileControls=previousPreview;ui.enabled=previousEnabled;if(ui.enabled&&ui.HudRoot==null&&EveRegistrySession.IsReady&&gameObject.scene.isLoaded)ui.Bind(EveRegistrySession.Context);if(ui.enabled)ui.RefreshUI();}
         Time.timeScale=previousTime;
         if(touchscreen!=null&&InputSystem.devices.Contains(touchscreen))InputSystem.RemoveDevice(touchscreen);
         if(keyboard!=null&&InputSystem.devices.Contains(keyboard))InputSystem.RemoveDevice(keyboard);
@@ -151,7 +152,7 @@ public sealed class PNMobilePlayReview : MonoBehaviour
         var eve=ui.HudPlayer.GetComponent<EveCharacterSkill>();
         if(eve!=null){float deadline=Time.realtimeSinceStartup+3;while(eve.IsBusy&&Time.realtimeSinceStartup<deadline)yield return null;}
         Touch(4,UnityEngine.InputSystem.TouchPhase.Began,Center("mobile-ulti"));yield return new WaitForSecondsRealtime(.15f);
-        var ultiControl=UnityEngine.Object.FindObjectsByType<PNMobileVirtualControl>().First(c=>c.controlPath==ui.HudPlayer.GetComponent<PNPlayerSkill>().PC.Controller.Ulti.bindings.First(b=>b.effectivePath.StartsWith("<Gamepad>/")).effectivePath);
+        var ultiControl=UnityEngine.Object.FindObjectsByType<PNMobileVirtualControl>().First(c=>c.controlPath==ui.HudPlayer.GetComponent<PNRogueliteSkill>().PC.Controller.Ulti.bindings.First(b=>b.effectivePath.StartsWith("<Gamepad>/")).effectivePath);
         Check(((UnityEngine.InputSystem.Controls.ButtonControl)ultiControl.control).isPressed,"Ulti uses character effective gamepad binding");
         Check(jumps==0,"Ulti input does not trigger physical Jump");
         Touch(4,UnityEngine.InputSystem.TouchPhase.Ended,Center("mobile-ulti"));yield return new WaitForSecondsRealtime(.1f);
@@ -172,7 +173,8 @@ public sealed class PNMobilePlayReview : MonoBehaviour
         ui.enabled=false;yield return null;
         Check(!InputSystem.devices.Contains(pad),"Disabling UI releases virtual gamepad");
         // Exercise an immediate refresh before the newly rebuilt panel has laid out.
-        ui.enabled=true;ui.RefreshUI();
+        // Disabling ends the UI's binding to the session, so enabling alone builds nothing.
+        ui.enabled=true;ui.Bind(EveRegistrySession.Context);ui.RefreshUI();
         foreach(var document in UnityEngine.Object.FindObjectsByType<UIDocument>())
             if(document.name.StartsWith("Combat UI "))
             {
