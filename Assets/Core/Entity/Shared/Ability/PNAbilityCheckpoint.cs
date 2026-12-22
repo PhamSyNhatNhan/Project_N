@@ -14,7 +14,8 @@ public sealed partial class PNAbilityCollection
         var declarations=Definitions.Where(d=>!Instances.Any(a=>a.Id==d.Id)).Select(d=>new JObject{["definition"]=Describe(d),["declarationOnly"]=true});
         return new JArray(records.Concat(declarations));
     }
-    private static JObject Describe(PNAbilityDefinition d)=>JObject.FromObject(new PNAbilitySettings{Id=d.Id.ToString(),Kind=d.Kind,Clock=d.Clock,ShowInUI=d.ShowInUI,IconPath=d.IconPath,DisplayOrder=d.DisplayOrder,Maximum=d.Maximum,InitialAmount=d.InitialAmount,AutoRecover=d.AutoRecover,Cooldown=d.Cooldown,Recovery=d.Recovery,HasDuration=d.Duration.HasValue,Duration=d.Duration??10,Lifetime=d.Lifetime,InitiallyActive=d.InitiallyActive,Reapply=d.Reapply,CooldownStart=d.CooldownStart});
+    private static JObject Describe(PNAbilityDefinition d)=>JObject.FromObject(new PNAbilitySettings{Id=d.Id.ToString(),Kind=d.Kind,Clock=d.Clock,ShowInUI=d.ShowInUI,IconPath=d.IconPath,DisplayOrder=d.DisplayOrder,Maximum=d.Maximum,InitialAmount=d.InitialAmount,AutoRecover=d.AutoRecover,Cooldown=d.Cooldown,Recovery=d.Recovery,HasDuration=d.Duration.HasValue,Duration=d.Duration??10,Lifetime=d.Lifetime,InitiallyActive=d.InitiallyActive,Reapply=d.Reapply,CooldownStart=d.CooldownStart,
+        ApplyCooldownReduction=d.ApplyCooldownReduction,ShowCountdown=d.Countdown!=null,CountdownSlot=d.Countdown?.Slot??PNBuffCountdownSlot.BottomRight,HasAmountSlot=d.AmountSlot.HasValue,AmountSlot=d.AmountSlot??PNBuffCountdownSlot.TopLeft});
 
     public void RestoreCheckpoint(JArray data)
     {

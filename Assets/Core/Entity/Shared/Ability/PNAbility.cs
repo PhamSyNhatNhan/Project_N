@@ -84,6 +84,9 @@ public abstract partial class PNAbility
     public PNAbilityHoldParts HeldParts => owner?.HeldParts(this) ?? PNAbilityHoldParts.None;
     // `held`: the parts of this instance's clocks that do not run during this step.
     internal abstract void Advance(double delta, PNAbilityHoldParts held);
+    // The cooldown reduction this instance counts with, in percent; only a Cooldown and a State have one.
+    internal virtual double ReductionPercent => 0;
+    internal virtual void FollowReduction(double percent) { }
     public abstract void Reset();
     public abstract bool CanConsume(int amount = 1);
     public abstract bool TryConsume(int amount = 1);

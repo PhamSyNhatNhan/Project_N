@@ -61,8 +61,9 @@ Non-normal skills do not automatically inherit this behavior.
 20 reduces cooldown by20%, -20 lengthens it by20%; the stat retains values above100,
 while the cooldown consumer clamps them to100. It uses Scale modifiers, with group0
 adding percentage points and percentage groups retaining fractional conventions.
-PNSkill's explicit ApplyCooldownReduction helper passes the stat to eligible entity
-Abilities. Active periods are preserved; new periods use the updated parameters.
+PNAbilityManager passes the stat to the entity's Abilities that declare
+`applyCooldownReduction` (PNAbilityREADME). Active periods are preserved; new periods
+use the updated parameters.
 
 ## Tiếng Việt
 

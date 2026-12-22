@@ -111,23 +111,25 @@ public static class PNGuraAbilityAuthorityChecks
             string[] Kept() => declared.Where(d => d.Kind == PNAbilityKind.State ? GuraResources.IsOn(abilities, d.Id)
                     : d.Kind == PNAbilityKind.Counter ? abilities.GetCounter(d.Id).Current != d.InitialAmount : abilities.GetCooldown(d.Id).Current != d.InitialAmount)
                 .Select(d => d.Id.Path).ToArray();
-            var update = typeof(PNGuraSkill).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic);
+            var manager = skill.GetComponent<PNAbilityManager>();
             double Period(EveId id) => abilities.GetCooldown(id).ActualCooldown;
-            var reduced = new[] { (PNGuraContent.SkillReady, 5d), (PNGuraContent.MeleeReady, 8d), (PNGuraContent.UltimateReady, 25d) };
+            var reduced = new[] { (PNGuraContent.UltimateReady, 25d), (skill.DashSettings.RecoveryId, 7d) };
             bool Cut(double percent) => reduced.All(r => Math.Abs(Period(r.Item1) - r.Item2 * (1 - percent / 100d)) < 1e-9);
             var cdrSource = EveId.Parse("test:gura_cdr");
             Application.logMessageReceived += Log;
             try
             {
-                // Cooldown reduction: the moveset's `cooldownReduction` (Skill, both forms, and the Ultimate) follows the stat, as Eve's Skill and Ultimate do.
-                Check(Cut(0), "with no cooldown reduction her Skill and Ultimate keep 5 / 8 / 25 s");
+                // Cooldown reduction: the Abilities that declare `applyCooldownReduction` (Skill, Ultimate, Dash) follow the stat. The Skill's seconds are the form's, set at the cast (PNGuraSkillCooldownChecks).
+                Check(Cut(0), "with no cooldown reduction her Ultimate and Dash keep 25 / 7 s");
+                Check(declared.Where(d => d.Kind == PNAbilityKind.Cooldown).All(d => d.ApplyCooldownReduction) && !declared.Any(d => d.Id.Path == "gura_melee_ready"), "her two cooldowns declare the reduction and the near form has none of its own");
                 stat.SetSource(cdrSource, new[] { new EveStatModifier(PNContentIds.CooldownReduction, 20d, 0) });
-                update.Invoke(skill, null);
-                Check(Cut(20) && errors.Count == 0, "20% cooldown reduction makes them 4 / 6.4 / 20 s" + Errors());
+                manager.Advance(0);
+                Check(Cut(20) && errors.Count == 0, "20% cooldown reduction makes them 20 / 5.6 s" + Errors());
                 stat.SetSource(cdrSource, new[] { new EveStatModifier(PNContentIds.CooldownReduction, 50d, 0) });
-                update.Invoke(skill, null);
+                manager.Advance(0);
                 Check(Cut(50), "a stat change is followed on the next frame (50%)");
-                Check(Period(PNGuraContent.SkillReady) == 2.5, "the throw cooldown is 2.5 s at 50%");
+                abilities.GetCooldown(PNGuraContent.SkillReady).SetCooldown(8);
+                Check(Period(PNGuraContent.SkillReady) == 4, "8 s set at a cast count 4 s at 50%");
                 Check(!skill.ShowsBurst && !PNGuraStarFx.InBurst(skill.transform), "outside the Burst her views draw no stars");
                 abilities.GrantState(PNGuraContent.BurstState);
                 // Her views ask the Burst look, not an object on her (the stars of her strikes, Skill and Dash; a projectile asks through its shooter).
@@ -148,12 +150,11 @@ public static class PNGuraAbilityAuthorityChecks
                 Check(!skill.ShowsBurst && !PNGuraStarFx.InBurst(skill.transform), "the Burst look is off with the Burst, so no more stars");
                 Check(Ultimate() == outside && skill.DashRecovery.Current == skill.DashRecovery.Maximum && !skill.HasLook(PNGuraCoatLooks.Id),
                     "the Ultimate slot is the outside one again (" + Ultimate() + "), the Dash charges are full and no coat is drawn");
-                // Death rebuilt the cooldowns from their definitions; the next frame puts the reduction back.
-                update.Invoke(skill, null);
-                Check(Cut(50) && errors.Count == 0, "after death the cooldown reduction is set again" + Errors());
+                // Death rebuilt the cooldowns from their definitions, with the reduction the body has.
+                Check(Cut(50) && errors.Count == 0, "after death the cooldown reduction still counts" + Errors());
                 stat.SetSource(cdrSource, Array.Empty<EveStatModifier>());
-                update.Invoke(skill, null);
-                Check(Cut(0), "taking the reduction away gives back 5 / 8 / 25 s");
+                manager.Advance(0);
+                Check(Cut(0), "taking the reduction away gives back 25 / 7 s");
                 loader.Unload();
                 Check(errors.Count == 0, "unloading the dead Gura logs nothing" + Errors());
             }

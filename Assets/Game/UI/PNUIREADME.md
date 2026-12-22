@@ -147,7 +147,9 @@ Buff PNG artwork retains its original shape.
   left-to-right then bottom-to-top. Missing images use the original SkillIcon
   placeholder copied into Resources/UI/Combat/AbilityPlaceholder.
   Cooldown charge bottom-left when maximum>1; Counter amount top-right when
-  maximum>0. Remaining cooldown/duration bottom-right, rounded up to seconds,
+  maximum>0. Remaining cooldown/duration bottom-right, rounded up to seconds.
+  Those are the default corners: an Ability may name others with `countdown` and
+  `amountSlot` (RulesVersion275, PNAbilityREADME; classes `ability-corner-0..3`),
   hidden at zero (permanent States have no timer text). Reads passive Ability;
   never runs a separate UI timer. Numbers use16px bold white text without outline,
   on a soft grey capsule badge: a signed-distance alpha mesh fades continuously

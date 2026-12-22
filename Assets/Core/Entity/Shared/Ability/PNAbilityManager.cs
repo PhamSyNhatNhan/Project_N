@@ -117,9 +117,20 @@ public class PNAbilityManager : MonoBehaviour, EveIEntityLoadStep
         if (!IsReady) throw new InvalidOperationException("Cannot advance unloaded entity abilities.");
         if (!isActiveAndEnabled || !gameObject.activeInHierarchy) return;
         if(!context.CanSimulate)return;
+        SyncCooldownReduction();
         bool hasClock = clock != null && clock.isActiveAndEnabled;
         abilities.Advance(gameDeltaTime, hasClock ? clock.Scale : 1, hasClock ? clock.RawScale : 1);
     }
+    // EN: The Abilities that declare `applyCooldownReduction` follow the body's stat (Docs/AbilitySourcePlan.md 2.4): every step, and before a cast that may spend one. Only the authority; reading a stat is
+    // all the Abilities ever do with it.
+    // VI: Ability có khai `applyCooldownReduction` đi theo chỉ số của thân: mỗi bước, và trước một chiêu có thể tiêu nó. Chỉ máy chủ.
+    public void SyncCooldownReduction()
+    {
+        if (abilities == null || !abilities.FollowsCooldownReduction || context == null || !context.CanMutate) return;
+        if (stats == null) stats = GetComponent<PNStat>();
+        if (stats != null && stats.IsInitialized) abilities.SetCooldownReduction(stats.Evaluate(PNContentIds.CooldownReduction));
+    }
+    private PNStat stats;
     // A machine without authority ticks the values it was told (the owner's client; see PNAbilityCollection.ApplyReplica).
     private void AdvanceReplica(double gameDeltaTime, bool reconciled = false)
     {
@@ -139,7 +150,7 @@ public class PNAbilityManager : MonoBehaviour, EveIEntityLoadStep
     // VI: Logic entity/skill chủ động quyết định khi chết; không theo dõi HP/death tại đây.
     public virtual void Unload()
     {
-        abilities?.Dispose(); abilities = null; context = null; clock = null; Changed = null; ReplicaCanAdvance = null; ReplicaAuthorityDelta = null;
+        abilities?.Dispose(); abilities = null; context = null; clock = null; stats = null; Changed = null; ReplicaCanAdvance = null; ReplicaAuthorityDelta = null;
     }
     protected virtual void OnDestroy() => Unload();
 }

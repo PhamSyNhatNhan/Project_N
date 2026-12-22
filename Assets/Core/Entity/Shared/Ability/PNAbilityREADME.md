@@ -48,12 +48,21 @@ zero with ID tie-break. Inspector/code `PNAbilitySettings` expose these fields t
 These metadata fields do not give Ability any presentation behavior. See
 `Assets/Game/UI/PNUIREADME.md` for rendering and ownership.
 
+The two numbers of an icon each name a corner (`TopLeft`, `TopRight`, `BottomLeft`,
+`BottomRight`; RulesVersion275 / Mod API12). `countdown` is written and read exactly
+as a Buff's: `{ "slot": "BottomRight", "rounding": "Ceiling", "zero": "Hide" }`; an
+explicit `null` shows no time. `amountSlot` places the charges of a Cooldown or the
+amount of a Counter; a State has none. Left out, both keep the usual places: time
+BottomRight, charges BottomLeft, counter TopRight. Two numbers in one corner fail
+at load.
+
 ```json
 [
   {
     "id": "project_n:step_charges", "kind": "Cooldown", "showInUI": true,
     "maximum": 3, "initialAmount": 3, "cooldown": 10,
-    "recovery": "PerStack", "autoRecover": true, "clock": "Game"
+    "recovery": "PerStack", "autoRecover": true, "clock": "Game",
+    "applyCooldownReduction": true
   },
   {
     "id": "project_n:empowered_stacks", "kind": "Counter", "showInUI": true,
@@ -97,6 +106,18 @@ using the current parameters. State also supports `SetReduction` and `ActualCool
 `RestartCooldown` explicitly replaces its current cooldown without changing duration.
 `ResetToFull` restores current capacity; `Reset`
 restores definition quantity/capacity/parameters and notifies observers.
+
+`applyCooldownReduction: true` on a Cooldown or a State makes its cooldown follow the
+entity's `project_n:cooldown_reduction` stat (RulesVersion275). It is the only place
+that says so: skills, characters and held items write no code and no list for it, and
+an Ability that does not declare it is never reduced. The authority's manager reads
+the stat in `Advance` and before a skill activates (`SyncCooldownReduction`), writes
+only when the number changed, and other machines receive it with the Ability. A new
+or reset instance starts with the reduction the entity has. A State's duration and a
+Counter are never reduced; a Counter refuses the field.
+
+`SetCooldown` right before `TryConsume` gives one use its own seconds. Gura's Skill
+does this for its two forms (5 or 8 s on the one `gura_skill_ready`).
 
 `Cooldown.ReduceRemaining(seconds)` is distinct from parameter reduction: it advances
 the CURRENT recovery by a finite nonnegative number of seconds, completing it when

@@ -24,7 +24,7 @@ public static class PNGuraContent
         NextFour = EveId.Parse("project_n:gura_next_four"), WaterCoat = EveId.Parse("project_n:gura_water_coat");
     public static readonly EveId SkillProfile = EveId.Parse("project_n:binding_gura_skill"), SkillBehavior = EveId.Parse("project_n:gura_cast"),
         TridentSkill = EveId.Parse("project_n:gura_trident"), TridentAction = EveId.Parse("project_n:gura_trident_action"), TridentProjectile = EveId.Parse("project_n:gura_trident"),
-        SkillReady = EveId.Parse("project_n:gura_skill_ready"), MeleeReady = EveId.Parse("project_n:gura_melee_ready"),
+        SkillReady = EveId.Parse("project_n:gura_skill_ready"),
         UltimateProfile = EveId.Parse("project_n:binding_gura_ultimate"), UltimateBehavior = EveId.Parse("project_n:gura_ultimate"),
         BurstUltimateProfile = EveId.Parse("project_n:binding_gura_ultimate_burst"), BurstUltimateBehavior = EveId.Parse("project_n:gura_burst_ultimate"), BurstProfile = EveId.Parse("project_n:binding_gura_burst"), BurstBehavior = EveId.Parse("project_n:gura_burst"),
         VortexSkill = EveId.Parse("project_n:gura_vortex"), RushSkill = EveId.Parse("project_n:gura_rush"),
@@ -134,7 +134,7 @@ public static class PNGuraContent
         var dashInput = new PlayerSkillInputConfig { TapDuration = .15f, HoldMode = PlayerSkillHoldMode.Repeat, RepeatDelay = .16f, RepeatInterval = .1f };
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(DashProfile, DashSkill, PNGameSkillBindings.LegacyBehavior,
             new JObject { ["slot"] = PNSkillSlots.Dash.ToString(), ["eve"] = false }, dashInput));
-        var skillData = new JObject { ["cooldownAbilityId"] = SkillReady.ToString(), ["meleeCooldownAbilityId"] = MeleeReady.ToString(), ["actionDataId"] = TridentSkill.ToString(), ["meleeActionDataId"] = VortexSkill.ToString(), ["rushActionDataId"] = RushSkill.ToString(),
+        var skillData = new JObject { ["cooldownAbilityId"] = SkillReady.ToString(), ["cooldown"] = 5, ["meleeCooldown"] = 8, ["actionDataId"] = TridentSkill.ToString(), ["meleeActionDataId"] = VortexSkill.ToString(), ["rushActionDataId"] = RushSkill.ToString(),
             ["formRange"] = 2.0, ["reach"] = 8.0 };
         hub.Get<PNSkillBindingProfile>().Register(new PNSkillBindingProfile(SkillProfile, TridentSkill, SkillBehavior, skillData, new PlayerSkillInputConfig { PressImmediately = true }, actionDataIds: new[] { TridentSkill, VortexSkill, RushSkill }));
         var ultimateData = new JObject { ["cooldownAbilityId"] = UltimateReady.ToString(), ["reach"] = 3.0, ["shark"] = SharkSkill.ToString(), ["dive"] = DiveSkill.ToString(),

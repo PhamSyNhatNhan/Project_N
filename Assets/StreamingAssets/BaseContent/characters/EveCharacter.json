@@ -70,6 +70,7 @@
                   "cooldown": 5,
                   "recovery": "PerStack",
                   "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 },
                 {
@@ -83,6 +84,7 @@
                   "cooldown": 25,
                   "recovery": "PerStack",
                   "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 },
                 {
@@ -96,6 +98,7 @@
                   "cooldown": 5,
                   "recovery": "PerStack",
                   "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 },
                 {
@@ -1080,8 +1083,7 @@
           "id": "project_n:eve_dash",
           "data": {
             "skill": {
-              "recoveryId": "project_n:eve_dash_ready",
-              "applyCooldownReduction": true
+              "recoveryId": "project_n:eve_dash_ready"
             },
             "action": {
               "id": "base:motion_action",

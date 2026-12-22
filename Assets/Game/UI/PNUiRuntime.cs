@@ -661,15 +661,17 @@ public sealed class PNUiRuntime : MonoBehaviour
             var sprite=owner.Image(definition.IconPath)??owner.Image("UI/Combat/AbilityPlaceholder");
             flash=new PNHudGlow(true) { name="ability-flash" };flash.style.opacity=0;Root.Add(flash);
             if(sprite!=null) image.style.backgroundImage=new StyleBackground(sprite); Root.Add(image);
-            charge=AddNumber("ability-charge");
-            counter=AddNumber("ability-counter");
-            time=AddNumber("ability-time");
+            // The corner is the definition's (`countdown`, `amountSlot`), like a Buff icon's; the class says what the number is.
+            var amountSlot=definition.AmountSlot??PNBuffCountdownSlot.TopRight;
+            charge=AddNumber("ability-charge",amountSlot);
+            counter=AddNumber("ability-counter",amountSlot);
+            time=AddNumber("ability-time",definition.Countdown?.Slot??PNBuffCountdownSlot.BottomRight);
         }
-        private Label AddNumber(string corner)
+        private Label AddNumber(string kind,PNBuffCountdownSlot slot)
         {
-            var badge=new PNHudNumberBadge(); badge.AddToClassList(corner); Root.Add(badge);
-            badge.style.transformOrigin=new TransformOrigin(Length.Percent(corner=="ability-charge"?100:0),Length.Percent(50),0);
-            var label=new Label(); label.AddToClassList(corner); badge.Add(label); return label;
+            var badge=new PNHudNumberBadge(); badge.AddToClassList(kind); badge.AddToClassList("ability-corner-"+(int)slot); Root.Add(badge);
+            badge.style.transformOrigin=new TransformOrigin(Length.Percent(slot==PNBuffCountdownSlot.TopLeft||slot==PNBuffCountdownSlot.BottomLeft?100:0),Length.Percent(50),0);
+            var label=new Label(); label.AddToClassList(kind); badge.Add(label); return label;
         }
         public void Refresh(PNAbilityDisplay row)
         {
@@ -684,7 +686,7 @@ public sealed class PNUiRuntime : MonoBehaviour
             image.style.opacity=row.IsAvailable?1:.45f;
             SetNumber(charge,row.Definition.Kind==PNAbilityKind.Cooldown && row.Maximum>1?row.Amount.ToString():"");
             SetNumber(counter,row.Definition.Kind==PNAbilityKind.Counter && row.Maximum>0?row.Amount.ToString():"");
-            SetNumber(time,row.Remaining>0?Math.Ceiling(row.Remaining).ToString(CultureInfo.InvariantCulture):"");
+            SetNumber(time,row.Remaining>0&&row.Definition.Countdown!=null?Math.Ceiling(row.Remaining).ToString(CultureInfo.InvariantCulture):"");
         }
         public void Pulse(){if(Time.unscaledTime-pulseAt>=.2f)pulseAt=Time.unscaledTime;}
         public void Appear(float from=0){appearFrom=from;appearAt=Time.unscaledTime;Pulse();}

@@ -8,14 +8,12 @@ using UnityEngine;
 public sealed class PNPlayerDashSettings
 {
     public EveId RecoveryId { get; private set; }
-    public bool ApplyCooldownReduction { get; private set; }
     public PNMotionSettings Motion { get; private set; }
     public static PNPlayerDashSettings Parse(PNSkillData data)
     {
-        if(!(data.Skill is JObject obj) || obj["recoveryId"]?.Type!=JTokenType.String || obj["applyCooldownReduction"]?.Type!=JTokenType.Boolean)
-            throw new FormatException("Player Dash needs recoveryId and applyCooldownReduction.");
-        return new PNPlayerDashSettings {RecoveryId=EveId.Parse(obj["recoveryId"].Value<string>()),
-            ApplyCooldownReduction=obj["applyCooldownReduction"].Value<bool>(),Motion=PNMotionSettings.Parse(data.Action.Perform)};
+        if(!(data.Skill is JObject obj) || obj["recoveryId"]?.Type!=JTokenType.String)
+            throw new FormatException("Player Dash needs recoveryId.");
+        return new PNPlayerDashSettings {RecoveryId=EveId.Parse(obj["recoveryId"].Value<string>()), Motion=PNMotionSettings.Parse(data.Action.Perform)};
     }
 }
 // EN: Shared player logic uses pre-registered Dash content; every entity owns its charges.
@@ -40,24 +38,13 @@ public partial class PNRogueliteSkill
     private PNMotionAction playerDash;private PNCastTrack dashTrack;
     private PNSkillActionContext playerDashContext;
     private PNStat playerDashStats;
-    private PNAbilityCollection playerDashAbilities;
-    private double playerDashCdr=double.NaN;
     private void LoadPlayerDash()
     {
         DashSettings=PNPlayerDashSettings.Parse(GetData(PlayerDashSkillId));
-        playerDashAbilities=Abilities;DashRecovery=playerDashAbilities.GetCooldown(DashSettings.RecoveryId);
+        DashRecovery=Abilities.GetCooldown(DashSettings.RecoveryId);
         playerDashStats=GetComponent<PNStat>();
         if(playerDashStats==null || !playerDashStats.IsInitialized)throw new InvalidOperationException("Player Dash needs initialized stats.");
-        playerDashStats.Died+=OnPlayerDashDeath;playerDashAbilities.Changed+=OnPlayerDashAbilityChange;
-        SyncPlayerDashCooldown();
-    }
-    protected void SyncPlayerDashCooldown()
-    {
-        if(DashSettings!=null && DashRecovery!=null && DashRecovery.IsAttached && playerDashStats!=null && (playerDashStats.IsReady || GetComponent<EveEntityLoader>()?.LoadContext?.AllowsModuleAccess == true) && DashSettings.ApplyCooldownReduction)
-        {
-            double cdr=playerDashStats.Evaluate(PNContentIds.CooldownReduction);
-            if(cdr==playerDashCdr)return;ApplyCooldownReduction(DashRecovery);playerDashCdr=cdr;
-        }
+        playerDashStats.Died+=OnPlayerDashDeath;
     }
     protected virtual bool CanStartPlayerDash()
     {
@@ -84,7 +71,6 @@ public partial class PNRogueliteSkill
             var direction=PlayerDashDirection();direction.y=0;
             double magnitude=Math.Sqrt((double)direction.x*direction.x+(double)direction.z*direction.z);
             direction=magnitude>0?new Vector3((float)(direction.x/magnitude),0,(float)(direction.z/magnitude)):Vector3.right;
-            SyncPlayerDashCooldown();
             // A guess only turns the body: the character's own start hook (Eve cancels her moveset and locks the sequence there) is the authority's.
             if(guess)GetComponent<PNPlayerMove>()?.FaceSkillDirection(new Vector2(direction.x,direction.z));else OnPlayerDashStarting(direction);
             BeginActivation(PlayerDashSkillId);
@@ -115,7 +101,6 @@ public partial class PNRogueliteSkill
     {
         if(float.IsNaN(delta)||float.IsInfinity(delta)||delta<0)throw new ArgumentOutOfRangeException(nameof(delta));
         if(DashSettings==null)return;
-        SyncPlayerDashCooldown();
         if(!IsDashing)return;
         if(playerDashStats==null || !playerDashStats.IsReady || playerDashStats.IsDead){CancelPlayerDash();return;}
         try
@@ -151,12 +136,9 @@ public partial class PNRogueliteSkill
     }
     private void OnPlayerDashDeath(PNDamageResult result)
     {CancelPlayerDash(PNCastEnd.Died);if(DashRecovery!=null&&DashRecovery.IsAttached)DashRecovery.Reset();}
-    private void OnPlayerDashAbilityChange(PNAbilityChange change)
-    {if(change.Reason==PNAbilityChangeReason.Reset && change.After?.Id==DashSettings?.RecoveryId)playerDashCdr=double.NaN;}
     private void UnloadPlayerDash()
     {
         CancelPlayerDash();if(playerDashStats!=null)playerDashStats.Died-=OnPlayerDashDeath;
-        if(playerDashAbilities!=null)playerDashAbilities.Changed-=OnPlayerDashAbilityChange;
-        playerDashAbilities=null;playerDashStats=null;playerDashCdr=double.NaN;DashRecovery=null;DashSettings=null;
+        playerDashStats=null;DashRecovery=null;DashSettings=null;
     }
 }

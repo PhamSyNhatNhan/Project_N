@@ -357,13 +357,13 @@
               "path": "skill.reward.wave"
             },
             "skcd": {
-              "ability": "project_n:gura_skill_ready",
-              "field": "cooldown",
+              "profile": "project_n:binding_gura_skill",
+              "path": "cooldown",
               "unit": "s"
             },
             "mecd": {
-              "ability": "project_n:gura_melee_ready",
-              "field": "cooldown",
+              "profile": "project_n:binding_gura_skill",
+              "path": "meleeCooldown",
               "unit": "s"
             },
             "shr": {
@@ -1461,22 +1461,9 @@
                   "displayOrder": 0,
                   "maximum": 1,
                   "initialAmount": 1,
-                  "cooldown": 5,
                   "recovery": "PerStack",
                   "autoRecover": true,
-                  "clock": "Game"
-                },
-                {
-                  "id": "project_n:gura_melee_ready",
-                  "kind": "Cooldown",
-                  "showInUI": true,
-                  "iconPath": "PNAbilityIcons/PNGuraTrident",
-                  "displayOrder": 0,
-                  "maximum": 1,
-                  "initialAmount": 1,
-                  "cooldown": 8,
-                  "recovery": "PerStack",
-                  "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 },
                 {
@@ -1579,13 +1566,9 @@
                   "cooldown": 25,
                   "recovery": "PerStack",
                   "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 }
-              ],
-              "cooldownReduction": [
-                "project_n:gura_skill_ready",
-                "project_n:gura_melee_ready",
-                "project_n:gura_ultimate_ready"
               ],
               "stateEffects": [
                 {
@@ -1659,7 +1642,6 @@
           "data": {
             "skill": {
               "recoveryId": "project_n:gura_dash_charge",
-              "applyCooldownReduction": true,
               "abilities": [
                 {
                   "id": "project_n:gura_dash_charge",
@@ -1672,6 +1654,7 @@
                   "cooldown": 7,
                   "recovery": "PerStack",
                   "autoRecover": true,
+                  "applyCooldownReduction": true,
                   "clock": "Game"
                 }
               ],

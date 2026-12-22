@@ -6,16 +6,17 @@ using UnityEngine;
 // EN: Gura's Skill slot (Docs/GuraCharacter.md 4.2). Outside Burst it has two forms, picked once per press (`cast_form`, a decision, so the owner's guess and the authority take the same one): an enemy nearer than
 //     `formRange` (to the edge of its body) gets the near form (`meleeActionDataId`, the vortex); a farther one, or none within `reach`, gets the throw (`actionDataId`). A throw that hits an enemy which is still
 //     alive goes on, in the same cast, with the rush (`rushActionDataId`, a strike that walks to it); a miss, a kill or no right to move ends the cast. The next-strike flag of these two forms is not
-//     given here but by their hits (skill data `flagOnHit`). Each form has its own cooldown (the near one `meleeCooldownAbilityId`) and the slot answers only when BOTH are ready. The slot is the same in Burst.
-//     Profile data {cooldownAbilityId, meleeCooldownAbilityId, actionDataId, meleeActionDataId, rushActionDataId, formRange, reach}. It has no network code.
-// VI: O Skill cua Gura. Ngoai Burst co hai dang chon mot lan luc bam: quai gan thi xoay nuoc, quai xa thi nem dinh ba, trung quai con song thi lao toi. Trong Burst y nhu ngoai Burst.
+//     given here but by their hits (skill data `flagOnHit`). Both forms spend the one cooldown of the slot, each for its own seconds (`cooldown` for the throw, `meleeCooldown` for the near form). The slot is the same in Burst.
+//     Profile data {cooldownAbilityId, cooldown, meleeCooldown, actionDataId, meleeActionDataId, rushActionDataId, formRange, reach}. It has no network code.
+// VI: O Skill cua Gura. Ngoai Burst co hai dang chon mot lan luc bam: quai gan thi xoay nuoc, quai xa thi nem dinh ba, trung quai con song thi lao toi. Hai dang chung mot gio hoi, moi dang mot so giay. Trong Burst y nhu ngoai Burst.
 public sealed class GuraCastBehavior : PNSkillBehavior
 {
     public const string DecisionPoint = "cast_target";
     public const string FormPoint = "cast_form";
     private readonly PNSkillBehaviorContext context;
-    private readonly EveId cooldownId, meleeCooldownId, throwId, meleeId, rushId;
+    private readonly EveId cooldownId, throwId, meleeId, rushId;
     private readonly float reach, formRange;
+    private readonly double throwCooldown, meleeCooldown;
     private PNSkillAction action; private PNSkillActionContext actionContext; private bool casting; private PNStat stat;
     public static int Casts, Cancels, Melees, Throws, Rushes;
     public bool IsCasting => casting;
@@ -24,14 +25,16 @@ public sealed class GuraCastBehavior : PNSkillBehavior
     {
         this.context = context ?? throw new ArgumentNullException(nameof(context));
         var data = PNBuffContentBatch.Object(context.Profile.Data);
-        cooldownId = EveId.Parse(PNBuffContentBatch.String(data, "cooldownAbilityId")); meleeCooldownId = EveId.Parse(PNBuffContentBatch.String(data, "meleeCooldownAbilityId")); throwId = EveId.Parse(PNBuffContentBatch.String(data, "actionDataId"));
+        cooldownId = EveId.Parse(PNBuffContentBatch.String(data, "cooldownAbilityId")); throwId = EveId.Parse(PNBuffContentBatch.String(data, "actionDataId"));
         meleeId = EveId.Parse(PNBuffContentBatch.String(data, "meleeActionDataId")); rushId = EveId.Parse(PNBuffContentBatch.String(data, "rushActionDataId"));
         reach = (float)PNBuffContentBatch.Number(data, "reach"); formRange = (float)PNBuffContentBatch.Number(data, "formRange");
+        throwCooldown = PNBuffContentBatch.Number(data, "cooldown"); meleeCooldown = PNBuffContentBatch.Number(data, "meleeCooldown");
     }
     public static void Validate(JToken data, EveRegistryHub hub)
     {
-        var obj = PNBuffContentBatch.Object(data); PNBuffContentBatch.Fields(obj, "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId", "formRange", "reach");
-        foreach (var key in new[] { "cooldownAbilityId", "meleeCooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId" }) EveId.Parse(PNBuffContentBatch.String(obj, key));
+        var obj = PNBuffContentBatch.Object(data); PNBuffContentBatch.Fields(obj, "cooldownAbilityId", "cooldown", "meleeCooldown", "actionDataId", "meleeActionDataId", "rushActionDataId", "formRange", "reach");
+        foreach (var key in new[] { "cooldownAbilityId", "actionDataId", "meleeActionDataId", "rushActionDataId" }) EveId.Parse(PNBuffContentBatch.String(obj, key));
+        foreach (var key in new[] { "cooldown", "meleeCooldown" }) { double seconds = PNBuffContentBatch.Number(obj, key); if (!(seconds >= 0d && seconds <= 3600d)) throw new FormatException("gura_cast " + key + " must be in [0, 3600] seconds."); }
         double r = PNBuffContentBatch.Number(obj, "reach"); if (!(r > 0d && r <= 50d)) throw new FormatException("gura_cast reach must be in (0, 50].");
         double near = PNBuffContentBatch.Number(obj, "formRange"); if (!(near >= 0d && near <= r)) throw new FormatException("gura_cast formRange must be in [0, reach].");
     }
@@ -47,9 +50,7 @@ public sealed class GuraCastBehavior : PNSkillBehavior
     {
         if (casting) return false;
         var cooldown = context.Abilities.GetCooldown(cooldownId);
-        // The slot waits for both forms' cooldowns, whichever form the press would take; the form taken spends its own.
-        var meleeCooldown = context.Abilities.GetCooldown(meleeCooldownId);
-        if (!cooldown.CanConsume() || !meleeCooldown.CanConsume() || !context.TryBegin()) return false;
+        if (!cooldown.CanConsume() || !context.TryBegin()) return false;
         casting = true; bool failed = true;
         try
         {
@@ -58,8 +59,10 @@ public sealed class GuraCastBehavior : PNSkillBehavior
             Vector3 direction = AimAt(target);
             bool melee = context.Skill.CurrentInvocation.Choose<bool>(FormPoint, () => target != null && Gap(target) <= formRange);
             var useAction = melee ? meleeId : throwId;
-            if (melee) { Melees++; cooldown = meleeCooldown; } else Throws++;
+            if (melee) Melees++; else Throws++;
             Begin(useAction, target, direction);
+            // The form taken says how long the slot recovers.
+            cooldown.SetCooldown(melee ? meleeCooldown : throwCooldown);
             if (!cooldown.TryConsume()) throw new InvalidOperationException("Cast cooldown changed during the cast.");
             context.Commit(target != null ? new[] { target } : null, direction);
             if (actionContext.Mode == PNSkillMode.Authority) Casts++;

@@ -39,6 +39,8 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
             if (stat != null && stat.IsDead) { prepared.Dispose(); prepared = null; return false; }
             return true;
         }
+        // The cast may spend an Ability: its cooldown counts with the stat of this moment.
+        GetComponent<PNAbilityManager>()?.SyncCooldownReduction();
         var categories = prepared.AdmissionCategories;
         LastControlDecision = Controls.CheckSkill(categories.Select(x => registry.SkillCategories().Get(x).ControlPermissionId), skillId);
         // A skill with no category is allowed; it bypasses category rights but never SkillAll or exact-skill leases.
@@ -225,25 +227,6 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
     // VI: Trạng thái thụ động thuộc entity; không ngầm tạo action, cập nhật hoặc tiêu lượng.
     public PNAbilityCollection Abilities => (GetComponent<PNAbilityManager>()
         ?? throw new InvalidOperationException("This entity has no PNAbilityManager.")).Abilities;
-
-    // EN: Explicit opt-in. Call before use and when CDR changes; never restarts a running timer.
-    // VI: Chủ động chọn; gọi trước khi dùng và khi CDR đổi, không khởi động lại timer đang chạy.
-    protected void ApplyCooldownReduction(PNAbility ability, double flat = 0d)
-    {
-        if (ability == null) throw new ArgumentNullException(nameof(ability));
-        if (!Abilities.TryGet(ability.Handle, out var owned) || !ReferenceEquals(owned, ability))
-            throw new ArgumentException("Ability must belong to this skill's entity.", nameof(ability));
-        if (!(ability is PNAbilityCooldown) && !(ability is PNAbilityState))
-            throw new ArgumentException("Only Cooldown and State abilities have cooldowns.", nameof(ability));
-        // The reduction is the authority's number (an Ability definition change): a guess or a replica keeps what the authority sent (G2).
-        if (EveRegistrySession.IsReady && !EveRegistrySession.Context.HasAuthority) return;
-        var stat = GetComponent<PNStat>();
-        if (stat == null || !stat.IsInitialized)
-            throw new InvalidOperationException("Cooldown reduction requires ready entity stats.");
-        double percent = stat.Evaluate(PNContentIds.CooldownReduction);
-        if (ability is PNAbilityCooldown charges) charges.SetReduction(flat, percent);
-        else ((PNAbilityState)ability).SetReduction(flat, percent);
-    }
 
     protected override void LoadDefinition(EveRegistryHub registry, EveId id)
     {

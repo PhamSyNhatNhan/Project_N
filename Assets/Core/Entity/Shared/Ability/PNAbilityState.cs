@@ -16,7 +16,7 @@ public sealed partial class PNAbilityState : PNAbility
         : base(owner, definition, handle) { Transient = transient; Initialize(!transient && definition.InitiallyActive); }
     private void Initialize(bool initiallyActive)
     {
-        cooldown = Definition.Cooldown; reduceFlat = reducePercent = 0; cooldownRemaining = 0; active = initiallyActive;
+        cooldown = Definition.Cooldown; reduceFlat = 0; reducePercent = Owner.ReductionFor(Definition); cooldownRemaining = 0; active = initiallyActive;
         duration = active ? Definition.Duration : null;
         if (active && Definition.CooldownStart == PNAbilityCooldownStart.OnActivate) cooldownRemaining = ActualCooldown;
     }
@@ -53,6 +53,8 @@ public sealed partial class PNAbilityState : PNAbility
         var before = Snapshot(); reduceFlat = flat; reducePercent = percent;
         Changed(PNAbilityChangeReason.Reconfigured, before);
     }
+    internal override double ReductionPercent => reducePercent;
+    internal override void FollowReduction(double percent) => SetReduction(reduceFlat, percent);
     public void RestartCooldown()
     {
         RequireAttached(); var before = Snapshot(); cooldownRemaining = ActualCooldown;

@@ -10,15 +10,12 @@ must not use IsInitialized as permission to execute. See EveActorLifecycleREADME
 
 ## Khung hiện tại
 
-`ApplyCooldownReduction(PNAbility ability, double flat = 0)` cho skill kế thừa
-chủ động áp stat `base:cooldown_reduction` lên Cooldown hoặc State thuộc entity.
-Gọi trước khi dùng và khi stat thay đổi; không tự subscribe stat hay tự áp toàn bộ
-Ability. Giá trị 20 nghĩa là giảm20%, -20 tăng20%; từ100 trở lên hồi chiêu bằng0.
-Flat không âm được trừ sau phần trăm. Timer đang chạy giữ tiến độ; tham số mới áp
-chu kỳ tiếp theo. State duration và counter lifetime không bị ảnh hưởng; helper
-từ chối Counter, Ability ngoại entity hoặc stat chưa Ready. Reset Ability xóa các
-giảm trừ runtime, skill cần áp lại nếu muốn tiếp tục hưởng CDR. Eve slash chưa có
-cooldown nên chưa dùng helper này.
+Giảm hồi chiêu không còn hàm nào trong `PNSkill` (RulesVersion275): Ability khai
+`applyCooldownReduction: true` thì tự theo stat `project_n:cooldown_reduction`, skill
+không phải gọi gì. `PNAbilityManager` trên máy chủ đọc stat mỗi lần `Advance`, và
+ngay trước khi một skill kích hoạt. Giá trị 20 nghĩa là giảm20%, -20 tăng20%; từ100
+trở lên hồi chiêu bằng0. Timer đang chạy giữ tiến độ; số mới áp cho lần hồi sau.
+Thời hạn của State và Counter không bị ảnh hưởng. Xem `PNAbilityREADME.md`.
 
 `PNSkill : EveSkill` override `LoadSkillData` để chuyển payload thành `PNSkillData`.
 Engine không thay schema gameplay. Player/Enemy/Eve tiếp tục kế thừa PNSkill.

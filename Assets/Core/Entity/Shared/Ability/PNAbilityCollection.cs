@@ -45,12 +45,27 @@ public sealed partial class PNAbilityCollection : IDisposable
     internal bool IsReplica => replicaRole != null ? replicaRole() : canMutate != null && !canMutate();
     internal void RequireMutable()
     { if (disposed) throw new ObjectDisposedException(nameof(PNAbilityCollection)); if (canMutate != null && !canMutate()) throw new InvalidOperationException("Ability mutation requires published authority."); }
+    // EN: The entity's cooldown reduction (percent) for the Abilities that declare `applyCooldownReduction`. Authority only: the other machines get each instance's number with its image. A running period
+    // keeps its time; a new or reset instance starts with the number already here. Cheap to call every frame: nothing is written while every instance has the number.
+    // VI: Phần trăm giảm hồi chiêu của thân cho các Ability có khai `applyCooldownReduction`. Chỉ máy chủ; lượt đang hồi giữ nguyên, bản mới tạo hay vừa đặt lại dùng ngay con số này.
+    public double CooldownReduction { get; private set; }
+    // Whether any definition declares it: without one the stat need not be read at all.
+    public bool FollowsCooldownReduction { get; private set; }
+    public void SetCooldownReduction(double percent)
+    {
+        RequireMutable(); PNAbilityDefinition.CalculateCooldown(0, 0, percent);
+        CooldownReduction = percent;
+        bool stale = false;
+        foreach (var ability in instances.Values) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) { stale = true; break; }
+        if (stale) Batch(() => { foreach (var ability in Instances) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) ability.FollowReduction(percent); });
+    }
+    internal double ReductionFor(PNAbilityDefinition definition) => definition.ApplyCooldownReduction ? CooldownReduction : 0;
     public PNAbility Define(PNAbilityDefinition definition)
     {
         RequireMutable(); if (definition == null) throw new ArgumentNullException(nameof(definition));
         if (definitions.ContainsKey(definition.Id)) throw new ArgumentException("Duplicate ability definition: " + definition.Id);
         PNAbility created = null;
-        Batch(() => { definitions.Add(definition.Id, definition); created = CreateInstance(definition.Id); });
+        Batch(() => { definitions.Add(definition.Id, definition); FollowsCooldownReduction |= definition.ApplyCooldownReduction; created = CreateInstance(definition.Id); });
         return created;
     }
     // G7: a skill binding profile declares Abilities (the pet's cooldown, ...). The authority defines them (`Define`); the owner's client defines the same ones locally so the authority's image has an instance
@@ -61,7 +76,7 @@ public sealed partial class PNAbilityCollection : IDisposable
         if (disposed) throw new ObjectDisposedException(nameof(PNAbilityCollection)); if (definition == null) throw new ArgumentNullException(nameof(definition));
         if (definitions.ContainsKey(definition.Id)) throw new ArgumentException("Duplicate ability definition: " + definition.Id);
         PNAbility created = null;
-        Batch(() => { definitions.Add(definition.Id, definition); created = Create(definition, false); });
+        Batch(() => { definitions.Add(definition.Id, definition); FollowsCooldownReduction |= definition.ApplyCooldownReduction; created = Create(definition, false); });
         return created;
     }
     public PNAbility CreateInstance(EveId id)

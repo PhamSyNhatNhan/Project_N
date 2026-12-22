@@ -508,6 +508,83 @@ namespace ProjectN.Coop.Tests
                     Mark("gura-trident-hit");
                 }
                 yield return Wait(() => Has("gura-trident-hit"), "the host verified the trident"); if (failed) yield break;
+                // ---- AB1: the slot's two forms share one cooldown, each with its own seconds. A press on a stale image is declined by the host and taken back; then each form is cast with the enemy placed for it ----
+                var guraReady = guraSkill.Abilities.GetCooldown(PNGuraContent.SkillReady); Vector3 guraHome = e1.transform.position; int guraBurst = 0, guraFang = 0;
+                double guraFirst = GuraCastBehavior.Melees > 0 ? 8d : 5d; // the seconds of the form the press above took (this machine's own guess, or the host's cast)
+                if (name == "client1")
+                {
+                    yield return Wait(() => guraReady.CanConsume(), "client1's Skill recovered from the first cast"); if (failed) yield break;
+                    var image = guraSkill.Abilities.CaptureReplica().ToList(); Mark("gura-ready-image");
+                    yield return Wait(() => Has("gura-skill-spent") && !guraReady.CanConsume(), "the replica shows the spent Skill"); if (failed) yield break;
+                    int rolled = remote1.RolledBackCount, refused = remote1.Refusals.Count;
+                    try
+                    {
+                        int guessed = remote1.PredictedCount; guraSkill.Abilities.ApplyReplica(image); // the client believes the Skill is ready
+                        bool pressed = guraSkill.RequestSlot(PNSkillSlots.Skill, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)); guraSkill.RequestSlot(PNSkillSlots.Skill, new PNSkillInputEvent(PNSkillInputPhase.Canceled, PNSkillInteraction.Tap));
+                        Check(pressed && remote1.PredictedCount == guessed + 1, "client1 guesses Gura's Skill on a stale image");
+                    } catch (Exception e) { Fail(e); yield break; }
+                    yield return Wait(() => remote1.RolledBackCount > rolled && remote1.PendingPredictions == 0, "the host refused Gura's Skill: " + Diag(remote1, e1)); if (failed) yield break;
+                    yield return Wait(() => !guraReady.CanConsume(), "the true cooldown comes back after the refusal"); if (failed) yield break;
+                    try { Check(remote1.Refusals.Count > refused && remote1.Refusals.Last().Reason == "declined" && guraSkill.CurrentInvocation == null && guraReady.ActualCooldown == guraFirst && guraReady.CooldownRemaining <= guraFirst, "the declined Skill is taken back: no cast, " + guraReady.CooldownRemaining.ToString("F2") + " of " + guraReady.ActualCooldown + " s left as on the host"); Mark("gura-skill-declined"); } catch (Exception e) { Fail(e); yield break; }
+                }
+                if (host)
+                {
+                    yield return Wait(() => Has("gura-ready-image"), "client1 kept the ready image"); if (failed) yield break;
+                    yield return Wait(() => guraSkill.CurrentInvocation == null && guraReady.CanConsume(), "the host's Gura is ready too"); if (failed) yield break;
+                    int castsBefore = GuraCastBehavior.Casts;
+                    try { Check(guraReady.ActualCooldown == guraFirst && guraReady.TryConsume(), "the first cast set " + guraFirst + " s on the host and the host spends the Skill (" + guraReady.ActualCooldown + ")"); Mark("gura-skill-spent"); } catch (Exception e) { Fail(e); yield break; }
+                    yield return Wait(() => Has("gura-skill-declined"), "client1 took the declined Skill back"); if (failed) yield break;
+                    try
+                    {
+                        Check(GuraCastBehavior.Casts == castsBefore, "the host cast nothing for the declined press");
+                        guraBurst = guraSkill.Abilities.GetCounter(PNGuraContent.BurstStack).Current; guraFang = guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).Current; Mark("gura-forms");
+                    } catch (Exception e) { Fail(e); yield break; }
+                }
+                yield return Wait(() => Has("gura-forms"), "the host is ready for both forms"); if (failed) yield break;
+                // The training dummy has no Move, so its pose is sent only once, when it spawns: Gura walks up to it (her owner moves her) instead of the enemy being moved.
+                guraHome = e1.transform.position;
+                foreach (bool near in new[] { true, false })
+                {
+                    string form = near ? "near" : "throw"; double seconds = near ? 8d : 5d;
+                    Func<int> formCasts = () => near ? GuraCastBehavior.Melees : GuraCastBehavior.Throws;
+                    int formBefore = formCasts();
+                    if (host)
+                    {
+                        yield return Wait(() => guraSkill.CurrentInvocation == null, "the host's Gura is idle before the " + form); if (failed) yield break;
+                        try { guraReady.ResetToFull(); Mark("gura-place-" + form); } catch (Exception e) { Fail(e); yield break; }
+                        yield return Wait(() => Has("gura-stand-" + form) && Mathf.Abs((guraPrey.transform.position - e1.transform.position).magnitude - (near ? .9f : 3.6f)) < .25f, "the host sees Gura stand for the " + form + " form", () => "gura " + e1.transform.position.ToString("F2") + " enemy " + guraPrey.transform.position.ToString("F2")); if (failed) yield break;
+                        Mark("gura-stood-" + form);
+                        yield return Wait(() => Has("gura-sent-" + form) && formCasts() == formBefore + 1, "the host cast the " + form + " form", () => "near " + GuraCastBehavior.Melees + " throw " + GuraCastBehavior.Throws); if (failed) yield break;
+                        try { Check(guraReady.ActualCooldown == seconds && !guraReady.CanConsume(), "the " + form + " form recovers for " + seconds + " s on the host (" + guraReady.CooldownRemaining.ToString("F2") + " left)"); Mark("gura-cast-" + form); } catch (Exception e) { Fail(e); yield break; }
+                    }
+                    if (name == "client1")
+                    {
+                        yield return Wait(() => Has("gura-place-" + form) && guraReady.CanConsume() && guraSkill.CurrentInvocation == null && remote1.PendingPredictions == 0, "client1's Gura is ready for the " + form + " form", () => "ready " + guraReady.CanConsume() + " " + Diag(remote1, e1)); if (failed) yield break;
+                        try { var at = FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Single(x => x.IsReady).transform.position; e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(at.x - (near ? .9f : 3.6f), at.z)); Physics.SyncTransforms(); Mark("gura-stand-" + form); } catch (Exception e) { Fail(e); yield break; }
+                        yield return Wait(() => Has("gura-stood-" + form), "the host sees client1's Gura in place for the " + form + " form"); if (failed) yield break;
+                        try
+                        {
+                            int guessed = remote1.PredictedCount;
+                            bool pressed = guraSkill.RequestSlot(PNSkillSlots.Skill, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)); guraSkill.RequestSlot(PNSkillSlots.Skill, new PNSkillInputEvent(PNSkillInputPhase.Canceled, PNSkillInteraction.Tap));
+                            Check(pressed && remote1.PredictedCount == guessed + 1 && formCasts() == formBefore + 1 && guraReady.ActualCooldown == seconds && guraReady.CooldownRemaining > seconds - .1d, "client1 guesses the " + form + " form and shows its " + seconds + " s at once (" + guraReady.CooldownRemaining.ToString("F2") + ")"); Mark("gura-sent-" + form);
+                        } catch (Exception e) { Fail(e); yield break; }
+                        yield return Wait(() => remote1.PendingPredictions == 0 && guraSkill.CurrentInvocation == null && Has("gura-cast-" + form), "the host answered the " + form + " form: " + Diag(remote1, e1)); if (failed) yield break;
+                        try { Check(!guraReady.CanConsume() && guraReady.ActualCooldown == seconds && guraReady.CooldownRemaining > 0d, "after the answer the " + form + " form still recovers for " + seconds + " s on client1 (" + guraReady.CooldownRemaining.ToString("F2") + " left)"); Mark("gura-seen-" + form); } catch (Exception e) { Fail(e); yield break; }
+                    }
+                    yield return Wait(() => Has("gura-seen-" + form), "client1 saw the " + form + " form"); if (failed) yield break;
+                }
+                if (name == "client1")
+                {
+                    try { e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(guraHome.x, guraHome.z)); Physics.SyncTransforms(); Mark("gura-home"); } catch (Exception e) { Fail(e); yield break; }
+                }
+                if (host)
+                {
+                    yield return Wait(() => guraSkill.CurrentInvocation == null, "the host's Gura is idle after both forms"); if (failed) yield break;
+                    // What the next stages count from.
+                    yield return Wait(() => Has("gura-home") && (e1.transform.position - guraHome).magnitude < .25f, "the host sees Gura back where she stood", () => "gura " + e1.transform.position.ToString("F2") + " home " + guraHome.ToString("F2")); if (failed) yield break;
+                    try { guraSkill.Abilities.GetCounter(PNGuraContent.BurstStack).SetAmount(guraBurst); guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).SetAmount(guraFang); Mark("gura-forms-done"); } catch (Exception e) { Fail(e); yield break; }
+                }
+                yield return Wait(() => Has("gura-forms-done"), "the host verified both forms' cooldown"); if (failed) yield break;
                 // ---- Gura G2: Ultimate tap (shark) and hold (dive, released into the shark) ----
                 if (name == "client1")
                 {

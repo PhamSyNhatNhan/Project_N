@@ -18,7 +18,7 @@ public sealed partial class PNAbilityCooldown : PNAbility
     private void Initialize()
     {
         current = Definition.InitialAmount; maximum = Definition.Maximum;
-        baseCooldown = Definition.Cooldown; reduceFlat = reducePercent = remaining = 0;
+        baseCooldown = Definition.Cooldown; reduceFlat = remaining = 0; reducePercent = Owner.ReductionFor(Definition);
         autoRecover = Definition.AutoRecover; recovering = false;
         StartIfNeeded();
     }
@@ -61,6 +61,8 @@ public sealed partial class PNAbilityCooldown : PNAbility
         var before = Snapshot(); reduceFlat = flat; reducePercent = percent;
         Changed(PNAbilityChangeReason.Reconfigured, before);
     }
+    internal override double ReductionPercent => reducePercent;
+    internal override void FollowReduction(double percent) => SetReduction(reduceFlat, percent);
     public void SetAutoRecovery(bool enabled)
     {
         RequireAttached(); if (enabled == autoRecover) return;

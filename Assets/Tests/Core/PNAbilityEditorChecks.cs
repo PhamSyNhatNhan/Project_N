@@ -9,11 +9,6 @@ using UnityEngine.SceneManagement;
 
 // EN: Native lifecycle/clock checks in a disposable preview; never modify/save the gameplay scene.
 // VI: Kiểm tra vòng đời/đồng hồ thật trong preview dùng tạm; không sửa/lưu scene gameplay.
-public sealed class PNAbilitySkillProbe : PNSkill
-{
-    public void ApplyReduction(PNAbility ability) => ApplyCooldownReduction(ability);
-}
-
 public static class PNAbilityEditorChecks
 {
     public static string Run()
@@ -28,7 +23,7 @@ public static class PNAbilityEditorChecks
         var entityId = EveId.Parse("test:native_counter_entity");
         var rawId = EveId.Parse("test:native_counter_raw");
         var stateId = EveId.Parse("test:native_state");
-        var chargeId = EveId.Parse("test:native_charge");
+        var chargeId = EveId.Parse("test:native_charge"); var plainId = EveId.Parse("test:native_plain");
         try
         {
             var hub = new EveRegistryHub(); new PNContentModule().Register(hub);
@@ -53,12 +48,13 @@ public static class PNAbilityEditorChecks
                 new PNAbilitySettings { Id = rawId.ToString(), Kind = PNAbilityKind.Counter, Maximum = 3, InitialAmount = 3,
                     HasDuration = true, Duration = 10, Clock = PNAbilityClock.EntityWithoutMinimum }.Create(),
                 new PNAbilitySettings { Id = stateId.ToString(), Kind = PNAbilityKind.State, HasDuration = true, Duration = 5,
-                    Cooldown = 2, CooldownStart = PNAbilityCooldownStart.OnEnd, Reapply = PNAbilityReapply.Independent }.Create(),
+                    Cooldown = 2, CooldownStart = PNAbilityCooldownStart.OnEnd, Reapply = PNAbilityReapply.Independent, ApplyCooldownReduction = true }.Create(),
                 new PNAbilitySettings { Id = chargeId.ToString(), Kind = PNAbilityKind.Cooldown, Maximum = 3, InitialAmount = 3,
-                    Cooldown = 1 }.Create()
+                    Cooldown = 1, ApplyCooldownReduction = true }.Create(),
+                new PNAbilitySettings { Id = plainId.ToString(), Kind = PNAbilityKind.Cooldown, Maximum = 1, InitialAmount = 1, Cooldown = 1 }.Create()
             });
             var stat = root.AddComponent<PNStat>();
-            var skill = root.AddComponent<PNAbilitySkillProbe>(); var loader = root.AddComponent<EveEntityLoader>();
+            var skill = root.AddComponent<PNSkill>(); var loader = root.AddComponent<EveEntityLoader>();
             root.SetActive(true); loader.Load(hub);
             check(manager.IsReady && skill.IsReady, "Manager and data-less skill load independently.");
             check(root.GetComponents<PNAbilityManager>().Length == 1, "Required component does not duplicate manager.");
@@ -91,19 +87,22 @@ public static class PNAbilityEditorChecks
             manager.Abilities.ResetAll(); check(game.Current == 3 && game.DurationRemaining == 10, "Reset is a passive explicit state operation.");
             var cdrSource = EveId.Parse("test:native_cdr");
             stat.SetSource(cdrSource, new[] { new EveStatModifier(PNContentIds.CooldownReduction, 20d, 0) });
-            skill.ApplyReduction(charges); charges.TryConsume(); manager.Advance(.2);
-            check(near(charges.CooldownRemaining, .6), "Skill explicitly applies entity CDR to opted-in charges.");
+            var plain = manager.Abilities.GetCooldown(plainId);
+            manager.Advance(0); charges.TryConsume(); plain.TryConsume(); manager.Advance(.2);
+            check(near(charges.CooldownRemaining, .6) && near(plain.CooldownRemaining, .8), "The entity's CDR shortens the charges that declare it and no other cooldown.");
             stat.SetSource(cdrSource, new[] { new EveStatModifier(PNContentIds.CooldownReduction, 50d, 0) });
-            skill.ApplyReduction(charges);
+            manager.SyncCooldownReduction();
             check(near(charges.CooldownRemaining, .6) && charges.ActualCooldown == .5, "Stat refresh preserves running period and changes next cooldown.");
             manager.Advance(charges.CooldownRemaining); charges.TryConsume();
             check(near(charges.CooldownRemaining, .5), "Next charge cycle uses updated stat reduction.");
-            var optedState = manager.Abilities.GetStates(stateId)[0]; skill.ApplyReduction(optedState); optedState.TryActivate();
+            var optedState = manager.Abilities.GetStates(stateId)[0]; optedState.TryActivate();
+            var fresh = manager.Abilities.GrantState(stateId); check(!ReferenceEquals(fresh, optedState) && fresh.ActualCooldown == 1, "A state instance made later starts with the CDR."); manager.Abilities.Remove(fresh.Handle);
             check(optedState.DurationRemaining == 5, "Skill CDR leaves state duration unchanged.");
             optedState.End(); check(optedState.CooldownRemaining == 1, "Skill CDR applies to state OnEnd cooldown.");
+            charges.Reset(); check(charges.ActualCooldown == .5, "A reset charge keeps the CDR its body has.");
             bool counterRejected = false;
-            try { skill.ApplyReduction(game); } catch (ArgumentException) { counterRejected = true; }
-            check(counterRejected, "Skill cannot apply cooldown reduction to counter lifetimes.");
+            try { new PNAbilitySettings { Id = gameId.ToString(), Kind = PNAbilityKind.Counter, ApplyCooldownReduction = true }.Create(); } catch (ArgumentException) { counterRejected = true; }
+            check(counterRejected, "A counter cannot declare cooldown reduction.");
             var old = game.Handle; loader.Unload();
             check(!manager.IsReady && !game.IsAttached, "Native unload disposes runtime.");
             loader.Load(hub);

@@ -60,7 +60,6 @@ public partial class EveCharacterSkill
     private PNMotionAction motion;
     private PNSkillActionContext motionContext;
     private PNSkillOperation sequenceLock;
-    private double lastCdr = double.NaN;
     // G3b: the held Attack gesture is the binding layer's (`IsGestureHeld`); the idle clock is the framework's (`IdleTime`, `ResetIdle`).
     public bool IsRepeatHeld => IsGestureHeld(PNSkillSlots.Attack, PNSkillInteraction.Repeat);
     private bool deathHandled;
@@ -123,7 +122,6 @@ public partial class EveCharacterSkill
         ownedAbilities.Changed += OnAbilityChanged;
         BindStateEffects(ownedAbilities, PNStateEffectData.ParseAll((GetData(EveId.Parse("base:eve_moveset")).Skill as JObject)?["stateEffects"]));
         Stats.Died += OnEveDied;
-        SyncCooldowns();
 #if UNITY_5_3_OR_NEWER
         WeaponRig = EveWeaponRig.Create(transform, moveset.Weapon);
 #endif
@@ -139,14 +137,6 @@ public partial class EveCharacterSkill
         return CanInput && isActiveAndEnabled && IsReady && loader != null && loader.IsReady &&
             stat != null && stat.IsReady && !stat.IsDead && ownedAbilities != null &&
             (allowInterrupt || !IsBusy);
-    }
-    private void SyncCooldowns()
-    {
-        if (ownedAbilities == null || !Stats.IsReady) return;
-        double cdr = Stats.Evaluate(PNContentIds.CooldownReduction);
-        if (cdr == lastCdr) return;
-        ApplyCooldownReduction(skillRecovery); ApplyCooldownReduction(ultimateRecovery); SyncPlayerDashCooldown();
-        lastCdr = cdr;
     }
     protected virtual PNStat FindTarget(bool lowestHealth)
     {
@@ -252,7 +242,7 @@ public partial class EveCharacterSkill
     private void StartSkillCast()
     {
         var decision = DecideSkill();
-        SyncCooldowns(); skillRecovery.TryConsume();
+        skillRecovery.TryConsume();
         CurrentCast = EveCast.Skill; castTarget = null; castDirection = decision.Direction; Face(castDirection); LockSequence();
         ownedAbilities.GrantState(EmpowermentId);
         if (IsInBurst) stacks.Add(moveset.SkillStacks); else gauge.Add(moveset.SkillGauge);
@@ -303,7 +293,7 @@ public partial class EveCharacterSkill
     private void StartUltimateCast()
     {
         var decision = DecideUltimate();
-        SyncCooldowns(); ultimateRecovery.TryConsume(); CurrentCast = EveCast.Ultimate;
+        ultimateRecovery.TryConsume(); CurrentCast = EveCast.Ultimate;
         burstFinisher = decision.Finisher; ultimateStrokes.SetAmount(0); ultimateRewarded = false;
         castDirection = decision.Direction; castTarget = decision.Target; Face(castDirection); LockSequence();
         StartMotion(EveCastPhase.Retreat,-castDirection,moveset.RetreatMotion);
@@ -352,7 +342,6 @@ public partial class EveCharacterSkill
         try
         {
             if (float.IsNaN(delta) || float.IsInfinity(delta) || delta < 0) throw new ArgumentOutOfRangeException(nameof(delta));
-            if (authority) SyncCooldowns();
             if(IsDashing){if (authority) AdvancePlayerDash(delta);return;}
             AdvanceIdle(delta);
             if (!IsBusy) return;
@@ -551,7 +540,6 @@ public partial class EveCharacterSkill
         // A replica shows the Burst's end from the state the authority sent; the authority's own visuals go off in `OnAbilityEnded`.
         if (!HasGameplayAuthority && change.After?.Id == BurstStateId && !change.After.IsActive) SetLook(BurstLook, false);
 #endif
-        if (change.Reason == PNAbilityChangeReason.Reset) lastCdr = double.NaN;
     }
     // Ends the Burst on purpose (the authority only): `Ended` pays the refund (a finisher done), `Reset` does not (death, cancel, unload). The engine takes the effects off and calls `OnAbilityEnded`.
     private void EndBurst(PNAbilityChangeReason reason)
@@ -607,7 +595,7 @@ public partial class EveCharacterSkill
         UnbindStateEffects(); blazingAssault = risingMomentum = null; EndRepeatChain(); detachedCast = new EveCastMemory();
         if (ownedAbilities != null) ownedAbilities.Changed -= OnAbilityChanged;
         if (Stats != null) Stats.Died -= OnEveDied;
-        ownedAbilities = null; movesetRegistry = null; loadedStats = null; lastCdr = double.NaN;
+        ownedAbilities = null; movesetRegistry = null; loadedStats = null;
         skillRecovery = ultimateRecovery = null; gauge = stacks = null; burst = empowerment = repeatExhausted = repeatChain = null; comboStep = repeatStrokes = ultimateStrokes = null;
         ResetIdle(); deathHandled = false;
 #if UNITY_5_3_OR_NEWER

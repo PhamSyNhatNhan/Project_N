@@ -222,9 +222,9 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             (data, context) => { var obj = PNBuffContentBatch.Object(data); context.Require<PNSkillOperationDefinition>(obj["operationId"], "operationId"); context.Registry.Operations().Get(context.Read(obj["operationId"], "operationId")).ValidateReferences(obj["data"], context); }).NoView());
         hub.GetOrCreate<EveSkillDefinition>().Register(new EveSkillDefinition(PlayerDash,JObject.Parse(@"{
           'categoryIds':['base:dash'],'affectedByAttackSpeed':false,
-          'skill': {'recoveryId':'project_n:player_dash_ready','applyCooldownReduction':true,
+          'skill': {'recoveryId':'project_n:player_dash_ready',
             'abilities':[{'id':'project_n:player_dash_ready','kind':'Cooldown','showInUI':true,'iconPath':'','displayOrder':0,'maximum':3,'initialAmount':3,
-              'cooldown':5,'recovery':'PerStack','autoRecover':true,'clock':'Game'}]},
+              'cooldown':5,'recovery':'PerStack','autoRecover':true,'applyCooldownReduction':true,'clock':'Game'}]},
           'action': {'id':'base:motion_action','start':{},'perform':{'distance':1.5,'duration':0.16,'ignoreEntities':true,'permissionId':'base:motion_voluntary'},'exit':{},'cancel':{}}
         }")));
         // The shared "use an item" cast of every player (ItemFoundationPlan IT4): no action and no category, so only SkillAll and its own id can lock it.

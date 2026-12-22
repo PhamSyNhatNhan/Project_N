@@ -89,11 +89,12 @@
 .ability-image { position: absolute; left: 0; right: 0; top: 0; bottom: 0; -unity-background-scale-mode: scale-to-fit; }
 .ability-number-badge { position: absolute; padding: 1px 3px; min-width: 16px; }
 .ability-card Label { margin: 0; padding: 0; font-size: 16px; color: white; -unity-font-style: bold; -unity-text-outline-width: 0; }
-.ability-number-badge.ability-charge { right: 100%; margin-right: -15px; bottom: 1px; }
-.ability-number-badge.ability-counter { left: 100%; margin-left: -15px; top: 1px; }
-.ability-number-badge.ability-time { left: 100%; margin-left: -15px; bottom: 1px; }
-.ability-card Label.ability-charge { -unity-text-align: middle-right; }
-.ability-card Label.ability-counter, .ability-card Label.ability-time { -unity-text-align: middle-left; }
+.ability-card .ability-corner-0 { right: 100%; margin-right: -15px; top: 1px; }
+.ability-card .ability-corner-1 { left: 100%; margin-left: -15px; top: 1px; }
+.ability-card .ability-corner-2 { right: 100%; margin-right: -15px; bottom: 1px; }
+.ability-card .ability-corner-3 { left: 100%; margin-left: -15px; bottom: 1px; }
+.ability-corner-0 Label, .ability-corner-2 Label { -unity-text-align: middle-right; }
+.ability-corner-1 Label, .ability-corner-3 Label { -unity-text-align: middle-left; }
 .enemy-hp .unity-progress-bar__container { min-height: 0; height: 8px; }
 .buff-grid { position: relative; flex-shrink: 0; overflow: visible; }
 .buff-card { position: absolute; width: 30px; height: 30px; background-color: transparent; border-width: 0; overflow: visible; }

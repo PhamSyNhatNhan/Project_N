@@ -33,6 +33,12 @@ public sealed class PNAbilitySettings
     public bool InitiallyActive;
     public PNAbilityReapply Reapply;
     public PNAbilityCooldownStart CooldownStart;
+    public bool ApplyCooldownReduction;
+    // The icon's numbers, in the four corners of a Buff icon (Docs/AbilitySourcePlan.md 2.2).
+    public bool ShowCountdown = true;
+    public PNBuffCountdownSlot CountdownSlot = PNBuffCountdownSlot.BottomRight;
+    public bool HasAmountSlot;
+    public PNBuffCountdownSlot AmountSlot;
 
     public PNAbilityDefinition Create() => new PNAbilityDefinition(this);
 }
@@ -57,6 +63,13 @@ public sealed class PNAbilityDefinition
     public bool InitiallyActive { get; }
     public PNAbilityReapply Reapply { get; }
     public PNAbilityCooldownStart CooldownStart { get; }
+    // EN: Its cooldown follows the entity's cooldown reduction (PNAbilityManager keeps the number). Off unless declared; a State's duration never follows it.
+    // VI: Giờ hồi đi theo chỉ số giảm hồi chiêu của thân. Không khai thì không; thời hạn của State không bao giờ bị rút ngắn.
+    public bool ApplyCooldownReduction { get; }
+    // EN: Where the icon writes the time left (null: nowhere) and the amount (null: a State has none). Presentation only.
+    // VI: Góc icon ghi thời gian còn lại (null: không ghi) và số lượng (null: State không có). Chỉ để hiển thị.
+    public PNBuffCountdown Countdown { get; }
+    public PNBuffCountdownSlot? AmountSlot { get; }
 
     public PNAbilityDefinition(PNAbilitySettings settings)
     {
@@ -74,6 +87,16 @@ public sealed class PNAbilityDefinition
             throw new ArgumentException("Cooldown abilities cannot have stack duration.");
         if (settings.Kind == PNAbilityKind.Counter && settings.Cooldown != 0)
             throw new ArgumentException("Counter abilities do not recover automatically.");
+        if (settings.ApplyCooldownReduction && settings.Kind == PNAbilityKind.Counter)
+            throw new ArgumentException("Counter abilities have no cooldown to reduce.");
+        RequireEnum(settings.CountdownSlot); RequireEnum(settings.AmountSlot);
+        if (settings.HasAmountSlot && settings.Kind == PNAbilityKind.State) throw new ArgumentException("State abilities have no amount to show.");
+        ApplyCooldownReduction = settings.ApplyCooldownReduction;
+        Countdown = settings.ShowCountdown ? new PNBuffCountdown(settings.CountdownSlot) : null;
+        AmountSlot = settings.Kind == PNAbilityKind.State ? (PNBuffCountdownSlot?)null : settings.HasAmountSlot ? settings.AmountSlot
+            : settings.Kind == PNAbilityKind.Cooldown ? PNBuffCountdownSlot.BottomLeft : PNBuffCountdownSlot.TopRight;
+        if (Countdown != null && AmountSlot == Countdown.Slot)
+            throw new ArgumentException("Ability " + Id + " writes its time and its amount in the same corner (" + AmountSlot + "); declare countdown and amountSlot apart.");
         Kind = settings.Kind; Clock = settings.Clock;
         Maximum = Kind == PNAbilityKind.State ? 0 : settings.Maximum;
         InitialAmount = Kind == PNAbilityKind.State ? 0 : settings.InitialAmount;
@@ -119,18 +142,20 @@ public sealed class PNAbilityDefinition
         {
             if (!(token is JObject item)) throw new FormatException("Ability definition must be an object.");
             var kind = ReadEnum(item, "kind", PNAbilityKind.Cooldown, true);
-            string[] common = { "id", "kind", "clock", "showInUI", "iconPath", "displayOrder" };
+            string[] common = { "id", "kind", "clock", "showInUI", "iconPath", "displayOrder", "countdown" };
             string[] fields = kind == PNAbilityKind.Cooldown
-                ? new[] { "maximum", "initialAmount", "autoRecover", "cooldown", "recovery" }
+                ? new[] { "maximum", "initialAmount", "autoRecover", "cooldown", "recovery", "applyCooldownReduction", "amountSlot" }
                 : kind == PNAbilityKind.Counter
-                    ? new[] { "maximum", "initialAmount", "duration", "lifetime" }
-                    : new[] { "initiallyActive", "duration", "cooldown", "cooldownStart", "reapply" };
+                    ? new[] { "maximum", "initialAmount", "duration", "lifetime", "amountSlot" }
+                    : new[] { "initiallyActive", "duration", "cooldown", "cooldownStart", "reapply", "applyCooldownReduction" };
             foreach (var property in item.Properties())
                 if (!common.Concat(fields).Contains(property.Name)) throw new FormatException("Unknown ability field: " + property.Name);
             if (item["id"]?.Type != JTokenType.String) throw new FormatException("Ability id is required.");
             if (item["showInUI"]?.Type != JTokenType.Boolean) throw new FormatException("Ability showInUI is required and must be boolean.");
             if (item["iconPath"] != null && item["iconPath"].Type != JTokenType.String)
                 throw new FormatException("Ability iconPath must be a Resources path string.");
+            // Declared like a Buff's: an absent countdown keeps the usual corner, a null one shows no time.
+            var countdown = PNBuffContentBatch.Countdown(item["countdown"]);
             var input = new PNAbilitySettings
             {
                 Id = item["id"].Value<string>(), Kind = kind,
@@ -144,7 +169,10 @@ public sealed class PNAbilityDefinition
                 Lifetime = ReadEnum(item, "lifetime", PNAbilityLifetime.Shared),
                 InitiallyActive = ReadBool(item, "initiallyActive", false),
                 Reapply = ReadEnum(item, "reapply", PNAbilityReapply.Keep),
-                CooldownStart = ReadEnum(item, "cooldownStart", PNAbilityCooldownStart.OnActivate)
+                CooldownStart = ReadEnum(item, "cooldownStart", PNAbilityCooldownStart.OnActivate),
+                ApplyCooldownReduction = ReadBool(item, "applyCooldownReduction", false),
+                ShowCountdown = item["countdown"] == null || countdown != null, CountdownSlot = countdown?.Slot ?? PNBuffCountdownSlot.BottomRight,
+                HasAmountSlot = item["amountSlot"] != null, AmountSlot = ReadEnum(item, "amountSlot", PNBuffCountdownSlot.TopLeft)
             };
             var definition = input.Create();
             if (!ids.Add(definition.Id)) throw new FormatException("Duplicate ability id: " + definition.Id);

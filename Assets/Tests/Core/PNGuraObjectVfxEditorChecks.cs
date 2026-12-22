@@ -790,20 +790,18 @@ public static class PNGuraObjectVfxEditorChecks
             }
             Check(move.CanMove, "Skill completion did not release walking.");
             skill.RequestSlot(PNSkillSlots.Skill, released);
-            // Each form has its own cooldown and the slot answers only when both are ready.
-            var throwReady = skill.Abilities.GetCooldown(PNGuraContent.SkillReady);
-            var meleeReady = skill.Abilities.GetCooldown(PNGuraContent.MeleeReady);
-            throwReady.ResetToFull(); meleeReady.ResetToFull();
-            Check(skill.RequestSlot(PNSkillSlots.Skill, started), "Skill refused with both cooldowns ready.");
-            Check(!throwReady.CanConsume() && meleeReady.CanConsume(), "A throw must spend the throw cooldown only.");
+            // One cooldown for the slot, whichever form the press takes; each form has its own seconds.
+            var skillReady = skill.Abilities.GetCooldown(PNGuraContent.SkillReady);
+            skillReady.ResetToFull();
+            Check(skill.RequestSlot(PNSkillSlots.Skill, started), "Skill refused with its cooldown ready.");
+            Check(!skillReady.CanConsume() && Math.Abs(skillReady.CooldownRemaining - 5d) < 1e-6, "A throw must recover for 5 s, not " + skillReady.CooldownRemaining);
             skill.CancelBindingExecution();
             skill.RequestSlot(PNSkillSlots.Skill, released);
-            throwReady.ResetToFull();
-            Check(meleeReady.TryConsume(), "The near cooldown could not be spent.");
-            bool answered = skill.RequestSlot(PNSkillSlots.Skill, started);
-            Check(move.CanMove && throwReady.CanConsume(), "Skill cast while the near cooldown ran: answered=" + answered + " move=" + move.CanMove + " throwReady=" + throwReady.CanConsume());
+            int castsBefore = GuraCastBehavior.Casts;
+            skill.RequestSlot(PNSkillSlots.Skill, started);
+            Check(move.CanMove && GuraCastBehavior.Casts == castsBefore, "Skill cast while its cooldown ran.");
             skill.RequestSlot(PNSkillSlots.Skill, released);
-            meleeReady.ResetToFull(); throwReady.ResetToFull();
+            skillReady.ResetToFull();
 
             // The near form: nine hits, a dash to each side of the enemy, then the hop back while two flying slashes are let go.
             {
@@ -850,6 +848,7 @@ public static class PNGuraObjectVfxEditorChecks
                 try
                 {
                     Check(skill.RequestSlot(PNSkillSlots.Skill, started) && !move.CanMove, "The near form was not cast.");
+                    Check(Math.Abs(skillReady.CooldownRemaining - 8d) < 1e-6, "The near form must recover for 8 s, not " + skillReady.CooldownRemaining);
                     Vector3 Offset() => Vector3.ProjectOnPlane(gura.transform.position - foe, Vector3.up);
                     var seen = new System.Collections.Generic.List<string>();
                     var waves = new System.Collections.Generic.HashSet<PNGuraSlashWave>();
@@ -886,7 +885,7 @@ public static class PNGuraObjectVfxEditorChecks
                     rigidBody.position = home; gura.transform.position = home;
                     nearLoader.Unload();
                     UnityEngine.Object.DestroyImmediate(nearObject);
-                    throwReady.ResetToFull(); meleeReady.ResetToFull();
+                    skillReady.ResetToFull();
                     Physics.SyncTransforms();
                 }
             }
