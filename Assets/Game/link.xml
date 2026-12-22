@@ -1,0 +1,13 @@
+<!-- EN: IL2CPP builds (Android) cut code nobody calls directly. The registries create their implementations by type and Newtonsoft fills the JSON classes by reflection, so the game's own
+         assemblies stay whole; the localization adapter needs the operation classes of the Addressables resource manager. The Mono PC build does not need this file.
+     VI: Bản IL2CPP (Android) cắt mã không ai gọi thẳng. Sổ đăng ký tạo lớp theo kiểu và Newtonsoft đổ JSON bằng phản chiếu, nên giữ nguyên mã của game và phần ngôn ngữ cần. -->
+<linker>
+  <assembly fullname="EveEngine" preserve="all"/>
+  <assembly fullname="ProjectN.Core" preserve="all"/>
+  <assembly fullname="ProjectN.Game" preserve="all"/>
+  <assembly fullname="ProjectN.Coop" preserve="all"/>
+  <assembly fullname="ProjectN.Composition" preserve="all"/>
+  <assembly fullname="Unity.ResourceManager" preserve="all"/>
+  <assembly fullname="Unity.Localization" preserve="all"/>
+  <assembly fullname="Newtonsoft.Json" preserve="all"/>
+</linker>

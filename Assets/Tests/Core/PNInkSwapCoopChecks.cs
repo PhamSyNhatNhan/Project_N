@@ -163,7 +163,7 @@ public sealed class PNInkSwapCoopChecks : MonoBehaviour
     private IEnumerator Join()
     {
         yield return Wait("hall", () => PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
-        yield return Wait("the turn to join", () => Has(role == "late" ? "c1-lobby" : "host-lobby"), 240); PNGameFlow.StartRoguelite(PNFlowMode.Join, "127.0.0.1");
+        yield return Wait("the turn to join", () => Has(role == "late" ? "c1-lobby" : "host-lobby"), 240); PNGameFlow.StartRoguelite(PNFlowMode.Join, Arg("--pn-inkswap-address=") ?? "127.0.0.1");
         bool In() => PNGameFlow.Phase == PNFlowPhase.Lobby && !PNGameFlow.Busy && EveRegistrySession.IsReady && Manager != null && Manager.ClientInputReady;
         yield return Wait("lobby", In, 120); Verdict("in the lobby", In()); Mark(role + "-lobby", PNPlayerProfileService.PlayerId);
         yield return Wait("grid", () => Has("grid"), 120); gridId = Guid.Parse(Read("grid"));

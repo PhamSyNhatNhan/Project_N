@@ -21,6 +21,7 @@ public sealed class PNGroundView : MonoBehaviour
     public static int ViewRadius = 1;                // chunks around the focus chunk that are wanted (3 x 3)
     public static Camera CameraOverride;             // checks: the camera whose focus is used instead of the view camera
     public const int MaxCanvasPixels = 4096;
+    public const int PictureBorder = 8;              // without it filtering stops at the chunk edge and the join shows as a line at a low density (seen on a phone at 16 px/m); 8 keeps three mips whole
     public const int PoolSize = 2;                   // released pictures kept for reuse (outside the budget)
     public static int BakesPerFrame = 1;
     public static double BakeBudgetMs = 4;
@@ -28,7 +29,8 @@ public sealed class PNGroundView : MonoBehaviour
 
     public PNGridWorldHost Host { get; private set; }
     public float PixelsPerMetre { get; private set; }
-    public int ChunkPixels { get; private set; }
+    public int ChunkPixels { get; private set; }       // the side of the chunk itself; its picture also holds PictureBorder pixels of the neighbours on every side
+    public int PicturePixels => ChunkPixels + 2 * PictureBorder;
     public long MemoryBudget { get; set; }
     public long BytesPerChunk { get; private set; }
     public int Resident => resident.Count;
@@ -56,7 +58,7 @@ public sealed class PNGroundView : MonoBehaviour
     private MaterialPropertyBlock block;
     private int frame;
     private bool disposed;
-    private static readonly int BakedId = Shader.PropertyToID("_Baked"), BakedOnId = Shader.PropertyToID("_BakedOn");
+    private static readonly int BakedId = Shader.PropertyToID("_Baked"), BakedOnId = Shader.PropertyToID("_BakedOn"), BakedPartId = Shader.PropertyToID("_BakedPart");
 
     // The density in force on this machine: the Settings choice, or the device's own while nothing was chosen.
     public static float Density => PNSettingsService.GroundPixelsPerMetre;
@@ -84,7 +86,7 @@ public sealed class PNGroundView : MonoBehaviour
         var looks = lookByMaterial;
         baker = new PNGroundBaker(data, m => m < data.Palette.Count ? looks(data.Palette[m]) : null, PixelsPerMetre) { SurfaceWeights = weights };
         ChunkPixels = baker.ChunkPixels.width;
-        BytesPerChunk = (long)ChunkPixels * ChunkPixels * 4 * 4 / 3;
+        BytesPerChunk = (long)PicturePixels * PicturePixels * 4 * 4 / 3;
     }
 
     // A changed density: every picture and the baker go (the chunks draw the placeholder colours meanwhile), so the shared looks may be rebuilt at the new size. Resume builds the baker again; the view
@@ -186,19 +188,19 @@ public sealed class PNGroundView : MonoBehaviour
         if (!resident.TryGetValue(index, out var picture)) { Trim(1); picture = Take(); resident[index] = picture; }
         if (canvas == null) canvas = new RenderTexture(baker.CanvasPixels, baker.CanvasPixels, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "ground canvas", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
         baker.Bake(cx, cz, canvas);
-        // The chunk part of the canvas into the chunk's picture, then its mips.
-        var rect = baker.ChunkPixels; float scale = (float)rect.width / baker.CanvasPixels;
-        Graphics.Blit(canvas, picture, new Vector2(scale, scale), new Vector2((float)rect.x / baker.CanvasPixels, (float)rect.y / baker.CanvasPixels));
+        // The chunk part of the canvas and its border into the chunk's picture, then its mips.
+        var rect = baker.ChunkPixels; float scale = (float)PicturePixels / baker.CanvasPixels;
+        Graphics.Blit(canvas, picture, new Vector2(scale, scale), new Vector2((float)(rect.x - PictureBorder) / baker.CanvasPixels, (float)(rect.y - PictureBorder) / baker.CanvasPixels));
         picture.GenerateMips();
         signatureOf[index] = Signature(index);
-        renderer.GetPropertyBlock(block); block.SetTexture(BakedId, picture); block.SetFloat(BakedOnId, 1); renderer.SetPropertyBlock(block);
+        renderer.GetPropertyBlock(block); block.SetTexture(BakedId, picture); block.SetFloat(BakedOnId, 1); block.SetVector(BakedPartId, new Vector4((float)ChunkPixels / PicturePixels, (float)PictureBorder / PicturePixels, 0, 0)); renderer.SetPropertyBlock(block);
         Bakes++; LastBakeMs = clock.Elapsed.TotalMilliseconds; TotalBakeMs += LastBakeMs; if (LastBakeMs > MaxBakeMs) MaxBakeMs = LastBakeMs;
     }
 
     private RenderTexture Take()
     {
         if (pool.Count > 0) return pool.Pop();
-        var rt = new RenderTexture(ChunkPixels, ChunkPixels, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+        var rt = new RenderTexture(PicturePixels, PicturePixels, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
         { name = "ground chunk", useMipMap = true, autoGenerateMips = false, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 4, hideFlags = HideFlags.HideAndDontSave };
         rt.Create(); return rt;
     }

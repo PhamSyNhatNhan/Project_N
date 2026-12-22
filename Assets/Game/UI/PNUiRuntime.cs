@@ -23,7 +23,9 @@ public sealed class PNUiRuntime : MonoBehaviour
     [SerializeField, Range(12,96)] private float abilitySize = 35;
     [SerializeField, Range(0,31)] private int worldLayer = 31;
     [SerializeField] private bool showMobileControls;
+    // A preview switch for the Editor and the reviews: it stays false on a real phone. Ask OnPhone to know whether the screen is used by touch.
     public bool ShowMobileControls { get=>showMobileControls; set=>showMobileControls=value; }
+    internal bool OnPhone => showMobileControls || PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen);
     private PNMobileControls mobile;
     private PNPcControls pcControls;
     // The control layout of the local player and the input of its command buttons (Docs/ItemFoundationPlan.md IT6).

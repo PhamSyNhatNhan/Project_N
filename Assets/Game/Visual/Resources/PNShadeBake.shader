@@ -10,17 +10,18 @@ Shader "Hidden/PN/VisualShadeBake"
         Pass
         {
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
             float4 _RecvOuter;            // receiver tile in the atlas: u0, v0, u1, v1 (including its baked border)
             float4 _RecvAx, _RecvAy;      // atlas uv -> puppet-local x, y :  x = dot(_RecvAx.xyz, (u, v, 1))
             float _CasterCount, _Strength;
             float4 _Offset;               // xy: shadow offset in local metres (the shadow sits at the caster + offset), zw: softness vector in local metres
             float4 _CasterBx[8], _CasterBy[8], _CasterBounds[8];   // local -> atlas uv of each caster: u = dot(_CasterBx.xyz, (x, y, 1)); bounds = its tile (u0, v0, u1, v1)
-            float4 frag(v2f_img input) : SV_Target
+            float4 frag(PNBakeVarying input) : SV_Target
             {
                 float2 uv = lerp(_RecvOuter.xy, _RecvOuter.zw, input.uv);
                 float4 base = tex2Dlod(_MainTex, float4(uv, 0, 0));

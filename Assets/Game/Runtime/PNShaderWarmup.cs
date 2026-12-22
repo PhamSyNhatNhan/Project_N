@@ -88,7 +88,7 @@ public static class PNShaderWarmup
     // pipeline states (DX12, Vulkan, Metal) and only when a file recorded for this platform and API ships in StreamingAssets/GraphicsStates.
     private static GraphicsStateCollection states; private static JobHandle statesHandle;
     public const int StatesPerFrame = 8;
-    public static string StatesFile => Path.Combine(Application.streamingAssetsPath, "GraphicsStates", Application.platform + "_" + SystemInfo.graphicsDeviceType + ".graphicsstate");
+    public static string StatesFile => Path.Combine(PNPackagedFiles.Root, "GraphicsStates", Application.platform + "_" + SystemInfo.graphicsDeviceType + ".graphicsstate");
     public static bool StatesLoaded => states != null;
     public static int StatesTotal => states?.totalGraphicsStateCount ?? 0;
     public static int StatesCompleted => states == null ? 0 : states.completedWarmupCount;

@@ -8,6 +8,7 @@ Shader "PN/GroundSurface"
     {
         _Baked ("Baked chunk", 2D) = "white" {}
         _BakedOn ("Baked", Float) = 0
+        _BakedPart ("The chunk inside its picture (scale, offset)", Vector) = (1, 0, 0, 0)
     }
     SubShader
     {
@@ -27,6 +28,7 @@ Shader "PN/GroundSurface"
             CBUFFER_START(UnityPerMaterial)
             float4 _Baked_ST;
             float _BakedOn;
+            float4 _BakedPart;
             CBUFFER_END
             struct Attributes { float3 positionOS : POSITION; float2 uv : TEXCOORD0; half4 color : COLOR; };
             struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half4 color : COLOR; };
@@ -46,7 +48,7 @@ Shader "PN/GroundSurface"
                 if (_BakedOn > .5)
                 {
                     // The bake decides coverage on its own (polygon masks, soft edges): where nothing is drawn (void) the picture is clear. The per-cell vertex alpha is not used, it would cut soft edges by cell.
-                    return SAMPLE_TEXTURE2D(_Baked, sampler_Baked, input.uv);
+                    return SAMPLE_TEXTURE2D(_Baked, sampler_Baked, input.uv * _BakedPart.x + _BakedPart.y);
                 }
                 return input.color;
             }

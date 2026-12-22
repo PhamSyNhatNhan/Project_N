@@ -81,7 +81,7 @@ public class EveGameRuntime : EveRuntime
         var selection = ModsAllowed ? EveDirectoryContentSource.ReadSelection(Path.Combine(modsDirectory, enabledModsFile)) : (System.Array.Empty<string>(), System.Array.Empty<string>());
         modTestPacks = selection.Item2;
         var source = new PNGameContentSource(
-            Path.Combine(Application.streamingAssetsPath, baseContentFolder),
+            Path.Combine(PNPackagedFiles.Root, baseContentFolder),
             modsDirectory, selection.Item1);
         packs = source.ReadPacks();
 #if UNITY_5_3_OR_NEWER

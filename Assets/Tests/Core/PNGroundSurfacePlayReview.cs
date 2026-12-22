@@ -39,6 +39,16 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         var directory = File.ReadAllText(trigger).Trim(); File.Delete(trigger);
         Begin(directory);
     }
+#else
+    // In a Player: `--pn-ground-review=<output folder>`.
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void PlayerBegin()
+    {
+        const string flag = "--pn-ground-review="; var folder = Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith(flag, StringComparison.Ordinal)); if (folder == null) return;
+        var old = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        UnityEngine.SceneManagement.SceneManager.SetActiveScene(UnityEngine.SceneManagement.SceneManager.CreateScene("Ground Review")); UnityEngine.SceneManagement.SceneManager.UnloadSceneAsync(old);
+        Begin(folder.Substring(flag.Length));
+    }
 #endif
 
     public static void Begin(string directory)
@@ -94,7 +104,7 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         yield return null; yield return null;
         // Nothing of the ground view outlives the session.
         int leftPictures = Resources.FindObjectsOfTypeAll<RenderTexture>().Count(x => x != null && (x.name == "ground chunk" || x.name == "ground canvas"));
-        int leftArrays = Resources.FindObjectsOfTypeAll<Texture2DArray>().Length - arraysBefore;
+        int leftArrays = Resources.FindObjectsOfTypeAll<Texture2DArray>().Count(x => !x.name.StartsWith("PN Ink patterns")) - arraysBefore;
         if (leftPictures != 0 || leftArrays > 0) { failure = failure ?? new Exception("left behind"); evidence.Add("FAIL cleanup: " + leftPictures + " chunk pictures/canvas, " + leftArrays + " surface arrays left"); }
         else { evidence.Add("PASS cleanup: no chunk picture, canvas or surface array left after the session"); checks++; }
         Application.logMessageReceived -= Logged;
@@ -156,7 +166,7 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
     private IEnumerator Run()
     {
         Check(Application.isPlaying && EveRegistrySession.State == EveSessionState.Stopped, "starts in Play Mode with no running session");
-        arraysBefore = Resources.FindObjectsOfTypeAll<Texture2DArray>().Length;
+        arraysBefore = Resources.FindObjectsOfTypeAll<Texture2DArray>().Count(x => !x.name.StartsWith("PN Ink patterns"));
         var documents = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "Mods"), Array.Empty<string>()).ReadDocuments().ToArray();
         runtime = gameObject.AddComponent<PNGridReviewRuntime>(); runtime.Documents = documents;
         runtime.BeginSession(EveSessionRole.Offline); session = EveRegistrySession.Context;
@@ -176,11 +186,12 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
 
         // ---- the world comes up baked ----
         Check(view != null && host.GroundMaterial.shader.name == "PN/GroundSurface", "the grid world draws its ground with PN/GroundSurface and has a ground view");
-        Check(PNGroundLooks.Count == 11 && PNGroundLooks.Get("project_n:grass") != null && PNGroundLooks.Get("project_n:void") == null, "the eleven visible base materials have looks (the void has none)");
+        int withLook = session.Registry.Get<PNGroundDefinition>().Snapshot().Values.Count(x => x.Look != null && x.Visible);
+        Check(withLook >= 11 && PNGroundLooks.Count == withLook && PNGroundLooks.Get("project_n:grass") != null && PNGroundLooks.Get("project_n:void") == null, "the " + withLook + " visible materials have looks (the void has none), loaded " + PNGroundLooks.Count);
         var flagstoneLook = PNGroundLooks.Get("project_n:flagstone"); var meadowLook = PNGroundLooks.Get("project_n:meadow");
         Check(flagstoneLook != null && flagstoneLook.IsFrames && flagstoneLook.UnusableFrames == 0 && meadowLook != null && meadowLook.StrokeStraight != null && meadowLook.StrokeConvex != null && meadowLook.StrokeConcave != null,
             "the drawn base materials (GS6) load their atlas and stroke pictures from the pack");
-        Check(Mathf.Approximately(view.PixelsPerMetre, PNGroundBaker.PcPixelsPerMetre) && view.ChunkPixels == 1024, "PC density 64 px/m: a chunk picture is 1024 px");
+        Check(Mathf.Approximately(view.PixelsPerMetre, PNGroundView.Density) && view.ChunkPixels == Mathf.RoundToInt(16 * PNGroundView.Density) && view.PictureOf(0).width == view.ChunkPixels + 2 * PNGroundView.PictureBorder, "the density in force, " + PNGroundView.Density + " px/m: a chunk is " + view.ChunkPixels + " px, its picture " + view.PicturePixels + " with the border");
         Check(Enumerable.Range(0, data.ChunkCount).All(i => view.HasPicture(i) && BakedOn(i) > .5f), "every chunk was baked under the loading cover and shows its picture (" + view.Bakes + " bakes, max " + view.MaxBakeMs.ToString("F1") + " ms CPU)");
         var grassBefore = Mean(0, 14f / 16, 14f / 16);
         Check(grassBefore.a > 250 && grassBefore.g > grassBefore.r && grassBefore.g > grassBefore.b, "the picture is grass where the map has grass " + Text(grassBefore));

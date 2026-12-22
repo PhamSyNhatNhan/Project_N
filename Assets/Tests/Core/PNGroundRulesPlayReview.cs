@@ -164,12 +164,12 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Check(view.Suspended && view.Resident == 0, "suspending gives every picture back");
         while (!PNGroundLooks.Prepare(session.Registry, PNGroundLooks.PictureSizeFor(16), 8)) yield return null;
         view.Resume(16); yield return view.Prepare(middle);
-        Check(!view.Suspended && view.PixelsPerMetre == 16 && view.ChunkPixels == Mathf.RoundToInt(fullPixels * 16 / fullDensity) && view.PictureOf(0) != null && view.PictureOf(0).width == view.ChunkPixels,
+        Check(!view.Suspended && view.PixelsPerMetre == 16 && view.ChunkPixels == Mathf.RoundToInt(fullPixels * 16 / fullDensity) && view.PictureOf(0) != null && view.PictureOf(0).width == view.PicturePixels,
             "resumed at 16 px/m with smaller pictures (" + view.ChunkPixels + " px)");
         Check(PNGroundDetailApply.Request(), "the apply step starts for a loaded grid world");
         yield return Until(() => !PNGroundDetailApply.Busy && !view.Suspended && view.Resident > 0, 60, "the apply step finishes");
         Note("after apply: " + view.PixelsPerMetre + " px/m, chunk " + view.ChunkPixels + ", picture " + (view.PictureOf(0) != null ? view.PictureOf(0).width : -1) + ", looks " + PNGroundLooks.Count + ", resident " + view.Resident + ", views " + PNGroundView.Live.Count);
-        Check(view.PixelsPerMetre == PNGroundView.Density && view.PictureOf(0).width == view.ChunkPixels && PNGroundLooks.Count > 0, "it ends at the density in force (" + PNGroundView.Density + " px/m)");
+        Check(view.PixelsPerMetre == PNGroundView.Density && view.PictureOf(0).width == view.PicturePixels && PNGroundLooks.Count > 0, "it ends at the density in force (" + PNGroundView.Density + " px/m)");
 
         // ---- the river and the lake, through the gateway ----
         int stone = data.GroundIndexOf(barrierGround); barrier = session.Registry.Grounds().Get(EveId.Parse(barrierGround)).Terrain;

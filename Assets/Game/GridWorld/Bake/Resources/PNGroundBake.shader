@@ -36,13 +36,14 @@ Shader "Hidden/PN/GroundBake"
         {
             Blend Off
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "../../../Visual/Resources/PNBakeVertex.hlsl"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
             float2 _Direction; float _Sigma;
-            float4 frag(v2f_img i) : SV_Target
+            float4 frag(PNBakeVarying i) : SV_Target
             {
                 if (_Sigma < .01) return tex2Dlod(_MainTex, float4(i.uv, 0, 0));
                 const int taps = 24;
@@ -63,11 +64,12 @@ Shader "Hidden/PN/GroundBake"
         {
             Blend Off
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #pragma target 3.5
             #pragma require 2darray
             #include "UnityCG.cginc"
+            #include "../../../Visual/Resources/PNBakeVertex.hlsl"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
             UNITY_DECLARE_TEX2DARRAY(_Surfaces);
             sampler2D _Pins; float4 _Pins_TexelSize;
@@ -114,7 +116,7 @@ Shader "Hidden/PN/GroundBake"
                 }
                 return pull;
             }
-            float4 frag(v2f_img input) : SV_Target
+            float4 frag(PNBakeVarying input) : SV_Target
             {
                 float2 uv = input.uv;
                 float2 world = _Canvas.xy + uv * _Canvas.zw;
@@ -159,16 +161,17 @@ Shader "Hidden/PN/GroundBake"
         {
             Blend Off
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "../../../Visual/Resources/PNBakeVertex.hlsl"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
             sampler2D _Layer;
             float2 _ShadowOffset;    // uv
             float _ShadowBlur;       // uv radius
             float _ShadowStrength;
-            float4 frag(v2f_img i) : SV_Target
+            float4 frag(PNBakeVarying i) : SV_Target
             {
                 float4 under = tex2Dlod(_MainTex, float4(i.uv, 0, 0));
                 float4 layer = tex2Dlod(_Layer, float4(i.uv, 0, 0));
@@ -214,11 +217,12 @@ Shader "Hidden/PN/GroundBake"
         {
             Blend Off
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #include "UnityCG.cginc"
+            #include "../../../Visual/Resources/PNBakeVertex.hlsl"
             sampler2D _MainTex; sampler2D _Drawn;
-            float4 frag(v2f_img i) : SV_Target
+            float4 frag(PNBakeVarying i) : SV_Target
             {
                 float4 l = tex2Dlod(_MainTex, float4(i.uv, 0, 0));
                 float4 d = tex2Dlod(_Drawn, float4(i.uv, 0, 0));

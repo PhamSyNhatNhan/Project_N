@@ -183,10 +183,11 @@ Shader "Project_N/VFX/GuraWater"
                     body = lerp(body, lerp(half3(.06, .55, .92), half3(.62, .96, 1.0), saturate(lines + fine * .5 + rise * 1.6)), _Fin * .62);
                     half alpha = saturate(.80 + belly * .06 + lines * .26 + edge + glint + smoothstep(.2, .7, fresnel) * .2);
                     // Mouth, gums and teeth have their own places in the atlas; the eye is a light in the water.
-                    half cavity = 1.0 - step(1.0, length((input.uv - float2(.654, .264)) / float2(.066, .100)));
-                    half mouthPart = step(.900, input.uv.x) * step(input.uv.x, .960) * step(.936, input.uv.y);
-                    half tooth = mouthPart * step(.36, luminance) * step(marking.r - marking.g, .12);
-                    half inside = saturate(cavity + mouthPart) * (1.0 - _Fin);
+                    // float, not half: with half the compiler fails on the product of these step() masks for Android, and the shader is lost there.
+                    float cavity = 1.0 - step(1.0, length((input.uv - float2(.654, .264)) / float2(.066, .100)));
+                    float mouthPart = step(.900, input.uv.x) * step(input.uv.x, .960) * step(.936, input.uv.y);
+                    float tooth = mouthPart * step(.36, luminance) * step(marking.r - marking.g, .12);
+                    float inside = saturate(cavity + mouthPart) * (1.0 - _Fin);
                     body = lerp(body, mouth, inside);
                     body = lerp(body, half3(.94, 1.0, 1.0), tooth);
                     alpha = lerp(alpha, .94, inside);

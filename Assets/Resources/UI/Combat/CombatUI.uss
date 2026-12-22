@@ -226,6 +226,11 @@
 .pn-interact-star { width: 22px; height: 24px; }
 .pn-interact-icon { width: 30px; height: 30px; margin: -3px 0; -unity-background-scale-mode: scale-to-fit; }
 .pn-interact-key { width: 24px; height: 24px; margin: 0 10px 0 0; padding: 0; border-width: 1px; border-color: rgba(255,255,255,0.9); border-radius: 8px; color: white; font-size: 14px; -unity-text-align: middle-center; text-shadow: 0 0 3px rgba(30,40,52,0.95); }
+/* A phone taps the rows: larger, and above the skill buttons. */
+.pn-interact-phone .pn-interact-column { right: 130px; bottom: 52%; justify-content: flex-end; }
+.pn-interact-phone .pn-interact-row { height: 54px; margin: 5px 0; padding: 0 14px 0 20px; border-radius: 27px; border-color: rgba(255,255,255,0.45); }
+.pn-interact-phone .pn-interact-row-selected { border-color: rgba(255,255,255,0.9); }
+.pn-interact-phone .pn-interact-label { font-size: 21px; }
 
 /* Run end screen (no backdrop: text straight on the scene) */
 .pn-end-root { position: absolute; left: 0; right: 0; top: 0; bottom: 0; align-items: center; justify-content: flex-end; padding-bottom: 5%; }
@@ -319,6 +324,7 @@
 .pn-slot-number { position: absolute; left: 4px; top: 0; margin: 0; padding: 0; color: rgba(255,255,255,0.85); font-size: 11px; text-shadow: 0 0 3px rgb(24,32,44); }
 .pn-quick-round { width: 52px; height: 52px; margin: 0 8px; padding: 0; border-width: 1.5px; border-color: rgba(255,255,255,0.75); border-radius: 26px; background-color: rgba(30,40,52,0.26); color: white; font-size: 22px; align-items: center; justify-content: center; }
 .pn-quick-bag-icon { width: 30px; height: 30px; }
+.pn-glyph-mark { width: 24px; height: 24px; }
 .pn-bag-close { position: absolute; right: 200px; top: 24px; }
 .pn-bag-cursor { position: absolute; width: 40px; height: 40px; }
 /* Placing (PlaceablePlan PL5): why a placement cannot go there, or why the host refused, as short words beside the pointer (no backdrop, light red with a tight dark shadow); a phone's turn / picture / place buttons beside the preview. */
@@ -337,4 +343,6 @@
 .pn-bag-phone .pn-slot { width: 58px; height: 58px; }
 .pn-bag-phone .pn-bag-grid { width: 650px; }
 .pn-bag-phone .pn-bag-main { width: 650px; }
+/* The larger slots of a phone: nine worn slots in one column run off the top of the screen. */
+.pn-bag-phone .pn-bag-worn { width: 136px; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; }
 .pn-bag-phone .pn-bag-choice { height: 46px; font-size: 17px; }

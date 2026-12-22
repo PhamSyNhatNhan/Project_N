@@ -21,10 +21,17 @@ struct PNInkParams
 Texture2DArray _PNInkPatterns; SamplerState sampler_PNInkPatterns;   // PNInkPatternImages: 256 x 256, red = ink on dark paint, green = on bright paint
 
 float PNInkHash(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
+// On a phone the hash above draws a regular grid instead of blotches (seen on an Adreno 740, Docs/PlaceablePagesPlan.md 11): there the numbers come from whole-number arithmetic. A PC keeps the old
+// ones, so its pictures do not change; the marks therefore lie elsewhere on a phone than on a PC.
+#if defined(SHADER_API_MOBILE) || defined(SHADER_API_GLES3)
+float PNInkCell(float2 cell) { uint2 q = uint2(int2(cell)) * uint2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) / 16777216.0; }
+#else
+#define PNInkCell PNInkHash
+#endif
 float PNInkNoise(float2 p)
 {
     float2 cell = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
-    return lerp(lerp(PNInkHash(cell), PNInkHash(cell + float2(1,0)), f.x), lerp(PNInkHash(cell + float2(0,1)), PNInkHash(cell + 1), f.x), f.y);
+    return lerp(lerp(PNInkCell(cell), PNInkCell(cell + float2(1,0)), f.x), lerp(PNInkCell(cell + float2(0,1)), PNInkCell(cell + 1), f.x), f.y);
 }
 float PNInkLum(float4 c) { return dot(c.rgb, float3(.2126, .7152, .0722)) * c.a; }
 

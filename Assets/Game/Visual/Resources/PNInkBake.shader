@@ -38,10 +38,11 @@ Shader "Hidden/PN/VisualInkBake"
         Pass
         {
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment frag
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
             sampler2D _MainTex; float4 _MainTex_TexelSize;
             float _AaScale, _ArtPerTexel, _Scale, _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber, _Pressure;
             float4 _OutlineColor; float4 _ArtOrigin, _HatchPattern, _HatchShape, _HatchColour, _HatchCross;
@@ -53,7 +54,7 @@ Shader "Hidden/PN/VisualInkBake"
                 return c;
             }
             #include "PNInkCore.hlsl"   // the marks themselves, shared with the screen-space ink of 3D placed things (Hidden/PN/PlaceableModelInk)
-            float4 frag(v2f_img input) : SV_Target
+            float4 frag(PNBakeVarying input) : SV_Target
             {
                 float2 uv = input.uv;
                 float2 dx = float2(_Scale * _MainTex_TexelSize.x, 0), dy = float2(0, _Scale * _MainTex_TexelSize.y);
@@ -70,26 +71,28 @@ Shader "Hidden/PN/VisualInkBake"
         Pass
         {
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment copy
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
             Texture2D _MainTex; float4 _MainTex_TexelSize; float _Level;
             // texel by number, not by filtering: a filter that is off by 1/256 lifts black beside white by 13 steps of sRGB
-            float4 copy(v2f_img input) : SV_Target { return _MainTex.Load(int3(input.uv * _MainTex_TexelSize.zw / exp2(_Level), _Level)); }
+            float4 copy(PNBakeVarying input) : SV_Target { return _MainTex.Load(int3(input.uv * _MainTex_TexelSize.zw / exp2(_Level), _Level)); }
             ENDCG
         }
         // Half the size (PNInkBake.PlaceChain): 2 x 2 texels, the colour weighted by alpha. A clear texel takes the colour of its drawn neighbours, so filtering at an edge does not pull in black.
         Pass
         {
             CGPROGRAM
-            #pragma vertex vert_img
+            #pragma vertex PNBakeVertex
             #pragma fragment halve
             #pragma target 3.5
             #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
             Texture2D _MainTex; float4 _MainTex_TexelSize;
             float4 at(int2 texel) { return _MainTex.Load(int3(clamp(texel, 0, int2(_MainTex_TexelSize.zw) - 1), 0)); }
-            float4 halve(v2f_img input) : SV_Target
+            float4 halve(PNBakeVarying input) : SV_Target
             {
                 float4 sum = 0; int2 corner = int2(round(input.uv * _MainTex_TexelSize.zw)) - 1;
                 for (int i = 0; i < 4; i++) { float4 c = at(corner + int2(i & 1, i >> 1)); sum += float4(c.rgb * c.a, c.a); }

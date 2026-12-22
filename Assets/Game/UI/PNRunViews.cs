@@ -174,7 +174,7 @@ internal sealed class PNInteractionListView : IDisposable
         }
         var entries = scanner.Entries;
         root.style.display = show && entries.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-        var key = new StringBuilder().Append(PNLocalization.Revision).Append(owner.ShowMobileControls).Append(controls.UsingGamepad);
+        var key = new StringBuilder().Append(PNLocalization.Revision).Append(owner.OnPhone).Append(controls.UsingGamepad);
         for (int i = 0; i < entries.Count; i++) key.Append('|').Append(entries[i].Key).Append(entries[i].LabelKey).Append(entries[i].Usable).Append(i == scanner.Selected);
         if (key.ToString() != signature) { signature = key.ToString(); Rebuild(); }
         root.style.opacity = Time.unscaledTime - refused < .12f ? .55f : 1f;
@@ -183,7 +183,8 @@ internal sealed class PNInteractionListView : IDisposable
     private void Rebuild()
     {
         column.Clear();
-        var entries = scanner.Entries; bool mobile = owner.ShowMobileControls;
+        var entries = scanner.Entries; bool mobile = owner.OnPhone;
+        root.EnableInClassList("pn-interact-phone", mobile);
         for (int i = 0; i < entries.Count; i++)
         {
             int index = i; var entry = entries[i];

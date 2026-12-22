@@ -186,7 +186,7 @@ public sealed class PNBagPlayReview : MonoBehaviour
         // the temporary placing samples with placeholder pictures (PL5), for trying by hand
         if (Play) containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("test_cup", 5), 11), new PNItemAdd(bagKey, Make("test_candle", 5), 12), new PNItemAdd(bagKey, Make("test_rug", 3), 13),
             new PNItemAdd(bagKey, Make("test_frame", 5), 14), new PNItemAdd(bagKey, Make("test_wall", 10), 15)));
-        if (Play) Verdict("the carrying sample is in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("machine_frame", 2), 7), new PNItemAdd(bagKey, Make("machine_gear", 1), 8))).Ok);
+        if (Play) Verdict("the carrying sample is in the bag", containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, Make("machine_frame", 2), 7), new PNItemAdd(bagKey, Make("machine_gear", 1), 16))).Ok);
         yield return Wait("quick bar", () => ui.Bag.Available, 20);
         yield return new WaitForSeconds(3f);
         Verdict("the quick bar shows in the sandbox", ui.Bag.Available);

@@ -84,7 +84,7 @@ public static class PNLocalization
     public static int Revision { get; private set; }
     public static string Selected=>selected;
     public static IReadOnlyList<PNLanguage> Languages=>current==null?Array.Empty<PNLanguage>():current.Catalog.Languages.Values.OrderBy(l=>l.Code,StringComparer.Ordinal).ToArray();
-    public static string BaseDirectory=>Path.Combine(Application.streamingAssetsPath,"BaseContent","Localization");
+    public static string BaseDirectory=>Path.Combine(PNPackagedFiles.Root,"BaseContent","Localization");
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset(){Shutdown();Changed=null;requested=null;selected=null;baseCatalog=null;diagnostics.Clear();}
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]

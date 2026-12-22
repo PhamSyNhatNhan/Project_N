@@ -54,7 +54,8 @@ Shader variants are not the whole cost on DX12: each draw also needs a pipeline 
 them ahead of time. DX11 has no PSOs, so there the recording is skipped (the variant warm-up above still applies).
 - **File**: `Assets/StreamingAssets/GraphicsStates/<RuntimePlatform>_<GraphicsDeviceType>.graphicsstate` (now `WindowsPlayer_Direct3D12`, 42 states / 91 variants: the three earlier recordings plus one of the solo flow Hall -> lobby -> room with the baked ground, 2026-12-07, `.utmp/Camera/RecordGroundStates.ps1`). `PNShaderWarmup.Begin`
   loads it (skipped with a log line when missing, unreadable, or recorded for another platform/API) and `Pump` calls `WarmUpProgressively(8)` per frame after the variants;
-  `IsDone`/`Fraction` include it. Android needs a real file path (StreamingAssets is inside the APK), so Android recording/loading is **not done**.
+  `IsDone`/`Fraction` include it. Android needs a real file path (StreamingAssets is inside the APK): `PNPackagedFiles.Root` is the copy
+  made at the first start. `Android_Vulkan` (103 variants, 85 states; Hall, sandbox bag, placeable review, fights, touch run) was recorded on a Galaxy S23 Ultra on 2026-12-22 and loads there in full; OpenGL ES has no recording.
 - **Record**: tracing works only in **Development** Players (a release build records nothing: variants=0). Start such a Player with `-pn-gsc-record=<file>` (optional
   `-pn-gsc-record-seconds=<n>` quits and saves after n seconds); play the content you want covered (Hall, a run, Eve skills and Dash, enemies, lorica break, buffs, popups),
   quit. `PNGraphicsStateRecorder` writes the file on quit. Record with the real game camera (HDR/MSAA decide the render target formats and so the PSOs): a synthetic review camera only

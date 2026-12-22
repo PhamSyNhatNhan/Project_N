@@ -120,17 +120,17 @@ internal sealed class PNBagView : IDisposable
         dropButton = Choice("bag-drop", "pn-bag-choice", DropLooked); buttons.Add(dropButton);
         bar = Box("quick-bar", "pn-quick-bar", false); root.Add(bar);
         pageButton = Choice("quick-page", "pn-quick-round", () => PageIndex = 1 - PageIndex);
-        pageButton.text = "⇄"; bar.Add(pageButton);
+        pageButton.Add(new PNGlyphMark(PNGlyphMark.Mark.Page)); bar.Add(pageButton);
         for (int i = 0; i < Quick; i++) { var slot = Make(Where.Bag, i, true); barSlots.Add(slot); bar.Add(slot.Root); }
         bagButton = Choice("quick-bag", "pn-quick-round", Toggle);
         var glyph = new PNItemIcon(); glyph.AddToClassList("pn-quick-bag-icon"); glyph.Show(EveId.Parse("project_n:ui_bag"), null); bagButton.Add(glyph);
         bar.Add(bagButton);
-        closeButton = Choice("bag-close", "pn-quick-round", Close); closeButton.AddToClassList("pn-bag-close"); closeButton.text = "✕"; screen.Add(closeButton);
+        closeButton = Choice("bag-close", "pn-quick-round", Close); closeButton.AddToClassList("pn-bag-close"); closeButton.Add(new PNGlyphMark(PNGlyphMark.Mark.Close)); screen.Add(closeButton);
         details.Add(panelReason);
         reason = Text("pn-place-reason"); reason.name = "place-reason"; root.Add(reason);
         placeButtons = Box("place-buttons", "pn-place-buttons", false); root.Add(placeButtons);
-        foreach (var (buttonName, mark, act) in new (string, string, Action)[] { ("place-turn", "⟳", () => hand.Turn(actor, EntryAt(Where.Bag, Selected))), ("place-style", "✦", () => hand.NextStyle(actor, EntryAt(Where.Bag, Selected))), ("place-do", "✓", UseSelected) })
-        { var button = Choice(buttonName, "pn-quick-round", act); button.text = mark; placeButtons.Add(button); }
+        foreach (var (buttonName, mark, act) in new (string, PNGlyphMark.Mark, Action)[] { ("place-turn", PNGlyphMark.Mark.Turn, () => hand.Turn(actor, EntryAt(Where.Bag, Selected))), ("place-style", PNGlyphMark.Mark.Style, () => hand.NextStyle(actor, EntryAt(Where.Bag, Selected))), ("place-do", PNGlyphMark.Mark.Place, UseSelected) })
+        { var button = Choice(buttonName, "pn-quick-round", act); button.Add(new PNGlyphMark(mark)); placeButtons.Add(button); }
         placeButtons.style.display = DisplayStyle.None;
         ring = new PNShapeRing(); root.Add(ring);
         cursor = new PNItemIcon(); cursor.AddToClassList("pn-bag-cursor"); root.Add(cursor);
