@@ -244,8 +244,9 @@ internal sealed class PNBagView : IDisposable
         padLock.Release();
         var entry = EntryAt(Where.Bag, Selected);
         Vector2? mouse = !phone && !pad && Mouse.current != null ? Mouse.current.position.ReadValue() : (Vector2?)null;
-        var stick = pad && gamepad != null && InputAllowed ? gamepad.rightStick.ReadValue() : Vector2.zero; bool ringing = skill != null && skill.Choice.Ring != null;
-        aimPoint = mouse.HasValue ? GroundPoint(mouse.Value) : ringing ? aimPoint : Pulled(entry, skill, stick);
+        var touch = phone && InputAllowed ? owner.Touch : null;
+        var stick = touch != null ? touch.Pull : pad && gamepad != null && InputAllowed ? gamepad.rightStick.ReadValue() : Vector2.zero; bool ringing = skill != null && skill.Choice.Ring != null;
+        aimPoint = mouse.HasValue ? GroundPoint(mouse.Value) : ringing ? aimPoint : Pulled(entry, skill, stick, touch);
         if (skill == null) { hand.Hide(); return; }
         // Where the hand's buttons act, from now to the next frame: the preview shows that very spot.
         skill.AimPoint = aimPoint; skill.AimRise = aimRise;
@@ -280,22 +281,53 @@ internal sealed class PNBagView : IDisposable
     private Vector2 ToPanel(Vector2 screen)
         => root.panel == null ? screen : RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
 
-    // Where a pull of the stick points, by the aim the held item's button declares; what is placed is chosen cell by cell.
+    // Where a pull (a pad's stick, a phone's button) or a finger on the scene points, by the aim the held item's button declares; what is placed is chosen cell by cell.
     private readonly PNHandPointer pointer = new PNHandPointer();
     private EveId pointedItem;
-    private Vector3? Pulled(PNItemEntry entry, PNPlayerSkill skill, Vector2 pull)
+    // A finger pointed in the last frame: once it lifts, the spot it left stands still while its press is on the way.
+    private bool fingered;
+    private Vector3? Pulled(PNItemEntry entry, PNPlayerSkill skill, Vector2 pull, PNMobileControls touch)
     {
-        aimRise = Vector2.zero;
+        var rise = aimRise; aimRise = Vector2.zero;
         var item = entry?.Identity ?? default; if (item != pointedItem) { pointedItem = item; pointer.Forget(); }
-        if (actor == null || skill == null) { pointer.Forget(); return null; }
-        var aim = PNHandAim.None; float reach = 0f; var placing = PNHandPlacing.PlacePart(entry);
+        if (actor == null || skill == null) { pointer.Forget(); fingered = false; return null; }
+        var aim = PNHandAim.None; float reach = 0f; bool cells = false; var placing = PNHandPlacing.PlacePart(entry);
         if (skill is PNSandboxSkill body && body.Hold != null)
-            foreach (var button in body.Hold.Moveset.Buttons)
+        {
+            var buttons = body.Hold.Moveset.Buttons;
+            // On a phone the finger says which button aims; elsewhere the one that is pressed does.
+            var pulled = touch != null && touch.PulledSlot.IsValid ? body.Hold.Moveset.ButtonFor(touch.PulledSlot) : null; if (pulled != null && pulled.Aim == PNHandAim.None) pulled = null;
+            foreach (var button in buttons)
             {
-                if (button.Aim == PNHandAim.None || aim != PNHandAim.None && body.ActionOf(button.Slot)?.IsPressed() != true) continue;
+                cells |= button.Aim == PNHandAim.Cell;
+                if (pulled != null ? !ReferenceEquals(button, pulled) : button.Aim == PNHandAim.None || aim != PNHandAim.None && body.ActionOf(button.Slot)?.IsPressed() != true) continue;
                 aim = button.Aim; reach = placing != null ? PNHandPlacing.ReachOf(placing) : body.BindingProfile(button.Profile).Data?["reach"]?.Value<float>() ?? 3f;
             }
-        return pointer.Point(actor.transform.position, PNHandPlacing.Front(skill), aim, pull, reach, Time.unscaledDeltaTime);
+            if (pulled == null) pull = touch != null ? Vector2.zero : pull;
+        }
+        // What works on places keeps the one a finger chose; a sword only strikes where the finger is.
+        bool works = entry != null && entry.PartsOf<PNToolItemPart>().Any();
+        if (touch != null)
+        {
+            var finger = touch.ScenePoint; bool still = finger.HasValue && touch.SceneLifted && fingered; fingered = finger.HasValue;
+            if (still) { aimRise = rise; return aimPoint; }
+            if (finger.HasValue || touch.Picked.HasValue)
+            {
+                var at = GroundPoint(ToScreen(finger ?? touch.Picked.Value));
+                if (at.HasValue && (cells || works)) pointer.Choose(at.Value, aimRise);
+                if (finger.HasValue) return at;
+            }
+        }
+        var speeds = touch != null ? (PNTouchTuning.SlowSpeed, PNTouchTuning.FastSpeed) : (PNHandPointer.SlowSpeed, PNHandPointer.FastSpeed);
+        var point = pointer.Point(actor.transform.position, PNHandPlacing.Front(skill), aim, pull, reach, Time.unscaledDeltaTime, works, cells, speeds.Item1, speeds.Item2);
+        aimRise = point.HasValue && point == pointer.Chosen ? pointer.Rise : Vector2.zero;
+        return point;
+    }
+    private Vector2 ToScreen(Vector2 onPanel)
+    {
+        if (root.panel == null) return onPanel;
+        Vector2 zero = RuntimePanelUtils.ScreenToPanel(root.panel, Vector2.zero), far = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(Screen.width, Screen.height)), span = far - zero;
+        return new Vector2((onPanel.x - zero.x) / span.x * Screen.width, Screen.height - (onPanel.y - zero.y) / span.y * Screen.height);
     }
     // Where the player points on the ground plane through the player's feet (the aim of what is held), or null.
     private Vector3? aimPoint;
@@ -715,8 +747,8 @@ internal sealed class PNBagView : IDisposable
     }
 
     // ---- crafting (IT7) ----
-    // The recipes stand under the character HUD of the same corner: portrait and bar end at 83, the Buff rows start at 48 (.player-hud, .hud-buffs).
-    internal static float CraftTop(float buffsHeight) => Math.Max(100f, 48f + buffsHeight + 14f);
+    // The recipes stand under the character HUD of the same corner: it begins at 24, portrait and bar end 59 below that, the Buff rows start 24 below it (.player-hud, .hud-buffs); a phone draws it bigger.
+    internal static float CraftTop(float buffsHeight, float scale = 1f) => Math.Max(24f + 76f * scale, 24f + (24f + buffsHeight) * scale + 14f);
     private float craftTopShown = -1;
     private void Crafting(EveWorldContext world)
     {
@@ -765,7 +797,7 @@ internal sealed class PNBagView : IDisposable
             signature = "";
         }
         craftColumn.style.display = IsOpen && recipeSlots.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-        float craftTop = CraftTop(owner.HudBuffsHeight); if (craftTop != craftTopShown) craftColumn.style.top = craftTopShown = craftTop;
+        float craftTop = CraftTop(owner.HudBuffsHeight, owner.TopScale); if (craftTop != craftTopShown) craftColumn.style.top = craftTopShown = craftTop;
         // Holding the button repeats, faster the longer it is held (Terraria's rhythm).
         if (holding != null)
         {

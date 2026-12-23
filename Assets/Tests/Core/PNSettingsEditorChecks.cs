@@ -80,10 +80,10 @@ public static class PNSettingsEditorChecks
             string legacy=Path.Combine(dir,"legacy");Directory.CreateDirectory(legacy);PNLanguagePreferenceStore.Save(Path.Combine(legacy,"localization.json"),"en");
             PNSettingsService.Shutdown();PNSettingsService.Load(new PNSettingsStore(legacy));
             Check(File.Exists(Path.Combine(legacy,"settings.json"))&&File.Exists(Path.Combine(legacy,"localization.json")),"migration writes new and keeps legacy");
-            string locked=Path.Combine(dir,"locked");Directory.CreateDirectory(locked);File.WriteAllText(Path.Combine(locked,"settings.json"),"{\"schemaVersion\":9}");
+            string locked=Path.Combine(dir,"locked");Directory.CreateDirectory(locked);File.WriteAllText(Path.Combine(locked,"settings.json"),"{\"schemaVersion\":"+(PNUserSettings.SchemaVersion+1)+"}");
             PNSettingsService.Shutdown();PNSettingsService.Load(new PNSettingsStore(locked));PNSettingsService.ResolveDefaultLocale("vi");
             Check(!PNSettingsService.SetLocale("en")&&PNLocalization.Selected=="en"&&PNSettingsService.SaveError!=null,"apply despite protected save, explicit error");
-            Check(File.ReadAllText(Path.Combine(locked,"settings.json")).Contains("9"),"newer schema preserved by service");
+            Check(File.ReadAllText(Path.Combine(locked,"settings.json"))=="{\"schemaVersion\":"+(PNUserSettings.SchemaVersion+1)+"}","newer schema preserved by service");
         }
         finally{PNLocalization.Shutdown();PNSettingsService.Shutdown();PNVisualPaperSettings.Mode=oldShadow;PNVisualPaperSettings.Ink=oldInk;}
         Check(Application.targetFrameRate==oldFps&&QualitySettings.vSyncCount==oldVSync,"frame policy restored");

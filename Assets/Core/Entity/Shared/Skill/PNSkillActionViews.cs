@@ -80,7 +80,8 @@ public partial class PNSkill
         var item = new ViewItem { Context = context };
         localViews[context] = item;
         // PV7: a run that has only a look (a dash trail) has no frame step to build it from (its Action may be advanced by its owner), and the look needs no age: it starts with the run.
-        if (!definition.HasView) EnsureLocalView(item);
+        // A look with a size waits for the size: it is built at the run's first frame step, like a view.
+        if (!definition.HasView && !definition.PresentationScaleTag.HasValue) EnsureLocalView(item);
     }
 
     private bool EnsureLocalView(ViewItem item)

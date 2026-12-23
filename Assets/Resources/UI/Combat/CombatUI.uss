@@ -117,6 +117,7 @@
 .mobile-direction-ring { position: absolute; left: -31px; top: -31px; width: 200px; height: 200px; transform-origin: center; }
 .mobile-outer-ring { position: absolute; left: -5.5px; right: -5.5px; top: -5.5px; bottom: -5.5px; border-radius: 100px; border-width: 1.5px; border-color: rgba(255,255,255,0.45); background-color: transparent; }
 .mobile-button-icon { position: absolute; left: 16%; right: 16%; top: 16%; bottom: 16%; opacity: 1; }
+.mobile-knob { position: absolute; background-color: rgba(156,164,170,0.7); border-radius: 100px; border-width: 1px; border-color: rgba(255,255,255,0.9); }
 .mobile-button.mobile-pressed { background-color: rgba(255,255,255,0.35); border-color: white; }
 .pc-controls { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .pc-action-cluster { position: absolute; right: 22px; bottom: 24px; width: 430px; height: 430px; transform-origin: right bottom; }

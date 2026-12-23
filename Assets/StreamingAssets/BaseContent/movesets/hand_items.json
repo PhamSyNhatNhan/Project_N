@@ -57,9 +57,9 @@
           "skill": [],
           "slots": {
             "project_n:hand_1": {"profile": "project_n:binding_hand_reshape", "aim": "cell", "touch": "release"},
-            "project_n:hand_2": {"profile": "project_n:binding_hand_shape", "aim": "cell"}
+            "project_n:hand_2": {"profile": "project_n:binding_hand_shape"}
           },
-          "description": "The shape hammer: a press gives the ground its next shape, the other button opens the ring of shapes."
+          "description": "The shape hammer: a press gives the ground its next shape, the other button opens the ring of shapes, which takes its pull."
         },
         {
           "id": "project_n:use_moveset",

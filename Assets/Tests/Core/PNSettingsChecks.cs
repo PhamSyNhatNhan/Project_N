@@ -131,9 +131,17 @@ public static class PNSettingsChecks
         foreach(var pair in new[]{("groundDetail","High"),("groundDetail",""),("windowMode","borderless"),("resolution","800"),("resolution","0x0"),("resolution","01600x900"),("resolution","1600x900x1"),("resolution","100x100"),("resolution","99999x900"),((string)null,(string)null)})
         {var json=Newtonsoft.Json.Linq.JObject.Parse(full.ToJson());if(pair.Item1==null)json.Remove("resolution");else json[pair.Item1]=pair.Item2;bool invalid=false;try{PNUserSettings.Parse(json.ToString(),out _);}catch(FormatException){invalid=true;}Check(invalid,"invalid schema 8 document rejected: "+pair.Item1+" "+pair.Item2);}
         bool badSize=false;try{plain.WithScreenSize(1600,0);}catch(ArgumentOutOfRangeException){badSize=true;}Check(badSize,"half a screen size rejected");
+        // ---- schema 9: touching the scene ----
+        Check(plain.TouchScene&&baseJson.Contains("\"touchScene\": true")&&fromV1.TouchScene&&fromV2.TouchScene&&read7.TouchScene,"touching the scene is on by default and in every older file");
+        var still=full.WithTouchScene(false);var stillRead=PNUserSettings.Parse(still.ToJson(),out bool stillUnsupported);
+        Check(!stillUnsupported&&!stillRead.TouchScene&&stillRead.ToJson()==still.ToJson()&&full.TouchScene&&!still.WithLocale("en").WithScreenSize(800,600).WithInkMode(PNInkMode.Baked).TouchScene,"schema 9 roundtrips and every setter keeps it");
+        var old8=Newtonsoft.Json.Linq.JObject.Parse(still.ToJson());old8["schemaVersion"]=8;PNUserSettings.Parse(old8.ToString(),out bool field8);Check(field8,"touch field in schema 8 protected as unknown");
+        old8.Remove("touchScene");var read8=PNUserSettings.Parse(old8.ToString(),out bool old8Unsupported);Check(!old8Unsupported&&read8.TouchScene&&read8.ScreenWidth==1600&&read8.GroundDetail==PNGroundDetail.Medium,"schema 8 reads as on and keeps the rest");
+        foreach(var token in new Newtonsoft.Json.Linq.JToken[]{null,new Newtonsoft.Json.Linq.JValue(1),new Newtonsoft.Json.Linq.JValue("true"),Newtonsoft.Json.Linq.JValue.CreateNull()})
+        {var json=Newtonsoft.Json.Linq.JObject.Parse(still.ToJson());if(token==null)json.Remove("touchScene");else json["touchScene"]=token;bool invalid=false;try{PNUserSettings.Parse(json.ToString(),out _);}catch(FormatException){invalid=true;}Check(invalid,"missing or wrong touch preference rejected");}
         return checks+PNMobileStyleChecks.Run();
     }
-    // A current document without the fields schema 8 added, to be rewritten as an older one.
-    private static Newtonsoft.Json.Linq.JObject Older(string json){var root=Newtonsoft.Json.Linq.JObject.Parse(json);root.Remove("groundDetail");root.Remove("windowMode");root.Remove("resolution");return root;}
+    // A current document without the fields schemas 8 and 9 added, to be rewritten as an older one.
+    private static Newtonsoft.Json.Linq.JObject Older(string json){var root=Newtonsoft.Json.Linq.JObject.Parse(json);root.Remove("groundDetail");root.Remove("windowMode");root.Remove("resolution");root.Remove("touchScene");return root;}
     private static string WithoutMode(string json){var root=Newtonsoft.Json.Linq.JObject.Parse(json);root.Remove("autoTargetMode");return root.ToString();}
 }

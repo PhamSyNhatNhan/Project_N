@@ -1,16 +1,16 @@
 # Machine settings
 
-`PNUserSettings` / `PNSettingsStore` own schema8 for the local machine. The game
+`PNUserSettings` / `PNSettingsStore` own schema 9 for the local machine. The game
 owner is `Assets/Game/Runtime/PNSettingsService.cs`; UI and Localization do not
 write their own files. Storage is JSON, with no authored ScriptableObject asset.
 
 Runtime path: `<Application.persistentDataPath>/Settings/settings.json`.
 
 ```json
-{ "schemaVersion": 8, "locale": "vi", "targetFrameRate": 60,
+{ "schemaVersion": 9, "locale": "vi", "targetFrameRate": 60,
   "mobileIconSet": "project_n:mobile_icons_shapes", "mobilePalette": "project_n:mobile_palette_u",
   "autoTargetMode": "nearest", "showPcControls": false, "showPcBindingLabels": true, "paperShadow": "actors", "inkMode": "baked",
-  "groundDetail": "device", "windowMode": "default", "resolution": "default" }
+  "groundDetail": "device", "windowMode": "default", "resolution": "default", "touchScene": true }
 ```
 
 Locale is a validated code, allowed to be temporarily absent from the loaded
@@ -108,3 +108,9 @@ Machine-local presentation: nothing is sent over the network, no content and no 
   is applied at load and overrides the command line. Desktop only (the rows are not shown on a phone, and a phone ignores the fields). Once chosen, the view offers no way back to `default`.
 - A new window size or mode is TRIED, not stored: `Apply` saves everything else, changes the window and sets `DisplayPending`; `ConfirmDisplay` stores it, `RevertDisplay` goes back. The view asks, and reverts on
   the button, Escape, 15 s without an answer, or when the view goes away; quitting while asking keeps the stored window.
+
+## Touching the scene (schema 9, 2026-12-23)
+
+`touchScene` (bool, default true; schemas 1-8 read as true, the field in an older file protects it as unknown): on a phone, a finger on the scene uses the thing in the hand of a sandbox body
+(`Docs/SandboxControlsPlan.md` 8.2). Off, such a finger only chooses the place and the move zone keeps its full half of the screen. The row "Chạm màn hình để dùng" (`pn-settings-touch-scene`, key
+`project_n:settings.touch_scene`) stands under the auto target and only where the phone's rows stand. Machine-local: no network, no content, no mod access.

@@ -1,4 +1,4 @@
-#if UNITY_5_3_OR_NEWER
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -12,6 +12,7 @@ using UnityEngine.InputSystem;
 
 // EN: Placing with the hand between real Player processes (Docs/SandboxControlsPlan.md, SC2b). Active only with `--pn-place-hand=<folder> --pn-place-hand-role=<host|c1> --pn-auto-start=hall --pn-content-test`
 //     in a Development build (runner `.utmp/Items/RunPlaceHandCoop.ps1`; add `--pn-sim-latency=120` for a slow line). Every press is a simulated mouse on the machine that plays.
+//     With `--pn-hand-finger` on the joined player it plays on a simulated phone: the same script by touching the scene and the buttons.
 //     Laying speed: the joined player holds the button and sweeps the pointer over ground cells at several speeds; the host counts the cells that got their layer. The same sweep ran on the build that still
 //     placed by the use command, so the numbers compare.
 // VI: Đặt đồ bằng tay giữa các bản game thật. Tốc độ lát nền: người vào chơi giữ nút và quét chuột qua các ô ở vài tốc độ, máy chủ đếm số ô đã lát; bản đặt bằng lệnh cũ cũng chạy đúng bài này để so.
@@ -177,11 +178,11 @@ public sealed class PNHandPlaceCoopChecks : PNHandCoopScript
         yield return Join(); long owner = EveRegistrySession.Context.LocalOwnerId ?? -1; EveEntityLoader body = null; yield return Wait("own body", () => (body = Body(Copy(), owner)) != null, 90); Verdict("its own body is here", body != null); if (body == null) yield break;
         yield return Wait("the path", () => Has("path"), 60); yield return Seconds(2.5f); Hands(); var controller = PNGridWorldController.Find(Copy()); float side = controller.Data.GroundFactor * controller.Data.CellSize;
         var numbers = Read("path").Split(' ').Select(int.Parse).ToArray(); var path = Enumerable.Range(0, numbers.Length / 2).Select(i => (X: numbers[i * 2], Z: numbers[i * 2 + 1])).ToList(); var camera = PNViewCamera.Current != null ? PNViewCamera.Current : Camera.main;
-        void Point(int i) { var c = path[i % path.Count]; pointer = camera.WorldToScreenPoint(controller.Host.transform.position + new Vector3((c.X + .5f) * side, body.transform.position.y - controller.Host.transform.position.y, (c.Z + .5f) * side)); Rat(); }
+        int start = 0; void Point(int i) { var c = path[(i + start) % path.Count]; pointer = camera.WorldToScreenPoint(controller.Host.transform.position + new Vector3((c.X + .5f) * side, body.transform.position.y - controller.Host.transform.position.y, (c.Z + .5f) * side)); Rat(); }
         yield return Slot(1);
         foreach (int rate in Rates)
         {
-            yield return Wait("lay " + rate, () => Has("lay-" + rate), 60); yield return Seconds(1f); Point(0); yield return Seconds(.3f); left = true; Point(0); float from = Time.realtimeSinceStartup;
+            yield return Wait("lay " + rate, () => Has("lay-" + rate), 60); yield return Seconds(1f); start = 0; start = SweepStart(path.Count, Point); Point(0); yield return Seconds(.3f); left = true; Point(0); float from = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - from < SweepSeconds) { Point(Mathf.FloorToInt((Time.realtimeSinceStartup - from) * rate)); yield return null; }
             left = false; Rat(); yield return Frames(3); Mark("c1-laid-" + rate);
         }
@@ -222,7 +223,7 @@ public sealed class PNHandPlaceCoopChecks : PNHandCoopScript
         {
             bool strike = a.Length > 5; int changes = 0; Action count = () => changes++; var view = body.GetComponent<PNSkillOwnerView>();
             At(N(3), N(4)); yield return Seconds(.6f); if (strike) { yield return Press(1, .05f); yield return Seconds(.05f); }
-            hand.HoldChanged += count; float from = Time.realtimeSinceStartup; Keys(Key.Digit1 + int.Parse(a[2])); yield return null; yield return null; if (strike) yield return Wait("the torch in the hand", () => changes > 0, 2);
+            hand.HoldChanged += count; float from = Time.realtimeSinceStartup; if (Finger) yield return Slot(int.Parse(a[2]) + 1); else { Keys(Key.Digit1 + int.Parse(a[2])); yield return null; yield return null; } if (strike) yield return Wait("the torch in the hand", () => changes > 0, 2);
             float pressed = Time.realtimeSinceStartup; yield return Press(1, .08f); Keys();
             yield return Wait("the torch", () => things.All.Count() > before, 3); float shown = Time.realtimeSinceStartup; yield return Seconds(.8f); hand.HoldChanged -= count; string more = "";
             // A change of the hand that the host never answers is taken back after two seconds.
@@ -236,8 +237,8 @@ public sealed class PNHandPlaceCoopChecks : PNHandCoopScript
         }
         else if (a[0] == "sweep")
         {
-            var numbers = Read("path").Split(' ').Select(int.Parse).ToArray(); float side = controller.Data.GroundFactor * controller.Data.CellSize; void Over(int i) { i %= numbers.Length / 2; At((numbers[i * 2] + .5f) * side, (numbers[i * 2 + 1] + .5f) * side); }
-            Over(0); yield return Seconds(.4f); left = true; float from = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - from < N(3)) { Over(Mathf.FloorToInt((Time.realtimeSinceStartup - from) * N(2))); yield return null; }
+            var numbers = Read("path").Split(' ').Select(int.Parse).ToArray(); float side = controller.Data.GroundFactor * controller.Data.CellSize; int start = 0; void Over(int i) { i = (i + start) % (numbers.Length / 2); At((numbers[i * 2] + .5f) * side, (numbers[i * 2 + 1] + .5f) * side); }
+            start = SweepStart(numbers.Length / 2, Over); Over(0); yield return Seconds(.4f); left = true; float from = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - from < N(3)) { Over(Mathf.FloorToInt((Time.realtimeSinceStartup - from) * N(2))); yield return null; }
             left = false; Rat(); yield return Seconds(.3f); answer("guessed " + (remote.PredictedCount - drawn) + ", taken back " + (remote.RolledBackCount - rolled) + ", " + State(hand));
         }
         else if (a[0] == "race")

@@ -39,6 +39,7 @@ internal sealed class PNPauseMenu : IDisposable
     internal Button ToggleButton => toggle;
     // The size FitSafeArea picks (a phone's is larger). The Hall's row takes it from here, never from the resolved width: that is still the old size on the frame it changes, and the row would write it back for good.
     internal float ToggleSize { get; private set; } = 56;
+    private readonly VisualElement toggleIcon;
 
     public PNPauseMenu(PNUiRuntime owner, VisualElement root)
     {
@@ -49,7 +50,7 @@ internal sealed class PNPauseMenu : IDisposable
         toggle.AddToClassList("pause-toggle"); safe.Add(toggle);
         // The star is for a finger or a mouse (Escape and the pad's Start open the menu); focusable, a pad's South (the UI's Submit) would press it whenever it kept the focus after the menu closed and reopen the menu in the middle of play.
         toggle.focusable=false;
-        var icon=new PNPauseDrawing(PNPauseDrawing.Shape.Icon);icon.AddToClassList("pause-sparkle-icon");toggle.Add(icon);
+        toggleIcon=new PNPauseDrawing(PNPauseDrawing.Shape.Icon);toggleIcon.AddToClassList("pause-sparkle-icon");toggle.Add(toggleIcon);
         overlay=new VisualElement { name="pause-overlay" }; overlay.AddToClassList("pause-overlay"); root.Add(overlay);
         surface=new VisualElement { name="pause-surface", pickingMode=PickingMode.Ignore };
         surface.AddToClassList("pause-surface"); surface.AddToClassList("pn-panel-surface"); overlay.Add(surface);
@@ -287,7 +288,8 @@ internal sealed class PNPauseMenu : IDisposable
         system.style.left=w*(available<700?.09f:.17f)-300;system.style.top=h*(h<w*.8f?.54f:.36f)-300;
         float artScale=Mathf.Clamp(h/520,.8f,1.5f);system.style.scale=new Scale(new Vector2(artScale,artScale));
         bool mobile=PNMobilePlatform.IsMobile(simulatedScreen) || owner.ShowMobileControls;
-        ToggleSize=mobile?64:56;toggle.style.width=ToggleSize;toggle.style.height=ToggleSize;
+        // A finger's target is 64 at least; the whole row then grows with the rest of the top edge, pictures too.
+        ToggleSize=mobile?64*owner.TopScale:56;toggle.style.width=ToggleSize;toggle.style.height=ToggleSize;toggleIcon.style.scale=new Scale(new Vector2(owner.TopScale,owner.TopScale));
     }
     private void AcquireLocalInput()
     {

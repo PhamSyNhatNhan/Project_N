@@ -93,7 +93,7 @@ public sealed class PNMobilePlayReview : MonoBehaviour
         Time.timeScale=1;ui.ShowMobileControls=true;ui.RefreshUI();
         touchscreen=InputSystem.AddDevice<Touchscreen>("PNMobileReviewTouch");
         yield return new WaitForSecondsRealtime(.25f);
-        var pad=(Gamepad)UnityEngine.Object.FindObjectsByType<PNMobileVirtualControl>().First().control.device;
+        var pad=(Gamepad)UnityEngine.Object.FindObjectsByType<PNMobileVirtualControl>().First(x=>x.control!=null).control.device;
         Check(ui.HudRoot.Q("mobile-buttons").childCount==5,"Five fixed placeholder buttons");
         foreach(var b in ui.HudRoot.Q("mobile-buttons").Children())
             Check(b.worldBound.xMin>=0&&b.worldBound.xMax<=ui.HudRoot.layout.width,"Button within screen: "+b.name);

@@ -5,6 +5,7 @@ using UnityEngine.UIElements;
 internal sealed class PNMobileIconView : VisualElement
 {
     private PNMobileIconGeometry geometry;
+    internal PNMobileIconGeometry Shown=>geometry;
     private Color glow;
     internal PNMobileIconView(){pickingMode=PickingMode.Ignore;generateVisualContent+=Draw;}
     internal void Set(PNMobileIconGeometry value,PNMobileRgb color)

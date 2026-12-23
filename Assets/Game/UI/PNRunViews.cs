@@ -15,7 +15,7 @@ using UnityEngine.UIElements;
 internal sealed class PNRunHudView : IDisposable
 {
     private readonly PNUiRuntime owner;
-    private readonly VisualElement root;
+    private readonly VisualElement root, walletRow;
     private readonly Label room, wallet, count, caption;
     private readonly PNSparkleGlyph star;
     private bool disposed;
@@ -27,7 +27,7 @@ internal sealed class PNRunHudView : IDisposable
         root = new VisualElement { name = "run-hud", pickingMode = PickingMode.Ignore }; root.AddToClassList("pn-run-hud");
         var font = Resources.Load<Font>("PNFont/Philosopher-Regular"); if (font != null) root.style.unityFontDefinition = FontDefinition.FromFont(font);
         room = new Label { pickingMode = PickingMode.Ignore }; room.AddToClassList("pn-run-room"); root.Add(room);
-        var walletRow = new VisualElement { pickingMode = PickingMode.Ignore }; walletRow.AddToClassList("pn-run-wallet");
+        walletRow = new VisualElement { pickingMode = PickingMode.Ignore }; walletRow.AddToClassList("pn-run-wallet");
         star = new PNSparkleGlyph(true, true, new Color(.906f, .725f, .561f)); star.AddToClassList("pn-run-wallet-star"); walletRow.Add(star);
         wallet = new Label { pickingMode = PickingMode.Ignore }; wallet.AddToClassList("pn-run-wallet-text"); walletRow.Add(wallet); root.Add(walletRow);
         var centre = new VisualElement { pickingMode = PickingMode.Ignore }; centre.AddToClassList("pn-run-count");
@@ -44,6 +44,8 @@ internal sealed class PNRunHudView : IDisposable
         bool show = snap.Playing && player != null && !owner.MenuOpen;
         root.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
         if (!show) { shownCount = -1; return; }
+        // The wallet stands left of the pause star, which grows with the same number.
+        PNUiRuntime.ScaleFrom(room, owner.TopScale, 50); PNUiRuntime.ScaleFrom(walletRow, owner.TopScale, 100); walletRow.style.right = 92 * owner.TopScale;
         room.text = PNLocalization.Text(PNRoomInteractions.KindKey(snap.RoomKind));
         wallet.text = snap.Shards.ToString();
         int seconds = snap.Countdown;

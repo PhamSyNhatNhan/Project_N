@@ -343,8 +343,8 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
 
         // ---- the phone's screen ----
         ui.ShowMobileControls = true; screen = InputSystem.AddDevice<Touchscreen>("PNToolReviewTouch"); yield return Tidy(); yield return Seconds(.6f);
-        string[] all = { "attack", "skill", "ulti", "dash", "burst" }; var attack = ui.HudRoot.Q("mobile-attack"); var shown = string.Join(",", all.Where(x => ui.HudRoot.Q("mobile-" + x)?.resolvedStyle.display == DisplayStyle.Flex));
-        Verdict("phone: with a tool only the attack button is shown", shown == "attack" && skill.AimPoint == null, shown);
+        string[] all = { "attack", "skill", "ulti", "dash", "burst", "hand-1", "hand-2", "hand-3", "hand-4" }; var attack = ui.HudRoot.Q("mobile-hand-1"); var shown = string.Join(",", all.Where(x => ui.HudRoot.Q("mobile-" + x)?.resolvedStyle.display == DisplayStyle.Flex));
+        Verdict("phone: with a tool only the first hand button is shown", shown == "hand-1" && skill.AimPoint == null, shown);
         var zone = ui.HudRoot.Q("mobile-move-zone"); var thumb = ScreenOf(zone); Touch(3, thumb, UnityEngine.InputSystem.TouchPhase.Began); yield return Frames(3); Touch(3, thumb + new Vector2(90, 0), UnityEngine.InputSystem.TouchPhase.Moved); yield return Seconds(.15f); Touch(3, thumb + new Vector2(90, 0), UnityEngine.InputSystem.TouchPhase.Ended); yield return Seconds(.3f);
         table = Put("placeable_test_table", Cx() + 3, Cz()); yield return Frames(4); before = table.WorkLeft; aimed = bag.ToolAim.Target.Id == table.Id && controller.Looks.Outlined == table.Id; yield return Shot("33_phone_table"); swings = PNHeldToolBehavior.Swings;
         yield return Tap(attack); yield return Seconds(.6f); Verdict("phone: the stick turns, the table is outlined, a tap swings once at it", aimed && PNHeldToolBehavior.Swings == swings + 1 && table.WorkLeft == before - 10, aimed + " " + (PNHeldToolBehavior.Swings - swings) + " swings, left " + table.WorkLeft);
@@ -354,7 +354,7 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
         yield return Tidy(); flower = placements.TryPlaceSmall(Def("placeable_test_flower"), PNPlacementFine.Ticks(Here().x + .6f), PNPlacementFine.Ticks(Here().z), 0, out bloom, out _) ? bloom : null; yield return Seconds(.5f); flowers = Count("test_flower"); yield return Shot("35_phone_flower");
         var row = ui.HudRoot.Query<VisualElement>(className: "pn-interact-row").ToList().FirstOrDefault(x => x.resolvedStyle.display == DisplayStyle.Flex && x.worldBound.width > 0); if (row != null) yield return Tap(row); yield return Seconds(.3f);
         Verdict("phone: a tap on the list's line picks the flower", row != null && Count("test_flower") == flowers + 1 && placements.Get(flower.Id) == null, "row " + (row != null));
-        bool clear = row == null || !row.worldBound.Overlaps(attack.worldBound); Verdict("phone: the line does not lie on the attack button", clear);
+        bool clear = row == null || !row.worldBound.Overlaps(attack.worldBound); Verdict("phone: the line does not lie on the button", clear);
 
         // what choosing costs in a frame: nothing around, then a crowded room
         var packet = PNToolWorkService.ToolOf(body).CreatePacket(); double Cost() { var here = Here(); for (int i = 0; i < 200; i++) PNToolTargeting.Ahead(data, placements, here.x, here.z, 1, 0, 4, packet); var watch = System.Diagnostics.Stopwatch.StartNew(); for (int i = 0; i < 2000; i++) PNToolTargeting.Ahead(data, placements, here.x, here.z, 1, 0, 4, packet); return watch.Elapsed.TotalMilliseconds / 2; }

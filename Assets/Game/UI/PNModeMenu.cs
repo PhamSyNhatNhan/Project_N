@@ -134,6 +134,7 @@ internal sealed class PNModeMenu : IDisposable
         }
         // Right to left from the 12 px margin: each button keeps its own fixed slot and only grows in place on hover (user 2026-12-06: no pushing).
         float side = pause.ToggleSize, cursor = RowMargin;
+        characterIcon.style.scale = modeIcon.style.scale = new Scale(new Vector2(owner.TopScale, owner.TopScale));
         var items = hall ? new[] { pauseItem, characterItem, modeItem } : new[] { pauseItem, characterItem };
         foreach (var item in items)
         {

@@ -11,12 +11,25 @@ public static class PNHeldItemContent
 {
     public static readonly EveId PracticeSlash = EveId.Parse("project_n:practice_slash");
     public static readonly EveId PracticeSlashProfile = EveId.Parse("project_n:binding_practice_slash");
-    // One melee strike as data (PNComboStrikeAction): Gura's combo and every held blade use it.
+    // One melee strike as data (PNComboStrikeAction): Gura's combo and every held blade use it. How a blade's strike looks is the look its data names (`perform.look`), at the size of its hit.
     public static readonly EveId ComboStrikeAction = EveId.Parse("project_n:combo_strike_action");
+    // The slash of held weapons; every build knows its ID, only Unity draws it.
+    public static readonly EveId SlashLook = EveId.Parse("project_n:held_slash");
+    internal static PNLook CreateSlash(PNLookBuild build)
+    {
+#if UNITY_5_3_OR_NEWER
+        return new PNHeldSlashLook(build);
+#else
+        return null;
+#endif
+    }
 
     public static void Register(EveRegistryHub hub)
     {
-        hub.Actions().Register(new PNSkillActionDefinition(ComboStrikeAction, typeof(PNComboStrikeAction), (a, h) => PNComboStrikeAction.Validate(a, h), PNSkillContextRequirements.Direction).NoView());
+        hub.Actions().Register(new PNSkillActionDefinition(ComboStrikeAction, typeof(PNComboStrikeAction), (a, h) => PNComboStrikeAction.Validate(a, h), PNSkillContextRequirements.Direction).NoView(PNContentIds.MeleeScale));
+#if UNITY_5_3_OR_NEWER
+        hub.GetOrCreate<PNPrewarmDefinition>().Register(new PNPrewarmDefinition(PNHeldSlashLook.Prewarm, PNHeldSlashLook.Warm));
+#endif
         var behaviors = hub.Get<PNSkillBehaviorDefinition>();
         behaviors.Register(new PNSkillBehaviorDefinition(PNHeldStrikeBehavior.Id, PNHeldStrikeBehavior.Id, c => new PNHeldStrikeBehavior(c), PNHeldStrikeBehavior.Validate, PNHeldStrikeBehavior.ValidateReferences));
         // Tools (Docs/ToolWorkPlan.md 3.3, TW2): one behavior, skill and profile for every item with the part `project_n:tool`; a tool is an item in JSON and nothing else.

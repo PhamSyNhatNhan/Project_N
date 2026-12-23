@@ -245,7 +245,7 @@ public sealed class PNPausePlayReview : MonoBehaviour
             skill.DashRecovery.TryConsume();double before=skill.DashRecovery.CooldownRemaining;
             roleField.SetValue(EveRegistrySession.Context,role);clientOwnerField.SetValue(EveRegistrySession.Context,role==EveSessionRole.Client?9001L:previousClientOwner);Time.timeScale=1;
             ui.OpenMenu();yield return new WaitForSecondsRealtime(.4f);
-            Check(ui.MenuOpen && Time.timeScale==1 && skill.MenuInputBlocked && !remote.MenuInputBlocked,role+" menu leaves global time and remote input active");
+            Check(ui.MenuOpen && Time.timeScale==1 && skill.MenuInputBlocked && !remote.MenuInputBlocked,role+" menu leaves global time and remote input active"+(ui.MenuOpen && Time.timeScale==1 && skill.MenuInputBlocked && !remote.MenuInputBlocked?"":" [open "+ui.MenuOpen+", time "+Time.timeScale+", own blocked "+skill.MenuInputBlocked+", other blocked "+remote.MenuInputBlocked+", owner "+ui.LocalOwnerId+"]"));
             Check(skill.DashRecovery.CooldownRemaining<before,role+" Ability recovery continues while menu is open");
             ui.CloseMenu();yield return new WaitForSecondsRealtime(.65f);
         }

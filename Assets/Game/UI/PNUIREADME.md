@@ -257,10 +257,17 @@ continues interpreting press/hold/release. No new character/tag mechanism here.
 PNPlayerMove no longer creates Jump input (Space/buttonNorth); TryJump remains
 available for skill/effect-owned motion.
 
+## The top edge on a phone (2026-12-23)
+
+Everything along the top edge is drawn `PNUiRuntime.TopScale` times bigger on a phone (1 on a desktop), in both modes: portrait, health
+bar and Buff rows (`player-hud`), the corner buttons with their pictures, the run's room name and wallet. The number is
+`PNTouchTuning.TopScale` (1.4). Something new along the top edge asks `owner.TopScale`; what stands under the character HUD (the recipe
+column, `PNBagView.CraftTop`) counts with it.
+
 ## Local pause menu
 
 The upper-right hollow four-point sparkle cluster appears on PC and mobile
-(56/64 reference-pixel hit regions), inside the Simulator-aware safe area. It has
+(56 reference pixels, on a phone 64 x `TopScale`), inside the Simulator-aware safe area. It has
 no background, a thicker white outline and a feathered halo. Escape or gamepad
 Start also opens/closes it. The full-screen Toolkit surface uses pn-panel-surface,
 soft light, an opaque gradient sphere, tilted astronomical orbits and small stars.
@@ -497,6 +504,32 @@ Outer button glow/rings and virtual controls keep their ownership. Settings has 
 additional dropdowns on mobile/Simulator or pause with ShowMobileControls. Its rows
 scroll on short views; popup/cancel/animation work over a collection of two/four rows.
 PC/API evidence and mobile device limits: Docs/MobileControlsStyleImplementationReport.md.
+
+### Hand buttons and touching the scene (sandbox, 2026-12-23)
+
+`UI/Mobile/PNMobileHands.cs` (a part of PNMobileControls) serves a body whose skill is `PNSandboxSkill`; a roguelite body never
+sees any of it. Two ways to the same work, both ending as a press of the button's own virtual gamepad control, so skills,
+prediction and the network know nothing of a phone:
+
+- **Hand buttons:** one per `handButtons` entry that has a `touch` place, drawn only while the held item (or its layout) has something on it.
+  They look like the roguelite buttons (user, 2026-12-23; a dot in a ring read as a second move stick): same rim, glow, picture set and
+  palette from Settings; the button standing where a roguelite button stands wears that one's picture and colour, one at a place of its
+  own the next picture nobody wears, one past the set its declared `icon`. The desktop row keeps the dots. Pulled, it looks like the
+  move stick (`PNMobileKnob`): the picture keeps its size, gets a light grey disc (no colour) and goes with the finger as far as the rim,
+  and the rim (`PNMobileKnobRim`) bulges around it, as wide as the disc. The disc shows only during a pull.
+  `aim` of the moveset's button: `None` = down as long as the finger; `Cell` = a pull moves the chosen place (never out of reach), a tap uses it;
+  `Direction` = a pull aims while held. A skill that knows no holding goes off when the finger lifts; a finger pulled back to where
+  it began takes the press back.
+- **The scene** (`mobile-scene`, a layer at the very bottom of the HUD, so buttons, lists and panels take their taps first): one
+  finger works the button of the held item that says `touch`: `Release`, `Paint` or `Hold`. An item without one (a potion) is not
+  used by touching. The setting `TouchScene` off: a touch only chooses the place.
+- **Move zone:** bottom left corner while the held item can be used by touching the scene, else the left half as before. It never
+  changes size under a finger that walks. A quick tap in it only chooses the place.
+- **Given up without acting:** the item, layout or screen changed under the finger, or the system took the touch away.
+
+PNMobileHands decides WHAT is pressed; WHERE is PNBagView's work through `PNHandPointer` (`ScenePoint`, `Picked`, `PulledSlot`,
+`Pull`). Every number a hand has to judge stands in `PNTouchTuning`; they are first guesses until tried on a real phone.
+Checks: `PNHandTouchPlayReview` (Editor and Player, simulated touchscreen), co-op with `--pn-hand-finger`.
 
 ## Menu flow (`PNMenuFlow` and screens, `Docs/ModeMenuPlan.md` M1-M7)
 

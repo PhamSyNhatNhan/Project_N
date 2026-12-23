@@ -44,7 +44,9 @@ public static class PNLocalization
                 {
                     var shared=ScriptableObject.CreateInstance<SharedTableData>();owned.Add(shared);shared.TableCollectionName=CollectionName;
                     var keys=catalog.Keys.ToArray();
-                    foreach(string key in keys)shared.AddKey(key);
+                    // Our own ids, from 1. Unity's generator makes them from the clock and, in a Player, a random machine number: a first key made in the generator's own millisecond with number 0
+                    // gets id 0 (SharedTableData.EmptyId), AddEntry then returns null and the game does not start.
+                    for(int i=0;i<keys.Length;i++)shared.AddKey(keys[i],i+1);
                     foreach(var l in Locales.LocalesList){var table=ScriptableObject.CreateInstance<StringTable>();owned.Add(table);table.SharedData=shared;table.LocaleIdentifier=l.Identifier;
                         foreach(string key in keys)if(catalog.TryGet(l.Identifier.Code,key,out var e)){
                             if(e.Smart){var parser=Settings.GetStringDatabase().SmartFormatter.Parser;var parsed=parser.ParseFormat(e.Text,Settings.GetStringDatabase().SmartFormatter.GetNotEmptyFormatterExtensionNames());parsed.ReleaseToPool();}

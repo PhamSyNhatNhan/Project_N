@@ -26,7 +26,13 @@ public sealed class PNUiRuntime : MonoBehaviour
     // A preview switch for the Editor and the reviews: it stays false on a real phone. Ask OnPhone to know whether the screen is used by touch.
     public bool ShowMobileControls { get=>showMobileControls; set=>showMobileControls=value; }
     internal bool OnPhone => showMobileControls || PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen);
+    // How much bigger everything along the top edge stands on a phone, held at arm's length: the character HUD, the corner buttons, the run's texts. 1 on a desktop.
+    internal float TopScale => OnPhone ? PNTouchTuning.TopScale : 1f;
+    // Grows an element of the top edge from the corner it hangs on.
+    internal static void ScaleFrom(VisualElement element,float scale,float originPercent)
+    { element.style.transformOrigin=new TransformOrigin(Length.Percent(originPercent),0);element.style.scale=new Scale(new Vector2(scale,scale)); }
     private PNMobileControls mobile;
+    internal PNMobileControls Touch => mobile;
     private PNPcControls pcControls;
     // The control layout of the local player and the input of its command buttons (Docs/ItemFoundationPlan.md IT6).
     private PNControlButtons controlButtons;
@@ -284,7 +290,7 @@ public sealed class PNUiRuntime : MonoBehaviour
     {
         bool ready=PNVitals.TryRead(HudPlayer,PNContentIds.Health,out var currentHealth,out _,out _);
         hudBuffs.Bind(ready?HudPlayer.GetComponent<PNBuffManager>():null);hudBuffs.Animate();
-        hud.rootVisualElement.Q("player-hud").style.display=ready&&!MenuOpen?DisplayStyle.Flex:DisplayStyle.None;
+        var playerHud=hud.rootVisualElement.Q("player-hud");playerHud.style.display=ready&&!MenuOpen?DisplayStyle.Flex:DisplayStyle.None;ScaleFrom(playerHud,TopScale,0);
         if(!ready){sparklePlayer=null;avatarSparkles.Clear();healthSparkles.Clear();return;}
         Health(playerHp,HudPlayer,false);
         healthGlow.Fill=playerHp.value/100;

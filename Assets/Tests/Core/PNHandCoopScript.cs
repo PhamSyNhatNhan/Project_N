@@ -21,6 +21,10 @@ public abstract class PNHandCoopScript : MonoBehaviour
     protected string folder, role; protected int passes, fails; protected Guid gridId;
     protected readonly List<string> log = new List<string>(); private static readonly List<string> errors = new List<string>();
     protected Keyboard keyboard; protected Mouse mouse; protected Vector2 pointer; protected bool left, right;
+    // `--pn-hand-finger`: this machine plays on a simulated phone. The same script then works with one finger: a press of the first hand button touches the scene where the pointer is (or, inside the move zone,
+    // chooses the place there and taps the button), the other buttons are tapped or pulled, a number key becomes a tap on the quick slot.
+    protected static readonly bool Finger = Environment.GetCommandLineArgs().Contains("--pn-hand-finger");
+    private Touchscreen screen; private PNUiRuntime ui; private bool touching;
     protected static string Arg(string prefix) => Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal))?.Substring(prefix.Length);
     protected bool Has(string name) => File.Exists(Path.Combine(folder, name));
     protected string Read(string name) => File.ReadAllText(Path.Combine(folder, name));
@@ -67,18 +71,53 @@ public abstract class PNHandCoopScript : MonoBehaviour
     protected void Hands()
     {
         foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) InputSystem.DisableDevice(device);
-        keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>(); keyboard.MakeCurrent(); mouse.MakeCurrent();
+        if (Finger) { ui = FindAnyObjectByType<PNUiRuntime>(); ui.ShowMobileControls = true; screen = InputSystem.AddDevice<Touchscreen>(); }
+        else { keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>(); keyboard.MakeCurrent(); mouse.MakeCurrent(); }
         foreach (var document in FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude)) foreach (var name in new[] { "pn-lobby-action", "pn-lobby-team" }) document.rootVisualElement.Q(name)?.RemoveFromHierarchy();
     }
-    protected void Rat() { var state = new MouseState { position = pointer }; if (left) state = state.WithButton(MouseButton.Left); if (right) state = state.WithButton(MouseButton.Right); InputSystem.QueueStateEvent(mouse, state); }
-    protected void Keys(params Key[] keys) => InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
+    private void Touch(Vector2 at, UnityEngine.InputSystem.TouchPhase phase) => InputSystem.QueueStateEvent(screen, new TouchState { touchId = 7, phase = phase, position = at });
+    private Vector2 On(string name) { var c = ui.HudRoot.Q(name).worldBound.center; float unit = Screen.width / ui.HudRoot.resolvedStyle.width; return new Vector2(c.x * unit, Screen.height - c.y * unit); }
+    private bool InZone(Vector2 at) { float unit = Screen.width / ui.HudRoot.resolvedStyle.width; return ui.HudRoot.Q("mobile-move-zone").worldBound.Contains(new Vector2(at.x, Screen.height - at.y) / unit); }
+    // What takes a finger that comes down there: the scene, or a part of the interface (the move zone walks, the quick bar chooses).
+    private string Under(Vector2 at) { float unit = Screen.width / ui.HudRoot.resolvedStyle.width; var e = ui.HudRoot.panel.Pick(new Vector2(at.x, Screen.height - at.y) / unit); while (e != null && string.IsNullOrEmpty(e.name)) e = e.parent; return e == null ? "nothing" : e.name; }
+    // A finger belongs to what it came down on: a sweep begins at its first place that lies on the scene and goes round from there. `point` puts the pointer on place i.
+    protected int SweepStart(int count, Action<int> point)
+    {
+        if (!Finger) return 0;
+        var under = new List<string>(); int start = -1; for (int i = 0; i < count; i++) { point(i); under.Add(Under(pointer)); if (start < 0 && under[i] == "mobile-scene") start = i; }
+        Say("the sweep begins at place " + start + "; under the places: " + string.Join(" ", under)); return Mathf.Max(0, start);
+    }
+    private IEnumerator Tap(Vector2 at, float held) { Touch(at, UnityEngine.InputSystem.TouchPhase.Began); yield return Seconds(held); Touch(at, UnityEngine.InputSystem.TouchPhase.Ended); yield return Frames(3); }
+    protected void Rat()
+    {
+        if (Finger) { if (left || touching) Touch(pointer, !touching ? UnityEngine.InputSystem.TouchPhase.Began : left ? UnityEngine.InputSystem.TouchPhase.Moved : UnityEngine.InputSystem.TouchPhase.Ended); touching = left; return; }
+        var state = new MouseState { position = pointer }; if (left) state = state.WithButton(MouseButton.Left); if (right) state = state.WithButton(MouseButton.Right); InputSystem.QueueStateEvent(mouse, state);
+    }
+    protected void Keys(params Key[] keys) { if (!Finger) InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys)); }
     // One press of hand button `hand` (1 to 5): left, right, E, Q, V.
     protected IEnumerator Press(int hand, float held = .05f)
     {
+        if (Finger)
+        {
+            if (hand == 1 && !InZone(pointer)) { yield return Tap(pointer, held); yield break; }
+            if (hand == 1) yield return Tap(pointer, .04f);
+            if (hand != 2) { yield return Tap(On("mobile-hand-" + hand), held); yield break; }
+            // Pulled the way the pointer lies from the middle of the screen, where the body stands.
+            var from = On("mobile-hand-2"); var way = (pointer - new Vector2(Screen.width, Screen.height) / 2f).normalized * 60f * Screen.width / ui.HudRoot.resolvedStyle.width;
+            Touch(from, UnityEngine.InputSystem.TouchPhase.Began); yield return Frames(2); Touch(from + way, UnityEngine.InputSystem.TouchPhase.Moved); yield return Seconds(held); Touch(from + way, UnityEngine.InputSystem.TouchPhase.Ended); yield return Frames(3); yield break;
+        }
         void Set(bool down) { if (hand == 1) { left = down; Rat(); } else if (hand == 2) { right = down; Rat(); } else if (down) Keys(hand == 3 ? Key.E : hand == 4 ? Key.Q : Key.V); else Keys(); }
         Set(true); yield return Seconds(held); Set(false); yield return Frames(2);
     }
-    protected IEnumerator Slot(int digit) { Keys(Key.Digit1 + (digit - 1)); yield return Frames(3); Keys(); yield return Frames(2); }
+    protected IEnumerator Slot(int digit)
+    {
+        if (Finger)
+        {
+            var name = "quick-" + (digit - 1); if (ui.HudRoot.Q(name).resolvedStyle.display == DisplayStyle.None) { yield return Tap(On("quick-page"), .04f); yield return Frames(2); }
+            yield return Tap(On(name), .04f); yield break;
+        }
+        Keys(Key.Digit1 + (digit - 1)); yield return Frames(3); Keys(); yield return Frames(2);
+    }
 
     protected static EveEntityLoader Body(EveWorldContext world, long owner) => EveRegistrySession.Context.Entities.Snapshot().FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == owner && (world == null || ReferenceEquals(x.LoadContext.Identity.World, world)));
     // The Abilities of its character's own skills that a body has: all of them in a run, none in a sandbox.

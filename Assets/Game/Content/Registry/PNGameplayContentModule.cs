@@ -210,6 +210,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         var looks = hub.GetOrCreate<PNLookDefinition>();
         looks.Register(new PNLookDefinition(PNGuraCoatLooks.Id, PNGuraCoatLooks.Create)); // named by Gura's `stateEffects`, so every build knows the ID
         looks.Register(new PNLookDefinition(PNGuraBurstEyeLooks.Id, PNGuraBurstEyeLooks.Create));
+        looks.Register(new PNLookDefinition(PNHeldItemContent.SlashLook, PNHeldItemContent.CreateSlash)); // named by the data of a held weapon's strike
 #if UNITY_5_3_OR_NEWER
         looks.Register(new PNLookDefinition(EveBurstLook.Id, EveBurstLook.Create));
         looks.Register(new PNLookDefinition(EveMotionTrailLook.Id, EveMotionTrailLook.Create));

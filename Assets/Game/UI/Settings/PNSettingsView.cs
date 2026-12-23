@@ -29,7 +29,7 @@ internal sealed class PNSettingsView : IDisposable
     private PNUserSettings draft;
     private readonly Button saveButton,discardButton,keepButton;private readonly Label saveStatus,lookReason,confirmText;private readonly VisualElement confirm;
     private float cornerFrom;
-    private readonly PNSettingsDropdown icons,palette,pcControls,bindingLabels;
+    private readonly PNSettingsDropdown icons,palette,pcControls,bindingLabels,touchScene;
     private readonly List<VisualElement> animated=new List<VisualElement>();
     private readonly List<VisualElement> fields=new List<VisualElement>();
     private readonly List<float> animationExit=new List<float>();
@@ -84,6 +84,12 @@ internal sealed class PNSettingsView : IDisposable
             icons=new PNSettingsDropdown("pn-settings-mobile-icons",AddRow(appearance,"mobile-icons","mobile_icons"),Root,Opening,id=>Edit(d=>{if(!PNMobileStyleCatalog.HasIconSet(id))throw new ArgumentException("Unknown mobile icon set.");return d.WithMobileStyle(id,d.MobilePalette);}));
             palette=new PNSettingsDropdown("pn-settings-mobile-palette",AddRow(appearance,"mobile-palette","mobile_palette"),Root,Opening,id=>Edit(d=>{if(!PNMobileStyleCatalog.HasPalette(id))throw new ArgumentException("Unknown mobile palette.");return d.WithMobileStyle(d.MobileIconSet,id);}));
             dropdowns.Add(icons);dropdowns.Add(palette);
+        }
+        // Only a screen that is touched has something to choose here.
+        if(showMobile)
+        {
+            touchScene=new PNSettingsDropdown("pn-settings-touch-scene",AddRow(combat,"touch-scene","touch_scene"),Root,Opening,id=>Edit(d=>d.WithTouchScene(id=="on")));
+            dropdowns.Add(touchScene);
         }
         scrollFade=new PNSettingsScrollFade(rowScroll);
         error=new Label{name="pn-settings-error"};error.AddToClassList("pn-settings-error");rows.Add(error);
@@ -212,6 +218,7 @@ internal sealed class PNSettingsView : IDisposable
         }
         pcControls?.SetOptions(new[]{"off","on"},new[]{PNLocalization.Text("project_n:settings.off"),PNLocalization.Text("project_n:settings.on")},draft.ShowPcControls?"on":"off");
         bindingLabels?.SetOptions(new[]{"off","on"},new[]{PNLocalization.Text("project_n:settings.off"),PNLocalization.Text("project_n:settings.on")},draft.ShowPcBindingLabels?"on":"off");
+        touchScene?.SetOptions(new[]{"off","on"},new[]{PNLocalization.Text("project_n:settings.off"),PNLocalization.Text("project_n:settings.on")},draft.TouchScene?"on":"off");
         corners.Back.tooltip=PNLocalization.Text("project_n:ui.back");corners.Close.tooltip=PNLocalization.Text("project_n:settings.close");
         bool dirty=Dirty;saveButton.text=PNLocalization.Text("project_n:settings.save");saveButton.SetEnabled(dirty);
         bool rebuild=dirty&&PNSettingsService.VisualLookChangeAllowed&&PNSettingsService.LookChangedBy(draft)&&EveEngine.EveRegistrySession.IsReady;

@@ -7,9 +7,9 @@ using UnityEngine.UIElements;
 using UnityEngine.InputSystem.OnScreen;
 using UnityEngine.InputSystem;
 
-// Owns touch presentation and virtual input only. Skills interpret the five channels.
-// A sandbox body (PNSandboxSkill) borrows the buttons whose places its hand buttons declare (`touch`), a press only: pulling a button, touching the scene and icons of their own are SC3 (Docs/SandboxControlsPlan.md 8).
-internal sealed class PNMobileControls : IDisposable
+// Owns touch presentation and virtual input only: the move stick and the five channels of a roguelite body, which its skills interpret. The buttons of a sandbox body (PNSandboxSkill) and touching the
+// scene are in Mobile/PNMobileHands.cs.
+internal sealed partial class PNMobileControls : IDisposable
 {
     private sealed class TouchControl
     {
@@ -17,11 +17,12 @@ internal sealed class PNMobileControls : IDisposable
         public PNMobileVirtualControl Input;
         public int Pointer=-1;
         public string Channel, DefaultPath;
-        public Vector2 Place;
         public PNHudSparkles Sparkles;
         public float NextShimmer;
         public PNMobileIconView Icon;
     }
+    // Centre and size of the five channels, in PNMobileControlChannel order.
+    private static readonly Vector3[] Places={new Vector3(365,201,128),new Vector3(231,103,88),new Vector3(352,57,88),new Vector3(197,230,88),new Vector3(118,60,100)};
     private readonly PNUiRuntime owner;
     private readonly VisualElement root, safe, zone, stick, thumb, buttons;
     private readonly PNMobileDirectionRing directionRing;
@@ -50,11 +51,9 @@ internal sealed class PNMobileControls : IDisposable
         transport.transform.SetParent(owner.transform,false);
         movement=Bind(zone,"<Gamepad>/leftStick",true);
         // Original ErMode cluster, scaled from2273px authored canvas to1280px reference.
-        AddButton("Attack","buttonEast",365,201,128);
-        AddButton("Skill","buttonWest",231,103,88);
-        AddButton("Ulti","buttonNorth",352,57,88);
-        AddButton("Dash","buttonSouth",197,230,88);
-        AddButton("Burst","dpad/up",118,60,100);
+        string[] paths={"buttonEast","buttonWest","buttonNorth","buttonSouth","dpad/up"};
+        for(int i=0;i<Places.Length;i++)AddButton(((PNMobileControlChannel)i).ToString(),paths[i],Places[i].x,Places[i].y,Places[i].z);
+        CreateHands();
         root.style.display=DisplayStyle.None; stick.style.display=DisplayStyle.None;
         PNSettingsService.Changed+=ApplyStyle;PNMobileStyleCatalog.Changed+=ApplyStyle;ApplyStyle();
     }
@@ -69,7 +68,7 @@ internal sealed class PNMobileControls : IDisposable
         var image=new PNMobileIconView();
         image.AddToClassList("mobile-button-icon");
         element.Add(image); buttons.Add(element);
-        var control=Bind(element,"<Gamepad>/"+path,false); control.Channel=name;control.Place=new Vector2(x,y);
+        var control=Bind(element,"<Gamepad>/"+path,false); control.Channel=name;
         control.Icon=image;
         control.Sparkles=new PNHudSparkles(element,"mobile-"+name.ToLowerInvariant()+"-sparkles",16);
     }
@@ -129,18 +128,19 @@ internal sealed class PNMobileControls : IDisposable
         else { control.Input.PushButton(false); control.Element.RemoveFromClassList("mobile-pressed");control.Sparkles?.CancelPending(Time.unscaledTime); }
         if(pointer!=-1 && control.Element.HasPointerCapture(pointer))control.Element.ReleasePointer(pointer);
     }
-    public void Reset() { foreach(var control in controls){Release(control);control.Sparkles?.Clear();} }
+    public void Reset() { foreach(var control in controls){Release(control);control.Sparkles?.Clear();} ResetHands(); }
     public void Refresh(PNStat current)
     {
         bool simulatedScreen=PNMobilePlatform.UsesSimulatedScreen;
         bool show=(PNMobilePlatform.IsMobile(simulatedScreen) || owner.ShowMobileControls) && PNVitals.TryRead(current,PNContentIds.Health,out _,out _,out var dead) && !dead;
         if(player!=current){Reset();player=current;}
         var skill=current!=null?current.GetComponent<PNPlayerSkill>():null;
+        PlaceHands(skill);
         foreach(var control in controls)
         {
             if(control.Channel==null)continue;
             var slotId=PNSkillSlots.Player[(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel)];
-            if(skill is PNSandboxSkill hand)slotId=HandAt(hand,control.Place);
+            if(hand!=null)slotId=default;
             InputAction action=skill!=null&&slotId.IsValid?skill.ActionOf(slotId):null;
             string path=action==null?control.DefaultPath:"";
             if(action!=null)foreach(var binding in action.bindings)
@@ -160,6 +160,7 @@ internal sealed class PNMobileControls : IDisposable
         }
         accepting=show && !owner.MenuOpen && !owner.RogueModalOpen && !owner.BagOpen && Time.timeScale>0 && (Application.isEditor || Application.isFocused) && !owner.TestExpanded;
         if(!accepting)Reset();
+        WorkHands();
         foreach(var control in controls)
         {
             if(control.Sparkles==null)continue;
@@ -168,7 +169,7 @@ internal sealed class PNMobileControls : IDisposable
             control.Sparkles.Tick(Time.unscaledTime);
         }
         // Keep the virtual device and legacy suppression alive under the menu.
-        root.style.display=show&&!owner.MenuOpen&&!owner.RogueModalOpen&&!owner.BagOpen?DisplayStyle.Flex:DisplayStyle.None;
+        bool drawn=show&&!owner.MenuOpen&&!owner.RogueModalOpen&&!owner.BagOpen;root.style.display=drawn?DisplayStyle.Flex:DisplayStyle.None;ShowScene(drawn);
         if(!show)return;
         SuppressLegacy();
         var area=simulatedScreen?UnityEngine.Device.Screen.safeArea:Screen.safeArea;
@@ -183,10 +184,8 @@ internal sealed class PNMobileControls : IDisposable
         safe.style.left=width*area.xMin/screenWidth; safe.style.right=width*(1-area.xMax/screenWidth);
         safe.style.top=height*(1-area.yMax/screenHeight); safe.style.bottom=height*area.yMin/screenHeight;
         float scale=Mathf.Min(1,width*area.width/screenWidth*.48f/500,height*area.height/screenHeight*.52f/320);
-        buttons.style.scale=new Scale(new Vector3(scale,scale,1));
+        buttons.style.scale=new Scale(new Vector3(scale,scale,1));handButtons.style.scale=buttons.style.scale;
     }
-    private static EveId HandAt(PNSandboxSkill hand,Vector2 place)
-    {foreach(var button in hand.Buttons)if(button.Touch.HasValue&&(new Vector2(button.Touch.Value.X,button.Touch.Value.Y)-place).sqrMagnitude<1f)return button.Id;return default;}
     private void SuppressLegacy()
     {
         foreach(var control in UnityEngine.Object.FindObjectsByType<OnScreenControl>(FindObjectsInactive.Include))
@@ -205,12 +204,13 @@ internal sealed class PNMobileControls : IDisposable
     public void Dispose()
     {
         PNSettingsService.Changed-=ApplyStyle;PNMobileStyleCatalog.Changed-=ApplyStyle;
-        Reset(); transport.SetActive(false); RestoreLegacy(); root.RemoveFromHierarchy(); PNUiRuntime.Retire(transport);
+        Reset(); transport.SetActive(false); RestoreLegacy(); scene.Element.RemoveFromHierarchy(); root.RemoveFromHierarchy(); PNUiRuntime.Retire(transport);
     }
     private void ApplyStyle()
     {
         var prefs=PNSettingsService.Current;var icons=PNMobileStyleCatalog.ResolveIconSet(prefs.MobileIconSet);var colors=PNMobileStyleCatalog.ResolvePalette(prefs.MobilePalette);
         foreach(var control in controls)if(control.Icon!=null){int index=(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel);control.Icon.Set(icons.Icons[index],colors.Colors[index]);}
+        StyleHands(icons,colors);
     }
 }
 

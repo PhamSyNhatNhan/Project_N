@@ -14,7 +14,7 @@
                 "action": {
                   "id": "project_n:combo_strike_action", "start": {},
                   "perform": {
-                    "tags": ["base:physical", "base:attack"], "duration": 0.4, "radius": 1.7, "angle": 120, "thickness": 0.7, "height": 0.3, "canCrit": true,
+                    "tags": ["base:physical", "base:attack"], "duration": 0.4, "radius": 1.7, "angle": 120, "thickness": 0.7, "height": 0.3, "canCrit": true, "look": "project_n:held_slash",
                     "hits": [{"at": 0.12, "value": {"amount": 100, "statId": "base:attack_power"}}]
                   },
                   "exit": {}, "cancel": {}

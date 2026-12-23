@@ -201,7 +201,10 @@ key are a load error; a button on a key the screen uses is a warning.
 
 **The moveset** says what the buttons do: `extensions.project_n.heldMovesets` (one file each in `BaseContent/movesets/`): `skill` (the same skill data a character has), `slots {button: {profile, aim, touch}}`,
 `applyTransition`, `releaseTransition`, `implementation` (a registered `PNHeldMovesetTypeDefinition`; missing = the plain one). A weapon with work shared by several buttons registers a class deriving from
-`PNHeldMoveset`: `Enter`, `Exit(PNHeldExit)`, `OnHitConfirmed`, `OnAbilityEnded`. `aim`: `cell` or `direction`; `touch`: `release`, `paint` or `hold`, for at most one button (used from SC3 on).
+`PNHeldMoveset`: `Enter`, `Exit(PNHeldExit)`, `OnHitConfirmed`, `OnAbilityEnded`. `aim`: `cell` or `direction`; `touch`: `release`, `paint` or `hold`, for at most one button (what a finger on the scene does).
+
+**The picture of a strike** is one line in the strike's data: `action.perform.look`. `project_n:held_slash` draws one slash per entry of `hits`, on that hit's own `radius`, `angle` and `yawDegrees`, at the holder's melee size
+and at the pace of the strike, on every machine. No look = no picture. It has no colour of its own: every effect of the sandbox takes `PNSandboxEffectColour` (white), until a colour system decides.
 
 **The item** names it: part `project_n:held` `{moveset[, modifiers]}` (`PNHeldItemPart`). Levels of one weapon share a moveset and differ in modifiers. An item that can be used in the hand but names no moveset loads
 with a warning (`PNHeldItemContent.Warnings`) and does nothing.

@@ -68,6 +68,12 @@ public class PNSkillActionDefinition : PNSkillExecutionDefinition<PNSkillAction>
         if (ViewFactory != null) throw new InvalidOperationException("An Action declares WithView or NoView, not both.");
         noView = true; return this;
     }
+    // No view of its own, but the look its data names has a size: the factor of `lookScaleTag` reaches it as `PNLookBuild.Scale`, the way `scaleTag` reaches a view.
+    public PNSkillActionDefinition NoView(EveId lookScaleTag)
+    {
+        if (!lookScaleTag.IsValid) throw new ArgumentException("A registered presentation scale tag is required.", nameof(lookScaleTag));
+        NoView(); PresentationScaleTag = lookScaleTag; return this;
+    }
     internal IPNActionView CreateView(PNActionViewBuild build) => ViewFactory?.Invoke(build);
     public PNSkillActionDefinition WithDriverProgress() { DriverProgress = true; return this; }
     public PNSkillActionDefinition(EveId id, Type implementationType) : this(id, implementationType, null) { }

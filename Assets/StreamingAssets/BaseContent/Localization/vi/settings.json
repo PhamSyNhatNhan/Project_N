@@ -8,6 +8,7 @@
   "project_n:settings.off": "Tắt",
   "project_n:settings.mobile_icons": "Biểu tượng nút",
   "project_n:settings.mobile_palette": "Màu biểu tượng",
+  "project_n:settings.touch_scene": "Chạm màn hình để dùng",
   "project_n:settings.auto_target": "Tự nhắm",
   "project_n:settings.auto_target.nearest": "Gần nhất",
   "project_n:settings.auto_target.lowest_health": "Máu thấp nhất",

@@ -278,17 +278,17 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         // ---- phone layout, simulated ----
         ui.ShowMobileControls = true;
         yield return new WaitForSeconds(1f);
-        Verdict("phone: only the attack touch button with the sword", Buttons("mobile-") == "attack", Buttons("mobile-"));
+        Verdict("phone: only the first hand button with the sword", Buttons("mobile-") == "hand-1", Buttons("mobile-"));
         yield return Take();
         yield return new WaitForSeconds(.6f);
-        Verdict("phone: carrying shows only the put-down button", Buttons("mobile-") == "attack" && !ui.Bag.Available, Buttons("mobile-"));
+        Verdict("phone: carrying shows only the put-down button", Buttons("mobile-") == "hand-1" && !ui.Bag.Available, Buttons("mobile-"));
         yield return Shot("phone_01_carrying");
         serial = skill.ActivationSerial;
-        yield return Click(At("mobile-attack"));
+        yield return Click(At("mobile-hand-1"));
         yield return Wait("phone down", () => !Holding(), 5);
         yield return new WaitForSeconds(1f);
-        Verdict("phone: the button on the attack's place puts down without slashing", !Holding() && skill.ActivationSerial == serial, "holding " + Holding() + " " + serial + " -> " + skill.ActivationSerial);
-        Verdict("phone: the attack touch button is back", Buttons("mobile-") == "attack", Buttons("mobile-"));
+        Verdict("phone: the button in its place puts down without slashing", !Holding() && skill.ActivationSerial == serial, "holding " + Holding() + " " + serial + " -> " + skill.ActivationSerial);
+        Verdict("phone: the sword's button is back", Buttons("mobile-") == "hand-1", Buttons("mobile-"));
         yield return Shot("phone_02_after");
         Clear();
         ui.ShowMobileControls = false;
