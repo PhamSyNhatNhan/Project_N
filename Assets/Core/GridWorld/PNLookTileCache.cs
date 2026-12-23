@@ -6,10 +6,11 @@ using System.Collections.Generic;
 //     Numbers: Add gives a picture a run of tile numbers, its sharp tiles first, then its blurry ones; they stay the same for the session, so a chunk's mesh names tiles by number and is never rebuilt
 //     because a tile came or went.
 //     A look round: Begin, Need for every tile (any number of times, the smallest order counts), Plan. `order` is the owner's: smaller is more important (the distance to the camera, the margin
-//     outside the screen after everything on it, blurry copies before the sharp tiles they stand in for).
+//     outside the screen after everything on it, blurry copies before the sharp tiles they stand in for). `urge`, when given, is the turn to be baked: what
+//     has the first claim to a room is not always what should be drawn first.
 //     Plan takes the needed tiles by order as long as they fit the most pages allowed. From the first SHARP tile that does not fit on, every later sharp one is refused: what is far away is blurry, what
 //     is near stays sharp, and nothing is scaled down. It adds pages (at least double) only when what is taken does not fit the pages there are; otherwise what is no longer needed makes room.
-//     Next hands out the missing tiles, most important first, each with the slot it must be drawn into NOW. Room comes from a free slot, else from what was not needed for longest (sharp tiles before
+//     Next hands out the missing tiles, most important first (Give: one the owner has ready before the others; Upcoming tells what will be asked for), each with the slot it must be drawn into NOW. Room comes from a free slot, else from what was not needed for longest (sharp tiles before
 //     blurry ones). A tile that is taken is thrown out in one case only: the last empty cell is needed and a kind lies spread over more cells than it fills; then one of those cells is emptied and its
 //     tiles are baked again into the others (they always fit: Plan counted cells the same way).
 //     Row says how the shader finds a sharp tile: its own slot, else its part of the blurry copy, else nothing.
@@ -40,7 +41,7 @@ public readonly struct PNLookTileJob
 public sealed class PNLookTileCache
 {
     private sealed class Picture { public PNLookTiling Tiling; public int First; }
-    private sealed class Tile { public int Picture, Index, Kind, Slot = PNLookTileSlots.None, NeededRound = -1; public bool Blurry, Empty, Taken, Changed; public float Order; }
+    private sealed class Tile { public int Picture, Index, Kind, Slot = PNLookTileSlots.None, NeededRound = -1; public bool Blurry, Empty, Taken, Changed; public float Order, Urge; }
 
     private readonly List<Picture> pictures = new List<Picture>();
     private readonly List<Tile> tiles = new List<Tile>();
@@ -60,10 +61,22 @@ public sealed class PNLookTileCache
     public int RefusedSharp { get; private set; }
     public int RefusedBlurry { get; private set; }
     public int Waiting => missing.Count;
-    // The picture of the most important tile that waits (-1: none waits), for an owner that has one file open at a time.
-    public int WaitingPicture => missing.Count == 0 ? -1 : tiles[missing[0]].Picture;
+    // The tiles that wait, most important first, at most `most` of them: what an owner that reads its files on other threads asks for ahead.
+    // `blocked`: pictures whose tiles cannot be baked yet; theirs are left out, so that they do not hold up the others.
+    public void Upcoming(List<int> into, int most = int.MaxValue, Func<int, bool> blocked = null)
+    {
+        for (int i = 0; i < missing.Count && into.Count < most; i++) if (blocked == null || !blocked(tiles[missing[i]].Picture)) into.Add(missing[i]);
+    }
+    public bool IsWaiting(int number) => tiles[number].Taken && tiles[number].Slot == PNLookTileSlots.None;
+    // What a number stands for.
+    public int PictureOf(int number) => tiles[number].Picture;
+    public int IndexOf(int number) => tiles[number].Index;
+    public bool IsBlurry(int number) => tiles[number].Blurry;
+    public int KindOf(int number) => tiles[number].Kind;
     public long Evicted { get; private set; }
     public long Repacked { get; private set; }
+    // Copies what lies in one slot to another of the same size, at once; false when the card cannot. With it a tile that must make room is moved and never missing; without it, it is baked again.
+    public Func<PNLookSlot, PNLookSlot, bool> Copy;
     public PNLookTileSlots Slots => slots;
     // What the pages take on the card with their mip levels.
     public long Bytes => BytesOf(PageSize, Pages);
@@ -123,11 +136,13 @@ public sealed class PNLookTileCache
     // ---- a look round ----
     public void Begin() { round++; needed.Clear(); }
 
-    public void Need(int number, float order)
+    public void Need(int number, float order) => Need(number, order, order);
+    // `urge`: its turn to be baked, when that is another than its claim to a room.
+    public void Need(int number, float order, float urge)
     {
         var tile = tiles[number]; if (tile.Empty) return;
-        if (tile.NeededRound == round) { if (order < tile.Order) tile.Order = order; return; }
-        tile.NeededRound = round; tile.Order = order; needed.Add(number);
+        if (tile.NeededRound == round) { if (order < tile.Order) tile.Order = order; if (urge < tile.Urge) tile.Urge = urge; return; }
+        tile.NeededRound = round; tile.Order = order; tile.Urge = urge; needed.Add(number);
     }
 
     // Decides what is kept or loaded of what was needed since Begin. True when pages were added: the owner enlarges its texture before it draws anything.
@@ -145,11 +160,13 @@ public sealed class PNLookTileCache
             counts[tile.Kind]++; if (cell) cells++;
             tile.Taken = true; if (tile.Slot == PNLookTileSlots.None) missing.Add(number);
         }
+        missing.Sort(ByUrge);
         int pages = (cells + slots.CellsPerPage - 1) / slots.CellsPerPage; if (pages <= Pages) return false;
         slots.Grow(Math.Min(MaxPages, Math.Max(pages, Pages * 2)));
         return true;
     }
     private int ByOrder(int a, int b) { int c = tiles[a].Order.CompareTo(tiles[b].Order); return c != 0 ? c : a.CompareTo(b); }
+    private int ByUrge(int a, int b) { int c = tiles[a].Urge.CompareTo(tiles[b].Urge); return c != 0 ? c : a.CompareTo(b); }
 
     // Pages for every tile of every picture added so far, within the most allowed: for giving out the memory once, under the loading cover. True when pages were added.
     public bool Reserve()
@@ -168,15 +185,24 @@ public sealed class PNLookTileCache
         {
             int number = missing[i]; var tile = tiles[number];
             if (ready != null && !ready(tile.Picture)) continue;
-            missing.RemoveAt(i);
-            int slot = slots.Take(tile.Kind, number);
-            if (slot == PNLookTileSlots.None) { MakeRoom(tile.Kind); slot = slots.Take(tile.Kind, number); }
-            if (slot == PNLookTileSlots.None) throw new InvalidOperationException("no room for a tile that was counted in.");
-            tile.Slot = slot; Kept++; Change(number);
-            job = new PNLookTileJob(number, tile.Picture, tile.Blurry, tile.Index, slots.Slot(slot));
-            return true;
+            job = Hand(i); return true;
         }
         job = default; return false;
+    }
+    // The same for one tile, whatever its turn. False when it does not wait.
+    public bool Give(int number, out PNLookTileJob job)
+    {
+        int i = IsWaiting(number) ? missing.IndexOf(number) : -1; if (i < 0) { job = default; return false; }
+        job = Hand(i); return true;
+    }
+    private PNLookTileJob Hand(int i)
+    {
+        int number = missing[i]; var tile = tiles[number]; missing.RemoveAt(i);
+        int slot = slots.Take(tile.Kind, number);
+        if (slot == PNLookTileSlots.None) { MakeRoom(tile.Kind); slot = slots.Take(tile.Kind, number); }
+        if (slot == PNLookTileSlots.None) throw new InvalidOperationException("no room for a tile that was counted in.");
+        tile.Slot = slot; Kept++; Change(number);
+        return new PNLookTileJob(number, tile.Picture, tile.Blurry, tile.Index, slots.Slot(slot));
     }
 
     // ---- room ----
@@ -211,7 +237,7 @@ public sealed class PNLookTileCache
     }
 
     // Every cell holds something that is taken. Plan counted that all of it fits (`counts`), so another kind lies in more cells than its count needs: the cell of such a kind with the fewest taken
-    // tiles is emptied, and they are baked again in the others. That kind never needs a cell back this round, so this ends. A blurry tile weighs more: while it is away its sharp ones may show nothing.
+    // tiles is emptied, and they are moved into the others (`Copy`; else baked again there). That kind never needs a cell back this round, so this ends. A blurry tile weighs more, one on the screen (order 0) far more: while it is away its sharp ones may show nothing.
     private void Repack(int kind)
     {
         var cellsOf = new int[PNLookTileSlots.Kinds];
@@ -220,12 +246,30 @@ public sealed class PNLookTileCache
         for (int c = 0; c < slots.CellCount; c++)
         {
             int its = slots.KindOfCell(c); if (its == PNLookTileSlots.None || its == kind || cellsOf[its] <= PNLookTileSlots.CellsFor(its, counts[its])) continue;
-            int price = 0; foreach (var number in slots.TilesOf(c)) if (number != PNLookTileSlots.None && tiles[number].Taken) price += tiles[number].Blurry ? 4 : 1;
+            int price = 0; foreach (var number in slots.TilesOf(c)) if (number != PNLookTileSlots.None && tiles[number].Taken) price += !tiles[number].Blurry ? 1 : tiles[number].Order <= 0 ? 64 : 4;
             if (price < cost) { cost = price; best = c; }
         }
         if (best == PNLookTileSlots.None) return;
-        foreach (var number in EmptyCell(best)) if (tiles[number].Taken) { Repacked++; missing.Add(number); }
-        missing.Sort(ByOrder);
+        int of = slots.KindOfCell(best); moving.Clear();
+        foreach (var number in slots.TilesOf(best)) if (number != PNLookTileSlots.None && tiles[number].Taken) moving.Add((number, slots.Slot(tiles[number].Slot)));
+        EmptyCell(best);
+        foreach (var (number, from) in moving) { Repacked++; if (Copy == null || !Move(number, of, from)) missing.Add(number); else Evicted--; }
+        missing.Sort(ByUrge);
+    }
+    private readonly List<(int Number, PNLookSlot From)> moving = new List<(int, PNLookSlot)>();
+    // Into another cell of its kind, in place of one that is not needed when all are full.
+    private bool Move(int number, int kind, PNLookSlot from)
+    {
+        if (!slots.HasRoom(kind))
+        {
+            int oldest = PNLookTileSlots.None;
+            for (int c = 0; c < slots.CellCount; c++) if (slots.KindOfCell(c) == kind) foreach (var other in slots.TilesOf(c))
+                if (other != PNLookTileSlots.None && !tiles[other].Taken && (oldest == PNLookTileSlots.None || tiles[other].NeededRound < tiles[oldest].NeededRound)) oldest = other;
+            if (oldest == PNLookTileSlots.None) return false;
+            Evict(oldest);
+        }
+        int slot = slots.Take(kind, number); if (!Copy(from, slots.Slot(slot))) { slots.Free(slot); return false; }
+        tiles[number].Slot = slot; Kept++; Change(number); return true;
     }
 
     private readonly List<int> thrown = new List<int>();
@@ -247,7 +291,7 @@ public sealed class PNLookTileCache
             var tile = tiles[number]; if (tile.Slot != PNLookTileSlots.None) { tile.Slot = PNLookTileSlots.None; Change(number); }
             if (tile.Taken) missing.Add(number);
         }
-        missing.Sort(ByOrder);
+        missing.Sort(ByUrge);
     }
 
     // ---- the table ----

@@ -26,6 +26,8 @@ public sealed class PNTransitionController : MonoBehaviour, IPNTransitionSignalS
     private EveEventSubscription binding;
 
     public bool IsShowing => machine.Stage != PNTransitionStage.Idle;
+    // Nothing of the world can be seen: heavy work may take longer frames.
+    public bool Covers => covered;
     public PNTransitionMachine Machine => machine;
     public EveId ScreenId => screenId;
     public IPNTransitionScreen Screen => screen;
@@ -143,7 +145,9 @@ public sealed class PNTransitionController : MonoBehaviour, IPNTransitionSignalS
         if (gate != null && gate.Blocked) return false;
         if (transfers != null && transfers.TryGetActive(actor.LoadContext.Identity.Id.Value, out _, out _)) return false;
         // The camera has cut to the viewed world and at least one frame rendered through it.
-        return director == null || director.ViewedWorld == local.World && framesSinceView >= 2;
+        if (director != null && (director.ViewedWorld != local.World || framesSinceView < 2)) return false;
+        // The pictures of what stands on the screen are there (PNPlaceableLooks loads what the camera sees). Should they take too long, the screen's time limit lifts the cover and they sharpen in the open.
+        return machine.Stage != PNTransitionStage.Showing || PNPlaceableLooks.Settled(local.World);
     }
 
     private void Update()
@@ -162,7 +166,7 @@ public sealed class PNTransitionController : MonoBehaviour, IPNTransitionSignalS
         var action = machine.Update(now, met, ready, finished, out var reopened, warming);
         if (action == PNTransitionAction.StartHide)
         {
-            Debug.Log("Transition hide after " + machine.Elapsed(now).ToString("0.00") + " s (" + (machine.ForcedHide ? "timeout" : "ready") + "), shader warm-up done=" + PNShaderWarmup.IsDone);
+            Debug.Log("Transition hide after " + machine.Elapsed(now).ToString("0.00") + " s (" + (machine.ForcedHide ? "timeout" : "ready") + "), shader warm-up done=" + PNShaderWarmup.IsDone + ", placeable pictures on the screen: " + PNPlaceableLooks.Describe());
             try { screen?.Hide(machine.ForcedHide ? "timeout" : "ready"); } catch (Exception error) { LastFailure = error.Message; Debug.LogException(error); }
             SetCover(false);
         }

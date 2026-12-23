@@ -26,7 +26,7 @@ public sealed class PNLookTileSlots
     private static readonly int[] sizes = { CellSize, CellSize / 2, CellSize / 3, 80 };
     public static IReadOnlyList<int> Sizes => sizes;
     public static int Kinds => sizes.Length * sizes.Length;
-    private const int MostPerCell = (CellSize / 80) * (CellSize / 80);
+    public const int MostPerCell = (CellSize / 80) * (CellSize / 80);
 
     private sealed class Cell { public int Kind = None, Used; public int[] Tiles; }
     private readonly List<Cell> cells = new List<Cell>();
@@ -84,6 +84,13 @@ public sealed class PNLookTileSlots
         var cell = cells[c]; int i = Array.IndexOf(cell.Tiles, None);
         cell.Tiles[i] = tile; cell.Used++;
         return c * MostPerCell + i;
+    }
+
+    // Whether a cell of this kind has a free slot.
+    public bool HasRoom(int kind)
+    {
+        foreach (var cell in cells) if (cell.Kind == kind && cell.Used < PerCell(kind)) return true;
+        return false;
     }
 
     public void Free(int slot)

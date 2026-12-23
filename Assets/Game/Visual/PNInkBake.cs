@@ -81,16 +81,33 @@ public static class PNInkBake
         var half = Temporary(Mathf.Max(1, source.width / 2), Mathf.Max(1, source.height / 2), source is RenderTexture ? source.graphicsFormat : UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB);
         try { Graphics.Blit(source, half, GpuMaterial(), 2); return half; } catch { RenderTexture.ReleaseTemporary(half); throw; }
     }
+    // Copies one level of a whole slice of a texture array into another array (the pages grow). False: this card cannot, and the slice must be drawn anew.
+    public static bool PlacePage(RenderTexture source, int slice, RenderTexture target, int level)
+    {
+        if (NoCopy || (SystemInfo.copyTextureSupport & UnityEngine.Rendering.CopyTextureSupport.Basic) == 0) return false;
+        Graphics.CopyTexture(source, slice, level, target, slice, level); return true;
+    }
+    // Part of a page of a texture array to another place in it, all mip levels, by way of a temporary: a page cannot be read and written at once. False: the card cannot.
+    public static bool MovePart(RenderTexture pages, RectInt from, int fromSlice, int x, int y, int slice)
+    {
+        const UnityEngine.Rendering.CopyTextureSupport needed = UnityEngine.Rendering.CopyTextureSupport.Basic | UnityEngine.Rendering.CopyTextureSupport.DifferentTypes;
+        if (NoCopy || (SystemInfo.copyTextureSupport & needed) != needed) return false;
+        var between = RenderTexture.GetTemporary(new RenderTextureDescriptor(from.width, from.height, pages.graphicsFormat, 0, pages.mipmapCount) { useMipMap = true, autoGenerateMips = false, msaaSamples = 1 });
+        for (int level = 0; level < pages.mipmapCount; level++) Graphics.CopyTexture(pages, fromSlice, level, from.x >> level, from.y >> level, from.width >> level, from.height >> level, between, 0, level, 0, 0);
+        for (int level = 0; level < pages.mipmapCount; level++) Graphics.CopyTexture(between, 0, level, 0, 0, from.width >> level, from.height >> level, pages, slice, level, x >> level, y >> level);
+        RenderTexture.ReleaseTemporary(between); return true;
+    }
     // ---- one tile of a picture (Docs/PlaceablePagesPlan.md 4.8) ----
     // A temporary of `width` x `height`: that window of `source` drawn `enlarge` times larger inside `border` clear pixels, begun at (x, y) of the whole (the border counted in, below 0 allowed), with the
     // marks of `preset` (null: none) at `scale` and its colours bled past the edges. A mark is the same whichever window it is baked in, as long as the window reaches 16 pixels past what is kept.
-    public static RenderTexture Window(Texture source, int x, int y, int width, int height, int border, int enlarge, Preset? preset, float scale)
+    // `partX`, `partY`: `source` is only a part of the picture, begun at that pixel of it (PNPlaceableLooks reads large pictures in parts); it must hold every pixel the window is drawn from.
+    public static RenderTexture Window(Texture source, int x, int y, int width, int height, int border, int enlarge, Preset? preset, float scale, int partX = 0, int partY = 0)
     {
         const UnityEngine.Experimental.Rendering.GraphicsFormat format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB;
         RenderTexture cut = null, inked = null, result = null; bool done = false;
         try
         {
-            cut = Temporary(width, height, format); var m = GpuMaterial(); m.SetVector("_Canvas", new Vector4(x, y, enlarge, border)); m.SetVector("_Size", new Vector4(width, height)); Graphics.Blit(source, cut, m, 3);
+            cut = Temporary(width, height, format); var m = GpuMaterial(); m.SetVector("_Canvas", new Vector4(x - partX * enlarge, y - partY * enlarge, enlarge, border)); m.SetVector("_Size", new Vector4(width, height)); Graphics.Blit(source, cut, m, 3);
             if (preset.HasValue) { inked = Temporary(width, height, format); BakeInto(cut, inked, preset.Value, scale, new Vector2(x, y)); }
             result = Temporary(width, height, format); Bleed(inked != null ? inked : cut, result); done = true; return result;
         }

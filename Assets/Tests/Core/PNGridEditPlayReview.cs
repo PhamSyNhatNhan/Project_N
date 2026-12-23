@@ -17,6 +17,7 @@ public sealed class PNGridEditReviewRuntime : EveRuntime
 {
     [NonSerialized] public EveContentDocument[] Documents;
     [NonSerialized] public bool Large;
+    [NonSerialized] public EveIContentModule[] More;
     [NonSerialized] public bool Looks;   // PL4: the placeables with pictures of PNPlaceableLookPlayReview
     public override string RulesVersion => EveGameRuntime.CurrentRulesVersion;
     protected override EveTestPacks ReadTestPacks() => EveGameRuntime.TestContentOn;
@@ -26,6 +27,7 @@ public sealed class PNGridEditReviewRuntime : EveRuntime
         var modules = new List<EveIContentModule> { new PNContentModule(), new PNGameplayContentModule() };
         if (Large) modules.Add(new PNGridEditReviewWorlds()); else modules.Add(new PNGridWorkReviewContent());
         if (Looks) modules.Add(new PNPlaceableLookReviewContent());
+        if (More != null) modules.AddRange(More);
         return modules;
     }
     protected override IEnumerable<EveContentDocument> ReadContentDocuments() => Documents;

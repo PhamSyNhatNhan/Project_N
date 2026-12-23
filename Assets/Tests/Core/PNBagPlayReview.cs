@@ -494,6 +494,18 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Shot("phone_07_buffs");
         yield return Click(At("bag-close"));
         ui.ShowMobileControls = false;
+        // the loading cover waits for the pictures of what stands on the screen (Docs/PlaceablePagesPlan.md PP3)
+        {
+            var table = Place("project_n:placeable_test_table", 2, 1); var chair = Place("project_n:placeable_test_chair", 1, 1); yield return new WaitForSeconds(1f);
+            PNPlaceableLooks.CountView(out int sharp, out int soft, out int blank); Verdict("a table and a chair with pictures stand on the screen", table != null && chair != null && sharp > 0 && soft == 0 && blank == 0, sharp + " sharp, " + soft + " blurry, " + blank + " missing");
+            var cover = PNTransitionController.Current; int hidden = cover.HideCount; cover.BeginCycle(PNTransitionReason.Custom, "", "", false, default, default); yield return Wait("the cover is down", () => cover.Covers, 5);
+            // the pages are emptied at the end of every frame, so what a frame baked is gone when the cover asks
+            float until = Time.realtimeSinceStartup + 3; bool stayed = true; while (Time.realtimeSinceStartup < until) { yield return new WaitForEndOfFrame(); PNPlaceableLooks.Tiles.Clear(); stayed &= cover.Covers; }
+            Verdict("the cover stays while the pictures on the screen are missing", stayed);
+            int frames = 0; while (cover.Covers && frames < 600) { frames++; yield return null; }
+            PNPlaceableLooks.CountView(out sharp, out soft, out blank); Verdict("it lifts once they are there, and every one is sharp", !cover.Covers && !cover.Machine.ForcedHide && sharp > 0 && soft == 0 && blank == 0, "after " + frames + " frames: " + sharp + " sharp, " + soft + " blurry, " + blank + " missing");
+            yield return Wait("the cover is gone", () => cover.HideCount > hidden, 5); yield return Shot("cover_lifted");
+        }
         InputSystem.RemoveDevice(keyboard); InputSystem.RemoveDevice(mouse);
     }
 }

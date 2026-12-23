@@ -50,7 +50,15 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     // PL4c: the things whose look is a 3D model (instanced, same events and fade).
     public PNPlaceableModelView Models { get; private set; }
 
-    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; public Reach SolidReach; }
+    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; public Reach SolidReach = Reach.None, FlatReach = Reach.None; public readonly List<PNLookShown> Shown = new List<PNLookShown>();
+        // The box of all of it, shadows included: a look round asks every chunk of the world for it, and asking the meshes takes far longer.
+        public Vector3 Min { get; private set; } public Vector3 Max { get; private set; }
+        public void Measure()
+        {
+            Min = Vector3.positiveInfinity; Max = Vector3.negativeInfinity;
+            foreach (var reach in new[] { SolidReach, FlatReach }) if (reach.Min.x <= reach.Max.x) { var box = reach.Box(); Min = Vector3.Min(Min, box.min); Max = Vector3.Max(Max, box.max); }
+        }
+    }
 
     public int ChunkMeshes => chunks.Values.Count(c => c.Solid != null && c.Solid.vertexCount > 0) + chunks.Values.Count(c => c.Flat != null && c.Flat.vertexCount > 0);
     public int Drawn { get; private set; }
@@ -227,6 +235,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         EnsureMaterials(); if (ghostMaterial == null || !PNPlaceableLooks.Ready) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
         Clear(); AddQuad(candidate, Vector3.zero);
         if (positions.Count == 0) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        { var g = shown[0]; if (ghostObject == null || !ghostObject.activeSelf || g.Picture != ghostSeen.Picture || Mathf.Abs(g.X - ghostSeen.X) + Mathf.Abs(g.Z - ghostSeen.Z) > LookStep) { ghostSeen = g; lookDue = true; } }
         if (ghostMesh == null) ghostMesh = new Mesh { name = "looks preview", hideFlags = HideFlags.HideAndDontSave };
         Fill(ghostMesh, reach.Box());
         if (ghostObject == null)
@@ -325,7 +334,8 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private static readonly List<Vector4> corners = new List<Vector4>(), extras = new List<Vector4>(), feet = new List<Vector4>(), shades = new List<Vector4>();
     private static readonly List<int> indices = new List<int>();
     private static Reach reach;
-    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); feet.Clear(); shades.Clear(); numbers.Clear(); indices.Clear(); reach = Reach.None; }
+    private static readonly List<PNLookShown> shown = new List<PNLookShown>();   // the things of the mesh being built, for the look round (LookRound)
+    private static void Clear() { shown.Clear(); positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); feet.Clear(); shades.Clear(); numbers.Clear(); indices.Clear(); reach = Reach.None; }
 
     // How far the quads of a mesh go once the shader stands them up: the box of the pictures at any pitch of the camera, and the highest one, whose shadow goes furthest.
     private struct Reach
@@ -375,6 +385,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             shade.y = 0;   // one foot patch, however many tiles
         }
         float half = tiling.Width * .5f * px;
+        shown.Add(new PNLookShown { Picture = picture, X = anchor.x, Y = anchor.y, Z = anchor.z, Width = quad.Width, Height = quad.Height, Lift = quad.Y, Depth = extra.y, Bob = Mathf.Abs(quad.BobAmplitude), OnTop = support != null, Flat = look.Flat, Mirror = quad.Mirror, Casts = !look.Flat && foot.z > 0 && shade.x > 0 });
         reach.Add(anchor, -half, half, Y(0), Y(tiling.Height), Mathf.Abs(quad.BobAmplitude), quad.Y, support != null ? extra.y : 0, look.Flat, foot, (float)look.ShadowFoot);
     }
 
@@ -421,7 +432,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         if (!chunks.TryGetValue(index, out var chunk)) return;
         EnsureMaterials(); if (solidMaterial == null) return;
-        decorCounted = 0;
+        decorCounted = 0; chunk.Shown.Clear(); lookDue = true;
         foreach (var flat in new[] { false, true })
         {
             Clear();
@@ -431,22 +442,24 @@ public sealed class PNPlaceableLookView : MonoBehaviour
                 var placed = placements.Get(id); if (placed == null || placed.Definition.Settings.Look.Flat != flat) continue;
                 AddQuad(placed, Vector3.zero);
             }
-            AddDecor(index, flat);
+            AddDecor(index, flat); chunk.Shown.AddRange(shown);
             ref Mesh mesh = ref flat ? ref chunk.Flat : ref chunk.Solid;
             ref GameObject holder = ref flat ? ref chunk.FlatObject : ref chunk.SolidObject;
+            if (flat) chunk.FlatReach = reach; else chunk.SolidReach = reach;
             if (positions.Count == 0) { if (holder != null) holder.SetActive(false); if (mesh != null) mesh.Clear(); continue; }
             if (mesh == null) mesh = new Mesh { name = (flat ? "looks flat " : "looks ") + index, hideFlags = HideFlags.HideAndDontSave };
-            Fill(mesh, reach.Box()); if (!flat) chunk.SolidReach = reach;
+            Fill(mesh, reach.Box());
             if (holder == null) { holder = Holder((flat ? "looks flat " : "looks ") + index, mesh, flat ? flatMaterial : solidMaterial); if (flat) holder.GetComponent<MeshRenderer>().sortingOrder = PNGridWorldHost.GroundSortingOrder + 1; }   // transparents sort by order before queue: after the ground (-100), before puppets (0)
             else holder.SetActive(true);
             if (!flat) SetFoot(holder);
         }
-        decorPerChunk[index] = decorCounted;
+        chunk.Measure(); decorPerChunk[index] = decorCounted;
         Rebuilds++;
     }
 
     private void RebuildLoose()
     {
+        looseShown.Clear();
         if (loose.Count == 0 || !loose.Keys.Any(chunkOf.ContainsKey)) { if (looseObject != null) looseObject.SetActive(false); return; }
         EnsureMaterials(); if (solidMaterial == null) return;
         Clear();
@@ -455,6 +468,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             var placed = placements.Get(pair.Key); if (placed == null || !chunkOf.ContainsKey(pair.Key)) continue;
             AddQuad(placed, Shake(placed.Id));
         }
+        looseShown.AddRange(shown);
         if (looseMesh == null) looseMesh = new Mesh { name = "looks loose", hideFlags = HideFlags.HideAndDontSave };
         Fill(looseMesh, reach.Box());
         if (looseObject == null) looseObject = Holder("looks loose", looseMesh, solidMaterial);
@@ -471,17 +485,67 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         RebuildDirty();
         RebuildLoose();
         if (cardsDirty) RebuildCards();
+        LookRound();
         Models.Draw();
         DrawOutline();
         DecorDrawn = decorPerChunk.Values.Sum() + Models.DecorDrawn;
         Drawn = chunkOf.Count + Models.Drawn;
     }
 
+    // ---- what the camera sees (Docs/PlaceablePagesPlan.md 4.4, PP3) ----
+    // Tells PNPlaceableLooks which pictures lie on and around the screen, when this is the world this machine looks at. Not every frame: when the camera moved half a metre, turned by a degree or zoomed,
+    // when what stands here changed, or the quick bar did. The margins (PNPlaceableLooks.SharpMargin) are wider than what is missed in between.
+    private const float LookStep = .5f, LookTurn = .99985f, LookZoom = .02f;
+    private static readonly PNLookSight sight = new PNLookSight(); private static int keptFrame = -1;
+    private readonly List<PNLookShown> looseShown = new List<PNLookShown>(); private PNLookShown ghostSeen;
+    private readonly List<PNPlaceableDefinition> carried = new List<PNPlaceableDefinition>(); private ulong carriedAt;
+    private struct Eye { public Vector3 At, Forward, Up, Lens; }
+    private bool lookDue = true; private Eye looked, lookedAll;   // the last look, and the last one that went over every thing near the view
+    private static Vector3 Lens(Camera camera) => new Vector3(camera.orthographic ? camera.orthographicSize : Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad), camera.aspect, camera.orthographic ? 1 : 0);
+    private static bool SeesTheSame(Camera camera, in Eye eye, float step)
+    {
+        var at = camera.transform; var lens = Lens(camera);
+        return (at.position - eye.At).sqrMagnitude <= step * step && Vector3.Dot(at.forward, eye.Forward) >= LookTurn && Vector3.Dot(at.up, eye.Up) >= LookTurn
+            && Mathf.Abs(lens.x - eye.Lens.x) <= eye.Lens.x * LookZoom && Mathf.Abs(lens.y - eye.Lens.y) <= eye.Lens.y * LookZoom && lens.z == eye.Lens.z;
+    }
+    // The last look still holds: nothing changed here, and the camera has not moved since.
+    internal bool IsLookCurrent(Camera camera) => !lookDue && dirty.Count == 0 && camera != null && SeesTheSame(camera, looked, LookStep);
+    private void LookRound()
+    {
+        if (PNPlaceableLooks.Watches(this, out var camera))
+        {
+            if (PNCarriedPlaceables.Changed(PNLocalWorldContext.Current?.World, ref carriedAt, carried)) lookDue = true;
+            bool all = NeedsAll(camera); if (all || !SeesTheSame(camera, looked, LookStep)) Look(camera, all);
+        }
+        else if (!PNPlaceableLooks.Everything) return;
+        if (keptFrame == Time.frameCount) return;
+        keptFrame = Time.frameCount; PNPlaceableLooks.Keep();
+    }
+    private bool NeedsAll(Camera camera) => lookDue || PNPlaceableLooks.Stale || !PNPlaceableLooks.IsWatched(this) || !SeesTheSame(camera, lookedAll, PNPlaceableLooks.FarStep - .1f);
+    private void Look(Camera camera, bool all)
+    {
+        var at = camera.transform; lookDue = false; looked = new Eye { At = at.position, Forward = at.forward, Up = at.up, Lens = Lens(camera) }; if (all) lookedAll = looked;
+        Vector3 p = root.InverseTransformPoint(looked.At), f = root.InverseTransformDirection(looked.Forward), u = root.InverseTransformDirection(looked.Up), lens = looked.Lens;
+        float pitch = PNCameraFacing.PitchDegrees(looked.Forward.x, looked.Forward.y, looked.Forward.z) * Mathf.Deg2Rad;
+        sight.Set(p.x, p.y, p.z, f.x, f.y, f.z, u.x, u.y, u.z, lens.x, lens.y, camera.nearClipPlane, camera.farClipPlane, Mathf.Cos(pitch), Mathf.Sin(pitch), camera.orthographic);
+        sight.LeanX = PNDrawnShadows.Direction.x; sight.LeanZ = PNDrawnShadows.Direction.y; PNPlaceableLooks.BeginLook(this, sight, all);
+        if (!all) PNPlaceableLooks.ShowAgain();
+        else foreach (var chunk in chunks.Values)
+        {
+            if (chunk.Shown.Count == 0 || sight.Outside(chunk.Min.x, chunk.Min.y, chunk.Min.z, chunk.Max.x, chunk.Max.y, chunk.Max.z) > PNPlaceableLooks.BlurMargin) continue;
+            foreach (var thing in chunk.Shown) PNPlaceableLooks.Show(thing);
+        }
+        if (all) foreach (var thing in looseShown) PNPlaceableLooks.Show(thing);
+        if (all && ghostObject != null && ghostObject.activeSelf) PNPlaceableLooks.Show(ghostSeen);
+        foreach (var definition in carried) PNPlaceableLooks.Carry(definition);
+        PNPlaceableLooks.EndLook();
+    }
+
     private Vector2 lean;
     private void RebuildDirty()
     {
         // the shadows lean another way now: they reach elsewhere, the meshes stay as they are
-        if (lean != PNDrawnShadows.Direction) { lean = PNDrawnShadows.Direction; foreach (var chunk in chunks.Values) if (chunk.Solid != null && chunk.Solid.vertexCount > 0) chunk.Solid.bounds = chunk.SolidReach.Box(); }
+        if (lean != PNDrawnShadows.Direction) { lean = PNDrawnShadows.Direction; foreach (var chunk in chunks.Values) if (chunk.Solid != null && chunk.Solid.vertexCount > 0) { chunk.Solid.bounds = chunk.SolidReach.Box(); chunk.Measure(); } lookDue = true; }
         if (dirty.Count == 0) return;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (var index in dirty) Rebuild(index);
@@ -493,7 +557,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     public void DrawFor(Camera camera)
     {
         if (disposed || placements == null) return;
-        PNPlaceableLooks.Keep(); RebuildDirty();
+        RebuildDirty(); if (PNPlaceableLooks.Watches(this, out _)) Look(camera, NeedsAll(camera)); PNPlaceableLooks.Keep(); RebuildDirty();
         float pitch = PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z);
         Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), 0f, 0f)); Shader.SetGlobalVector(FadeDepthId, Vector4.zero);
         PNDrawnShadows.SetGlobals(true); frameSet = -1;
@@ -508,7 +572,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private static void SetGlobals()
     {
         if (frameSet == Time.frameCount) return;
-        frameSet = Time.frameCount; PNPlaceableLooks.Keep();
+        frameSet = Time.frameCount;
         var camera = PNViewCamera.Current;
         float pitch = camera != null ? PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z) : 0f;
         Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), Time.time, 0f));

@@ -17,6 +17,7 @@ using UnityEngine.SceneManagement;
 //     `Frames(dir)`   the review things on a plain floor from four cameras: standing, lying, on a table, mirrored, turned four ways, hanging, cracked, the hand's preview, the outline of a tool;
 //     `Draws(count)`  how many meshes the camera of the game meets in a world of `count` things, and how long one 1080p frame of them takes.
 //     `Edges(dir)`    nothing vanishes at the edge of the screen: frames of a slowly moving camera, drawn with the meshes' own boxes and with boxes that hold everything, must be the same;
+//     `Near(dir)`     frames drawn from only the tiles the look round of that camera asked for (PNLookSight) against frames with every tile: the same;
 //     `Seams(dir)`    the 16 m building put together from its tiles against the same picture baked in one piece.
 //     PNInkBaseline.Compare(a, b) compares two folders.
 // VI: Ảnh mốc của hình vật đặt 2D: từng ảnh đã nướng, khung hình ở bốn khoảng cách, và số lưới máy quay phải vẽ.
@@ -141,6 +142,50 @@ public static class PNLookBaseline
                 if (own != null) { UnityEngine.Object.DestroyImmediate(own); UnityEngine.Object.DestroyImmediate(all); }
             }
             return (differ == 0 ? "PASS " : "FAIL ") + rounds + " frames, " + differ + " differ (worst " + worst + " pixels); " + met + " meshes met, " + culled + " left out";
+        }
+    });
+
+    // ---- what a camera needs (PP3) ----
+    public static string Near(string directory, int rounds = 60) => With(directory, hub =>
+    {
+        using (var stage = new Stage(hub, 192))
+        {
+            var random = new System.Random(23); var names = new[] { "tree", "rock", "crate", "chair", "table", "stone", "rock_half", "rug", "building" };
+            for (int i = 0; i < 160; i++)
+            {
+                int x = random.Next(4, 180), z = random.Next(4, 180); if (!stage.Things.TryPlace(stage.Def(names[random.Next(names.Length)]), x, z, random.Next(4), null, 0, out var placed, out _)) continue;
+                if (placed.Definition.Id.ToString().EndsWith("_table")) stage.Things.TryPlaceSmall(stage.Def("candle"), PNPlacementFine.CellCentre(x, stage.Data.GroundFactor), PNPlacementFine.CellCentre(z, stage.Data.GroundFactor), 0, null, 0, out _, out _);
+            }
+            var poses = new List<(Vector3 At, float Pitch, float Distance)>(); for (int i = 0; i < rounds; i++) poses.Add((new Vector3(8 + (float)random.NextDouble() * 80, 0, 8 + (float)random.NextDouble() * 80), 20 + (float)random.NextDouble() * 65, 4 + (float)random.NextDouble() * 10));
+            // without shadows the frames must be the same; with them the edge of the shadow of something beside the screen is a little softer (it is drawn from the blurry copy)
+            var report = new StringBuilder(); bool good = true;
+            try
+            {
+                foreach (bool shadows in new[] { false, true })
+                {
+                    PNDrawnShadows.Enabled = shadows; PNPlaceableLooks.EyeView = null; PNPlaceableLooks.EyeCamera = null; PNPlaceableLooks.Keep(); for (int i = 0; i < 3000 && PNPlaceableLooks.Tiles.Waiting > 0; i++) { PNPlaceableLooks.Keep(); System.Threading.Thread.Sleep(1); }
+                    var whole = new List<Color32[]>(); foreach (var pose in poses) { stage.Aim(pose.At, pose.Pitch, pose.Distance); var shot = stage.Shot(); whole.Add(shot.GetPixels32()); UnityEngine.Object.DestroyImmediate(shot); }
+                    int differ = 0, worst = 0, unsettled = 0, soft = 0, part = 0; long most = 0; var steps = new int[256]; double slowest = 0, looks = 0; PNPlaceableLooks.EyeView = stage.View; PNPlaceableLooks.EyeCamera = stage.Camera;
+                    for (int round = 0; round < rounds; round++)
+                    {
+                        // every other frame is reached by a small step, so its look goes over only a part of the things (PNPlaceableLooks.ShowAgain)
+                        var pose = poses[round]; if (round % 2 == 1) { double turn = round; stage.Aim(pose.At + new Vector3((float)Math.Cos(turn), 0, (float)Math.Sin(turn)) * 1.85f, pose.Pitch, pose.Distance); stage.View.DrawFor(stage.Camera); }
+                        stage.Aim(pose.At, pose.Pitch, pose.Distance); stage.View.DrawFor(stage.Camera); if (PNPlaceableLooks.Partial) part++; looks += PNPlaceableLooks.LookMilliseconds; slowest = Math.Max(slowest, PNPlaceableLooks.LookMilliseconds);
+                        PNPlaceableLooks.Tiles.Clear();   // only what this look asked for may be there
+                        for (int i = 0; i < 3000 && !PNPlaceableLooks.Settled(null); i++) { PNPlaceableLooks.Keep(); System.Threading.Thread.Sleep(1); }
+                        if (!PNPlaceableLooks.Settled(null)) unsettled++; PNPlaceableLooks.CountView(out _, out int blurry, out int blank); soft += blurry + blank; most = Math.Max(most, PNPlaceableLooks.Tiles.Kept);
+                        var own = stage.Shot(); var a = own.GetPixels32(); var b = whole[round]; int pixels = 0, far = 0;
+                        for (int i = 0; i < a.Length; i++) { int d = Math.Max(Math.Max(Math.Abs(a[i].r - b[i].r), Math.Abs(a[i].g - b[i].g)), Math.Abs(a[i].b - b[i].b)); if (d > 1) pixels++; if (d > 40) far++; steps[Math.Min(d, 255)]++; }
+                        if (pixels > (shadows ? a.Length / 300 : 100) || far > 0) differ++;   // a row of pixels where the card changes over to the next smaller level may fall either way
+                        if (pixels > worst) { worst = pixels; string name = shadows ? "near_shadows" : "near"; Save(own, directory, name + "_own"); own = null; var all = new Texture2D(Wide, High, TextureFormat.RGB24, false); all.SetPixels32(b); all.Apply(); Save(all, directory, name + "_all"); File.WriteAllText(Path.Combine(directory, name + ".txt"), "pitch " + pose.Pitch + ", distance " + pose.Distance + ", at " + pose.At); }
+                        if (own != null) UnityEngine.Object.DestroyImmediate(own);
+                    }
+                    good &= differ == 0 && unsettled == 0 && soft == 0 && part == rounds / 2;
+                    report.Append((shadows ? "; with shadows " : "without shadows ") + differ + " of " + rounds + " frames differ (worst " + worst + " pixels; off by more than 1, 8, 40: " + steps.Skip(2).Sum() + ", " + steps.Skip(9).Sum() + ", " + steps.Skip(41).Sum() + "), " + unsettled + " never settled, " + soft + " tiles not sharp, " + part + " after a look at only what is close, at most " + most + " of " + PNPlaceableLooks.Tiles.Numbers + " tiles kept, a look round " + (looks / rounds).ToString("F2") + " ms, at most " + slowest.ToString("F2"));
+                }
+            }
+            finally { PNPlaceableLooks.EyeView = null; PNPlaceableLooks.EyeCamera = null; PNDrawnShadows.Enabled = true; }
+            return (good ? "PASS " : "FAIL ") + report;
         }
     });
 
