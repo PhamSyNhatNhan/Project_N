@@ -38,13 +38,14 @@ public static class PNInkBake
     public static void Clear(RenderTexture target) { var previous = RenderTexture.active; for (int level = 0; level < target.mipmapCount; level++) { Graphics.SetRenderTarget(target, level); GL.Clear(false, true, Color.clear); } RenderTexture.active = previous; }
     // Set by a check: use the drawing path even where the card can copy (OpenGL ES 3.0 phones cannot).
     public static bool NoCopy;
-    // Puts `part` of `source` (texels) at (x, y) of `target`, texel for texel. `sourceLevel`, `level`: the mip level read and written (part, x and y count in texels of those levels).
-    public static void Place(Texture source, RectInt part, RenderTexture target, int x, int y, int sourceLevel = 0, int level = 0)
+    // Puts `part` of `source` (texels) at (x, y) of `target`, texel for texel. `sourceLevel`, `level`: the mip level read and written (part, x and y count in texels of those levels). `slice`: the page of a
+    // texture array. `draw`: by drawing even where the card can copy (the same texels; for many small parts of a large page it is several times faster, Docs/PlaceablePagesPlan.md 11).
+    public static void Place(Texture source, RectInt part, RenderTexture target, int x, int y, int sourceLevel = 0, int level = 0, int slice = 0, bool draw = false)
     {
         const UnityEngine.Rendering.CopyTextureSupport needed = UnityEngine.Rendering.CopyTextureSupport.Basic | UnityEngine.Rendering.CopyTextureSupport.TextureToRT;
-        if (!NoCopy && (SystemInfo.copyTextureSupport & needed) == needed && source.graphicsFormat == target.graphicsFormat)
-        { Graphics.CopyTexture(source, 0, sourceLevel, part.x, part.y, part.width, part.height, target, 0, level, x, y); return; }
-        var m = GpuMaterial(); var previous = RenderTexture.active; Graphics.SetRenderTarget(target, level); GL.PushMatrix();
+        if (!draw && !NoCopy && (SystemInfo.copyTextureSupport & needed) == needed && source.graphicsFormat == target.graphicsFormat)
+        { Graphics.CopyTexture(source, 0, sourceLevel, part.x, part.y, part.width, part.height, target, slice, level, x, y); return; }
+        var m = GpuMaterial(); var previous = RenderTexture.active; Graphics.SetRenderTarget(target, level, CubemapFace.Unknown, slice); GL.PushMatrix();
         try
         {
             GL.LoadPixelMatrix(0, target.width >> level, 0, target.height >> level); m.SetTexture("_MainTex", source); m.SetFloat("_Level", sourceLevel); m.SetPass(1);
@@ -57,32 +58,46 @@ public static class PNInkBake
         finally { GL.PopMatrix(); RenderTexture.active = previous; }
     }
     // Puts `source` at (x, y) of `target` on every mip level of it: halved `halvings` times for level 0 and once more for each level after it. The colour of a smaller texel is weighted by alpha, so a clear
-    // texel never darkens an edge (a card's own mip generation would). The sides of `source`, x and y divide by every level used.
-    public static void PlaceChain(RenderTexture source, int halvings, RenderTexture target, int x, int y)
+    // texel never darkens an edge (a card's own mip generation would). The sides of `source`, x and y divide by every level used. `margin`: texels of `source` left out on every side (they only feed the
+    // smaller levels), which divide by them too. `slice`, `draw`: as Place.
+    public static void PlaceChain(RenderTexture source, int halvings, RenderTexture target, int x, int y, int margin = 0, int slice = 0, bool draw = false)
     {
         var current = source; int last = halvings + target.mipmapCount - 1;
         try
         {
             for (int step = 0; ; step++)
             {
-                int level = step - halvings; if (level >= 0) Place(current, new RectInt(0, 0, current.width, current.height), target, x >> level, y >> level, 0, level);
+                int level = step - halvings, m = margin >> step; if (level >= 0) Place(current, new RectInt(m, m, current.width - 2 * m, current.height - 2 * m), target, x >> level, y >> level, 0, level, slice, draw);
                 if (step == last) return;
-                var half = Temporary(current.width / 2, current.height / 2, source.graphicsFormat);
-                try { Graphics.Blit(current, half, GpuMaterial(), 2); } catch { RenderTexture.ReleaseTemporary(half); throw; }
+                var half = Halved(current);
                 if (current != source) RenderTexture.ReleaseTemporary(current); current = half;
             }
         }
         finally { if (current != source) RenderTexture.ReleaseTemporary(current); }
     }
-    // A copy of the source with `border` transparent pixels on every side, no marks. The source is not modified.
-    private static Texture2D Pad(Texture2D source, int border = Border)
+    // A temporary half as large (the alpha-weighted pass of PlaceChain); the caller releases it.
+    public static RenderTexture Halved(Texture source)
     {
-        int w = source.width, h = source.height, W = w + 2 * border, H = h + 2 * border;
-        var pixels = source.GetPixels32(); var padded = new Color32[W * H];
-        for (int y = 0; y < h; y++) System.Array.Copy(pixels, y * w, padded, (y + border) * W + border, w);
-        var enlarged = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-        enlarged.SetPixels32(padded); enlarged.Apply(false); return enlarged;
+        var half = Temporary(Mathf.Max(1, source.width / 2), Mathf.Max(1, source.height / 2), source is RenderTexture ? source.graphicsFormat : UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB);
+        try { Graphics.Blit(source, half, GpuMaterial(), 2); return half; } catch { RenderTexture.ReleaseTemporary(half); throw; }
     }
+    // ---- one tile of a picture (Docs/PlaceablePagesPlan.md 4.8) ----
+    // A temporary of `width` x `height`: that window of `source` drawn `enlarge` times larger inside `border` clear pixels, begun at (x, y) of the whole (the border counted in, below 0 allowed), with the
+    // marks of `preset` (null: none) at `scale` and its colours bled past the edges. A mark is the same whichever window it is baked in, as long as the window reaches 16 pixels past what is kept.
+    public static RenderTexture Window(Texture source, int x, int y, int width, int height, int border, int enlarge, Preset? preset, float scale)
+    {
+        const UnityEngine.Experimental.Rendering.GraphicsFormat format = UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB;
+        RenderTexture cut = null, inked = null, result = null; bool done = false;
+        try
+        {
+            cut = Temporary(width, height, format); var m = GpuMaterial(); m.SetVector("_Canvas", new Vector4(x, y, enlarge, border)); m.SetVector("_Size", new Vector4(width, height)); Graphics.Blit(source, cut, m, 3);
+            if (preset.HasValue) { inked = Temporary(width, height, format); BakeInto(cut, inked, preset.Value, scale, new Vector2(x, y)); }
+            result = Temporary(width, height, format); Bleed(inked != null ? inked : cut, result); done = true; return result;
+        }
+        finally { if (cut != null) RenderTexture.ReleaseTemporary(cut); if (inked != null) RenderTexture.ReleaseTemporary(inked); if (!done && result != null) RenderTexture.ReleaseTemporary(result); }
+    }
+    // Every clear texel beside drawn ones takes their colour, alpha kept 0 (same size, another texture).
+    public static void Bleed(RenderTexture source, RenderTexture target) => Graphics.Blit(source, target, GpuMaterial(), 4);
     // The live shader (PN/VisualActor without PN_BAKED) draws the same marks (PNInkCore.hlsl) per pixel: this gives it the numbers of an ink. The shader's own defaults are NOT an ink.
     public static void ApplyLive(Material m, Preset p, float scale = 1f)
     {
@@ -134,42 +149,6 @@ public static class PNInkBake
             Shape = pattern.IsLines ? new Vector4(W("width"), W("waver"), W("light"), W("wear")) : new Vector4(0, 0, 1, W("wear")), PatternColour = new Vector4(colour.r, colour.g, colour.b, 0), Images = images,
             Cross = pattern.IsLines && W("cross") > 0 ? new Vector4((float)System.Math.Cos(across), (float)System.Math.Sin(across), W("cross"), 0) : Vector4.zero, Pressure = V("pressure")
         };
-    }
-
-    // CPU copy with marks (Docs/PlaceablePlan.md 3.15, PL4b, placeable pictures): `source` padded by `border` transparent texels on every side, drawn with `preset` at `scale` (texels of the
-    // baked image per screen pixel at the reference game scale, as BakeInto) and read back into a new readable texture of (w + 2 border) x (h + 2 border). The source is not modified or destroyed.
-    // `supersample` (PL4b2, plan 3.16b; 1, 2 or 4): the padded image is enlarged that many times, baked there (`scale` is then stated for the ENLARGED image) and halved back with a 2 x 2 average
-    // per step, so strokes thinner than a texel of the source come out as soft partial texels instead of being forced to a whole texel.
-    // `enlarge` (plan 10.26; 1, 2, 4, 8 or 16): the result KEEPS this many times the padded size, so a thin source still has room for the marks; `scale` is for the image enlarged by both factors.
-    public static Texture2D BakeCopy(Texture2D source, Preset preset, float scale, int border, int supersample = 1, int enlarge = 1)
-    {
-        if (source == null) throw new System.ArgumentNullException(nameof(source));
-        if (border < 0) throw new System.ArgumentOutOfRangeException(nameof(border));
-        if (supersample != 1 && supersample != 2 && supersample != 4) throw new System.ArgumentOutOfRangeException(nameof(supersample));
-        if (enlarge != 1 && enlarge != 2 && enlarge != 4 && enlarge != 8 && enlarge != 16) throw new System.ArgumentOutOfRangeException(nameof(enlarge));
-        var padded = Pad(source, border); int W = padded.width * enlarge, H = padded.height * enlarge;
-        padded.filterMode = FilterMode.Bilinear;
-        var previous = RenderTexture.active;
-        var temporaries = new System.Collections.Generic.List<RenderTexture>();
-        RenderTexture Temp(int w, int h) { var t = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); t.filterMode = FilterMode.Bilinear; temporaries.Add(t); return t; }
-        try
-        {
-            Texture input = padded;
-            if (supersample * enlarge > 1) { var big = Temp(W * supersample, H * supersample); Graphics.Blit(padded, big); input = big; }
-            var baked = Temp(W * supersample, H * supersample);
-            BakeInto(input, baked, preset, scale);
-            var current = baked;
-            for (int f = supersample; f > 1; f /= 2) { var half = Temp(current.width / 2, current.height / 2); Graphics.Blit(current, half); current = half; }   // bilinear at the half grid = a 2 x 2 average
-            RenderTexture.active = current;
-            var result = new Texture2D(W, H, TextureFormat.RGBA32, false, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            result.ReadPixels(new Rect(0, 0, W, H), 0, 0); result.Apply(false);
-            return result;
-        }
-        finally
-        {
-            RenderTexture.active = previous; foreach (var t in temporaries) RenderTexture.ReleaseTemporary(t);
-            if (Application.isPlaying) Object.Destroy(padded); else Object.DestroyImmediate(padded);
-        }
     }
 
     public static void Release()

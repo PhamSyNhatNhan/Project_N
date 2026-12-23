@@ -1,18 +1,19 @@
-// The 2D pictures of placed things (Docs/PlaceablePlan.md 3.6-3.7, PL4). One quad per thing; the four corners of a quad share its anchor (POSITION, object space = the grid world's local metres)
+// The 2D pictures of placed things (Docs/PlaceablePlan.md 3.6-3.7, PL4; Docs/PlaceablePagesPlan.md). One quad per tile of the picture, a thing of a metre or so being one tile (PNPlaceablePages.hlsl finds
+// it); all corners of a thing's quads share its anchor (POSITION, object space = the grid world's local metres)
 // and carry their offset in the picture plane, so the shader stands the picture up toward the camera (the PNCameraFacing pitch, global _PNLookFacing), bobs it, and stands a thing on a top
 // in its support's picture plane at the height of the top, just nearer the camera (so a cup sits on the drawn table top at every pitch). Alpha cut (no sorting, no second pass): the depth buffer orders things by
 // where they really are, like a 3D game. A thing whose screen rectangle covers the followed character and that stands nearer the camera than it is cut by a dot grid (_PNLookFade*).
 // _Flat (rugs): the picture lies on the ground, see-through, no depth write, sorting order just after the ground (-99), before the puppets.
 // _Shade (Docs/PlaceablePlan.md 10.12, PNDrawnShadows): the same chunk meshes drawn twice more after the ground surface: 1 = the slanted shadow (the picture laid on the ground at the thing's ground
 // height, leaned by _PNShade.xy per metre of height, its alpha cut softly; multiplies toward _PNShadeTint, stencil: once per pixel), 2 = the foot patch (a soft ellipse over the footprint, TEXCOORD3).
-// TW3 (Docs/ToolWorkPlan.md 5): a half worked thing shows cracks (TEXCOORD4.zw = stage and seed, PNPlaceableCrack.hlsl); _Ghost 2 draws the outline of what a tool points at (shifted copies of the
-// picture, cut where the picture itself is), _Ghost 3 only the cracks (the card over a thing that has no picture).
+// TW3 (Docs/ToolWorkPlan.md 5): a half worked thing shows cracks (TEXCOORD4.zw = stage and seed, PNPlaceableCrack.hlsl); _Ghost 2 draws the picture's shape in one colour: first with no colour, marking a
+// stencil bit, then eight copies shifted a little where the bit is not set (the outline of what a tool points at, as PNPlaceableModelOutline does for a model); _Ghost 3 draws only the cracks (the card
+// over a thing that has no picture; it looks up no tile).
 // A custom shader, not VFX (the All In 1 default for VFX does not apply): it draws world things with depth.
 Shader "PN/PlaceableLook"
 {
     Properties
     {
-        _MainTex ("Atlas", 2D) = "white" {}
         _Cutoff ("Alpha cut", Range(0, 1)) = .5
         [Toggle(_PN_LOOK_FLAT)] _Flat ("Lies flat", Float) = 0
         _SrcBlend ("Src blend", Float) = 1
@@ -24,6 +25,7 @@ Shader "PN/PlaceableLook"
         _StencilRef ("Stencil bit", Float) = 0
         _StencilComp ("Stencil compare", Float) = 8
         _StencilPass ("Stencil pass", Float) = 0
+        _ColorMask ("Colour mask", Float) = 15
         _Ghost ("1: hand preview, see-through; 2: outline; 3: cracks only", Float) = 0
         _GhostTint ("Preview tint", Color) = (1, 1, 1, .6)
     }
@@ -34,6 +36,7 @@ Shader "PN/PlaceableLook"
         ZWrite [_ZWrite]
         ZTest [_ZTest]
         Blend [_SrcBlend] [_DstBlend]
+        ColorMask [_ColorMask]
         Stencil { Ref [_StencilRef] ReadMask [_StencilRef] WriteMask [_StencilRef] Comp [_StencilComp] Pass [_StencilPass] }
         Pass
         {
@@ -45,13 +48,11 @@ Shader "PN/PlaceableLook"
             #pragma shader_feature_local _PN_LOOK_FLAT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "PNPlaceableCrack.hlsl"
-            TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+            #include "PNPlaceablePages.hlsl"
             CBUFFER_START(UnityPerMaterial)
-            float4 _MainTex_ST;
             float _Cutoff;
             float _Fringe;
             float _Shade;
-            float4 _MainTex_TexelSize;
             float _Ghost;
             float4 _GhostTint;
             CBUFFER_END
@@ -68,13 +69,14 @@ Shader "PN/PlaceableLook"
             struct Attributes
             {
                 float3 anchor : POSITION;      // the anchor (bottom centre of the picture) in the world's local metres
-                float4 uv : TEXCOORD0;         // xy: atlas; z: height of the anchor above the ground under it (a thing on a top: the support's top plus its lift); w: 1 on a top
+                float4 uv : TEXCOORD0;         // xy: baked pixels inside the tile; z: height of the anchor above the ground under it (a thing on a top: the support's top plus its lift); w: 1 on a top
                 float4 corner : TEXCOORD1;     // x, y: offset in the picture plane (metres); z: bob amplitude; w: bob period
                 float4 extra : TEXCOORD2;      // x: bob phase 0..1; y: support picture depth - anchor depth (on a top); z: half width; w: height
                 float4 foot : TEXCOORD3;       // the foot patch: x, y = its middle from the anchor (x, z); z, w = half size (x, z); z = 0: no shadow (hanging, flat)
-                float4 shadow : TEXCOORD4;     // the look's `shadow`: x = slanted shadow multiplier, y = foot patch multiplier (0 = none); z = crack stage, w = its seed (_Ghost 2: z, w = the picture's own uv here, and `foot` is its rectangle)
+                float4 shadow : TEXCOORD4;     // the look's `shadow`: x = slanted shadow multiplier, y = foot patch multiplier (0 = none); z = crack stage, w = its seed. Only the first quad of a thing carries y: one foot patch each
+                float3 tile : TEXCOORD5;       // x: the tile's number; y, z: which corner of the quad this is (-1 or 1)
             };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; float fade : TEXCOORD1; float4 screen : TEXCOORD2; float4 shade : TEXCOORD3; nointerpolation float4 rect : TEXCOORD4; };   // shade: the shadow's numbers; a picture: x, y = metres in its plane, z, w as `shadow`
+            struct Varyings { float4 positionCS : SV_POSITION; float3 uv : TEXCOORD0; float fade : TEXCOORD1; float4 screen : TEXCOORD2; float4 shade : TEXCOORD3; };   // shade: the shadow's numbers; a picture: x, y = metres in its plane, z, w as `shadow`
             // A thing on a top (10.15) casts like a lifted thing: from where it is drawn (its x, the support's picture plane), at the top's height, onto the ground (TEXCOORD0.z holds that height), so its
             // shadow continues the support's own (the stencil keeps the overlap from darkening twice); it has no foot patch (the top is seen nearly edge-on in the support's picture).
 
@@ -87,24 +89,24 @@ Shader "PN/PlaceableLook"
                 float lift = input.uv.z + bob;
                 if (input.uv.w > .5) anchor.z += input.extra.y;   // on a top: from the support's picture plane, where it is drawn, so its shadow starts on the support's top shadow
                 bool none = input.foot.z <= 0;   // hanging, flat: no shadow (outside the clip box)
+                bool drawn = PlaceableTile(input.tile.x, input.uv.xy, o.uv);
                 float3 position = anchor;
                 if (_Shade < 1.5)
                 {
                     float height = lift + input.corner.y;
                     position = float3(anchor.x + input.corner.x + _PNShade.x * height, ground + .02, anchor.z + _PNShade.y * height);
                     o.shade = float4(0, 0, saturate(input.corner.y / max(input.extra.w, .01)), _PNShade.z * input.shadow.x);
-                    none = none || input.shadow.x <= 0;
+                    none = none || input.shadow.x <= 0 || !drawn;
                 }
                 else
                 {
-                    float2 e = float2(input.corner.x > 0 ? 1 : -1, input.corner.y > 0 ? 1 : -1);
+                    float2 e = input.tile.yz;
                     float grow = 1 + lift * .4;   // a lifted thing's patch spreads and fades
                     position = float3(anchor.x + input.foot.x + e.x * input.foot.z * grow, ground + .015, anchor.z + input.foot.y + e.y * input.foot.w * grow);
                     o.shade = float4(e, 0, _PNShade.w * input.shadow.y / (1 + lift * 2.5));
                     none = none || input.shadow.y <= 0 || input.uv.w > .5;   // on a top: no foot patch
                 }
                 o.positionCS = none ? float4(2, 2, 2, 1) : TransformWorldToHClip(position);
-                o.uv = input.uv.xy;
                 return o;
             }
 
@@ -134,8 +136,9 @@ Shader "PN/PlaceableLook"
                 float3 position = anchor + float3(input.corner.x, 0, 0) + up * input.corner.y;
                 float3 top = anchor + float3(input.extra.z, 0, 0) + up * input.extra.w;
                 #endif
+                if (_Ghost < 2.5 && !PlaceableTile(input.tile.x, input.uv.xy, o.uv)) { o.positionCS = float4(2, 2, 2, 1); return o; }   // nothing there, or not loaded
                 o.positionCS = TransformWorldToHClip(position);
-                o.uv = input.uv.xy; o.shade = float4(input.corner.xy, input.shadow.zw); o.rect = input.foot;
+                o.shade = float4(input.corner.xy, input.shadow.zw);
                 o.screen = ComputeScreenPos(o.positionCS);
                 // Fade: the thing's rectangle on screen (its anchor's left foot to its top right) against the character's; only a thing nearer the camera than the character.
                 o.fade = 0;
@@ -161,10 +164,9 @@ Shader "PN/PlaceableLook"
                     float amount;
                     if (_Shade < 1.5)
                     {
-                        // the picture's alpha, a little blurred (four taps 1.5 texels apart: inside the atlas padding), cut softly; a little lighter toward the far end
-                        float2 t = _MainTex_TexelSize.xy * 1.5;
-                        float a = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + float2(t.x, t.y)).a + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + float2(-t.x, t.y)).a
-                                + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv + float2(t.x, -t.y)).a + SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv - t).a;
+                        // the picture's alpha, a little blurred (four taps 1.5 texels apart: inside the tile's gutter), cut softly; a little lighter toward the far end
+                        float3 t = float3(_PNLookPageTexel * 1.5, -_PNLookPageTexel * 1.5, 0);
+                        float a = PlaceablePixel(input.uv + t.xxz).a + PlaceablePixel(input.uv + t.yxz).a + PlaceablePixel(input.uv + t.xyz).a + PlaceablePixel(input.uv + t.yyz).a;
                         a *= .25;
                         float slope = max(fwidth(a), 1e-4);
                         amount = saturate((a - .5) / slope + .5) * (1 - .3 * input.shade.z);
@@ -179,17 +181,15 @@ Shader "PN/PlaceableLook"
                     return half4(lerp(1, _PNShadeTint.rgb, amount), 1);
                 }
                 #endif
-                half4 colour = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
                 if (_Ghost > 2.5)
                 {
                     float crack = PlaceableCrack(input.shade.xy, input.shade.z, input.shade.w); if (crack <= .02) discard;
                     return half4(.08, .06, .1, crack * .85);
                 }
+                half4 colour = PlaceablePixel(input.uv);
                 if (_Ghost > 1.5)
                 {
                     if (colour.a <= .5) discard;
-                    float2 own = input.shade.zw;
-                    if (all(own >= input.rect.xy) && all(own <= input.rect.zw) && SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, own, 0).a > .5) discard;
                     return half4(_GhostTint.rgb, 1);
                 }
                 // the hand's preview (PL5): the picture see-through, tinted (white = allowed, red = refused), no cut, no fade

@@ -11,11 +11,42 @@ using UnityEngine;
 // The placeables with pictures of the look review (namespace `review`; the pictures are the placeholder art written into a scratch pack that PNVisualPacks maps to `review`).
 public sealed class PNPlaceableLookReviewContent : EveIContentModule
 {
-    public static readonly string[] Ids = { "table", "cup", "candle", "tree", "rock", "rock_plain", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing", "crate3d", "crate3d_bundle", "crate3d_plain", "crate3d_hand", "conveyor3d", "conveyor3d_bundle", "model_missing" };
+    public static readonly string[] Ids = { "building", "crate_fine", "damaged", "table", "cup", "candle", "tree", "rock", "rock_plain", "crate", "rug", "wall", "frame", "chair", "stone", "pebble", "missing", "crate3d", "crate3d_bundle", "crate3d_plain", "crate3d_hand", "conveyor3d", "conveyor3d_bundle", "model_missing" };
     private static void Add(EveRegistryHub hub, string name, string json)
     {
         var id = EveId.Parse("review:look_" + name);
         hub.Instances().Register(new PNPlaceableDefinition(id, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(), JObject.Parse(json.Replace('\'', '"'))));
+    }
+    // The pictures of the PP2 looks, written beside the placeholder art.
+    public static void WriteExtra(string pack)
+    {
+        Directory.CreateDirectory(Path.Combine(pack, "things"));
+        void Write(string name, int side, Func<float, float, Color32> draw)
+        {
+            var pixels = new Color32[side * side]; for (int y = 0; y < side; y++) for (int x = 0; x < side; x++) pixels[y * side + x] = draw((x + .5f) / side, (y + .5f) / side);
+            var t = new Texture2D(side, side, TextureFormat.RGBA32, false); t.SetPixels32(pixels); File.WriteAllBytes(Path.Combine(pack, "things", name), t.EncodeToPNG()); UnityEngine.Object.DestroyImmediate(t);
+        }
+        Write("building.png", 1024, (x, y) => Building(x * 16, y * 16)); Write("crate_fine.png", 1024, Crate); Write("damaged.png", 128, Crate);
+        var damaged = Path.Combine(pack, "things", "damaged.png"); var bytes = File.ReadAllBytes(damaged); for (int i = 60; i < bytes.Length - 20; i++) bytes[i] = (byte)(i * 37); File.WriteAllBytes(damaged, bytes);
+    }
+    private static readonly Color32 None = new Color32(0, 0, 0, 0);
+    private static Color32 Crate(float x, float y) => x < .04f || x > .96f || y > .96f ? None : x < .14f || x > .86f || y < .1f || y > .86f || Mathf.Abs(x - y) < .05f ? new Color32(104, 70, 44, 255) : Mathf.Repeat(y, .2f) < .015f ? new Color32(130, 92, 58, 255) : new Color32(176, 130, 84, 255);
+    // Metres, 0 to 16: walls with windows, a door, a roof with a hole one sees through.
+    private static Color32 Building(float x, float y)
+    {
+        float cx = Mathf.Abs(x - 8);
+        if (y > 9.5f)
+        {
+            float edge = (16 - y) * 1.15f; if (cx > edge) return None; if (cx > edge - .18f) return new Color32(92, 52, 46, 255);
+            if (cx < .7f && y > 11 && y < 12.4f) return cx < .08f || Mathf.Abs(y - 11.7f) < .05f ? new Color32(70, 48, 36, 255) : None;
+            return Mathf.Repeat(y, .42f) < .035f || Mathf.Repeat(x + Mathf.Floor(y / .42f) % 2 * .3f, .6f) < .03f ? new Color32(118, 58, 50, 255) : new Color32(176, 88, 72, 255);
+        }
+        if (cx > 7.2f) return None;
+        if (cx > 6.95f || Mathf.Abs(y - 4.8f) < .12f || Mathf.Abs(cx - 3.4f) < .12f) return new Color32(96, 66, 46, 255);
+        if (cx < .9f && y < 2.7f) return cx > .78f || y > 2.58f ? new Color32(70, 46, 34, 255) : new Color32(124, 84, 52, 255);
+        float wx = Mathf.Repeat(x - .8f, 2.4f), wy = Mathf.Repeat(y, 4.8f);
+        if (wx > .7f && wx < 1.7f && wy > 1.9f && wy < 3.4f) return wx < .78f || wx > 1.62f || wy < 1.98f || wy > 3.32f || Mathf.Abs(wx - 1.2f) < .035f || Mathf.Abs(wy - 2.65f) < .035f ? new Color32(84, 58, 44, 255) : new Color32(120, 164, 184, 255);
+        return Mathf.Repeat(y, .8f) < .03f ? new Color32(188, 168, 136, 255) : new Color32(222, 204, 170, 255);
     }
     public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
@@ -49,6 +80,10 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
         Add(hub, "conveyor3d_bundle", "{'footprint':{'width':2,'depth':2},'blocksPath':false,'look':{'models':[{'bundle':'pl4c_models','asset':'conveyor'}],'size':[1.0,0.6]}}");
         Add(hub, "model_missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'models':['models/none.glb'],'size':[1,1]}}");
         Add(hub, "missing", "{'footprint':{'width':1,'depth':1},'blocksPath':false,'look':{'pictures':['things/none.png'],'size':[1,1]}}");
+        // PP2 (Docs/PlaceablePagesPlan.md): a building of many tiles, a picture drawn much finer than it is kept, a file with a good header that is damaged inside
+        Add(hub, "building", "{'footprint':{'width':8,'depth':2},'look':{'pictures':['things/building.png'],'size':[16,16],'pivot':[0,-0.4]}}");
+        Add(hub, "crate_fine", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/crate_fine.png'],'size':[0.9,0.9],'pivot':[0,0.05]}}");
+        Add(hub, "damaged", "{'footprint':{'width':1,'depth':1},'look':{'pictures':['things/damaged.png'],'size':[0.9,0.9]}}");
         // PL8: ambience kinds (pictures given by the review, white; the kind colours them) and a lantern with a zone of motes around it
         hub.Ambience().Register(new PNAmbienceDefinition(EveId.Parse("review:amb_petals"), JObject.Parse("{'pictures':['amb/petal.png'],'motion':'fall','speed':0.45,'depth':[0,4],'size':[0.12,0.2],'spin':160,'color':'#F4A8C0','alpha':0.95,'sync':true}".Replace('\'', '"')), "review"));
         hub.Ambience().Register(new PNAmbienceDefinition(EveId.Parse("review:amb_motes"), JObject.Parse("{'pictures':['amb/mote.png'],'motion':'wander','speed':0.25,'depth':[0.3,1.6],'size':[0.08,0.16],'life':5,'color':'#FFE79A','alpha':1}".Replace('\'', '"')), "review"));
@@ -57,7 +92,7 @@ public sealed class PNPlaceableLookReviewContent : EveIContentModule
 }
 
 // EN: PL4 review (Docs/PlaceablePlan.md 3.6-3.7, 8): Play Mode in the main Editor from an EMPTY scene, nothing saved. Writes the placeholder pictures into a scratch pack, starts an offline session with
-//     the review placeables, creates the flat sandbox test world and checks: the atlas, pictures instead of markers (a thing without look and one with a broken picture keep the marker), walls hidden
+//     the review placeables, creates the flat sandbox test world and checks: the pages of tiles (a 16 m building, a damaged file, a phone's few pages, pages the card dropped), pictures instead of markers (a thing without look and one with a broken picture keep the marker), walls hidden
 //     under blocking pictures, a top thing at its support's height, a hit shaking a thing out of its chunk mesh and back, then renders real frames (overview, a fade behind a tree, a lower camera pitch)
 //     into the output folder. Then measures, on a 512 x 512-cell list of its own, chunk meshes against GPU instancing (draw calls, batches, CPU time of a camera render, build time, memory).
 //     Trigger file `.utmp/LooksTrigger.txt` (output directory). Read `results.txt` and the PNGs.
@@ -150,7 +185,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         float deadline = Time.realtimeSinceStartup + 20;
         while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
         try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
-        PNPlaceableLooks.DetailOverride = 0; PNPlaceableLooks.MemoryBudgetOverride = 0; PNPlaceableLooks.Invalidate();
+        PNPlaceableLooks.DetailOverride = PNPlaceableLooks.PageSizeOverride = PNPlaceableLooks.MaxPagesOverride = 0; PNPlaceableLooks.Invalidate();
         PNPlaceableModels.Invalidate(); PNPlaceableModels.BundleOverride = null; if (modelBundle != null) modelBundle.Unload(true);
         PNVisualPacks.Clear();   // the packs this review set (the game publishes its own when a session starts)
         Application.logMessageReceived -= Logged;
@@ -173,7 +208,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         Check(Application.isPlaying && EveRegistrySession.State == EveSessionState.Stopped, "starts in Play Mode with no running session");
         var pack = Path.Combine(output, "pack");
         Check(PNPlaceablePlaceholderArt.WriteAll(pack, t => t.EncodeToPNG()) == PNPlaceablePlaceholderArt.Base.Length, "the placeholder pictures are written into a scratch pack");
-        PNVisualPacks.Set("review", pack);
+        PNPlaceableLookReviewContent.WriteExtra(pack); PNVisualPacks.Set("review", pack);
         Check(PNPlaceablePlaceholderModels.WriteGlb(pack) == 3, "the placeholder models are written as glTF into the scratch pack");
         var bundlePath = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".utmp", "PL4", "ModelBundle", PNPlaceablePlaceholderModels.BundleName);
         modelBundle = File.Exists(bundlePath) ? AssetBundle.LoadFromFile(bundlePath) : null;
@@ -196,9 +231,10 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         controller = PNGridWorldController.Find(world);
         var data = controller.Data; var p = controller.Placements; var host = controller.Host;
         int lookPictures = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Select(pic => PNPlaceableLooks.Key(d.Settings.Look, pic))).Distinct().Count();
-        Check(PNPlaceableLooks.Ready && PNPlaceableLooks.Atlas != null && PNPlaceableLooks.PictureCount == lookPictures - 1 && PNPlaceableLooks.BrokenCount == 1,
-            "the atlas holds every look picture of the session, the missing one is broken (" + PNPlaceableLooks.PictureCount + " pictures, " + PNPlaceableLooks.Atlas?.width + " x " + PNPlaceableLooks.Atlas?.height + ", " + PNPlaceableLooks.LoadMilliseconds.ToString("F1") + " ms)");
-        Check(controller.Looks != null && !PNPlaceableLooks.Drawable(Def("missing")) && PNPlaceableLooks.Drawable(Def("table")), "the world has a look view; a definition with a broken picture is not drawable");
+        var tiles = PNPlaceableLooks.Tiles;
+        Check(PNPlaceableLooks.Ready && PNPlaceableLooks.Pages != null && PNPlaceableLooks.PictureCount == lookPictures - 2 && PNPlaceableLooks.BrokenCount == 2 && tiles.Waiting == 0 && tiles.RefusedSharp == 0,
+            "the pages hold every look picture of the session, the missing and the damaged one are broken (" + PNPlaceableLooks.PictureCount + " pictures, " + PNPlaceableLooks.BakedTiles + " tiles on " + tiles.Pages + " pages of " + tiles.PageSize + ", " + (PNPlaceableLooks.PageBytes >> 20) + " MB, " + PNPlaceableLooks.LoadMilliseconds.ToString("F1") + " ms)");
+        Check(controller.Looks != null && !PNPlaceableLooks.Drawable(Def("missing")) && !PNPlaceableLooks.Drawable(Def("damaged")) && PNPlaceableLooks.Drawable(Def("table")), "the world has a look view; a definition with a broken picture is not drawable");
 
         // ---- a small scene around (32, 30) ----
         PNPlacedObject Put(string name, int x, int z, int dir = 0, int style = 0)
@@ -215,56 +251,47 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         var wall = Put("wall", 36, 33); var frame = Put("frame", 36, 33, 2);
         var chairs = Enumerable.Range(0, 4).Select(d => Put("chair", 30 + d * 2, 22, d)).ToList();
         var stone = Put("stone", 40, 26);
-        var plain = Put("missing", 22, 30);
+        var plain = Put("missing", 22, 30); var damaged = Put("damaged", 18, 22);
         var marker = p.TryPlace(session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(PNPlaceableIds.Marker), 20, 26, 0, out var m, out _) ? m : null;
         for (int i = 0; i < 8; i++) { controller.Pump(); yield return null; }
         var shown = new[] { rug, table, table2, cup, candle, tree, rock, rockPlain, crate, frame, stone }.Concat(chairs).ToList();
         Check(shown.All(x => controller.Looks.Shows(x.Id)) && !controller.Looks.Shows(wall.Id) && !controller.Looks.Shows(plain.Id), "every thing with a loaded look is drawn as a picture; the wall (no look) and the broken one are not");
         Check(GameObject.Find("marker " + plain.Id) != null && marker != null && GameObject.Find("marker " + marker.Id) != null && GameObject.Find("marker " + cup.Id) == null && GameObject.Find("marker " + table.Id) == null,
             "a thing without a look and one with a broken picture keep the placeholder marker; pictured things have none");
-        Check(host.HideWall(26, 32) && host.HideWall(29, 31) && !host.HideWall(36, 33), "the wall blocks of a pictured tree and crate are hidden; a plain wall keeps its block");
+        Check(host.HideWall(26, 32) && host.HideWall(29, 31) && !host.HideWall(36, 33) && !host.HideWall(18, 22) && !controller.Looks.Shows(damaged.Id), "the wall blocks of a pictured tree and crate are hidden; a plain wall and a thing with a damaged picture keep their block");
         Check(controller.Looks.ChunkMeshes >= 2, "the pictures are gathered into chunk meshes (" + controller.Looks.ChunkMeshes + " meshes, one standing and one flat at least)");
 
         // ---- PL4b: ink baked into the pictures ----
         var rockLook = Def("rock").Settings.Look; var plainLook = Def("rock_plain").Settings.Look;
         Check(rockLook.Ink == PNPlaceableLook.DefaultInk && !plainLook.Ink.IsValid && PNInks.TryFind(session.Registry, PNPlaceableLook.DefaultInk, out _),
             "a look without `ink` uses the registered default ink of placed things; `ink: null` has none");
-        int inkedEntries = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Where(pic => d.Settings.Look.Ink.IsValid).Select(pic => PNPlaceableLooks.Key(d.Settings.Look, pic))).Distinct().Count() - 1;   // minus the missing picture
+        int inkedEntries = PNPlaceableLooks.Definitions(session.Registry).SelectMany(d => d.Settings.Look.AllPictures().Where(pic => d.Settings.Look.Ink.IsValid).Select(pic => PNPlaceableLooks.Key(d.Settings.Look, pic))).Distinct().Count() - 2;   // minus the missing and the damaged picture
         Check(PNPlaceableLooks.InkedCount == inkedEntries, "every readable picture with an ink is baked (" + PNPlaceableLooks.InkedCount + " of " + inkedEntries + ", " + PNPlaceableLooks.BakeMilliseconds.ToString("F1") + " ms)");
         var rockPicture = rockLook.AllPictures().First();
-        bool hasInked = PNPlaceableLooks.TryGet(rockLook, rockPicture, out var inkedUv, out var inkedGrow), hasPlain = PNPlaceableLooks.TryGet(plainLook, rockPicture, out var plainUv, out var plainGrow);
-        Check(hasInked && hasPlain && inkedGrow.x > 0 && inkedGrow.y > 0 && plainGrow == Vector2.zero && inkedUv != plainUv,
-            "one picture with and without ink is two atlas entries; the inked one carries a border (" + inkedGrow.x.ToString("F3") + ", " + inkedGrow.y.ToString("F3") + "), the plain one none");
+        int Of(string id) { var look = Def(id).Settings.Look; if (!PNPlaceableLooks.TryGet(look, look.AllPictures().First(), out int index)) throw new Exception(id + " has no picture"); return index; }
+        int inkedRock = Of("rock"), plainRock = Of("rock_plain"); int border = tiles.Tiling(inkedRock).Border;
+        Check(inkedRock != plainRock && border == PNLookTiling.InkBorder && tiles.Tiling(plainRock).Border == 0, "one picture with and without ink is kept twice; the inked one carries a border (" + border + " pixels), the plain one none");
         {
-            // the baked copy differs from the plain one inside the picture (the marks), read back from the atlas
-            var previous = RenderTexture.active;   // before the Blit, which makes its target active
-            var atlas = PNPlaceableLooks.Atlas; var readable = new RenderTexture(atlas.width, atlas.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB); Graphics.Blit(atlas, readable);
-            RenderTexture.active = readable; var copy = new Texture2D(atlas.width, atlas.height, TextureFormat.RGBA32, false); copy.ReadPixels(new Rect(0, 0, atlas.width, atlas.height), 0, 0); copy.Apply(); RenderTexture.active = previous;
-            readable.Release(); Destroy(readable);
-            int samples = 0, differ = 0, outside = 0;
-            for (int i = 0; i < 40; i++) for (int j = 0; j < 40; j++)
+            // the baked copy differs from the plain one inside the picture (the marks), put together from the tiles
+            var inked = PNPlaceableLooks.ReadBack(inkedRock); var bare = PNPlaceableLooks.ReadBack(plainRock); int samples = 0, differ = 0, outside = 0;
+            for (int i = 0; i < 40; i++) for (int k = 0; k < 40; k++)   // the plain one is kept as it was drawn, the inked one denser
             {
-                float u = (i + .5f) / 40, v = (j + .5f) / 40;
-                var a = copy.GetPixelBilinear(Mathf.Lerp(plainUv.xMin, plainUv.xMax, u), Mathf.Lerp(plainUv.yMin, plainUv.yMax, v));
-                float iu = (inkedGrow.x + u) / (1 + 2 * inkedGrow.x), iv = (inkedGrow.y + v) / (1 + 2 * inkedGrow.y);
-                var b = copy.GetPixelBilinear(Mathf.Lerp(inkedUv.xMin, inkedUv.xMax, iu), Mathf.Lerp(inkedUv.yMin, inkedUv.yMax, iv));
-                if (a.a > .5f) { samples++; if (Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) > .04f) differ++; }
+                float u = (i + .5f) / 40, v = (k + .5f) / 40; var a = bare.GetPixelBilinear(u, v); var drawn = inked.GetPixelBilinear((border + u * (inked.width - 2 * border)) / inked.width, (border + v * (inked.height - 2 * border)) / inked.height);
+                if (a.a > .5f) { samples++; if (Mathf.Abs(a.r - drawn.r) + Mathf.Abs(a.g - drawn.g) + Mathf.Abs(a.b - drawn.b) > .04f) differ++; }
             }
-            for (int i = 0; i < 40; i++) { var e = copy.GetPixelBilinear(Mathf.Lerp(inkedUv.xMin, inkedUv.xMax, .5f * inkedGrow.x / (1 + 2 * inkedGrow.x)), Mathf.Lerp(inkedUv.yMin, inkedUv.yMax, (i + .5f) / 40)); if (e.a > .1f) outside++; }
-            Destroy(copy);
+            for (int y = 0; y < inked.height; y++) if (inked.GetPixel(border / 2, y).a > .1f) outside++;
+            Destroy(inked); Destroy(bare);
             Check(samples > 100 && differ > samples / 5, "the inked picture differs from the plain one inside the silhouette (" + differ + " of " + samples + " samples)");
-            Note("ink marks in the left border column of the inked rock: " + outside + " of 40 samples");
+            Note("ink marks in the left border column of the inked rock: " + outside + " pixels");
         }
-
         {
-            // plan 10.26: an inked picture is kept at about 256 px/m (the hatching does not fit in less), and one picture drawn at two sizes is baked for each of them
-            float Density(string id) { var look = Def(id).Settings.Look; PNPlaceableLooks.TryGet(look, look.AllPictures().First(), out var uv, out var grow); return uv.width * PNPlaceableLooks.Atlas.width / (1 + 2 * grow.x) / (float)look.Width; }
-            PNPlaceableLooks.TryGet(Def("rock").Settings.Look, rockPicture, out var bigUv, out _); PNPlaceableLooks.TryGet(Def("pebble").Settings.Look, Def("pebble").Settings.Look.AllPictures().First(), out var smallUv, out _);
-            Check(new[] { "rock", "chair", "table", "tree", "crate", "pebble" }.All(x => Density(x) >= (PNGroundView.Density < 32 ? 95 : 190) && Density(x) < 520), "the inked pictures are kept dense enough for the hatching (" + string.Join(", ", new[] { "rock", "chair", "table", "tree", "crate", "pebble" }.Select(x => x + " " + Density(x).ToString("F0"))) + " px/m)");
-            var plainCrateLook = Def("crate").Settings.Look; var hatchCrateLook = Def("crate_hatch").Settings.Look;
-            Check(!plainCrateLook.Hatch && hatchCrateLook.Hatch && PNPlaceableLooks.TryGet(plainCrateLook, plainCrateLook.AllPictures().First(), out var calmUv, out _) && PNPlaceableLooks.TryGet(hatchCrateLook, hatchCrateLook.AllPictures().First(), out var hatchUv, out _) && calmUv != hatchUv,
-                "one picture with and without `hatch` is two atlas entries (plan 10.28)");
-            Check(bigUv != smallUv, "the rock picture drawn 1 m and 0.4 m wide is two atlas entries, each with strokes of its own size");
+            // plan 10.26: an inked picture is kept at 192 to 384 px/m (the hatching does not fit in less) whatever size the file has, and one picture drawn at two sizes is baked for each of them
+            double Density(string id) => tiles.Tiling(Of(id)).Density; var asked = new[] { "rock", "chair", "table", "tree", "crate", "pebble", "crate_fine", "building" };
+            Check(asked.All(x => Density(x) >= (PNPlaceableLooks.Low ? 95 : 190) && Density(x) <= 385), "every picture is kept dense enough for the hatching and no denser than needed (" + string.Join(", ", asked.Select(x => x + " " + Density(x).ToString("F0"))) + " px/m)");
+            Check(!Def("crate").Settings.Look.Hatch && Def("crate_hatch").Settings.Look.Hatch && Of("crate") != Of("crate_hatch"), "one picture with and without `hatch` is kept twice (plan 10.28)");
+            Check(Of("rock") != Of("pebble"), "the rock picture drawn 1 m and 0.4 m wide is kept twice, each with strokes of its own size");
+            var building = tiles.Tiling(Of("building")); int seen = Enumerable.Range(0, building.Count).Count(i => !tiles.IsEmpty(tiles.SharpNumber(Of("building"), i)));
+            Check(building.Count > 100 && seen < building.Count, "the 16 m building is cut into " + building.Count + " tiles, " + (building.Count - seen) + " of them see-through and not kept; the fine crate into " + tiles.Tiling(Of("crate_fine")).Count);
         }
 
         // ---- a hit shakes a thing out of its chunk mesh and back ----
@@ -335,11 +362,20 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
                 cameraObject.transform.position = hostPosition + new Vector3(15.6f, 0, 15.6f) - cameraObject.transform.forward * 5.5f; yield return Capture(camera, "ink_crate_puppet.png"); p.Remove(hatched.Id); controller.Pump();
                 shotWidth = 1280; shotHeight = 720;
                 Destroy(propObject);
-                Note("the last baked picture was enlarged x" + PNPlaceableLooks.LastEnlarge);
             }
             Close(50, 12); cameraObject.transform.position = centre - cameraObject.transform.forward * 12 + new Vector3(-1.5f, 0, -1f); yield return Capture(camera, "ink_table.png");
-            int fullWidth = PNPlaceableLooks.Atlas.width; long fullBytes = PNPlaceableLooks.AtlasBytes;
-            Note("atlas at the device sharpness: " + PNPlaceableLooks.Atlas.width + " x " + PNPlaceableLooks.Atlas.height + ", " + (fullBytes / 1024) + " KB with mips, budget " + (PNPlaceableLooks.MemoryBudget >> 20) + " MB, detail halvings " + PNPlaceableLooks.DetailHalvings);
+            {
+                // PP2: the 16 m building, near its door and whole; the same with a phone's few pages, where most of it is drawn from the blurry copy
+                var building = Put("building", 28, 48); controller.Pump(); yield return null; var door = hostPosition + new Vector3(16f, 0, 24.4f);
+                void Before(float up, float pitch, float distance) { cameraObject.transform.rotation = Quaternion.Euler(pitch, 0, 0); cameraObject.transform.position = door + cameraObject.transform.up * up - cameraObject.transform.forward * distance; }
+                shotWidth = 1920; shotHeight = 1080; Before(2.5f, 38, 14); yield return Capture(camera, "building_door.png"); Before(8f, 50, 34); yield return Capture(camera, "building.png");
+                var few = PNPlaceableLooks.PageBytes; PNPlaceableLooks.PageSizeOverride = PNPlaceableLooks.PhonePageSize; PNPlaceableLooks.MaxPagesOverride = PNPlaceableLooks.PhonePages; yield return Rebuild();
+                Check(PNPlaceableLooks.Tiles.RefusedSharp > 0 && PNPlaceableLooks.Tiles.RefusedBlurry == 0 && PNPlaceableLooks.PageBytes < few && controller.Looks.Shows(building.Id), "with the pages of a phone " + PNPlaceableLooks.Tiles.RefusedSharp + " tiles do not fit and every picture still shows (" + (PNPlaceableLooks.PageBytes >> 20) + " MB)");
+                Before(2.5f, 38, 14); yield return Capture(camera, "building_door_phone.png"); Before(8f, 50, 34); yield return Capture(camera, "building_phone.png");
+                PNPlaceableLooks.PageSizeOverride = PNPlaceableLooks.MaxPagesOverride = 0; yield return Rebuild(); p.Remove(building.Id); controller.Pump(); shotWidth = 1280; shotHeight = 720;
+            }
+            long fullBytes = PNPlaceableLooks.PageBytes; int fullTiles = PNPlaceableLooks.BakedTiles;
+            Note("pages at the device sharpness: " + PNPlaceableLooks.Tiles.Pages + " of " + PNPlaceableLooks.Tiles.PageSize + ", " + (fullBytes / 1024) + " KB with mips, " + fullTiles + " tiles");
             IEnumerator Rebuild()
             {
                 PNPlaceableLooks.Invalidate();
@@ -348,16 +384,24 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             }
             PNPlaceableLooks.DetailOverride = PNGroundDetails.LowPixelsPerMetre;
             yield return Rebuild();
-            Check(PNPlaceableLooks.DetailHalvings == 1 && PNPlaceableLooks.AtlasBytes < fullBytes && controller.Looks.Shows(rock.Id) && controller.Looks.Shows(rockPlain.Id),
-                "at the Low sharpness every picture is halved once (" + PNPlaceableLooks.Atlas.width + " x " + PNPlaceableLooks.Atlas.height + ", " + (PNPlaceableLooks.AtlasBytes / 1024) + " KB) and the things are drawn again");
+            Check(PNPlaceableLooks.Low && PNPlaceableLooks.PageBytes <= fullBytes && PNPlaceableLooks.BakedTiles < fullTiles && controller.Looks.Shows(rock.Id) && controller.Looks.Shows(rockPlain.Id),
+                "at the Low sharpness every picture is kept at half the density (" + PNPlaceableLooks.BakedTiles + " tiles of " + fullTiles + ", " + (PNPlaceableLooks.PageBytes / 1024) + " KB) and the things are drawn again");
             Close(50, 6); yield return Capture(camera, "ink_rocks_low.png");
-            PNPlaceableLooks.DetailOverride = 0; PNPlaceableLooks.MemoryBudgetOverride = Math.Max(1, fullBytes / 8);
+            PNPlaceableLooks.DetailOverride = 0;
             yield return Rebuild();
-            Check(PNPlaceableLooks.BudgetHalvings >= 1 && PNPlaceableLooks.AtlasBytes <= PNPlaceableLooks.MemoryBudget && controller.Looks.Shows(rock.Id),
-                "above the memory budget the pictures are halved until the atlas fits (" + PNPlaceableLooks.BudgetHalvings + " halvings, " + (PNPlaceableLooks.AtlasBytes / 1024) + " KB of " + (PNPlaceableLooks.MemoryBudget / 1024) + " KB)");
-            PNPlaceableLooks.MemoryBudgetOverride = 0;
-            yield return Rebuild();
-            Check(PNPlaceableLooks.Atlas.width == fullWidth && PNPlaceableLooks.BudgetHalvings == 0 && PNPlaceableLooks.DetailHalvings == 0, "back at the device sharpness and budget the atlas is full size again");
+            Check(!PNPlaceableLooks.Low && PNPlaceableLooks.PageBytes == fullBytes && PNPlaceableLooks.BakedTiles == fullTiles, "back at the device sharpness the pages are full size again");
+            {
+                // PP2: the card drops the pages (a phone back from another app); they are baked again while the game runs, and look the same
+                Aim(50, 5); cameraObject.transform.position += new Vector3(0, 0, .8f); yield return Capture(camera, "pages_before_loss.png"); /* nothing here bobs */ PNPlaceableLooks.Pages.Release(); int waited = 0;
+                do { yield return null; waited++; } while (waited < 600 && (PNPlaceableLooks.Losses == 0 || PNPlaceableLooks.Tiles.Waiting > 0));
+                Check(PNPlaceableLooks.Losses == 1 && PNPlaceableLooks.Tiles.Waiting == 0 && PNPlaceableLooks.Pages.IsCreated(), "pages the card dropped are baked again within " + waited + " frames"); yield return Capture(camera, "pages_after_loss.png");
+                Check(File.ReadAllBytes(Path.Combine(output, "pages_before_loss.png")).SequenceEqual(File.ReadAllBytes(Path.Combine(output, "pages_after_loss.png"))), "and the picture on the screen is the same as before");
+                // a file that is damaged by the time it is read again: the thing falls back to its block while the game runs, and has its picture again after the next loading
+                var file = Path.Combine(output, "pack", "things", "crate.png"); var good = File.ReadAllBytes(file); var bad = (byte[])good.Clone(); for (int i = 60; i < bad.Length - 20; i++) bad[i] = (byte)(i * 37); File.WriteAllBytes(file, bad);
+                PNPlaceableLooks.Pages.Release(); waited = 0; do { yield return null; waited++; } while (waited < 600 && (PNPlaceableLooks.Losses < 2 || PNPlaceableLooks.Tiles.Waiting > 0)); yield return null;
+                bool fell = !controller.Looks.Shows(crate.Id) && !host.HideWall(29, 31) && controller.Looks.Shows(rock.Id); File.WriteAllBytes(file, good); yield return Rebuild();
+                Check(fell && controller.Looks.Shows(crate.Id) && host.HideWall(29, 31), "a picture that turns out damaged while the game runs is replaced by the block, and comes back with the next loading");
+            }
             Aim(50, 22);
         }
 
@@ -724,6 +768,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
         keepImage = name.StartsWith("shade_o");
         yield return new WaitForEndOfFrame();
         var target = RenderTexture.GetTemporary(shotWidth, shotHeight, 24, RenderTextureFormat.ARGB32);
+        // the temporary may be the one of the last frame, and URP does not clear its stencil: where that frame had a drawn shadow this one would have none
+        var active = RenderTexture.active; RenderTexture.active = target; GL.Clear(true, true, Color.clear); RenderTexture.active = active;
         var before = camera.targetTexture; camera.targetTexture = target; controller?.Looks?.Models?.Draw(camera); PNGroundShadow.DrawSlantedAll(camera); camera.Render(); camera.targetTexture = before;
         var previous = RenderTexture.active; RenderTexture.active = target;
         var image = new Texture2D(shotWidth, shotHeight, TextureFormat.RGB24, false); image.ReadPixels(new Rect(0, 0, shotWidth, shotHeight), 0, 0); image.Apply();
@@ -775,7 +821,7 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
             Shader probeShader = null;
 #endif
             Check(probeShader != null && probeShader.isSupported, "the instancing probe shader loads");
-            var material = new Material(probeShader) { enableInstancing = true, mainTexture = PNPlaceableLooks.Atlas }; made.Add(material);
+            var material = new Material(probeShader) { enableInstancing = true }; made.Add(material);
             var quad = new Mesh(); made.Add(quad);
             quad.SetVertices(new[] { new Vector3(-.5f, 0, 0), new Vector3(.5f, 0, 0), new Vector3(.5f, 1, 0), new Vector3(-.5f, 1, 0) });
             quad.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) }); quad.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0); quad.bounds = new Bounds(Vector3.zero, Vector3.one * 4);
@@ -787,8 +833,8 @@ public sealed class PNPlaceableLookPlayReview : MonoBehaviour
                 int n = Math.Min(1023, things.Count - start); var matrices = new Matrix4x4[n]; var anchors = new Vector4[n]; var rects = new Vector4[n]; var sizes = new Vector4[n];
                 for (int k = 0; k < n; k++)
                 {
-                    var q = PNLookPlacement.Quad(things[start + k], data.CellSize, null); PNPlaceableLooks.TryGet(things[start + k].Definition.Settings.Look, q.Picture, out var uv, out _);
-                    anchors[k] = new Vector4(q.X, q.Y, q.Z, q.Phase); rects[k] = new Vector4(q.Mirror ? uv.xMax : uv.xMin, uv.yMin, q.Mirror ? uv.xMin : uv.xMax, uv.yMax); sizes[k] = new Vector4(q.Width, q.Height, q.BobAmplitude, q.BobPeriod);
+                    var q = PNLookPlacement.Quad(things[start + k], data.CellSize, null); PNPlaceableLooks.TryGet(things[start + k].Definition.Settings.Look, q.Picture, out int shown); var part = PNPlaceableLooks.Tiles.Tiling(shown).Tile(0);
+                    anchors[k] = new Vector4(q.X, q.Y, q.Z, q.Phase); rects[k] = new Vector4(PNPlaceableLooks.Tiles.SharpNumber(shown, 0), part.Width, part.Height, q.Mirror ? 1 : 0); sizes[k] = new Vector4(q.Width, q.Height, q.BobAmplitude, q.BobPeriod);
                     matrices[k] = Matrix4x4.Translate(new Vector3(q.X, q.Y, q.Z));
                 }
                 var block = new MaterialPropertyBlock(); block.SetVectorArray("_Anchor", anchors); block.SetVectorArray("_Rect", rects); block.SetVectorArray("_Size", sizes);

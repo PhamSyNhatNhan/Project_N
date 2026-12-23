@@ -108,7 +108,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
 
         var build = host.BuildAll(16);
         while (build.MoveNext()) yield return null;
-        // PL4: the pictures of every placeable look of the session, one atlas, under the loading cover (shared by every grid world of the session; nothing is sent).
+        // PL4: the pictures of every placeable look of the session (PNPlaceableLooks), under the loading cover (shared by every grid world of the session; nothing is sent).
         while (!PNPlaceableLooks.Prepare(context.World.Session.Registry, 8)) yield return null;
         // PL4c: the 3D models of every model look of the session (glTF from packs, Unity bundles of the session), the same way.
         { var bundles = PNWorldBundleService.TryResolve(context.World.Session); while (!PNPlaceableModels.Prepare(context.World.Session.Registry, bundles, 8)) yield return null; }

@@ -528,7 +528,8 @@ prediction and the network know nothing of a phone:
 - **Given up without acting:** the item, layout or screen changed under the finger, or the system took the touch away.
 
 PNMobileHands decides WHAT is pressed; WHERE is PNBagView's work through `PNHandPointer` (`ScenePoint`, `Picked`, `PulledSlot`,
-`Pull`). Every number a hand has to judge stands in `PNTouchTuning`; they are first guesses until tried on a real phone.
+`Pull`). Every number a hand has to judge stands in `PNTouchTuning`; the user tried them on an S23 Ultra and
+kept them (2026-12-23).
 Checks: `PNHandTouchPlayReview` (Editor and Player, simulated touchscreen), co-op with `--pn-hand-finger`.
 
 ## Menu flow (`PNMenuFlow` and screens, `Docs/ModeMenuPlan.md` M1-M7)

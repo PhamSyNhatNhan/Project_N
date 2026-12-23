@@ -6,11 +6,12 @@ using EveEngine;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-// EN: Draws the placed things that have a `look` in one grid world (Docs/PlaceablePlan.md 3.7, PL4). Static things are GATHERED: one mesh per 32 x 32-cell chunk (a quad per thing, four vertices
-//     sharing its anchor; PN/PlaceableLook stands it up toward the camera, bobs it and cuts its alpha), rebuilt only when a thing of that chunk comes or goes. A thing that takes a hit leaves its
+// EN: Draws the placed things that have a `look` in one grid world (Docs/PlaceablePlan.md 3.7, PL4). Static things are GATHERED: one mesh per 32 x 32-cell chunk (a quad per TILE of a
+//     thing's picture, PNPlaceableLooks: a thing of a metre or so is one, a building many, all sharing the thing's anchor; PN/PlaceableLook stands it up toward the camera, bobs it and cuts its alpha), rebuilt only when a thing of that chunk comes or goes. A thing that takes a hit leaves its
 //     chunk mesh for a short shake in the LOOSE mesh (rebuilt every frame, a handful of things) and goes back. Lying-flat things (rugs) have their own see-through mesh per chunk, drawn before the
 //     puppets. The followed character's screen rectangle and distance go to the shader each frame (the dot-grid fade); the camera pitch too. Every machine draws its own copy; nothing is sent.
 //     Which way was chosen and why (chunk meshes, not GPU instancing): Docs/PlaceablePlan.md 10.4.
+//     A mesh's bounds hold just what its quads can reach (standing, bobbing, casting their shadow), so a chunk off the screen is not drawn.
 //     PL7: the map's decor (PNGridWorldData.DecorOf, no id) goes into the same chunk meshes, rebuilt when the chunk's decor changes; a decor whose look is a 3D model goes to the model view (10.32).
 //     TW3 (Docs/ToolWorkPlan.md 5): a half worked thing shows cracks (PNWorkShare.Crack: in its picture's or model's own drawing; over a thing without a look, on a card of its own), and
 //     `Outline` draws the edge of the one thing this machine's tool points at.
@@ -40,7 +41,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private readonly Dictionary<int, int> cracked = new Dictionary<int, int>();
     private readonly HashSet<int> cards = new HashSet<int>();
     private bool cardsDirty; private Mesh cardMesh, outlineMesh; private GameObject cardObject, outlineObject; private MeshRenderer outlineRenderer;
-    private static Material cardMaterial, outlineMaterial, outlineFlatMaterial;
+    private static Material cardMaterial; private static readonly Material[] outlineMaterials = new Material[2], outlineFlatMaterials = new Material[2];   // the mark, then the edge
     private int outlined; private Color outlineColour;
     public int CardCount => cards.Count;
     public int CrackOf(int id) => cracked.TryGetValue(id, out var stage) ? stage : 0;
@@ -49,7 +50,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     // PL4c: the things whose look is a 3D model (instanced, same events and fade).
     public PNPlaceableModelView Models { get; private set; }
 
-    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; }
+    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; public Reach SolidReach; }
 
     public int ChunkMeshes => chunks.Values.Count(c => c.Solid != null && c.Solid.vertexCount > 0) + chunks.Values.Count(c => c.Flat != null && c.Flat.vertexCount > 0);
     public int Drawn { get; private set; }
@@ -69,7 +70,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         placements.Added += view.OnAdded; placements.Removed += view.OnRemoved; placements.Hit += view.OnHit; placements.Reworked += view.OnReworked;
         data.DecorChanged += view.OnDecor;
         for (int i = 0; i < data.ChunkCount; i++) if (data.DecorOf(i).Count > 0) view.OnDecor(i);
-        PNPlaceableLooks.Changed += view.OnAtlas;
+        PNPlaceableLooks.Changed += view.OnPictures;
         view.Models = new PNPlaceableModelView(data, placements, go.transform, view.SupportOf);
         PNPlaceableModels.Changed += view.Models.Reload;
         foreach (var placed in placements.All) { view.OnAdded(placed); view.OnReworked(placed); }
@@ -83,7 +84,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         return look != null && (look.IsModel ? PNPlaceableModels.Drawable(placed.Definition) : PNPlaceableLooks.Drawable(placed.Definition));
     }
 
-    private void OnAtlas() { chunkOf.Clear(); foreach (var c in chunks.Values) { c.Ids.Clear(); } cracked.Clear(); cards.Clear(); cardsDirty = true; foreach (var p in placements.All) { OnAdded(p); OnReworked(p); } foreach (var k in chunks.Keys) dirty.Add(k); }
+    private void OnPictures() { chunkOf.Clear(); foreach (var c in chunks.Values) { c.Ids.Clear(); } cracked.Clear(); cards.Clear(); cardsDirty = true; foreach (var p in placements.All) { OnAdded(p); OnReworked(p); } foreach (var k in chunks.Keys) dirty.Add(k); }
 
     private int ChunkIndex(PNPlacedObject placed)
     {
@@ -193,8 +194,14 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         shadowMaterial = ShadeMaterial(shader, "PN Placeable Look (shadow)", 1); footMaterial = ShadeMaterial(shader, "PN Placeable Look (foot)", 2);
         shadowMaterial.SetFloat("_StencilRef", PNDrawnShadows.StencilBit); shadowMaterial.SetFloat("_StencilComp", (float)CompareFunction.NotEqual); shadowMaterial.SetFloat("_StencilPass", (float)StencilOp.Replace);
         // the hand's preview (PL5): the picture blended with a tint, no depth write, after everything in the transparent queue
-        outlineMaterial = GhostMaterial(shader, "PN Placeable Look (outline)", false); outlineFlatMaterial = GhostMaterial(shader, "PN Placeable Look (outline, flat)", true);
-        outlineMaterial.SetFloat("_Ghost", 2); outlineFlatMaterial.SetFloat("_Ghost", 2);
+        for (int flat = 0; flat < 2; flat++)
+        {
+            // the picture marks a stencil bit, then its edge is drawn where the bit is not set: the bit and the order of the models' outline (only one thing is outlined at a time)
+            var mark = GhostMaterial(shader, "PN Placeable Look (outline mark)", flat == 1); var edge = GhostMaterial(shader, "PN Placeable Look (outline)", flat == 1); (flat == 1 ? outlineFlatMaterials : outlineMaterials)[0] = mark; (flat == 1 ? outlineFlatMaterials : outlineMaterials)[1] = edge;
+            foreach (var m in new[] { mark, edge }) { m.SetFloat("_Ghost", 2); m.SetFloat("_StencilRef", OutlineStencilBit); }
+            mark.renderQueue = (int)RenderQueue.Transparent + 4; mark.SetFloat("_ColorMask", 0); mark.SetFloat("_StencilPass", (float)StencilOp.Replace);
+            edge.renderQueue = (int)RenderQueue.Transparent + 5; edge.SetFloat("_StencilComp", (float)CompareFunction.NotEqual);
+        }
         // the cracks over a thing without a look: after the ground, under the characters (which write no depth), over the block they are drawn for
         cardMaterial = GhostMaterial(shader, "PN Placeable Look (cracks)", false); cardMaterial.SetFloat("_Ghost", 3); cardMaterial.renderQueue = (int)RenderQueue.Transparent - 1;
         ghostMaterial = GhostMaterial(shader, "PN Placeable Look (preview)", false); ghostFlatMaterial = GhostMaterial(shader, "PN Placeable Look (preview, flat)", true);
@@ -209,7 +216,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
 
     // ---- the hand's preview (Docs/PlaceablePlan.md 3.5, PL5) ----
     // Shows `candidate` (a PNPlacedObject.Preview, never placed) see-through with `tint` where it would stand, the same quad a placed one gets (on a top: in its support's picture plane).
-    // null hides it. False when nothing could be shown (no picture, the atlas or the model not ready). A 3D model: PNPlaceableModelView.ShowGhost.
+    // null hides it. False when nothing could be shown (no picture, the pictures or the model not ready). A 3D model: PNPlaceableModelView.ShowGhost.
     public bool ShowGhost(PNPlacedObject candidate, Color tint)
     {
         var look = candidate?.Definition.Settings.Look;
@@ -217,26 +224,25 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         if (look?.IsModel == true) { if (ghostObject != null) ghostObject.SetActive(false); return Models.ShowGhost(candidate, tint); }
         Models.HideGhost();
         if (look == null) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
-        EnsureMaterials(); if (ghostMaterial == null || PNPlaceableLooks.Atlas == null) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
+        EnsureMaterials(); if (ghostMaterial == null || !PNPlaceableLooks.Ready) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
         Clear(); AddQuad(candidate, Vector3.zero);
         if (positions.Count == 0) { if (ghostObject != null) ghostObject.SetActive(false); return false; }
         if (ghostMesh == null) ghostMesh = new Mesh { name = "looks preview", hideFlags = HideFlags.HideAndDontSave };
-        Fill(ghostMesh, new Bounds(new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 80, data.Depth * data.CellSize + 40)));
+        Fill(ghostMesh, reach.Box());
         if (ghostObject == null)
         {
             ghostObject = new GameObject("looks preview"); ghostObject.transform.SetParent(root, false);
             ghostObject.AddComponent<MeshFilter>().sharedMesh = ghostMesh;
             ghostRenderer = ghostObject.AddComponent<MeshRenderer>(); ghostRenderer.shadowCastingMode = ShadowCastingMode.Off; ghostRenderer.receiveShadows = false;
         }
-        var material = look.Flat ? ghostFlatMaterial : ghostMaterial; material.mainTexture = PNPlaceableLooks.Atlas;
-        ghostRenderer.sharedMaterial = material; ghostRenderer.sortingOrder = 20;
+        ghostRenderer.sharedMaterial = look.Flat ? ghostFlatMaterial : ghostMaterial; ghostRenderer.sortingOrder = 20;
         var block = new MaterialPropertyBlock(); block.SetColor(GhostTintId, tint); ghostRenderer.SetPropertyBlock(block);
         ghostObject.SetActive(true);
         return true;
     }
     // ---- what a tool points at, and the cracks of things without a look (Docs/ToolWorkPlan.md 5, TW3) ----
     // How wide the outline is: metres in a picture's plane, pixels (on a screen 1080 high) around a model.
-    public const float OutlineMetres = .016f, OutlinePixels = 4f;
+    public const float OutlineMetres = .016f, OutlinePixels = 4f; private const int OutlineStencilBit = 64;   // PNPlaceableModelOutline's
     // Outlines a placed thing from now on (0 = none). False when there is nothing to outline (it has no look): the caller frames its cells instead.
     public bool Outline(int id, Color colour)
     {
@@ -251,27 +257,20 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         var placed = outlined > 0 ? placements.Get(outlined) : null; var look = placed?.Definition.Settings.Look;
         if (look == null) { HideOutline(); return; }
         if (look.IsModel) { HideOutline(); Models.DrawOutline(placed, outlineColour, OutlinePixels); return; }
-        EnsureMaterials(); if (outlineMaterial == null || PNPlaceableLooks.Atlas == null) return;
-        Clear(); AddQuad(placed, Shake(placed.Id)); if (positions.Count != 4) { HideOutline(); return; }
-        // eight copies of the quad, each a little aside; a copy's corner carries the picture's own uv at that spot and its rectangle, so the shader leaves the picture itself out
-        var a = corners[0]; var c = corners[2]; var u0 = uvs[0]; var u1 = uvs[2];
-        var perMetre = new Vector2((u1.x - u0.x) / (c.x - a.x), (u1.y - u0.y) / (c.y - a.y));
-        var rect = new Vector4(Mathf.Min(u0.x, u1.x), Mathf.Min(u0.y, u1.y), Mathf.Max(u0.x, u1.x), Mathf.Max(u0.y, u1.y));
-        var p = positions.ToArray(); var u = uvs.ToArray(); var k = corners.ToArray(); var e = extras.ToArray(); Clear();
+        EnsureMaterials(); if (outlineMaterials[0] == null || !PNPlaceableLooks.Ready) return;
+        Clear(); AddQuad(placed, Shake(placed.Id)); int own = positions.Count, ownIndices = indices.Count; if (own == 0) { HideOutline(); return; }
+        // the picture itself (the mark), then eight copies of it, each a little aside (the edge): two parts of one mesh, one material each
         for (int i = 0; i < 8; i++)
         {
-            float turn = i * Mathf.PI * .25f; var shift = new Vector2(Mathf.Cos(turn), Mathf.Sin(turn)) * OutlineMetres; int b = positions.Count;
-            for (int j = 0; j < 4; j++)
-            {
-                positions.Add(p[j]); uvs.Add(u[j]); corners.Add(k[j] + new Vector4(shift.x, shift.y)); extras.Add(e[j]); feet.Add(rect);
-                shades.Add(new Vector4(0, 0, u[j].x + shift.x * perMetre.x, u[j].y + shift.y * perMetre.y));
-            }
-            indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
+            float turn = i * Mathf.PI * .25f; var shift = new Vector4(Mathf.Cos(turn), Mathf.Sin(turn)) * OutlineMetres; int b = positions.Count;
+            for (int j = 0; j < own; j++) { positions.Add(positions[j]); uvs.Add(uvs[j]); corners.Add(corners[j] + shift); extras.Add(extras[j]); feet.Add(feet[j]); shades.Add(shades[j]); numbers.Add(numbers[j]); }
+            for (int j = 0; j < ownIndices; j++) indices.Add(indices[j] + b);
         }
         if (outlineMesh == null) outlineMesh = new Mesh { name = "looks outline", hideFlags = HideFlags.HideAndDontSave };
-        Fill(outlineMesh, WorldBounds());
-        if (outlineObject == null) { outlineObject = Holder("looks outline", outlineMesh, outlineMaterial); outlineRenderer = outlineObject.GetComponent<MeshRenderer>(); outlineRenderer.sortingOrder = 20; }
-        var material = look.Flat ? outlineFlatMaterial : outlineMaterial; material.mainTexture = PNPlaceableLooks.Atlas; outlineRenderer.sharedMaterial = material;
+        var box = reach.Box(); box.Expand(OutlineMetres * 2); Fill(outlineMesh, box, ownIndices);
+        var materials = look.Flat ? outlineFlatMaterials : outlineMaterials;
+        if (outlineObject == null) { outlineObject = Holder("looks outline", outlineMesh, materials[0]); outlineRenderer = outlineObject.GetComponent<MeshRenderer>(); outlineRenderer.sortingOrder = 20; }
+        outlineRenderer.sharedMaterials = materials;
         var block = new MaterialPropertyBlock(); block.SetColor(GhostTintId, outlineColour); outlineRenderer.SetPropertyBlock(block);
         outlineObject.SetActive(true);
     }
@@ -295,7 +294,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             var area = placed.Area(data.CellSize); var st = placed.Definition.Settings; bool box = st.Interactable != null; float share = st.BlocksPath ? 1f : box ? .6f : .8f, half = area.SizeX * share * .5f, h = (st.BlocksPath || box ? PNToolTargeting.TallOf(placed) : .3f) * seen;   // as PNGridWorldController draws it
             var anchor = new Vector3(area.X, data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1)), area.Z - area.SizeZ * share * .5f) + Shake(id);
             var shade = new Vector4(0, 0, CrackOf(id), CrackSeed(placed)); int b = positions.Count;
-            void Corner(float x, float y) { positions.Add(anchor); uvs.Add(Vector4.zero); corners.Add(new Vector4(x, y, 0, 0)); extras.Add(new Vector4(0, 0, half, h)); feet.Add(Vector4.zero); shades.Add(shade); }
+            void Corner(float x, float y) { positions.Add(anchor); uvs.Add(Vector4.zero); corners.Add(new Vector4(x, y, 0, 0)); extras.Add(new Vector4(0, 0, half, h)); feet.Add(Vector4.zero); shades.Add(shade); numbers.Add(Vector3.zero); }
             Corner(-half, 0); Corner(half, 0); Corner(half, h); Corner(-half, h);
             indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
         }
@@ -321,27 +320,62 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     }
 
     // ---- building ----
-    private static readonly List<Vector3> positions = new List<Vector3>();
+    private static readonly List<Vector3> positions = new List<Vector3>(), numbers = new List<Vector3>();
     private static readonly List<Vector4> uvs = new List<Vector4>();
     private static readonly List<Vector4> corners = new List<Vector4>(), extras = new List<Vector4>(), feet = new List<Vector4>(), shades = new List<Vector4>();
     private static readonly List<int> indices = new List<int>();
-    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); feet.Clear(); shades.Clear(); indices.Clear(); }
+    private static Reach reach;
+    private static void Clear() { positions.Clear(); uvs.Clear(); corners.Clear(); extras.Clear(); feet.Clear(); shades.Clear(); numbers.Clear(); indices.Clear(); reach = Reach.None; }
+
+    // How far the quads of a mesh go once the shader stands them up: the box of the pictures at any pitch of the camera, and the highest one, whose shadow goes furthest.
+    private struct Reach
+    {
+        public Vector3 Min, Max; public float Tall;
+        public static Reach None => new Reach { Min = Vector3.positiveInfinity, Max = Vector3.negativeInfinity };
+        // A standing picture leans back by as much as the camera looks down, so its height counts upwards and away from the camera alike. `depth`: how much further back a thing on a top is drawn.
+        public void Add(Vector3 anchor, float left, float right, float bottom, float top, float bob, float above, float depth, bool flat, Vector4 foot, float footShare)
+        {
+            if (flat) { Take(anchor + new Vector3(left, 0, bottom)); Take(anchor + new Vector3(right, .01f, top)); return; }
+            float ground = anchor.y - above, high = above + top + bob, low = Mathf.Min(0, bottom) - bob; if (footShare <= 0) foot.z = 0; float spread = foot.z * (1 + (above + bob) * .4f);
+            Take(new Vector3(anchor.x + Mathf.Min(left, foot.x - spread), Mathf.Min(ground, anchor.y + low), anchor.z + Mathf.Min(0, depth) + low - (spread > 0 ? foot.w * 2 : 0)));
+            Take(new Vector3(anchor.x + Mathf.Max(right, foot.x + spread), ground + high + .05f, anchor.z + Mathf.Max(0, depth) + high));
+            Tall = Mathf.Max(Tall, high);
+        }
+        private void Take(Vector3 p) { Min = Vector3.Min(Min, p); Max = Vector3.Max(Max, p); }
+        public Bounds Box()
+        {
+            var lean = PNDrawnShadows.Direction * Tall; var b = new Bounds();
+            b.SetMinMax(Min + new Vector3(Mathf.Min(0, lean.x), 0, Mathf.Min(0, lean.y)), Max + new Vector3(Mathf.Max(0, lean.x), 0, Mathf.Max(0, lean.y))); b.Expand(.1f); return b;
+        }
+    }
 
     private void AddQuad(PNPlacedObject placed, Vector3 shake)
     {
-        var support = SupportOf(placed); var quad = PNLookPlacement.Quad(placed, data.CellSize, support);
-        if (!PNPlaceableLooks.TryGet(placed.Definition.Settings.Look, quad.Picture, out var uv, out var grow)) return;
-        float u0 = quad.Mirror ? uv.xMax : uv.xMin, u1 = quad.Mirror ? uv.xMin : uv.xMax, hw = quad.Width * .5f, h = quad.Height;
-        // PL4b: the baked copy carries an ink border; the quad grows by the same share so the picture keeps its size and place (`size` is the picture without the border).
-        float gx = hw * (1 + 2 * grow.x), gy0 = -h * grow.y, gy1 = h * (1 + grow.y);
+        var support = SupportOf(placed); var quad = PNLookPlacement.Quad(placed, data.CellSize, support); var look = placed.Definition.Settings.Look;
+        if (!PNPlaceableLooks.TryGet(look, quad.Picture, out int picture)) return;
+        var tiles = PNPlaceableLooks.Tiles; var tiling = tiles.Tiling(picture);
+        // `size` is the picture without its ink border; a baked pixel is as large in the border as in the picture
+        float px = quad.Width / (tiling.Width - 2 * tiling.Border), py = quad.Height / (tiling.Height - 2 * tiling.Border), side = quad.Mirror ? -1 : 1;
+        float X(int pixel) => side * (pixel - tiling.Width * .5f) * px; float Y(int pixel) => (pixel - tiling.Border) * py;
         var anchor = new Vector3(quad.X, data.Height(Mathf.Clamp(placed.X, 0, data.Width - 1), Mathf.Clamp(placed.Z, 0, data.Depth - 1)) + quad.Y, quad.Z) + shake;
-        var extra = new Vector4(quad.Phase, quad.SupportZ - quad.Z, hw, h); float onTop = support != null ? 1f : 0f;
+        var extra = new Vector4(quad.Phase, quad.SupportZ - quad.Z, quad.Width * .5f, quad.Height); float onTop = support != null ? 1f : 0f;
         var foot = FootOf(placed, quad.X, quad.Z, support != null);
-        var look = placed.Definition.Settings.Look; var shade = new Vector4((float)look.ShadowCast, (float)look.ShadowFoot, PNWorkShare.Crack(placed.WorkShare), CrackSeed(placed));   // the look's `shadow` multipliers; the cracks
-        int b = positions.Count;
-        void Corner(float x, float y, float u, float v) { positions.Add(anchor); uvs.Add(new Vector4(u, v, quad.Y, onTop)); corners.Add(new Vector4(x, y, quad.BobAmplitude, quad.BobPeriod)); extras.Add(extra); feet.Add(foot); shades.Add(shade); }
-        Corner(-gx, gy0, u0, uv.yMin); Corner(gx, gy0, u1, uv.yMin); Corner(gx, gy1, u1, uv.yMax); Corner(-gx, gy1, u0, uv.yMax);
-        indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
+        var shade = new Vector4((float)look.ShadowCast, (float)look.ShadowFoot, PNWorkShare.Crack(placed.WorkShare), CrackSeed(placed));   // the look's `shadow` multipliers; the cracks
+        for (int i = 0; i < tiling.Count; i++)
+        {
+            int number = tiles.SharpNumber(picture, i); if (tiles.IsEmpty(number)) continue;
+            var tile = tiling.Tile(i); int b = positions.Count;
+            void Corner(int right, int up)
+            {
+                positions.Add(anchor); uvs.Add(new Vector4(right * tile.Width, up * tile.Height, quad.Y, onTop)); corners.Add(new Vector4(X(tile.X + right * tile.Width), Y(tile.Y + up * tile.Height), quad.BobAmplitude, quad.BobPeriod));
+                extras.Add(extra); feet.Add(foot); shades.Add(shade); numbers.Add(new Vector3(number, right * 2 - 1, up * 2 - 1));
+            }
+            Corner(0, 0); Corner(1, 0); Corner(1, 1); Corner(0, 1);
+            indices.Add(b); indices.Add(b + 2); indices.Add(b + 1); indices.Add(b); indices.Add(b + 3); indices.Add(b + 2);
+            shade.y = 0;   // one foot patch, however many tiles
+        }
+        float half = tiling.Width * .5f * px;
+        reach.Add(anchor, -half, half, Y(0), Y(tiling.Height), Mathf.Abs(quad.BobAmplitude), quad.Y, support != null ? extra.y : 0, look.Flat, foot, (float)look.ShadowFoot);
     }
 
     // The foot patch of the drawn shadow, from the anchor (x, z): across the footprint's width (a little wider), centred on the drawn foot line (a picture stands at the near edge of its
@@ -355,20 +389,15 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         return new Vector4(area.X - x, -.03f, area.SizeX * .5f * 1.1f, Mathf.Min(area.SizeZ * .5f, .3f));
     }
 
-    private void Fill(Mesh mesh, Bounds bounds)
+    // `first`: the indices of the first of two parts (0 = one part).
+    private void Fill(Mesh mesh, Bounds bounds, int first = 0)
     {
         mesh.Clear();
         if (positions.Count == 0) return;
         mesh.indexFormat = positions.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-        mesh.SetVertices(positions); mesh.SetUVs(0, uvs); mesh.SetUVs(1, corners); mesh.SetUVs(2, extras); mesh.SetUVs(3, feet); mesh.SetUVs(4, shades); mesh.SetTriangles(indices, 0, false);
-        mesh.bounds = bounds;   // the shader moves the corners: a generous box instead of the anchors' own
-    }
-
-    private Bounds ChunkBounds(int index)
-    {
-        float size = PNGridWorldLimits.ChunkCells * data.CellSize; int cx = index % data.ChunksX, cz = index / data.ChunksX;
-        float reach = (float)PNLookLimits.MaxSize + 1f;
-        return new Bounds(new Vector3((cx + .5f) * size, reach * .5f, (cz + .5f) * size), new Vector3(size + reach * 2, reach * 2 + 64f, size + reach * 2));
+        mesh.SetVertices(positions); mesh.SetUVs(0, uvs); mesh.SetUVs(1, corners); mesh.SetUVs(2, extras); mesh.SetUVs(3, feet); mesh.SetUVs(4, shades); mesh.SetUVs(5, numbers);
+        if (first == 0) mesh.SetTriangles(indices, 0, false); else { mesh.subMeshCount = 2; mesh.SetTriangles(indices, 0, first, 0, false); mesh.SetTriangles(indices, first, indices.Count - first, 1, false); }
+        mesh.bounds = bounds;   // the shader moves the corners: not the anchors' own box
     }
 
     private GameObject Holder(string name, Mesh mesh, Material material)
@@ -392,8 +421,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     {
         if (!chunks.TryGetValue(index, out var chunk)) return;
         EnsureMaterials(); if (solidMaterial == null) return;
-        solidMaterial.mainTexture = PNPlaceableLooks.Atlas; flatMaterial.mainTexture = PNPlaceableLooks.Atlas; fringeMaterial.mainTexture = PNPlaceableLooks.Atlas; shadowMaterial.mainTexture = PNPlaceableLooks.Atlas; footMaterial.mainTexture = PNPlaceableLooks.Atlas;   // one atlas per content session, shared by every world (SRP batcher friendly)
-        var bounds = ChunkBounds(index); decorCounted = 0;
+        decorCounted = 0;
         foreach (var flat in new[] { false, true })
         {
             Clear();
@@ -408,7 +436,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             ref GameObject holder = ref flat ? ref chunk.FlatObject : ref chunk.SolidObject;
             if (positions.Count == 0) { if (holder != null) holder.SetActive(false); if (mesh != null) mesh.Clear(); continue; }
             if (mesh == null) mesh = new Mesh { name = (flat ? "looks flat " : "looks ") + index, hideFlags = HideFlags.HideAndDontSave };
-            Fill(mesh, bounds);
+            Fill(mesh, reach.Box()); if (!flat) chunk.SolidReach = reach;
             if (holder == null) { holder = Holder((flat ? "looks flat " : "looks ") + index, mesh, flat ? flatMaterial : solidMaterial); if (flat) holder.GetComponent<MeshRenderer>().sortingOrder = PNGridWorldHost.GroundSortingOrder + 1; }   // transparents sort by order before queue: after the ground (-100), before puppets (0)
             else holder.SetActive(true);
             if (!flat) SetFoot(holder);
@@ -428,7 +456,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             AddQuad(placed, Shake(placed.Id));
         }
         if (looseMesh == null) looseMesh = new Mesh { name = "looks loose", hideFlags = HideFlags.HideAndDontSave };
-        Fill(looseMesh, new Bounds(new Vector3(data.Width * data.CellSize * .5f, 0, data.Depth * data.CellSize * .5f), new Vector3(data.Width * data.CellSize + 40, 80, data.Depth * data.CellSize + 40)));
+        Fill(looseMesh, reach.Box());
         if (looseObject == null) looseObject = Holder("looks loose", looseMesh, solidMaterial);
         SetFoot(looseObject); looseObject.SetActive(true);
     }
@@ -449,8 +477,11 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         Drawn = chunkOf.Count + Models.Drawn;
     }
 
+    private Vector2 lean;
     private void RebuildDirty()
     {
+        // the shadows lean another way now: they reach elsewhere, the meshes stay as they are
+        if (lean != PNDrawnShadows.Direction) { lean = PNDrawnShadows.Direction; foreach (var chunk in chunks.Values) if (chunk.Solid != null && chunk.Solid.vertexCount > 0) chunk.Solid.bounds = chunk.SolidReach.Box(); }
         if (dirty.Count == 0) return;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (var index in dirty) Rebuild(index);
@@ -458,15 +489,16 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         RebuildMilliseconds = clock.Elapsed.TotalMilliseconds;
     }
 
-    // One picture by hand in Edit Mode, where LateUpdate does not run: what changed is built and the models are queued for `camera`; nothing fades and nothing bobs.
+    // One picture by hand in Edit Mode, where LateUpdate does not run: what changed is built, the models are queued for `camera`, a picture's outline is shown; nothing fades and nothing bobs.
     public void DrawFor(Camera camera)
     {
         if (disposed || placements == null) return;
-        RebuildDirty();
+        PNPlaceableLooks.Keep(); RebuildDirty();
         float pitch = PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z);
         Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), 0f, 0f)); Shader.SetGlobalVector(FadeDepthId, Vector4.zero);
         PNDrawnShadows.SetGlobals(true); frameSet = -1;
         Models.Draw(camera);
+        if (outlined > 0) DrawOutline(); else HideOutline();
     }
 
     // Whom things fade for when no local actor is followed (a tool's view, the checks); null = the local world context's actor.
@@ -476,7 +508,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     private static void SetGlobals()
     {
         if (frameSet == Time.frameCount) return;
-        frameSet = Time.frameCount;
+        frameSet = Time.frameCount; PNPlaceableLooks.Keep();
         var camera = PNViewCamera.Current;
         float pitch = camera != null ? PNCameraFacing.PitchDegrees(camera.transform.forward.x, camera.transform.forward.y, camera.transform.forward.z) : 0f;
         Shader.SetGlobalVector(FacingId, new Vector4(Mathf.Cos(pitch * Mathf.Deg2Rad), Mathf.Sin(pitch * Mathf.Deg2Rad), Time.time, 0f));
@@ -505,7 +537,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         if (disposed) return; disposed = true;
         if (placements != null) { placements.Added -= OnAdded; placements.Removed -= OnRemoved; placements.Hit -= OnHit; placements.Reworked -= OnReworked; }
         if (data != null) data.DecorChanged -= OnDecor;
-        PNPlaceableLooks.Changed -= OnAtlas;
+        PNPlaceableLooks.Changed -= OnPictures;
         if (Models != null) { PNPlaceableModels.Changed -= Models.Reload; Models.Dispose(); }
         foreach (var chunk in chunks.Values)
         {

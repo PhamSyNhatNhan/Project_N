@@ -290,7 +290,7 @@ public sealed class PNInkStage : IDisposable
     {
         // every loaded look counts, not only the one shown: the loaders make them all
         var state = StateOf(side, Hub.Inks().Snapshot().Keys.OrderBy(x => x.ToString(), StringComparer.Ordinal));
-        if (state == (models ? modelState : pictureState) && (models ? PNPlaceableModels.Ready : PNPlaceableLooks.Ready && PNPlaceableLooks.Atlas != null)) return;
+        if (state == (models ? modelState : pictureState) && (models ? PNPlaceableModels.Ready : PNPlaceableLooks.Ready)) return;
         int detail = PNPlaceableLooks.DetailOverride; var tryOn = PNInks.TryOn;
         try
         {

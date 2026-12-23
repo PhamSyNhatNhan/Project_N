@@ -16,7 +16,7 @@ using UnityEngine.SceneManagement;
 //     `Puppets(dir)`    every registered appearance x (baked, live ink) x (no, dynamic, pre-baked overlap shadow), close up, a glow, the game scale; and how far a slowly moving puppet is from its
 //                       own supersampled picture (the aliasing of thin strokes, plan 2.1 V12).
 //     `Grounds(dir)`    PNGroundBakePreview into <dir>/ground.
-//     `Placeables(dir)` the atlas of the review pictures and a rendered frame of the review models (the pictures of PNPlaceablePlaceholderArt, scratch pack under <dir>).
+//     `Placeables(dir)` every picture of the review looks as it is kept and a rendered frame of the review models (the pictures of PNPlaceablePlaceholderArt, scratch pack under <dir>).
 //     `Compare(a, b)`   every PNG of `a` against the same name in `b`: pixels that differ, the largest step of one channel; the pictures over the limit are listed (allowed: one step on a few pixels).
 //     Frames are kept in G:\ProjectN_Camera\InkBaseline\<tag>.
 // VI: Ảnh mốc của mọi thay đổi về mực (IK0): con rối, nền, vật đặt 2D và 3D; chạy lại được và so từng điểm ảnh.
@@ -171,7 +171,7 @@ public static class PNInkBaseline
     {
         Idle(); directory = Path.Combine(directory, "placeables"); Directory.CreateDirectory(directory); string pack = Path.Combine(directory, "pack");
         var active = SceneManager.GetActiveScene(); bool dirty = active.isDirty; var report = new StringBuilder(); AssetBundle bundle = null; GameObject rootObject = null, cameraObject = null; RenderTexture screen = null; PNPlaceableModelView view = null;
-        PNPlaceablePlaceholderArt.WriteAll(pack, t => t.EncodeToPNG()); PNPlaceablePlaceholderModels.WriteGlb(pack); int detail = PNPlaceableLooks.DetailOverride;
+        PNPlaceablePlaceholderArt.WriteAll(pack, t => t.EncodeToPNG()); PNPlaceableLookReviewContent.WriteExtra(pack); PNPlaceablePlaceholderModels.WriteGlb(pack); int detail = PNPlaceableLooks.DetailOverride;
         try
         {
             var hub = Hub(true); PNVisualPacks.Set("review", pack);
@@ -180,8 +180,8 @@ public static class PNInkBaseline
             PNPlaceableLooks.Invalidate(); PNPlaceableModels.Invalidate(); PNPlaceableLooks.DetailOverride = 64;
             for (int i = 0; i < 500 && !PNPlaceableLooks.Prepare(hub, 50); i++) { }
             for (int i = 0; i < 500 && !PNPlaceableModels.Prepare(hub, null, 50); i++) { }
-            if (!PNPlaceableLooks.Ready || PNPlaceableLooks.Atlas == null || !PNPlaceableModels.Ready) throw new InvalidOperationException("the review looks are not ready");
-            File.WriteAllBytes(Path.Combine(directory, "atlas.png"), PNPlaceableLooks.Atlas.EncodeToPNG());
+            if (!PNPlaceableLooks.Ready || !PNPlaceableModels.Ready) throw new InvalidOperationException("the review looks are not ready");
+            PNLookBaseline.SavePictures(hub, directory);
             report.AppendLine("pictures " + PNPlaceableLooks.PictureCount + " (inked " + PNPlaceableLooks.InkedCount + "), broken " + PNPlaceableLooks.BrokenCount + "; models " + PNPlaceableModels.Count + ", broken " + PNPlaceableModels.BrokenCount + " (one of each is missing on purpose)");
 
             var data = new PNGridWorldData(new PNGridWorldDescriptor(64, 64, .5f, "project_n:ink_baseline", 7), new[] { "project_n:grass" });

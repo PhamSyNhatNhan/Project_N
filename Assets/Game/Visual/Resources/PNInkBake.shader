@@ -103,5 +103,47 @@ Shader "Hidden/PN/VisualInkBake"
             }
             ENDCG
         }
+        // A window of a picture drawn larger, for baking it tile by tile (PNInkBake.Window; Docs/PlaceablePagesPlan.md 4.8). _Canvas: x, y = where the window begins in the large picture with its border;
+        // z = how many times larger; w = the border. _Size: the window. Bilinear by hand between the source's texels, clear outside it.
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex PNBakeVertex
+            #pragma fragment window
+            #pragma target 3.5
+            #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
+            Texture2D _MainTex; float4 _MainTex_TexelSize; float4 _Canvas, _Size;
+            float4 at(int2 texel) { int2 size = int2(_MainTex_TexelSize.zw); return all(texel >= 0) && all(texel < size) ? _MainTex.Load(int3(texel, 0)) : float4(0, 0, 0, 0); }
+            float4 window(PNBakeVarying input) : SV_Target
+            {
+                float2 p = (floor(input.uv * _Size.xy) + _Canvas.xy - _Canvas.w + .5) / _Canvas.z - .5; int2 corner = int2(floor(p)); float2 f = p - corner;
+                return lerp(lerp(at(corner), at(corner + int2(1, 0)), f.x), lerp(at(corner + int2(0, 1)), at(corner + int2(1, 1)), f.x), f.y);
+            }
+            ENDCG
+        }
+        // Colour bleed (PNInkBake.Bleed): a clear texel takes the colour of the drawn ones around it (5 x 5, the nearer the more), its alpha stays 0, so filtering at an edge does not pull in black.
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex PNBakeVertex
+            #pragma fragment bleed
+            #pragma target 3.5
+            #include "UnityCG.cginc"
+            #include "PNBakeVertex.hlsl"
+            Texture2D _MainTex; float4 _MainTex_TexelSize;
+            float4 bleed(PNBakeVarying input) : SV_Target
+            {
+                int2 texel = int2(input.uv * _MainTex_TexelSize.zw), most = int2(_MainTex_TexelSize.zw) - 1; float4 c = _MainTex.Load(int3(texel, 0));
+                if (c.a > 0) return c;
+                float4 sum = 0;
+                for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++)
+                {
+                    float4 n = _MainTex.Load(int3(clamp(texel + int2(x, y), 0, most), 0)); float weight = n.a > 0 ? 1.0 / (x * x + y * y) : 0; sum += float4(n.rgb * weight, weight);
+                }
+                return float4(sum.w > 0 ? sum.rgb / sum.w : 0, 0);
+            }
+            ENDCG
+        }
     }
 }
