@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_one_shot", "tags": ["project_n:weapon"], "maxStack": 1, "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:test_one_shot_moveset", "modifiers": [{"statId": "project_n:attack_power", "value": 40}]}}]}
+      ]
+    }
+  }
+}

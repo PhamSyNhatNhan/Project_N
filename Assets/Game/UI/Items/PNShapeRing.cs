@@ -6,7 +6,7 @@ using UnityEngine.UIElements;
 
 // EN: The shape hammer's ring (Docs/PlaceablePlan.md 3.8, PL6): while the right button is held, the choices of the aimed ground (its one-cell shapes, each variant, then "automatic") stand in a
 //     circle around the pointer; the one in the pointer's direction is lit and releasing the button picks it (released near the centre picks nothing). No block backdrop: a thin circle and the
-//     shapes only, each drawn from its polygons. The choice the layer has now is marked. Drawing only; PNBagView sends the command.
+//     shapes only, each drawn from its polygons. The choice the layer has now is marked. Drawing only; PNHandShapeBehavior opens it and uses what is lit.
 // VI: Vòng chọn hình của búa: giữ chuột phải, các hình quanh con trỏ, hướng con trỏ sáng lên, thả ra là chọn. Không nền khối: một vòng mảnh và các hình.
 internal sealed class PNShapeRing : VisualElement
 {
@@ -15,6 +15,7 @@ internal sealed class PNShapeRing : VisualElement
     public float Radius => Mathf.Max(MinRadius, choices.Count * (Item + Gap) / (2 * Mathf.PI));
     private readonly List<(PNGroundShape Shape, int Variant)> choices = new List<(PNGroundShape, int)>();
     private Vector2 centre;
+    public Vector2 Centre => centre;
     public int Current { get; private set; } = -1;
     public int Lit { get; private set; } = -1;
     public int Count => choices.Count;

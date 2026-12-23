@@ -182,7 +182,8 @@ namespace ProjectN.Coop.Tests
 
             // F: a share-each table rolls one private share for each person in the world (only the client here)
             int before = list.Count;
-            int rolled = drops.Roll(grid, EveId.Parse("project_n:loot.test_each"), at + new Vector3(-6, 0, 0), null);
+            // Far from the crate of G, which counts what lies within 1.5 m of it.
+            int rolled = drops.Roll(grid, EveId.Parse("project_n:loot.test_each"), at + new Vector3(0, 0, 6), null);
             var shares = list.All.Where(d => d.Private).ToList();
             Verdict("F: a share-each table gives a private share to the person in the world", rolled == 1 && shares.Count == 1 && shares[0].Owner == c1, rolled + " " + Describe(list.All));
             Mark("F");

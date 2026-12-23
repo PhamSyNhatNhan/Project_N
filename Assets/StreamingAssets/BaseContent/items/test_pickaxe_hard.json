@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_pickaxe_hard", "icon": "PNItemIcons/test_pickaxe_hard", "tags": ["project_n:weapon"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:tool_moveset"}}, {"part": "project_n:tool", "data": {"types": [{"id": "project_n:pickaxe", "power": 60}], "amount": 20, "interval": 0.35, "reach": 4, "damage": 30}}]}
+      ]
+    }
+  }
+}

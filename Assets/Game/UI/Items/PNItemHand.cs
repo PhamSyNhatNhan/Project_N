@@ -6,21 +6,17 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// EN: What this machine's player does with the selected item (Docs/ItemFoundationPlan.md 5.1, IT4b; Docs/PlaceablePlan.md 3.5, PL5): the input of the bag (its own actions, the shared PlayerControls
-//     asset is not touched), where a placement goes, its preview, and the use command. It only asks; the host decides with the same rules.
-//     Where: the pointer (or, for a pad or a finger, a point in front of the character) through PNPlaceAim: a thing on cells is centred on it (PNPlacementOrigin), a small thing snaps to 12.5 cm
-//     (Shift: free), a hanging thing goes on the nearest wall face, a ground fills its 2 m ground cell. The direction (R, PNPlaceTurns) and the picture style (random, T for the next) are this
-//     machine's choice and travel in the command; the style is drawn again after each placement and when another item is picked (plan decisions 12, 16).
-//     Preview: the footprint outline, the thing's own picture see-through at that spot or its 3D model (PNPlaceableLookView.ShowGhost), white when the rules allow it and red
-//     with the reason code (`Reason`) when not; reach is measured to the turned footprint.
-// VI: Người chơi máy này làm gì với món đang chọn: phím, chỗ đặt (dưới chuột hoặc trước mặt), hình xem trước kèm lý do, và lệnh dùng mang hướng, kiểu, vị trí mịn. Chỉ xin; máy chủ quyết.
+// EN: The bag's own input (its own actions; the hand buttons are the skill's, PNSandboxSkill), and the preview of what the item in the hand would do (Docs/ItemFoundationPlan.md 5.1, Docs/PlaceablePlan.md 3.5):
+//     the footprint outline and the thing's own picture see-through at that spot or its 3D model (PNPlaceableLookView.ShowGhost), white when the rules allow it and red with the reason code (`Reason`) when
+//     not. Where that is, and what the button will do, is one calculation (PNHandPlacing.Aim); this only draws it.
+// VI: Phím riêng của túi và hình xem trước của món trên tay: khung dấu chân, hình mờ, lý do khi không đặt được. Đặt ở đâu do PNHandPlacing tính; ở đây chỉ vẽ.
 internal sealed class PNItemInput : IDisposable
 {
     public readonly InputAction Bag = new InputAction("Bag", InputActionType.Button);
     public readonly InputAction Close = new InputAction("BagClose", InputActionType.Button);
-    public readonly InputAction Click = new InputAction("ItemClick", InputActionType.Button);
-    public readonly InputAction PadUse = new InputAction("ItemUse", InputActionType.Button);
+    // In the world the west button drops one (the triggers belong to the hand buttons); on the open bag, where west splits, the left trigger throws.
     public readonly InputAction PadDrop = new InputAction("ItemDrop", InputActionType.Button);
+    public readonly InputAction PadThrow = new InputAction("BagThrow", InputActionType.Button);
     public readonly InputAction PadPrevious = new InputAction("ItemPrevious", InputActionType.Button);
     public readonly InputAction PadNext = new InputAction("ItemNext", InputActionType.Button);
     public readonly InputAction Sort = new InputAction("BagSort", InputActionType.Button);
@@ -32,12 +28,11 @@ internal sealed class PNItemInput : IDisposable
     {
         Bag.AddBinding("<Keyboard>/b"); Bag.AddBinding("<Gamepad>/select");
         Close.AddBinding("<Keyboard>/escape"); Close.AddBinding("<Gamepad>/buttonEast");
-        Click.AddBinding("<Mouse>/leftButton");
-        PadUse.AddBinding("<Gamepad>/rightTrigger"); PadDrop.AddBinding("<Gamepad>/leftTrigger");
+        PadDrop.AddBinding("<Gamepad>/buttonWest"); PadThrow.AddBinding("<Gamepad>/leftTrigger");
         PadPrevious.AddBinding("<Gamepad>/leftShoulder"); PadNext.AddBinding("<Gamepad>/rightShoulder");
         Sort.AddBinding("<Keyboard>/r");
         Turn.AddBinding("<Keyboard>/r"); Style.AddBinding("<Keyboard>/t");
-        all = new[] { Bag, Close, Click, PadUse, PadDrop, PadPrevious, PadNext, Sort, Turn, Style };
+        all = new[] { Bag, Close, PadDrop, PadThrow, PadPrevious, PadNext, Sort, Turn, Style };
         foreach (var action in all) action.Enable();
     }
     // The quick slot whose number key (1..9, 0) went down this frame, or -1.
@@ -62,156 +57,34 @@ internal sealed class PNItemInput : IDisposable
 
 internal sealed class PNItemHand : IDisposable
 {
-    public enum Kind { None, Thing, Small, Hang, Ground, Hammer }
     private readonly PNCellFrame outline = new PNCellFrame("PN placement outline");
-    private Vector3 lastPosition;
-    private Vector3 facing = Vector3.back;
-    private EveEntityLoader lastActor;
     private PNPlaceableLookView ghostView;
-    private EveId lastItem;
-    public Kind Aiming { get; private set; }
-    // The aimed spot as a request without its slot (the bag fills it in), its cells, whether the rules allow it, and the reason code when they do not.
-    public PNPlaceRequest? Aimed { get; private set; }
-    public PNGridRegion AimedRegion { get; private set; }
-    public bool AimedAllowed { get; private set; }
-    public string Reason { get; private set; }
-    // Where the preview stands (world position), for the phone's buttons and the reason text.
+    // What the hand would do now, or null when it places nothing (or nothing is there to aim at).
+    public PNHandSpot Spot { get; private set; }
+    public PNPlaceRequest? Aimed => Spot?.Request;
+    public bool AimedAllowed => Spot != null && Spot.Allowed;
+    public string Reason => Spot?.Reason;
+    // Where the preview stands (world position), for the reason text.
     public Vector3? PreviewPoint { get; private set; }
-    public int Direction { get; private set; }
-    public int Style { get; private set; }
     // Evidence for checks: whether a see-through picture is shown.
     public bool GhostShown { get; private set; }
-    // Whether R / T change anything for the aimed thing (the phone shows only the buttons that do).
-    public bool CanTurn { get; private set; }
-    public bool CanRestyle { get; private set; }
-    // PL6, the shape hammer: the choices for the aimed layer (PNItemPlacing.HammerChoices, "automatic" last) and the one it has now; a click gives the next one (Shift: the previous).
-    public IReadOnlyList<(string Shape, int Variant)> HammerChoices => hammerChoices;
-    private readonly List<(string Shape, int Variant)> hammerChoices = new List<(string, int)>();
-    public int HammerCurrent { get; private set; } = -1;
 
-    // Remembers which way the character last went, for "the spot in front".
-    public void Track(EveEntityLoader actor)
+    public void Update(PNPlayerSkill skill)
     {
-        if (actor == null) { lastActor = null; return; }
-        var at = actor.transform.position;
-        if (!ReferenceEquals(actor, lastActor)) { lastActor = actor; lastPosition = at; return; }
-        var moved = at - lastPosition; moved.y = 0;
-        if (moved.sqrMagnitude > .0004f) { facing = moved.normalized; lastPosition = at; }
-    }
-
-    public static PNTimedItemPart PlacePart(PNItemEntry entry)
-    {
-        if (entry == null) return null;
-        foreach (var part in entry.Parts) if (part.Value is PNPlaceObjectItemPart || part.Value is PNPlaceGroundItemPart || part.Value is PNShapeHammerItemPart) return (PNTimedItemPart)part.Value;
-        return null;
-    }
-    private static PNPlaceableDefinition DefinitionOf(EveRegistryHub hub, PNTimedItemPart part)
-        => part is PNPlaceObjectItemPart thing ? hub.Instances().GetEffectiveKind<PNPlaceableDefinition>(thing.Placeable) : null;
-
-    // A new item in the hand: direction 0 (the first one its look allows) and a random style.
-    private void Picked(EveRegistryHub hub, PNItemEntry entry)
-    {
-        var id = entry?.Identity ?? default;
-        if (id.Equals(lastItem)) return;
-        lastItem = id; Direction = 0;
-        var definition = entry == null ? null : DefinitionOf(hub, PlacePart(entry));
-        Style = definition == null ? 0 : UnityEngine.Random.Range(0, PNPlaceTurns.Styles(definition.Settings));
-    }
-    // R: the next direction the thing's look allows.
-    public void Turn(EveEntityLoader actor, PNItemEntry entry)
-    {
-        var definition = actor == null ? null : DefinitionOf(actor.LoadContext.Identity.World.Session.Registry, PlacePart(entry));
-        if (definition != null) Direction = PNPlaceTurns.Next(definition.Settings, Direction);
-    }
-    // T: the next picture style.
-    public void NextStyle(EveEntityLoader actor, PNItemEntry entry)
-    {
-        var definition = actor == null ? null : DefinitionOf(actor.LoadContext.Identity.World.Session.Registry, PlacePart(entry));
-        if (definition != null) Style = (Style + 1) % PNPlaceTurns.Styles(definition.Settings);
-    }
-    // After a placement was asked for: another random style (plan decision 12).
-    public void Placed(EveEntityLoader actor, PNItemEntry entry)
-    {
-        var definition = actor == null ? null : DefinitionOf(actor.LoadContext.Identity.World.Session.Registry, PlacePart(entry));
-        if (definition != null) Style = UnityEngine.Random.Range(0, PNPlaceTurns.Styles(definition.Settings));
-    }
-
-    // Aims and shows the preview. `mouse`: the pointer's screen position, or null for the spot in front of the character. `free`: Shift (no snap). Hides everything when nothing is placed.
-    public void Update(EveEntityLoader actor, PNItemEntry entry, Vector2? mouse, bool free)
-    {
-        Aiming = Kind.None; Aimed = null; AimedAllowed = false; Reason = null; PreviewPoint = null; CanTurn = CanRestyle = false; hammerChoices.Clear(); HammerCurrent = -1;
-        var part = PlacePart(entry);
-        var controller = part == null || actor == null ? null : PNGridWorldController.Find(actor.LoadContext.Identity.World);
-        if (controller == null) { Hide(); return; }
-        var hub = actor.LoadContext.Identity.World.Session.Registry;
-        Picked(hub, entry);
-        var data = controller.Data; var origin = controller.Host.transform.position;
-        Vector3 point;
-        if (mouse.HasValue)
-        {
-            var camera = PNViewCamera.Current != null ? PNViewCamera.Current : Camera.main;
-            if (camera == null) { Hide(); return; }
-            var ray = camera.ScreenPointToRay(mouse.Value);
-            if (!new Plane(Vector3.up, origin).Raycast(ray, out float distance)) { Hide(); return; }
-            point = ray.GetPoint(distance);
-        }
-        else point = actor.transform.position + facing * Mathf.Max(1.2f, data.CellSize * 2.5f);
-        var local = point - origin; var body = actor.transform.position - origin;
-        PNPlacedObject ghost = null; PNGridRegion region; string code;
-        if (part is PNPlaceGroundItemPart ground)
-        {
-            int x = Mathf.FloorToInt(local.x / data.CellSize), z = Mathf.FloorToInt(local.z / data.CellSize);
-            if (!data.InBounds(x, z)) { Hide(); return; }
-            Aiming = Kind.Ground; region = PNItemPlacing.GroundCell(data, x, z); Aimed = new PNPlaceRequest(0, x, z, plain: free);   // PL6: Shift puts the ground down without rounding it
-            code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, ground.Reach) ? PNRefusalCodes.TooFar
-                : PNItemPlacing.CanPlaceGround(hub, data, ground.Ground, x, z, out _, out var why) ? null : why;
-        }
-        else if (part is PNShapeHammerItemPart hammer)
-        {
-            int x = Mathf.FloorToInt(local.x / data.CellSize), z = Mathf.FloorToInt(local.z / data.CellSize);
-            if (!data.InBounds(x, z)) { Hide(); return; }
-            Aiming = Kind.Hammer; region = PNItemPlacing.GroundCell(data, x, z);
-            int gx = x / data.GroundFactor, gz = z / data.GroundFactor, top = data.LayerCount(gx, gz) - 1;
-            if (top >= 1)
-            {
-                var now = data.Layer(gx, gz, top);
-                hammerChoices.AddRange(PNItemPlacing.HammerChoices(hub, hub.Grounds().TryGet(EveId.Parse(data.Palette[now.Material]), out var material) ? material : null));
-                HammerCurrent = now.Held && !now.InCluster ? hammerChoices.IndexOf((data.Shapes[now.Shape].Id, data.EffectiveVariant(gx, gz, top))) : -1;
-                if (HammerCurrent < 0) HammerCurrent = hammerChoices.Count - 1;
-            }
-            var next = hammerChoices.Count > 1 ? hammerChoices[((HammerCurrent + (free ? -1 : 1)) % hammerChoices.Count + hammerChoices.Count) % hammerChoices.Count] : (PNItemPlacing.AutomaticShape, 0);
-            Aimed = new PNPlaceRequest(0, x, z, shape: next.Item1, variant: next.Item2);
-            code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, hammer.Reach) ? PNRefusalCodes.TooFar
-                : PNItemPlacing.CanHammer(hub, data, x, z, next.Item1, next.Item2, out _, out var why) ? null : why;
-        }
-        else
-        {
-            var thing = (PNPlaceObjectItemPart)part; var definition = DefinitionOf(hub, part);
-            if (definition == null) { Hide(); return; }
-            var settings = definition.Settings;
-            if (!PNPlaceTurns.Allows(settings, Direction)) Direction = 0;
-            if (Style >= PNPlaceTurns.Styles(settings)) Style = 0;
-            CanTurn = settings.Tier != PNPlaceTier.Hang && PNPlaceTurns.Next(settings, Direction) != Direction; CanRestyle = PNPlaceTurns.Styles(settings) > 1;
-            // PL10: the same aim as the map tool's (PNPlaceAim.Thing)
-            var aim = PNPlaceAim.Thing(data, controller.Placements, definition, local.x, local.z, Direction, Style, free);
-            if (aim.Kind == PNAimKind.None) { Hide(); return; }
-            Direction = aim.Direction; region = aim.Region; ghost = aim.Ghost; var check = aim.Check;
-            Aiming = aim.Kind == PNAimKind.Hang ? Kind.Hang : aim.Kind == PNAimKind.Small ? Kind.Small : Kind.Thing;
-            Aimed = aim.Fine.HasValue ? new PNPlaceRequest(0, aim.X, aim.Z, aim.Direction, Style, aim.Fine.Value.X, aim.Fine.Value.Z) : new PNPlaceRequest(0, aim.X, aim.Z, aim.Direction, Style);
-            code = !PNItemPlacing.InReach(data.CellSize, body.x, body.z, region, thing.Reach) ? PNRefusalCodes.TooFar : check.Ok ? null : check.Code;
-        }
-        AimedRegion = region; AimedAllowed = code == null; Reason = code;
-        DrawOutline(controller, data, region, ghost);
-        var looks = controller.Looks;
+        Spot = skill == null || !skill.IsReady ? null : PNHandPlacing.Aim(skill);
+        if (Spot == null) { Hide(); return; }
+        var data = Spot.World.Data; var region = Spot.Region;
+        DrawOutline(Spot.World, data, region, Spot.Ghost);
+        var looks = Spot.World.Looks;
         if (!ReferenceEquals(looks, ghostView) && ghostView != null) ghostView.ShowGhost(null, default);
         ghostView = looks;
-        GhostShown = looks != null && looks.ShowGhost(ghost, AimedAllowed ? new Color(1f, 1f, 1f, .62f) : new Color(1f, .42f, .38f, .62f));
-        PreviewPoint = origin + new Vector3((region.X0 + region.X1 + 1) * .5f * data.CellSize, 0, (region.Z0 + region.Z1 + 1) * .5f * data.CellSize);
+        GhostShown = looks != null && looks.ShowGhost(Spot.Ghost, AimedAllowed ? new Color(1f, 1f, 1f, .62f) : new Color(1f, .42f, .38f, .62f));
+        PreviewPoint = Spot.World.Host.transform.position + new Vector3((region.X0 + region.X1 + 1) * .5f * data.CellSize, 0, (region.Z0 + region.Z1 + 1) * .5f * data.CellSize);
     }
 
     public void Hide()
     {
-        Aiming = Kind.None; Aimed = null; AimedAllowed = false; Reason = null; PreviewPoint = null; GhostShown = false;
+        Spot = null; PreviewPoint = null; GhostShown = false;
         outline.Hide();
         if (ghostView != null) ghostView.ShowGhost(null, default);
     }
@@ -229,13 +102,8 @@ internal sealed class PNItemHand : IDisposable
         outline.Show(controller.Host.transform.position, x0, z0, x1, z1, AimedAllowed);
     }
 
-    // The use command; `request` carries the aimed spot of a placement (null for a use that aims at nothing).
-    public static void Use(PNGameSession game, int slot, PNPlaceRequest? request)
-    {
-        var r = request ?? new PNPlaceRequest(slot);
-        var payload = new PNPlaceRequest(slot, r.X, r.Z, r.Direction, r.Style, r.Px, r.Pz, r.Plain, r.Shape, r.Variant).ToJson();
-        game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, payload);
-    }
+    // Drinks or puts on what stands in a slot of the bag, whatever is held (PNItemUseService.Use).
+    public static void Use(PNGameSession game, int slot) => game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new JObject { ["slot"] = slot });
 
     public void Dispose()
     {

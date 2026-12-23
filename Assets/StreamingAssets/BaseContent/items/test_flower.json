@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_flower", "maxStack": 99, "tags": ["project_n:material"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_flower", "cooldown": 0.1}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_flower", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.12}, "tier": "floor", "decor": true, "health": 1, "look": {"pictures": ["things/test_flower.png"], "size": [0.45, 0.45]}, "loot": "self", "pickup": {}}}
+      ]
+    }
+  }
+}

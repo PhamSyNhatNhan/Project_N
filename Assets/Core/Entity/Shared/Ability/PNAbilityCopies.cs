@@ -82,16 +82,51 @@ public sealed partial class PNAbilityCollection
     private void DropPutAway(Func<PNAbility, bool> which)
     { foreach (var ability in putAway.Values.Where(which).ToArray()) { putAway.Remove(ability.Handle); ability.Detach(); } }
 
+    // The owner's machine changed hands ahead of the authority (PNSkillOwnerView.ExpectHold): these are the copies in use here, by Ability, until an image answers the swap. An image written before it still names
+    // the old copy: its numbers go to that one, which lies put away here. Null: the image says again which copy is in use.
+    private IReadOnlyDictionary<EveId, string> expectedCopies;
+    public void ExpectCopies(IReadOnlyDictionary<EveId, string> copies)
+    {
+        if (copies == null || disposed) { expectedCopies = null; return; }
+        if (!IsReplica) throw new InvalidOperationException("Only a replica goes ahead of the authority's image.");
+        expectedCopies = copies;
+        Batch(() => { foreach (var definition in definitions.Values.Where(d => d.Scope == PNBuffInstanceScope.Source).ToArray()) SwitchCopy(definition, ExpectedCopy(definition)); });
+        // A copy this machine never saw starts full; the guesses under way know nothing of it yet.
+        if (predictionTruth != null) foreach (var ability in instances.Values) if (!predictionTruth.ContainsKey(ability)) predictionTruth.Add(ability, ability.CaptureReplica(0));
+    }
+    private string ExpectedCopy(PNAbilityDefinition definition) => expectedCopies.TryGetValue(definition.Id, out var source) ? RequireSource(source) : null;
+    // The authority has just marked the item this machine already holds: the stand-in becomes that copy, with what was spent of it.
+    public void NameCopies(string source)
+    {
+        if (disposed || !IsReplica) return; RequireSource(source);
+        foreach (var ability in instances.Values)
+            if (ability.Definition.Scope == PNBuffInstanceScope.Source && ability.Source.Length == 0 && !putAway.Values.Any(a => a.Id == ability.Id && a.Source == source)) ability.Source = source;
+    }
+    // What the image being applied has given numbers for.
+    private readonly HashSet<PNAbility> answered = new HashSet<PNAbility>();
+    // The image still names the copy that was in use before: its numbers belong to that one.
+    private PNAbility CopyAhead(PNAbilityReplicaItem item)
+    {
+        if (expectedCopies == null || item.Source.Length == 0 || !definitions.TryGetValue(item.Id, out var definition) || definition.Scope != PNBuffInstanceScope.Source) return null;
+        var there = putAway.Values.FirstOrDefault(a => a.Id == item.Id && a.Source == item.Source);
+        if (there != null || item.Amount >= item.Maximum) return there;
+        // Spent on the authority without a guess here, so it was full and forgotten when it was put away.
+        there = Create(definition, false, item.Source); var seen = there.Snapshot(); instances.Remove(there.Handle); putAway.Add(there.Handle, there);
+        Notify(new PNAbilityChange(PNAbilityChangeReason.Removed, seen, null)); return there;
+    }
+
     // A replica composing guesses: what it knows of the copies its new image does not hold. A guess the authority accepted (its cast is in the image) becomes part of it, one still under way does not.
     private readonly List<PNAbilityPredictionScope.Write> accepted = new List<PNAbilityPredictionScope.Write>();
     private Dictionary<PNAbility, PNAbilityReplicaItem> PutAwayTruth()
     {
-        var result = new Dictionary<PNAbility, PNAbilityReplicaItem>(); if (putAway.Count == 0) return result;
-        foreach (var ability in putAway.Values)
+        var result = new Dictionary<PNAbility, PNAbilityReplicaItem>(); if (putAway.Count == 0 && expectedCopies == null) return result;
+        foreach (var ability in answered) if (IsPutAway(ability)) result[ability] = ability.CaptureReplica(0);
+        // Also what is in use here, when this machine is ahead and the image does not know it yet.
+        foreach (var ability in putAway.Values.Concat(expectedCopies == null ? Enumerable.Empty<PNAbility>() : instances.Values).Where(a => !answered.Contains(a)))
             result[ability] = predictionTruth != null && predictionTruth.TryGetValue(ability, out var was) ? AgedTruth(ability, was) : ability.CaptureReplica(0);
         var written = new HashSet<PNAbility>();
         foreach (var write in accepted.OrderBy(w => w.Order))
-            if (result.TryGetValue(write.Ability, out var at))
+            if (!answered.Contains(write.Ability) && result.TryGetValue(write.Ability, out var at))
                 result[write.Ability] = PNAbilityReplicaProjection.Overlay(at, write.Before, write.After, write.Ability.Definition,
                     ClockValues.Since(write.At, write.Ability.Definition.Clock), written.Add(write.Ability));
         return result;

@@ -33,7 +33,7 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         public readonly long Key; public readonly string Reason;
         public Refusal(long key, string reason) { Key = key; Reason = reason; }
     }
-    private sealed class Pending { public long Key; public EveId Slot; public PNSkillInputEvent Input; public double Waited; public bool Guessed; }
+    private sealed class Pending { public long Key; public EveId Slot; public PNSkillInputEvent Input; public double Waited; public bool Guessed, OwnerBusy; public EveId Awaits; public bool Repeats => Input.Phase == PNSkillInputPhase.Performed && Input.Interaction == PNSkillInteraction.Repeat; }
 
     private sealed class Channel : IPNSyncStateSource, IPNSyncStateSink
     {
@@ -132,10 +132,12 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         var payload = new JObject { ["k"] = ++nextKey, ["s"] = slot.ToString(), ["p"] = (int)input.Phase, ["i"] = (int)input.Interaction, ["f"] = profile.ToString() };
         // G7: the guess runs BEFORE the input is sent, so a decision it makes (`Choose`) reaches the authority ahead of the input and is waiting when the authority casts (an instant cast ends inside the input's own
         // dispatch). Hits it reports are held and follow the input (the authority takes a hit only for a cast it has seen).
-        holdingHits = true; heldHits.Clear(); guessedNow = false;
+        holdingHits = true; heldHits.Clear(); guessedNow = ranHere = false; bool wasBusy = skill != null && skill.IsBindingBusy;
         try { Predict(slot, input, nextKey, predict); } finally { holdingHits = false; }
         // Plan 4.4a (item 6): the authority learns that this machine guessed the cast, so its real projectiles leave target hits to this machine's reports; no "g" and the host sweeps for targets itself.
-        if (guessedNow) payload["g"] = 1;
+        if (guessedNow) { payload["g"] = 1; if (wasBusy && input.Phase == PNSkillInputPhase.Started) payload["b"] = 1; }
+        // A held button repeats many times during one stroke. This one came while the stroke still ran here: the authority, whose own copy may have ended a frame earlier, must not begin the next one from it (Pump).
+        else if (ranHere && input.Phase == PNSkillInputPhase.Performed && input.Interaction == PNSkillInteraction.Repeat && skill != null && skill.IsBindingBusy) payload["b"] = 1;
         bool sent = sync.Send(target, Command, payload);
         if (sent) foreach (var held in heldHits) SendHitReport(PNHitReport.DealtByCast(held.Key, held.Step), new[] { held.Target });
         heldHits.Clear();
@@ -157,13 +159,13 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         }
         else if (input.Phase == PNSkillInputPhase.Canceled && openPress.TryGetValue(slot, out var startKey) && presses.TryGetValue(startKey, out var open)) { open.Release = key; open.Stamp = Time.unscaledTime; openPress.Remove(slot); }
         if (run == null || !GuessEnabled || PredictionPaused && !IgnorePause && input.Phase != PNSkillInputPhase.Canceled) return;
-        dispatchSlot = slot;
+        dispatchSlot = slot; ranHere = true;
         if (skill != null) skill.PendingCastKey = key;
         try { run(); } finally { dispatchSlot = default; if (skill != null) skill.PendingCastKey = 0; }
     }
 
     // A guessed cast began (during an input's dispatch, or by itself: the next stroke of a held Repeat). It belongs to the press of the slot being dispatched, else to the press that began the last guess.
-    private bool guessedNow;
+    private bool guessedNow, ranHere;
     private void OnPredictedCast(PNSkillInvocation cast)
     {
         guessedNow = true;
@@ -196,13 +198,17 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         long key = (long)Required(payload, "k"); var slot = EveId.Parse((string)payload["s"]);
         int phase = (int)Required(payload, "p"), interaction = (int)Required(payload, "i"); var profile = EveId.Parse((string)payload["f"]);
         if (key > highestKey) highestKey = key;
-        if (key <= 0 || phase < 0 || phase > 2 || interaction < 0 || interaction > 3 || !PNSkillSlots.Player.Contains(slot)) throw new FormatException("Skill input.");
+        if (key <= 0 || phase < 0 || phase > 2 || interaction < 0 || interaction > 3 || !PNSkillSlots.Player.Contains(slot) && !sync.Session.Registry.HandButtons().TryGet(slot, out _)) throw new FormatException("Skill input.");
+        // A slot that exists but is not this body's (a press of the body the player had a moment ago) is refused below like any press whose binding changed.
         if (GetComponent<PNStat>()?.IsDead == true) { Refuse(key, "dead"); return; }
-        if (skill.Bindings == null || !skill.Bindings.TryGet(slot, out var current) || current != profile) { Refuse(key, "binding"); return; }
+        // The owner's machine already holds the next thing (PNSkillOwnerView.ExpectHold) while the last strike of the old one still runs here: its press waits for the hand to change (Pump).
+        bool early = !Bound(slot, profile) && skill is PNSandboxSkill hand && hand.SwapPending;
+        if (!Bound(slot, profile) && !early) { Refuse(key, "binding"); return; }
         if (queue.Count >= QueueLimit) { Refuse(key, "queue"); return; }
-        queue.Add(new Pending { Key = key, Slot = slot, Input = new PNSkillInputEvent((PNSkillInputPhase)phase, (PNSkillInteraction)interaction), Guessed = payload["g"] != null && (int)payload["g"] == 1 });
+        queue.Add(new Pending { Key = key, Slot = slot, Awaits = early ? profile : default, Input = new PNSkillInputEvent((PNSkillInputPhase)phase, (PNSkillInteraction)interaction), Guessed = payload["g"] != null && (int)payload["g"] == 1, OwnerBusy = payload["b"] != null && (int)payload["b"] == 1 });
         Pump(0);
     }
+    private bool Bound(EveId slot, EveId profile) => skill.Bindings != null && skill.Bindings.TryGet(slot, out var current) && current == profile;
     // ---- client: what the guessed cast reports ----
     // G6c: the framework names the cast (`PNSkillInvocation.CastKey`); the report travels under it.
     private bool holdingHits; private readonly List<(long Key, int Step, EveEntityId Target)> heldHits = new List<(long, int, EveEntityId)>();
@@ -368,6 +374,11 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
             if (decisions[i].Key == castKey && decisions[i].Point == point) { value = decisions[i].Value; decisions.RemoveAt(i); DecisionsTaken++; return true; }
         value = null; return false;
     }
+    public bool TryPeek(long castKey, string point, out JToken value)
+    {
+        foreach (var decision in decisions) if (decision.Key == castKey && decision.Point == point) { value = decision.Value; return true; }
+        value = null; return false;
+    }
     public void ExpireDecisions(double delta)
     {
         for (int i = decisions.Count - 1; i >= 0; i--) { decisions[i].Age += delta; if (decisions[i].Age > DecisionSeconds) { decisions.RemoveAt(i); DecisionsExpired++; } }
@@ -442,12 +453,25 @@ public sealed class PNSkillRemoteInput : MonoBehaviour, IPNSyncEntityListener, I
         {
             var head = queue[0]; bool ok;
             if (!sync.IsAuthority || skill == null) { queue.Clear(); return; }
+            if (head.Awaits.IsValid && !Bound(head.Slot, head.Awaits))
+            {
+                bool press = head.Input.Phase == PNSkillInputPhase.Started;
+                if (press && skill is PNSandboxSkill { SwapPending: true } && head.Waited < QueueSeconds) return;
+                if (press) Refuse(head.Key, "binding"); queue.RemoveAt(0); continue;
+            }
             // A press the owner's copy began a cast with: that machine was free. While another slot's cast still runs here (this machine is a little behind) the press waits for it instead of being used up
-            // with nothing begun. The shared Dash is not held: it cuts casts.
-            if (head.Guessed && head.Input.Phase != PNSkillInputPhase.Canceled && head.Slot != PNSkillSlots.Dash && head.Waited < QueueSeconds && skill.IsBusyWithOtherSlot(head.Slot)) return;
+            // with nothing begun. So does the next press of the same button, unless it cut or followed a cast that still ran there (`b`): quick clicks each get their cast. A button that cuts its own cast now
+            // (CutsOwnCast: Gura in the recovery of a strike) is not made to wait: every bit this machine is later makes the owner's step arrive before its strike allows one here, and the body is put back.
+            // The shared Dash is not held: it cuts casts.
+            if (head.Guessed && head.Input.Phase != PNSkillInputPhase.Canceled && head.Slot != PNSkillSlots.Dash && head.Waited < QueueSeconds
+                && (skill.IsBusyWithOtherSlot(head.Slot) || head.Input.Phase == PNSkillInputPhase.Started && !head.OwnerBusy && skill.IsBindingBusy && !skill.CutsOwnCast(head.Slot))) return;
+            // The strokes of a held button follow the owner's machine, which chose where each one goes. A repeat that found its stroke still running there begins none here, and one that began a stroke there is
+            // tried again until the stroke that still runs here is over. Without this the authority began strokes nobody had aimed and was busy when the aimed one came.
+            if (head.OwnerBusy && head.Repeats && !skill.IsBindingBusy) { Ack(head.Key); queue.RemoveAt(0); continue; }
             long serial = skill.ActivationSerial, borrowed = skill.BorrowedInputSerial;
             skill.PendingCastKey = head.Key; skill.PendingGuessed = head.Guessed;
             try { ok = skill.RequestSlot(head.Slot, head.Input); } finally { skill.PendingCastKey = 0; skill.PendingGuessed = false; }
+            if (ok && head.Guessed && head.Repeats && head.Waited < QueueSeconds && skill.ActivationSerial == serial && skill.BorrowedInputSerial == borrowed && skill.IsBindingBusy) return;
             if (ok) { Observe(head, serial, borrowed); Ack(head.Key); queue.RemoveAt(0); continue; }
             if (head.Input.Phase != PNSkillInputPhase.Started) { queue.RemoveAt(0); continue; } // no gesture to continue (its press was refused): nothing to do
             if (head.Waited < QueueSeconds) return;                                           // still hoping: the press may become valid

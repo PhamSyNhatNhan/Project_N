@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:health_potion", "maxStack": 10, "tags": ["project_n:consumable"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:use_moveset"}}, {"part": "project_n:usable", "data": {"time": 0.8, "cooldown": 3, "ability": "project_n:potion_wait", "operations": [{"id": "project_n:heal", "data": {"value": {"amount": 60}}}]}}]}
+      ]
+    }
+  }
+}

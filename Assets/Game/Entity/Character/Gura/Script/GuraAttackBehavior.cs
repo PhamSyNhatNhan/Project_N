@@ -29,6 +29,7 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     private PNStat stat;
     public static int Casts, NoTarget, Cancels;
     public bool IsCasting => casting;
+    public override bool CutsOwnCast => casting && action is PNComboStrikeAction strike && strike.IsRecovering;
 
     public GuraAttackBehavior(PNSkillBehaviorContext context)
     {
@@ -89,7 +90,7 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
         // A press during the recovery of a strike (all its hits done) cuts the recovery short and starts the next strike; during the hits it is ignored.
         if (casting)
         {
-            if (!(action is PNComboStrikeAction strike && strike.IsRecovering)) return false;
+            if (!CutsOwnCast) return false;
             context.Skill.CancelBindingExecution();
         }
         var abilities = context.Abilities; var step = abilities.GetCounter(stepId);
@@ -206,7 +207,7 @@ public sealed class GuraAttackBehavior : PNSkillBehavior
     {
         if (!casting || action == null) return;
         // The strike's clock is attack speed (a normal attack): the registered speed stat, 100 = normal.
-        double speed = paced && context.Skill.CurrentInvocation?.Metadata.AffectedByAttackSpeed == true && stat != null ? Math.Max(0d, stat.Evaluate(PNContentIds.AttackSpeed) / 100d) : 1d;
+        double speed = paced && stat != null ? context.Skill.ExecutionSpeed : 1d;
         bool done = false;
         try
         {

@@ -405,13 +405,13 @@ namespace ProjectN.Coop.Tests
             Verdict("c1: D: a shape and decor made while it watches arrive too", seen, detail);
             Mark("c1-D");
 
-            // H: hammer the held soil square the host laid, through the command the hand sends
+            // H: hammer the held soil square the host laid, with the hammer's ring
             yield return Wait("H", () => Has("H"), 120);
             var h = Read("H").Split(' ').Select(int.Parse).ToArray();
             var hub = EveRegistrySession.Context.Registry; var choices = PNItemPlacing.HammerChoices(hub, hub.Grounds().Get(Soil));
             var pick = choices[Math.Min(2, choices.Count - 2)];
             yield return new WaitForSeconds(.5f);
-            Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(0, h[0], h[1], shape: pick.Shape, variant: pick.Variant).ToJson());   // as the hand sends it
+            yield return PNHandTestUse.Shape(mine, 0, h[0], h[1], pick.Shape, pick.Variant);
             Mark("c1-H", pick.Shape + " " + pick.Variant);
             yield return Wait("H done", () => Has("H-done"), 30);
             var rdata = Grid(Replica())?.Data; int f2 = rdata?.GroundFactor ?? 1; string mineShape = null;
@@ -420,7 +420,7 @@ namespace ProjectN.Coop.Tests
                 var top = rdata.Layer(h[0] / f2, h[1] / f2, rdata.LayerCount(h[0] / f2, h[1] / f2) - 1);
                 mineShape = rdata.Shapes[top.Shape].Id + " " + top.Variant + " " + top.Held; return mineShape == Read("H-done");
             }, 30, v => seen = v);
-            Verdict("c1: H: its own hammer command comes back as the same held shape", seen, mineShape + " host " + Read("H-done"));
+            Verdict("c1: H: its own hammer blow comes back as the same held shape", seen, mineShape + " host " + Read("H-done"));
             Mark("c1-H-seen");
 
             // R: put a pebble down beside its body by fine position, then break it
@@ -428,7 +428,7 @@ namespace ProjectN.Coop.Tests
             var pos = mine.transform.position; float rc = rdata.CellSize;
             int nx = Mathf.FloorToInt((pos.x - 1.5f) / rc), nz = Mathf.FloorToInt(pos.z / rc), gf2 = Mathf.RoundToInt(2f / rc);
             int fpx = PNPlacementFine.CellCentre(nx, gf2), fpz = PNPlacementFine.CellCentre(nz, gf2);
-            Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(1, nx, nz, 0, 0, fpx, fpz).ToJson());
+            yield return PNHandTestUse.Place(mine, 1, nx, nz, fine: (fpx, fpz));
             Mark("c1-R-placed");
             yield return Wait("R placed", () => Has("R-placed"), 30);
             var rp = Read("R-placed").Split(' ').Select(int.Parse).ToArray();

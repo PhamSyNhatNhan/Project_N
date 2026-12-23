@@ -34,7 +34,10 @@ public sealed class PNBuffSkillBinding:PNBuffBehavior
     private void Grant(PNBuffContext context)
     {
         var skill=context.Services.Target?.GetComponent<PNSkill>();if(skill?.Bindings==null)throw new InvalidOperationException("Target has no Skill bindings.");
-        var receipt=skill.Bindings.AcquireOverride("buff:"+context.Handle.InstanceId,new PNSkillOverrideRequest(new[]{new System.Collections.Generic.KeyValuePair<EveId,EveId>(EveId.Parse(data["slot"].Value<string>()),EveId.Parse(data["profileId"].Value<string>()))},data["priority"].Value<int>(),PNBuffSkillBindingContent.Transition(data,"applyTransition"),PNBuffSkillBindingContent.Transition(data,"releaseTransition")));
+        // A button of the other kind of player body (a roguelite button on a sandbox body, a hand button on a roguelite one) is not there to change: the Buff runs its time and changes nothing.
+        var slot=EveId.Parse(data["slot"].Value<string>());
+        if(!skill.Bindings.TryGet(slot,out _)&&(PNSkillSlots.Player.Contains(slot)||context.Registry.HandButtons().TryGet(slot,out _)))return;
+        var receipt=skill.Bindings.AcquireOverride("buff:"+context.Handle.InstanceId,new PNSkillOverrideRequest(new[]{new System.Collections.Generic.KeyValuePair<EveId,EveId>(slot,EveId.Parse(data["profileId"].Value<string>()))},data["priority"].Value<int>(),PNBuffSkillBindingContent.Transition(data,"applyTransition"),PNBuffSkillBindingContent.Transition(data,"releaseTransition")));
         context.Resources.Own(receipt.Lease);if(receipt.Status==PNSkillBindingReceiptStatus.Failed)throw receipt.Error;
         if(receipt.Status==PNSkillBindingReceiptStatus.Pending)
         {

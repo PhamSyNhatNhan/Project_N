@@ -1,3 +1,4 @@
+using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 
@@ -190,7 +191,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.Feature, "Worlds whose players have a bag and equipment and may use and wear items."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNItemUseIds.BuildFeature, "Worlds whose players may place things and ground layers from their bag."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNToolIds.Feature, "Worlds whose players take things apart with tools; there a bare hand breaks nothing and indestructible ground is protected."));
-        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNHeldItemIds.SandboxControls, "Worlds played with the sandbox controls: the character's own skills are gone and what is held gives the attack (control layouts in BaseContent/items/controls.json)."));
+        hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNHeldItemIds.SandboxControls, "Worlds played with the sandbox controls: the character's own skills are gone and what is held gives the hand buttons their work.", PNHeldItemIds.PlayerRole));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNCarryIds.Feature, "Worlds whose players may carry a thing by hand and install it."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNDropIds.PressFeature, "Worlds whose drops are picked up only when a player asks (no automatic pickup)."));
         hub.WorldFeatures().Register(new PNWorldFeatureDefinition(PNGridSaveIds.Feature, "Grid worlds that save their ground, placed things and player places, and can be restored from that save."));
@@ -233,14 +234,19 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNItemRegistries.Create(hub);
         // Containers (IT2): the base scopes in code; container types are JSON (BaseContent/items/containers.json).
         PNContainerRegistries.Create(hub);
-        // Loot tables (IT3): JSON `lootTables` (BaseContent/items/loot.json).
+        // Loot tables (IT3): JSON `lootTables`. A table of one placeable stands in that item's own file, a shared one in BaseContent/items/loot.json.
         PNLoot.Create(hub);
-        // Crafting (IT7): JSON `stations` and `recipes` (BaseContent/items/crafting.json).
+        // Crafting (IT7): JSON `stations` (BaseContent/items/crafting.json) and `recipes` (each in the file of the item it makes).
         PNRecipeRegistries.Create(hub);
         // Upgrading and socketing (IT8): JSON `upgrades`, the level compartment and the gem tag.
         PNUpgrades.Create(hub);
+        // The mark of one item copy (Docs/SandboxControlsPlan.md 5.6), for weapons that recover copy by copy.
+        PNItemCopies.Create(hub);
         // Control layouts (IT6): which controls a player has while a mechanism holds them. Condition kinds are code, layouts are JSON.
         PNControlLayoutRegistries.Create(hub);
+        // Sandbox controls (Docs/SandboxControlsPlan.md): the hand buttons are JSON `handButtons` (BaseContent/items/hand_buttons.json), movesets of held items are JSON `heldMovesets` (BaseContent/movesets).
+        PNHandButtons.Create(hub);
+        PNHeldMovesets.Create(hub);
     }
 
     public virtual void FinalizeContent(EveRegistryHub hub) { }
@@ -262,6 +268,14 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         PNRecipeRegistries.Validate(hub);
         PNUpgrades.Validate(hub);
         PNControlLayoutRegistries.Validate(hub);
+        foreach (var warning in PNHandButtons.Validate(hub).Concat(PNHeldItemContent.Warnings(hub)))
+        {
+#if UNITY_5_3_OR_NEWER
+            UnityEngine.Debug.LogWarning(warning);
+#endif
+        }
+        PNHeldMovesets.Validate(hub);
+        PNHeldItemContent.Validate(hub);
         // Covers code-registered character definitions as well as JSON.
         foreach (var character in hub.Characters.Snapshot().Values)
         {

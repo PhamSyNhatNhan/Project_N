@@ -149,7 +149,7 @@ public sealed partial class PNAbilityCollection
             {
                 count = ApplyReplicaCore(items);
                 var kept = PutAwayTruth();
-                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); foreach (var p in kept) predictionTruth.Add(p.Key, p.Value);
+                predictionTruth = Instances.ToDictionary(a => a, a => a.CaptureReplica(0)); foreach (var p in kept) predictionTruth[p.Key] = p.Value;
                 truthAt = ReplicaTruthClocks; truthAtLocal = ClockValues; ForgetEndedGuesses();
                 if (ahead != null) foreach (var layer in ahead) layer.KeepAhead(predictionTruth);
                 RecomposePrediction();

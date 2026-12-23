@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:machine_frame", "maxStack": 5, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_machine", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_machine", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "blocksPath": false, "health": 20, "work": {"types": ["project_n:pickaxe"], "left": 20}, "interactable": "project_n:machine", "loot": "project_n:loot.machine_frame"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.machine_frame", "entries": [{"item": "project_n:machine_frame"}]}
+      ]
+    }
+  }
+}

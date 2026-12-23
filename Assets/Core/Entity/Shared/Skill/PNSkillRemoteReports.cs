@@ -23,6 +23,8 @@ public interface IPNSkillDecisionSource
 {
     // Takes the answer the owner gave for the named point of the cast with this key, if one arrived (and has not expired).
     bool TryTake(long castKey, string point, out JToken value);
+    // The same answer without taking it: a cast that is nothing without it (TryBeginWith) is not begun before it is here.
+    bool TryPeek(long castKey, string point, out JToken value);
     // The slack (metres) an entity a remote owner named gets over the skill's own reach, for the time the proposal took to arrive.
     float ReachSlack { get; }
     // The skill's owner is on another machine. False for the host's own player, whose choices are made here.

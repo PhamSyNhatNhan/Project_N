@@ -388,6 +388,14 @@ public static class PNActionViewChecks
             skill.Presentation.Apply(new Dictionary<string, string>());
             ProbeLook.Block = false; retry.Invoke(skill, null);
             Check(!skill.HasLook(ProbeLookId) && skill.PendingLookCount == 0, "a picture that clears a waiting look removes it for good");
+
+            // a machine that comes later: the picture is there before the body has finished loading
+            ProbeLook.All.Clear(); skill.StillLoading = true; skill.Presentation.Apply(picture); retry.Invoke(skill, null);
+            Check(!skill.HasLook(ProbeLookId) && ProbeLook.All.Count == 0, "a body that still loads draws nothing");
+            skill.StillLoading = false; retry.Invoke(skill, null);
+            Check(skill.HasLook(ProbeLookId) && ProbeLook.All.Count == 1, "and draws what the picture said as soon as it is ready");
+            retry.Invoke(skill, null); Check(ProbeLook.All.Count == 1, "once");
+            skill.Presentation.Apply(new Dictionary<string, string>());
         }
         finally { Cleanup(clientScene); }
         EveClientRoleProbeSkill.ExtraBuiltIn = null;

@@ -28,45 +28,6 @@ public partial class PNPlayerSkill
         }
     }
 
-    // A kept slot's keyboard and mouse bindings replaced by one key (a layout's `keys`, plan 0.21: the sandbox attacks with the left mouse button); its pad bindings stay. Null or empty puts the
-    // project's own keys back. Same rule as closing: a key down across the change does nothing until pressed again.
-    private readonly Dictionary<EveId, string> slotKeys = new Dictionary<EveId, string>();
-    public string SlotKey(EveId slot) => slotKeys.TryGetValue(slot, out var key) ? key : null;
-    public void SetSlotKeys(IReadOnlyDictionary<EveId, string> keys)
-    {
-        var wanted = keys == null ? new Dictionary<EveId, string>() : keys.Where(x => Slots.Contains(x.Key) && !string.IsNullOrEmpty(x.Value)).ToDictionary(x => x.Key, x => x.Value);
-        if (wanted.Count == slotKeys.Count && wanted.All(x => slotKeys.TryGetValue(x.Key, out var have) && have == x.Value)) return;
-        var changed = Slots.Where(x => SlotKey(x) != (wanted.TryGetValue(x, out var k) ? k : null)).ToArray();
-        slotKeys.Clear(); foreach (var pair in wanted) slotKeys.Add(pair.Key, pair.Value);
-        foreach (var slot in changed)
-        {
-            var action = ActionOf(slot);
-            if (action != null) { action.Disable(); Apply(action, BindingInput(slot, InputConfigOf(slot))); }
-            ReleaseSlot(slot);
-        }
-    }
-#if UNITY_5_3_OR_NEWER
-    // The binding path a slot's binding takes now: the layout's key for its first keyboard or mouse binding, nothing for its other keyboard or mouse bindings, else its own.
-    private string KeyOverride(InputAction action, int index)
-    {
-        var slot = SlotOf(action); if (!slot.IsValid || !slotKeys.TryGetValue(slot, out var key)) return null;
-        var path = action.bindings[index].path ?? "";
-        if (!path.StartsWith("<Keyboard>", System.StringComparison.Ordinal) && !path.StartsWith("<Mouse>", System.StringComparison.Ordinal)) return null;
-        for (int i = 0; i < index; i++)
-        {
-            var before = action.bindings[i].path ?? "";
-            if (!action.bindings[i].isPartOfComposite && (before.StartsWith("<Keyboard>", System.StringComparison.Ordinal) || before.StartsWith("<Mouse>", System.StringComparison.Ordinal))) return "";
-        }
-        return key;
-    }
-#endif
-    private EveId SlotOf(InputAction action)
-    {
-        if (action == null) return default;
-        foreach (var slot in Slots) if (ReferenceEquals(ActionOf(slot), action)) return slot;
-        return default;
-    }
-
     // Where this machine's own player points (a mouse on the ground), set every frame by the screen and null when nothing points. Only the owner's machine has one: a skill reads it inside a decision
     // (`Choose`), so the host takes the owner's choice. Never sent by itself.
     public UnityEngine.Vector3? AimPoint { get; set; }
@@ -74,4 +35,6 @@ public partial class PNPlayerSkill
     public UnityEngine.Vector2 AimRise { get; set; }
     // Set by the screen while the mouse belongs to it (the bag is open, the pointer is over a button): a press of a mouse button then starts no slot. Releases always go through.
     public bool PointerTaken { get; set; }
+    // What this body's player has set for the thing in the hand (its turn, its picture, the shape ring).
+    public PNHandChoice Choice { get; } = new PNHandChoice();
 }

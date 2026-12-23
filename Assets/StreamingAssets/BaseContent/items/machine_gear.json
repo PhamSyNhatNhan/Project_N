@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:machine_gear", "tags": ["project_n:carried_part"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_gear", "cooldown": 0.2}}, {"part": "project_n:machine_part", "data": {"produces": "project_n:wood", "every": 5}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_gear", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "blocksPath": false, "health": 10, "work": {"types": ["project_n:pickaxe"], "left": 20}, "interactable": "project_n:carry_pick_up", "loot": "project_n:loot.machine_gear"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.machine_gear", "entries": [{"item": "project_n:machine_gear"}]}
+      ]
+    }
+  }
+}

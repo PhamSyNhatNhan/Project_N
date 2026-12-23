@@ -17,10 +17,20 @@ namespace ProjectN.Coop.Tests
         private string folder, name; private int checks; private bool failed;
         private static string Arg(string prefix) => Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal))?.Substring(prefix.Length);
         private void Awake() { if (Arg("--pn-skill-test=") != null) { PNGameBootstrap.Config.Network.Port = 7797; var character = Arg("--pn-skill-character="); if (!string.IsNullOrEmpty(character)) PNPlayerProfileService.SetLastCharacter(character); } }
-        private void Mark(string value) { var path = Path.Combine(folder, value); File.WriteAllText(path + ".pending", "ok"); File.Move(path + ".pending", path); }
+        private void Mark(string value, string body = "ok") { var path = Path.Combine(folder, value); File.WriteAllText(path + ".pending", body); File.Move(path + ".pending", path); }
         private bool Has(string value) => File.Exists(Path.Combine(folder, value));
         private void Check(bool ok, string value) { if (!ok) throw new Exception(value); checks++; Debug.Log("SKILL PASS " + name + " " + value); }
         private void Fail(Exception error) { if (failed) return; failed = true; File.WriteAllText(Path.Combine(folder, name + ".txt"), "FAIL " + error); Debug.LogException(error); try { PNGameBootstrap.End(); } catch { } Application.Quit(1); }
+        // Where a body put somewhere by the check goes in the next seconds and which correction moved it; written to the log for when a stand is not reached.
+        private static IEnumerator TraceStand(Component who, string form)
+        {
+            var move = who.GetComponent<PNMove>(); var body = who.GetComponent<Rigidbody>(); var skill = who.GetComponent<PNSkill>(); var prey = FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).FirstOrDefault(x => x.IsReady);
+            string State() => body.position.ToString("F2") + " v" + body.linearVelocity.ToString("F2") + " applied" + (move.OwnerMovement?.AppliedCorrection ?? 0) + " rights" + move.OwnerMovement?.Mirror?.Rights + (move.OwnerMovement != null && !move.OwnerMovement.CanWrite ? " waits" : "")
+                + (skill.CurrentInvocation != null ? " casting" : "") + " prey" + (prey == null ? "-" : prey.transform.position.x.ToString("F2"));
+            var lines = new System.Collections.Generic.List<string>(); string last = null; float start = Time.realtimeSinceStartup;
+            while (who != null && Time.realtimeSinceStartup - start < 3f && lines.Count < 60) { string now = State(); if (now != last) { lines.Add((Time.realtimeSinceStartup - start).ToString("F2") + " " + now); last = now; } yield return new WaitForFixedUpdate(); }
+            Debug.Log("STAND " + form + " " + string.Join(" | ", lines));
+        }
         private IEnumerator Wait(Func<bool> ready, string what, Func<string> detail = null)
         {
             double until = Time.realtimeSinceStartupAsDouble + 60;
@@ -118,7 +128,8 @@ namespace ProjectN.Coop.Tests
             yield return Wait(() => manager.IsPlaying && Players().Length == 3 && (host || manager.ClientInputReady), "three players in play"); if (failed) yield break;
             long owner = host ? 0 : manager.RoomOwner; // the client's own owner id
             // peers learn each other's owner id from the files: the host writes none, clients write theirs
-            if (!host) File.WriteAllText(Path.Combine(folder, name + ".owner"), owner.ToString());
+            // Written beside and then moved: the others may be waiting for the file, and must never meet it half written or still open.
+            if (!host) { var own = Path.Combine(folder, name + ".owner"); File.WriteAllText(own + ".pending", owner.ToString()); File.Move(own + ".pending", own); }
             yield return Wait(() => host ? Has("client1.owner") && Has("client2.owner") : Has("client1.owner") && Has("client2.owner"), "owner ids"); if (failed) yield break;
             long o1 = long.Parse(File.ReadAllText(Path.Combine(folder, "client1.owner"))), o2 = long.Parse(File.ReadAllText(Path.Combine(folder, "client2.owner")));
             long mine = name == "client1" ? o1 : name == "client2" ? o2 : -1, other = name == "client1" ? o2 : name == "client2" ? o1 : -1;
@@ -542,7 +553,8 @@ namespace ProjectN.Coop.Tests
                     } catch (Exception e) { Fail(e); yield break; }
                 }
                 yield return Wait(() => Has("gura-forms"), "the host is ready for both forms"); if (failed) yield break;
-                // The training dummy has no Move, so its pose is sent only once, when it spawns: Gura walks up to it (her owner moves her) instead of the enemy being moved.
+                // The training dummy has no Move, so its pose is sent only once, when it spawns: Gura walks up to it (her owner moves her) instead of the enemy being moved. Its copy here may stand up to 0.4 m
+                // beside the host's, so the host says where it is.
                 guraHome = e1.transform.position;
                 foreach (bool near in new[] { true, false })
                 {
@@ -552,7 +564,7 @@ namespace ProjectN.Coop.Tests
                     if (host)
                     {
                         yield return Wait(() => guraSkill.CurrentInvocation == null, "the host's Gura is idle before the " + form); if (failed) yield break;
-                        try { guraReady.ResetToFull(); Mark("gura-place-" + form); } catch (Exception e) { Fail(e); yield break; }
+                        try { guraReady.ResetToFull(); StartCoroutine(TraceStand(e1, form)); var there = guraPrey.transform.position; Mark("gura-place-" + form, there.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + " " + there.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)); } catch (Exception e) { Fail(e); yield break; }
                         yield return Wait(() => Has("gura-stand-" + form) && Mathf.Abs((guraPrey.transform.position - e1.transform.position).magnitude - (near ? .9f : 3.6f)) < .25f, "the host sees Gura stand for the " + form + " form", () => "gura " + e1.transform.position.ToString("F2") + " enemy " + guraPrey.transform.position.ToString("F2")); if (failed) yield break;
                         Mark("gura-stood-" + form);
                         yield return Wait(() => Has("gura-sent-" + form) && formCasts() == formBefore + 1, "the host cast the " + form + " form", () => "near " + GuraCastBehavior.Melees + " throw " + GuraCastBehavior.Throws); if (failed) yield break;
@@ -561,7 +573,7 @@ namespace ProjectN.Coop.Tests
                     if (name == "client1")
                     {
                         yield return Wait(() => Has("gura-place-" + form) && guraReady.CanConsume() && guraSkill.CurrentInvocation == null && remote1.PendingPredictions == 0, "client1's Gura is ready for the " + form + " form", () => "ready " + guraReady.CanConsume() + " " + Diag(remote1, e1)); if (failed) yield break;
-                        try { var at = FindObjectsByType<PNEnemyStat>(FindObjectsSortMode.None).Single(x => x.IsReady).transform.position; e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(at.x - (near ? .9f : 3.6f), at.z)); Physics.SyncTransforms(); Mark("gura-stand-" + form); } catch (Exception e) { Fail(e); yield break; }
+                        try { var at = File.ReadAllText(Path.Combine(folder, "gura-place-" + form)).Split(' ').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray(); e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(at[0] - (near ? .9f : 3.6f), at[1])); Physics.SyncTransforms(); StartCoroutine(TraceStand(e1, form)); Mark("gura-stand-" + form); } catch (Exception e) { Fail(e); yield break; }
                         yield return Wait(() => Has("gura-stood-" + form), "the host sees client1's Gura in place for the " + form + " form"); if (failed) yield break;
                         try
                         {
@@ -576,13 +588,15 @@ namespace ProjectN.Coop.Tests
                 }
                 if (name == "client1")
                 {
-                    try { e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(guraHome.x, guraHome.z)); Physics.SyncTransforms(); Mark("gura-home"); } catch (Exception e) { Fail(e); yield break; }
+                    try { e1.GetComponent<EveMove>().RelocateToPoint(new Vector2(guraHome.x, guraHome.z)); Physics.SyncTransforms(); Mark("gura-home", guraHome.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + " " + guraHome.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)); } catch (Exception e) { Fail(e); yield break; }
                 }
                 if (host)
                 {
                     yield return Wait(() => guraSkill.CurrentInvocation == null, "the host's Gura is idle after both forms"); if (failed) yield break;
-                    // What the next stages count from.
-                    yield return Wait(() => Has("gura-home") && (e1.transform.position - guraHome).magnitude < .25f, "the host sees Gura back where she stood", () => "gura " + e1.transform.position.ToString("F2") + " home " + guraHome.ToString("F2")); if (failed) yield break;
+                    // What the next stages count from. Where that is, her own machine says: the host's view of her may still have been on its way when it noted the place.
+                    yield return Wait(() => Has("gura-home"), "client1 put Gura back"); if (failed) yield break;
+                    try { var at = File.ReadAllText(Path.Combine(folder, "gura-home")).Split(' ').Select(x => float.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray(); guraHome = new Vector3(at[0], e1.transform.position.y, at[1]); } catch (Exception e) { Fail(e); yield break; }
+                    yield return Wait(() => (e1.transform.position - guraHome).magnitude < .25f, "the host sees Gura back where she stood", () => "gura " + e1.transform.position.ToString("F2") + " home " + guraHome.ToString("F2")); if (failed) yield break;
                     try { guraSkill.Abilities.GetCounter(PNGuraContent.BurstStack).SetAmount(guraBurst); guraSkill.Abilities.GetCounter(PNGuraContent.FangStack).SetAmount(guraFang); Mark("gura-forms-done"); } catch (Exception e) { Fail(e); yield break; }
                 }
                 yield return Wait(() => Has("gura-forms-done"), "the host verified both forms' cooldown"); if (failed) yield break;

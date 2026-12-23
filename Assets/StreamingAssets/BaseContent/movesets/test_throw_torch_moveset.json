@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "heldMovesets": [
+        {
+          "id": "project_n:test_throw_torch_moveset",
+          "skill": [
+            {
+              "id": "project_n:test_throw_torch",
+              "data": {
+                "categoryIds": ["base:attack"], "affectedByAttackSpeed": true, "skill": {},
+                "action": {"id": "project_n:hand_item_action", "start": {}, "perform": {"atLeast": 0.1}, "exit": {}, "cancel": {}},
+                "effects": [
+                  {
+                    "trigger": "OnActionStart", "kind": "Operation", "id": "base:create_projectile", "position": "Self", "direction": "Invocation",
+                    "data": {
+                      "projectileId": "base:eve_skill_homing", "input": {}, "count": 1, "spread": 0,
+                      "damage": {"value": {"amount": 100, "statId": "base:attack_power"}, "canCrit": false, "tags": ["base:physical", "base:fire"]}
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "release"},
+            "project_n:hand_2": {"profile": "project_n:test_binding_throw_torch", "aim": "direction"},
+            "project_n:hand_3": {"profile": "project_n:binding_hand_turn"}
+          },
+          "description": "Checks only: a torch that is put down with one button and thrown with another."
+        }
+      ],
+      "skillBindingProfiles": [
+        {
+          "id": "project_n:test_binding_throw_torch", "entrySkillId": "project_n:test_throw_torch", "behaviorId": "project_n:test_throw_torch", "data": {"actionDataId": "project_n:test_throw_torch"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:test_throw_torch"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        }
+      ]
+    }
+  }
+}

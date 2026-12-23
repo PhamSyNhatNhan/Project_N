@@ -13,7 +13,8 @@ namespace ProjectN.Coop.Tests
     //     (the attack items need one whose attack runs with nothing to hit, such as project_n:gura; they are SKIP otherwise).
     //     Both players are moved into the sandbox test world. Every way a carried gear can leave the hands is checked on both machines, and that the controls follow: put down, install and take out, a broken
     //     machine, removal by code, a use, a running strike and repeated strikes cut by picking up, a world change, death, and the carrier leaving the game.
-    //     Plan 0.21: the sandbox worlds take the character's own five skills away; both players hold the practice sword (quick slot 0), whose slash is the only attack; carrying closes every slot.
+    //     In the sandbox worlds a player has a body with the hand buttons (PNSandboxSkill, SandboxControlsPlan SC2a); both players hold the practice sword (quick slot 0), which gives hand_1 its slash; carrying closes
+    //     every button.
     //     The client's own presses need `project_n:skill_sync` (the sandbox test worlds have it); they are reported as SKIP without it.
     // VI: Hai Player thật cho bộ điều khiển theo trạng thái và việc cầm đồ (IT6): mọi đường kết thúc, ở cả hai máy.
     public sealed class PNCarryPlayChecks : MonoBehaviour
@@ -25,7 +26,7 @@ namespace ProjectN.Coop.Tests
         private static readonly List<string> errors = new List<string>();
         private static readonly EveId Gear = EveId.Parse("project_n:machine_gear"), Wood = EveId.Parse("project_n:wood"), Potion = EveId.Parse("project_n:health_potion"),
             GearThing = EveId.Parse("project_n:placeable_gear"), MachineThing = EveId.Parse("project_n:placeable_machine"), Layout = EveId.Parse("project_n:layout_carrying"),
-            Sandbox = EveId.Parse("project_n:layout_sandbox"), SandboxHeld = EveId.Parse("project_n:layout_sandbox_held"), Blade = EveId.Parse("project_n:practice_blade");
+            Blade = EveId.Parse("project_n:practice_blade"), Hand1 = EveId.Parse("project_n:hand_1");
         private const int PotionSlot = 2;
         private static string Arg(string prefix) => Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal))?.Substring(prefix.Length);
         private bool Has(string name) => File.Exists(Path.Combine(folder, name));
@@ -94,16 +95,12 @@ namespace ProjectN.Coop.Tests
         private static bool Empty(PNContainer c) => c != null && c[0] == null;
         private static bool Carrying(EveEntityLoader body) => Layouts.Applied(body)?.Id == Layout;
         // The controls as this machine applies them (plan 0.21): carrying closes every slot, the dash included (the left button puts down).
-        private static bool CarryingControls(EveEntityLoader body) => Carrying(body) && !PNSkillSlots.Player.Any(SkillOf(body).IsSlotOpen);
-        // Free hands in a sandbox world: the sandbox controls; with the practice sword selected only the attack is open, else nothing.
-        private static bool OwnControls(EveEntityLoader body)
-        {
-            var id = Layouts.Applied(body)?.Id; var skill = SkillOf(body);
-            if (id == SandboxHeld) return PNSkillSlots.Player.All(s => skill.IsSlotOpen(s) == (s == PNSkillSlots.Attack));
-            return id == Sandbox && !PNSkillSlots.Player.Any(skill.IsSlotOpen);
-        }
-        private static bool Armed(EveEntityLoader body) => Layouts.Applied(body)?.Id == SandboxHeld && OwnControls(body);
-        private static string Controls(EveEntityLoader body) => "layout " + (Layouts.Applied(body)?.Id.ToString() ?? "none") + " open " + string.Join(",", PNSkillSlots.Player.Where(SkillOf(body).IsSlotOpen).Select(x => x.Path));
+        private static bool CarryingControls(EveEntityLoader body) => Carrying(body) && SkillOf(body) is PNSandboxSkill && !SkillOf(body).Slots.Any(SkillOf(body).IsSlotOpen);
+        // Free hands in a sandbox world: the hand buttons, all open, no layout; which of them has work is what is held.
+        private static bool OwnControls(EveEntityLoader body) => SkillOf(body) is PNSandboxSkill hand && Layouts.Applied(body) == null && hand.Slots.Count >= 4 && hand.Slots.All(hand.IsSlotOpen);
+        private static bool EmptyHanded(EveEntityLoader body) => OwnControls(body) && SkillOf(body) is PNSandboxSkill hand && !hand.Slots.Any(hand.HasWork);
+        private static bool Armed(EveEntityLoader body) => OwnControls(body) && SkillOf(body) is PNSandboxSkill hand && hand.Slots.All(s => hand.HasWork(s) == (s == Hand1));
+        private static string Controls(EveEntityLoader body) => "layout " + (Layouts.Applied(body)?.Id.ToString() ?? "none") + " open " + string.Join(",", SkillOf(body).Slots.Where(SkillOf(body).IsSlotOpen).Select(x => x.Path)) + " with work " + (SkillOf(body) is PNSandboxSkill hand ? string.Join(",", hand.Slots.Where(hand.HasWork).Select(x => x.Path)) : "not a sandbox body");
         private static int Things(PNGridWorldController controller, EveId thing) => controller.Placements.All.Count(p => p.Definition.Id.ToString() == thing.ToString());
         private static void Tap(PNPlayerSkill skill, EveId slot, PNSkillInteraction interaction, params PNSkillInputPhase[] phases)
         { foreach (var phase in phases) skill.RequestSlot(slot, new PNSkillInputEvent(phase, interaction)); }
@@ -199,14 +196,14 @@ namespace ProjectN.Coop.Tests
             bool skills = body.GetComponent<PNSkillRemoteInput>() != null;
             PNContainer Get(PNContainerKey key) => containers.World.TryGet(key, out var b) ? b : null;
             bool ready = false; yield return Wait("hands", () => ready = Get(handsKey) != null && Get(bagKey) != null, 20);
-            Verdict("every player there gets empty hands and the sandbox controls (no skill, no dash) by itself", ready && Empty(Get(handsKey)) && OwnControls(body) && Layouts.Applied(body)?.Id == Sandbox, Controls(body));
+            Verdict("every player there gets empty hands and a sandbox body (hand buttons, no skill, no dash) by itself", ready && Empty(Get(handsKey)) && EmptyHanded(body) && EmptyHanded(own), Controls(body) + " / " + Controls(own));
             if (!ready) yield break;
             var ownBag = PNContainerService.BagOf(me, grid);
             yield return Wait("own bag", () => Get(ownBag) != null, 10);
             containers.World.Apply(new PNItemTransaction(new PNItemAdd(bagKey, PNItems.Create(registry, Blade, 1), 0), new PNItemAdd(bagKey, PNItems.Create(registry, EveId.Parse("project_n:wooden_crate"), 1), 1),
                 new PNItemAdd(bagKey, PNItems.Create(registry, Potion, 3), PotionSlot), new PNItemAdd(ownBag, PNItems.Create(registry, Blade, 1), 0)));
             bool armed = false; yield return Wait("armed", () => armed = Armed(body) && Armed(own), 20);
-            Verdict("the practice sword in the selected quick slot opens only the attack, for both players", armed, Controls(body) + " / " + Controls(own));
+            Verdict("the practice sword in the selected quick slot gives work to hand_1 alone, for both players", armed, Controls(body) + " / " + Controls(own));
             Mark("in-grid");
             yield return Wait("c1 in grid", () => Has("c1-in-grid"), 120); if (!Has("c1-in-grid")) yield break;
             yield return new WaitForSeconds(1f);
@@ -218,7 +215,7 @@ namespace ProjectN.Coop.Tests
             Mark("A");
             bool held = false; yield return Wait("A held", () => held = Holds(Get(handsKey), Gear) && CarryingControls(body), 20);
             Verdict("A: the client picked it up: it left the floor and the host closes the client's slots", held && Things(controller, GearThing) == gears - 1, Controls(body));
-            Verdict("A: a press of a closed slot is refused here as well", !SkillOf(body).RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
+            Verdict("A: a press of a closed slot is refused here as well", !SkillOf(body).RequestSlot(Hand1, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
             long serial = SkillOf(body).ActivationSerial;
             Mark("A-held");
             yield return Wait("c1 A pressed", () => Has("c1-A-pressed"), 60);
@@ -238,13 +235,13 @@ namespace ProjectN.Coop.Tests
             var stat = body.GetComponent<PNStat>(); stat.ReceiveDamage(stat.CreateDamage(90, false, PNContentIds.Physical));
             yield return new WaitForSeconds(.5f);
             var gear = controller.Placements.All.First(p => p.Definition.Id.ToString() == GearThing.ToString());
-            Game.ItemUse.Use(ownerId, PotionSlot, null, null);
+            Game.ItemUse.Use(ownerId, PotionSlot);
             yield return null;
             bool using0 = SkillOf(body).IsUsingItem;
             bool grabbed = carry.PickUp(grid, ownerId, gear.EffectiveKey);
             yield return new WaitForSeconds(1.2f);
             Verdict("B: picking up cuts a drink and keeps the potion", using0 && grabbed && !SkillOf(body).IsUsingItem && Get(bagKey)[PotionSlot].Count == 3, "using " + using0 + " grabbed " + grabbed + " potions " + Get(bagKey)[PotionSlot]?.Count);
-            Verdict("B: no item is used while carrying", Game.ItemUse.Use(ownerId, PotionSlot, null, null) == PNRefusalCodes.HandsBusy, Game.ItemUse.LastRefusal);
+            Verdict("B: no item is used while carrying", Game.ItemUse.Use(ownerId, PotionSlot) == PNRefusalCodes.HandsBusy, Game.ItemUse.LastRefusal);
             Verdict("B: a chest stands beside the client", Place(controller, body, PNItemUseIds.ChestPlaceable, GearSpots));
             Mark("B-held");
             yield return Wait("c1 B", () => Has("c1-B"), 60);
@@ -258,14 +255,14 @@ namespace ProjectN.Coop.Tests
                 bool placedOwn = Place(controller, own, GearThing, GearSpots);
                 var near0 = placedOwn ? controller.Placements.All.First(p => !known.Contains(p.EffectiveKey)) : null;
                 long start = ownSkill.ActivationSerial;
-                Tap(ownSkill, PNSkillSlots.Attack, PNSkillInteraction.Tap, PNSkillInputPhase.Started, PNSkillInputPhase.Performed, PNSkillInputPhase.Canceled);
+                Tap(ownSkill, Hand1, PNSkillInteraction.Tap, PNSkillInputPhase.Started, PNSkillInputPhase.Performed, PNSkillInputPhase.Canceled);
                 bool casting = ownSkill.CurrentInvocation != null;
                 if (!casting) { yield return Wait("own attack", () => casting = ownSkill.CurrentInvocation != null, 3); }
                 bool took = placedOwn && carry.PickUp(grid, 0, near0.EffectiveKey);
                 yield return null; yield return null;
                 Verdict("B: the sword slashes at nothing, and picking up cuts the slash", casting && took && ownSkill.CurrentInvocation == null && CarryingControls(own), "casting " + casting + " took " + took + " activations " + start + " -> " + ownSkill.ActivationSerial + " " + Controls(own));
                 long stopped = ownSkill.ActivationSerial;
-                bool refused = !ownSkill.RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap));
+                bool refused = !ownSkill.RequestSlot(Hand1, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap));
                 yield return new WaitForSeconds(1f);
                 Verdict("B: and its next press does nothing", refused && ownSkill.ActivationSerial == stopped && ownSkill.CurrentInvocation == null, "refused " + refused);
                 carry.PutDown(0);
@@ -437,7 +434,7 @@ namespace ProjectN.Coop.Tests
             bool skills = SkillOf(mine).InputForwarder != null;
             bool bar = false; yield return Wait("quick bar", () => bar = BagAvailable(), 20);
             bool armed = false; yield return Wait("armed", () => armed = Armed(mine), 20);
-            Verdict("c1: with empty hands and the sword selected it has the quick bar and only the attack", bar && armed && ScreenLayout() == SandboxHeld, Controls(mine) + " screen " + ScreenLayout());
+            Verdict("c1: with empty hands and the sword selected it has the quick bar and work on hand_1 alone", bar && armed && ScreenLayout() == null, Controls(mine) + " screen " + ScreenLayout());
             Mark("c1-in-grid");
             var controller = PNGridWorldController.Find(world);
             bool offered = false, usable = false;
@@ -456,10 +453,10 @@ namespace ProjectN.Coop.Tests
             if (!skills) Say("SKIP A: attack and dash presses refused (no skill sync in this world)");
             else
             {
-                Verdict("c1: A: an attack press is refused before it is sent", !SkillOf(mine).RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
-                Verdict("c1: A: a dash press is refused too", !SkillOf(mine).RequestSlot(PNSkillSlots.Dash, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
-                var key = Layouts.Applied(mine)?.ButtonFor(PNSkillSlots.Attack);
-                Verdict("c1: A: the left mouse button on the attack puts down", key != null && key.Command == PNCarryIds.PutDownCommand && key.Key == "<Mouse>/leftButton", key == null ? "no button" : key.Command + " " + key.Key);
+                Verdict("c1: A: an attack press is refused before it is sent", !SkillOf(mine).RequestSlot(Hand1, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
+                Verdict("c1: A: a press of a slot of a roguelite body is refused too", !SkillOf(mine).RequestSlot(PNSkillSlots.Dash, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap)));
+                var key = Layouts.Applied(mine)?.ButtonFor(Hand1);
+                Verdict("c1: A: the left mouse button on hand_1 puts down", key != null && key.Command == PNCarryIds.PutDownCommand && key.Key == "<Mouse>/leftButton", key == null ? "no button" : key.Command + " " + key.Key);
             }
             Mark("c1-A-pressed");
             yield return Wait("A-dashed", () => Has("A-dashed"), 60);
@@ -490,8 +487,8 @@ namespace ProjectN.Coop.Tests
                     if (Time.realtimeSinceStartup >= next)
                     {
                         next = Time.realtimeSinceStartup + .5f;
-                        bool ok = SkillOf(mine).RequestSlot(PNSkillSlots.Attack, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap));
-                        if (ok) { accepted++; Tap(SkillOf(mine), PNSkillSlots.Attack, PNSkillInteraction.Tap, PNSkillInputPhase.Performed, PNSkillInputPhase.Canceled); }
+                        bool ok = SkillOf(mine).RequestSlot(Hand1, new PNSkillInputEvent(PNSkillInputPhase.Started, PNSkillInteraction.Tap));
+                        if (ok) { accepted++; Tap(SkillOf(mine), Hand1, PNSkillInteraction.Tap, PNSkillInputPhase.Performed, PNSkillInputPhase.Canceled); }
                         else if (CarryingControls(mine)) refusedLater++;
                     }
                     yield return null;

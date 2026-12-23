@@ -23,6 +23,10 @@ public static class PNEntityGameplayContent
         instances.Register(new PNEntityDefinition(Npc, typeof(PNHostEntityRecipe), () => new PNHostEntityRecipe(), Payload("host", true, false)));
         instances.Register(new PNEntityDefinition(Summon, typeof(PNHostEntityRecipe), () => new PNHostEntityRecipe(), Payload("host", false, false)));
         instances.Register(new PNEntityDefinition(Prop, typeof(PNHostEntityRecipe), () => new PNHostEntityRecipe(), Payload("host", true, false)));
+        // A player in a world with the sandbox controls (PNWorldFeatureDefinition.PlayerRole of `project_n:sandbox_controls`): one body for every character, its buttons are the hand buttons. The prefab wins over
+        // the character's own; the character still brings its stats and its look (body.visual).
+        var sandbox = Payload("peer", true, true); sandbox["prefab"] = PNHeldItemIds.PlayerRole.ToString();
+        instances.Register(new PNEntityDefinition(PNHeldItemIds.PlayerRole, typeof(PNPlayerEntityRecipe), () => new PNPlayerEntityRecipe(), sandbox));
         // One public alias per identity: the player role keeps only the old template name below.
         foreach (var id in new[] { Enemy, Npc, Summon, Prop })
             instances.RegisterBase<PNEntityDefinition>(new EveId("base", id.Path), id, "project_n", compatible: (original, replacement) => true);

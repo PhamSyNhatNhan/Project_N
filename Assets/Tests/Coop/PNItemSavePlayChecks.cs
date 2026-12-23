@@ -381,7 +381,9 @@ namespace ProjectN.Coop.Tests
             Verdict("the held blade gives its level and gem again", Math.Abs(held - bare - 17) < .01, "held " + held.ToString(Inv) + " bare " + bare.ToString(Inv));
 
             var holding = PNHeldItemService.Of(EveRegistrySession.Context);
-            Verdict("the held blade's attack is bound again", holding.Granted >= 1, "granted " + holding.Granted);
+            // The blade was put back into the bag this very frame: the host takes it up on its next one.
+            var hand = body.GetComponent<PNSandboxSkill>(); yield return Wait("the blade in the hand", () => hand != null && hand.Hold?.Item == Blade, 5);
+            Verdict("the held blade's strike is on hand_1 again", holding.Granted >= 1 && hand != null && hand.Hold?.Item == Blade && hand.HasWork(EveId.Parse("project_n:hand_1")), "granted " + holding.Granted + " held " + hand?.Hold?.Item);
 
             // Carrying: the installed gear and the carried gear come back, the machine works, the controls follow the hands, and putting down stands the gear again.
             var carry = PNCarryService.Of(EveRegistrySession.Context); var layouts = PNControlLayoutService.Of(EveRegistrySession.Context);

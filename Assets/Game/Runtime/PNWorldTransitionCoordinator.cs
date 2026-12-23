@@ -142,6 +142,8 @@ public sealed class PNWorldTransitionCoordinator : IDisposable,IPNWorldTransferT
                 }
                 foreach(var actor in work.Actors)
                 {
+                    // What a sandbox body holds stays behind with its buttons and stats: its state can only be read with empty hands.
+                    PNHeldItemService.Of(session)?.PutAway(actor.Context.Actor);
                     foreach(var participant in actor.Participants)participant.Hold(actor.Context);
                     if(actor.Context.Replacement){var map=work.Actors.ToDictionary(x=>x.Context.Entity.ToString(),x=>x.Context.Actor);actor.State=states.Capture(new PNWorldStateContext(actor.Context.Source,actor.Context.Actor,map),StateProviders(work,actor.Context.Source));}
                     var body=actor.Context.Actor.GetComponent<Rigidbody>();actor.Position=actor.Context.Actor.transform.position;actor.Rotation=actor.Context.Actor.transform.rotation;

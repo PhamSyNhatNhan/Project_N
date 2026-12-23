@@ -7,9 +7,13 @@ input to the chosen behavior. Profile owns interaction; changed action requires 
 
 - `PNPlayerSkill` (abstract) is what every player-driven body shares, whatever its buttons are: when it may take
   input, the menu block, one InputAction per slot that goes to the slot's binding, slots closed for a while, layout
-  keys, the aim point, using an item, and the order everything advances in. It names no button.
+  keys, the aim point and what the player has set for the next placing (`Choice`: turn, picture, no snap, the ring of
+  shapes, the last refusal), using an item, and the order everything advances in. It names no button.
 - `PNRogueliteSkill : PNPlayerSkill` is the five buttons, the shared Dash and the overridable input hooks below. Every
-  playable character's skill class derives from this one. The sandbox gets a class of its own in SC2.
+  playable character's skill class derives from this one.
+- `PNSandboxSkill : PNPlayerSkill` (`../Held/`, SC2a) is the body of every player in a sandbox world: its buttons come from the
+  `handButtons` registry and their work from the thing in the hand. See "Holding and the sandbox controls" in
+  `Assets/Core/Item/PNItemREADME.md`.
 - Code outside asks the base: `Slots`, `ActionOf(slot)` (null before the input exists or for a slot the body does not
   have), `HasHeldMenuInput`. `PC` and the five configs exist on `PNRogueliteSkill` only.
 - A subclass of the base answers `Slots`, `ActionOf`, `InputConfigOf`, `HasInput`, `CreateInput`, `DisposeInput`,

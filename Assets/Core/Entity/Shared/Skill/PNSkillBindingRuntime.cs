@@ -49,7 +49,11 @@ public partial class PNSkill
     public PNSkillBindingProfile BindingProfile(EveId id)=>registry.Get<PNSkillBindingProfile>().GetEffective(id);
     public EveId ExecutingProfile=>executingBehavior?.Profile.Id??default;
     // Another slot's cast runs and would not take a press of `slot` (it does not borrow it).
+    // A cast of a binding runs, whichever slot began it.
+    public bool IsBindingBusy=>executingBehavior!=null&&CurrentInvocation!=null;
     public bool IsBusyWithOtherSlot(EveId slot)=>executingBehavior!=null&&CurrentInvocation!=null&&executingSlot!=slot&&!executingBehavior.Profile.Borrows(slot);
+    // A press of `slot` would cut the cast its own behavior runs now.
+    public bool CutsOwnCast(EveId slot)=>IsBindingBusy&&executingSlot==slot&&executingBehavior.Behavior.CutsOwnCast;
     public event Action<PNSkillBindingChange> BindingChanged;
     private IReadOnlyCollection<EveId> bindingAbilityView=Array.Empty<EveId>(),selectedAbilityView=Array.Empty<EveId>();
     public IReadOnlyCollection<EveId> BindingAbilityIds=>bindingAbilityView;
@@ -58,7 +62,22 @@ public partial class PNSkill
     {
         foreach(var id in bindingBehaviors.Values.SelectMany(x=>x.Profile.DisplayAbilityIds))bindingAbilityIds.Add(id);
         bindingAbilityView=Array.AsReadOnly(bindingAbilityIds.ToArray());
-        selectedAbilityView=Bindings==null?Array.Empty<EveId>():Array.AsReadOnly(Bindings.Snapshot().Values.SelectMany(id=>BindingProfile(id).DisplayAbilityIds).Distinct().ToArray());
+        selectedAbilityView=Bindings==null?Array.Empty<EveId>():Array.AsReadOnly(Bindings.Snapshot().Values.SelectMany(id=>BindingProfile(id).DisplayAbilityIds).Concat(providedAbilities).Distinct().ToArray());
+    }
+    // Abilities that come with what the body holds and not with one button (a held moveset's own): declared like a profile's, by the same rules, and shown for as long as they are provided. Taking them back
+    // (an empty list) only stops showing them; what they count goes on.
+    private IReadOnlyList<EveId> providedAbilities=Array.Empty<EveId>();
+    protected void ProvideAbilities(IReadOnlyList<PNAbilityDefinition> definitions)
+    {
+        if(definitions.Count==0&&providedAbilities.Count==0)return;
+        foreach(var definition in definitions)
+        {
+            string schema=PNSkillBindingProfile.AbilitySchema(definition);
+            if(Abilities.Instances.Any(x=>x.Id==definition.Id&&PNSkillBindingProfile.AbilitySchema(x.Definition)!=schema)||stateSchemas.TryGetValue(definition.Id,out var known)&&known!=schema)
+                throw new InvalidOperationException("Incompatible Ability: "+definition.Id);
+        }
+        foreach(var definition in definitions)EnsureBindingAbility(definition);
+        providedAbilities=definitions.Where(x=>x.ShowInUI).Select(x=>x.Id).ToArray();RefreshBindingView();
     }
     protected virtual bool CanBeginBindingExecution=>CurrentInvocation==null;
     protected virtual bool UsesCharacterBindings=>false;
@@ -68,6 +87,9 @@ public partial class PNSkill
     // Lets go of what the slot is doing now: its held gesture and the cast it started.
     protected void ReleaseSlot(EveId slot)
     {if(bindingsDisposed||inputBehavior!=null)return;CancelGesture(slot,true);if(executingBehavior!=null&&executingSlot==slot)CancelBindingExecution();}
+    // Lets go of the held gesture of the slot only: its behavior sees the release, a cast that does not depend on the button runs on.
+    protected void ReleaseGesture(EveId slot)
+    {if(bindingsDisposed||inputBehavior!=null)return;CancelGesture(slot,true);}
     protected virtual bool LegacyBindingBusy=>false;
     protected virtual void BeforeBindingTick() { }
     protected virtual void CancelLegacyBindingExecution()=>TryInterrupt(EveId.Parse("project_n:binding_changed"));
@@ -324,7 +346,8 @@ public partial class PNSkill
     // H1 (Docs/GuraCharacter.md 5.3): a behavior's cast that runs as a GUESS on the owner's client (Predicted) is advanced there too, with the machine's own delta, exactly as on the authority.
     // The behavior writes no network code: the same Input/Advance/Cancel run on both machines, the invocation's mode is what the services read. A machine with neither authority nor a guess running advances nothing.
     protected bool IsPredictedBindingRunning=>executingBehavior!=null&&CurrentInvocation!=null&&CurrentInvocation.Mode==PNSkillMode.Predicted;
-    protected void AdvancePredictedBindings(float delta){if(IsPredictedBindingRunning)AdvanceBindings(delta);}
+    // A button that has to come up first is watched here too when no guess runs; without that it stayed deaf on a client until some other cast ran.
+    protected void AdvancePredictedBindings(float delta){if(IsPredictedBindingRunning)AdvanceBindings(delta);else BeforeBindingTick();}
     protected void AdvanceBindings(float delta)
     {
         BeforeBindingTick();if(bindingsTicking||bindingsDisposed||!IsReady||!HasGameplayAuthority&&!IsPredictedBindingRunning)return;if(HasGameplayAuthority)SyncAbilityCopies();if(bindingsSuspended)UpdateBindingSelections();bindingsTicking=true;

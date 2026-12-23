@@ -57,7 +57,7 @@ namespace EveEngine
                     if (fileStage == EveContentStage.Test && stage == EveContentStage.Release)
                         throw new FormatException(id + " is release content inside a test file; move it to a release file.");
                     var mark = new EveEntryMark(stage, Show(entry[ShowField], id));
-                    // A character's skills live and go with it.
+                    // The skills declared inside a character or a held moveset live and go with it.
                     var skills = SkillIds(section, entry, true);
                     result.ids.Add((id, stage)); foreach (var skill in skills) result.ids.Add((skill, stage));
                     if (stage == EveContentStage.Test && !allowed)
@@ -78,7 +78,7 @@ namespace EveEngine
         }
 
         private static EveId[] SkillIds(string section, JObject entry, bool strict)
-            => section == "characters" && entry["skill"] is JArray list
+            => (section == "characters" || section == "heldMovesets") && entry["skill"] is JArray list
                 ? list.OfType<JObject>().Where(x => x["id"]?.Type == JTokenType.String && (strict || EveId.TryParse(x["id"].Value<string>(), out _))).Select(x => EveId.Parse(x["id"].Value<string>())).ToArray()
                 : Array.Empty<EveId>();
 

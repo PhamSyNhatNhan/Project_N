@@ -35,7 +35,8 @@ localization keys `<namespace>:item.<path>.name` / `.text`. There are no item su
 } }
 ```
 
-Base items: `StreamingAssets/BaseContent/items/items.json` (wood, health_potion, stone_block, torch, wooden_crate, practice_blade). They have no parts yet.
+Base items: `StreamingAssets/BaseContent/items/`, **one file per item**, named after its id (SandboxControlsPlan SC2a; user decision: JSON is split one way only). Files that hold something shared keep a name
+of their own: `crafting.json`, `forge.json`, `carry.json`, `loot.json`, `tools_test.json`, `hand_buttons.json`.
 
 ## Parts
 
@@ -143,7 +144,7 @@ Who names a table: an enemy body (`body.loot`, checked at load; the entity modul
 Tools (Docs/ToolWorkPlan.md TW1): the part `project_n:tool` (`PNToolItemPart`) `{types: [{id, power}], amount, interval 0.1..5 s, reach (4 m), damage (0, percent of attack)}`; the item also needs
 `project_n:held`. It is the one source of a tool's numbers. The held part names the shared profile
 `project_n:binding_tool` (behavior `project_n:held_tool`, Action `project_n:tool_swing_action`): a new tool is JSON only. Its payload (`PNHeldItemContent`) holds what all tools share (hit moment, sweep).
-Attack speed does not change a swing. A mouse press while the bag is open or over a button swings nothing (`PNPlayerSkill.PointerTaken`), for every held item.
+Attack speed changes a swing (`affectedByAttackSpeed` of the tool skill). A mouse press while the bag is open or over a button swings nothing (`PNPlayerSkill.PointerTaken`), for every held item.
 
 The drop list (`PNDrops.cs`, `PNDropList`): per world on the host. Equal stacks within 1 m merge; at most 512 per world (the oldest goes); lifetime 300 s; pickup delay 0.6 s
 (thrown: 1.5 s); an owner window (`OwnerUntil`) keeps a drop for one person for a while; a `Private` drop is seen and taken by its person only. `PickUp` goes through the container
@@ -162,15 +163,16 @@ Not yet: pickup mode per item; container expiry does not drop items; no icons; p
 
 ## Using, placing and wearing (IT4)
 
-Parts (`Assets/Game/Item/PNItemParts.cs`): `project_n:usable` `{time, cooldown, consume, operations}`, `project_n:place_object` `{placeable, time, cooldown, reach}`, `project_n:place_ground`
+Parts (`Assets/Game/Item/PNItemParts.cs`): `project_n:usable` `{time, cooldown, ability, consume, operations}` (`cooldown` and `ability` come together), `project_n:place_object` `{placeable, time, cooldown, reach}`, `project_n:place_ground`
 `{ground, time, cooldown, reach}`, `project_n:equip` `{modifiers}`. A world with `project_n:item_use` gives each player a bag (40 slots, the first 10 are the quick bar) and an equipment
-container (`project_n:equipment`, plan 0.21: slot 0 head, 1 body, 2 legs by the tags `project_n:armor_head/body/legs`, slots 3-8 accessories; no weapon slot); `project_n:item_building` also allows placing. The sync command `project_n:item_use_slot` `{slot[, x, z, dir, style, px, pz]}` (PNPlaceRequest, PlaceablePlan PL5) (Session target) does
-the one thing the item in that slot does; a use runs as the shared built-in skill `project_n:player_use_item` on the host, and a cut use costs nothing. Worn modifiers are a stat source
+container (`project_n:equipment`, plan 0.21: slot 0 head, 1 body, 2 legs by the tags `project_n:armor_head/body/legs`, slots 3-8 accessories; no weapon slot); `project_n:item_building` also allows placing. What is in the
+hand is used with the hand buttons (next section). From the bag screen, whatever is held, the sync command `project_n:item_use_slot` `{slot}` (Session target) drinks or puts on what lies in that slot; it runs as
+the shared built-in skill `project_n:player_use_item` on the host, and a cut use costs nothing. Worn modifiers are a stat source
 applied by `PNItemUseService`. A placeable interactable `project_n:open_chest` opens that placement's chest for the one who asked; a broken chest spills its contents.
 
 ## The bag screen and the quick bar (IT5)
 
-`Assets/Game/UI/Items/`: `PNBagView` (screen and bar), `PNItemHand` (input, aim cell, outline, use command), `PNItemIcon` (an item's `icon` from Resources, else a temporary drawing).
+`Assets/Game/UI/Items/`: `PNBagView` (screen and bar), `PNItemHand` (draws where the thing in the hand would go: outline, see-through picture, reason), `PNItemIcon` (an item's `icon` from Resources, else a temporary drawing).
 It only sends commands: `project_n:container_move`, `project_n:container_sort` `{type, owner, from}`, `project_n:container_close` `{type, owner}`, `project_n:drop_throw`,
 `project_n:item_use_slot`. A held stack exists only on the screen. Controls: `Docs/ItemFoundationPlan.md` 5.1.
 
@@ -183,23 +185,64 @@ button is closed (`PNPlayerSkillSlots`; `PNControlLayoutService`, host for every
 does nothing until it is pressed again. A button sends its sync command and stands on its slot's bindings and fixed icon (`Assets/Game/UI/PNControlButtons.cs`); movement is never taken away.
 
 The sample (`BaseContent/items/carry.json`, world feature `project_n:carrying`, `Assets/Game/Item/PNCarryService.cs`): a placed part is picked up into the one-slot "hands" container
-(`project_n:carry`), which makes the carrying layout apply (put down on the attack slot and the left mouse button, move; no other slot, no dash, no bag or item use). A machine's slot (`project_n:machine_slot`) takes it or gives it back;
+(`project_n:carry`), which makes the carrying layout apply (put down on the attack slot, or `hand_1` of a sandbox body, and the left mouse button; move; no other slot, no dash, no bag or item use). A machine's slot (`project_n:machine_slot`) takes it or gives it back;
 an installed `project_n:machine_part` works while it stays and falls out when the machine breaks. Sync command `project_n:carry_put_down`. A carrier who dies puts it down where they fell;
 one who left the world or the game, where they last stood (after 1 s). A carried thing saved with a world nobody returned to stays in that person's hands.
 
-## Holding and the sandbox controls (plan 0.21)
+## Holding and the sandbox controls (`Docs/SandboxControlsPlan.md` SC2a)
 
-The item in a player's selected quick slot is held. Each machine's bag screen sends `project_n:item_select` `{slot}` (Session target) when the selection or the world changes; the host keeps
-it per person (`Assets/Game/Item/PNHeldItemService.cs`). An item with the part `project_n:held` `{slot, profile, modifiers}` (`PNHeldItemPart`, not on the dash slot) then has its binding
-profile on that player slot through a binding lease (owner `project_n:held_item`) and its modifiers as the stat source `project_n:held_item`, only while it is held in a world with item use;
-the owner's client sees the binding through its skill's owner image (`project_n:skill_sync`). Nothing is worn. The sample is `project_n:practice_blade`: the profile
-`project_n:binding_practice_slash` runs the behavior `project_n:held_strike` (one decision `strike_yaw`, aimed at this machine's mouse, else the nearest enemy, else the last move) with the
-skill data `project_n:practice_slash` (`project_n:combo_strike_action`, no picture yet).
+**The body.** A world with the feature `project_n:sandbox_controls` names a player role (`PNWorldFeatureDefinition.PlayerRole` = `project_n:sandbox_player`): the entity factory builds every player of that world
+from the role's own prefab, whatever the character, with `PNSandboxSkill` (`Assets/Core/Entity/Player/Held/`) in place of the character's skill class. It has no Dash and loads none of the character's skills or
+Abilities. Going back to a world without the feature gives the character's own body again.
 
-Control layouts gained the conditions `project_n:world_feature` `{feature}`, `project_n:held_grants` `{slot}` and `project_n:all` `{conditions}` (no nesting), and `keys {slot: key path}`
-(a kept slot's keyboard/mouse key is replaced; gamepad bindings stay). `BaseContent/items/controls.json`: `layout_sandbox` (world feature `project_n:sandbox_controls`) closes all five slots;
-`layout_sandbox_held` keeps the attack on the left mouse button while what is held grants it. The two sandbox test worlds declare `project_n:sandbox_controls` and `project_n:skill_sync`; a body
-coming from the lobby is replaced there (transfer with the player role template).
+**The buttons** are content: `extensions.project_n.handButtons` (`id`, `order`, `key`, `pad`, `touch {x, y, size}`, `icon`; at most 8 in a session). Four ship (`BaseContent/items/hand_buttons.json`): `hand_1` .. `hand_4` =
+left mouse / RT, right mouse / LT, E / East, Q / North. They are **equal**: no code asks which one it is. A button with nothing to do holds the empty profile: hidden, not sent, not answered. Two buttons on one
+key are a load error; a button on a key the screen uses is a warning.
+
+**The moveset** says what the buttons do: `extensions.project_n.heldMovesets` (one file each in `BaseContent/movesets/`): `skill` (the same skill data a character has), `slots {button: {profile, aim, touch}}`,
+`applyTransition`, `releaseTransition`, `implementation` (a registered `PNHeldMovesetTypeDefinition`; missing = the plain one). A weapon with work shared by several buttons registers a class deriving from
+`PNHeldMoveset`: `Enter`, `Exit(PNHeldExit)`, `OnHitConfirmed`, `OnAbilityEnded`. `aim`: `cell` or `direction`; `touch`: `release`, `paint` or `hold`, for at most one button (used from SC3 on).
+
+**The item** names it: part `project_n:held` `{moveset[, modifiers]}` (`PNHeldItemPart`). Levels of one weapon share a moveset and differ in modifiers. An item that can be used in the hand but names no moveset loads
+with a warning (`PNHeldItemContent.Warnings`) and does nothing.
+
+**Holding is one state** (`PNSandboxSkill.Hold`). Each machine's bag screen sends `project_n:item_select` `{slot, n}` (Session target; `n` counts up) when the selection or the world changes; `PNHeldItemService` keeps it per
+person and every frame asks the body to `Take` what lies there or to `LetGo`. The buttons (binding lease `project_n:held_item`) and the modifiers (stat source `project_n:held_item`) change in one step, so no strike
+carries another item's numbers: with `releaseTransition` `FinishCurrent` the running strike ends first and the button held down is let go; `CancelCurrent`, death and leaving the world cut it. Reasons:
+`Switched`, `Gone`, `Died`, `LeftWorld`. Carrying something, an upgrade of the item and a form that changes buttons are not a change of what is held. The owner's client does not wait for the answer: its hand changes as soon as its own last
+strike is over (`PNSkillOwnerView.ExpectHold`), and the skill's owner image then says what is really held (`h`, and `l` = the last `n` it answers, so an older image does not turn the hand back). A press for the
+new item that reaches the host while the old one's strike still runs there waits for the swap, at most 0.25 s (`PNSkillRemoteInput`). Other machines are not told. Before a body changes worlds the transfer puts the item away (`PNHeldItemService.PutAway`), because a body with a borrowed button cannot be captured.
+
+**Attack speed** follows the skill's own `affectedByAttackSpeed`, for a sword and a pickaxe alike (`PNSkill.ExecutionSpeed`); the owner's client is told its body's speed (owner image `s`). Samples: `practice_blade` (`held_strike`: one decision `strike_yaw`, aimed at this
+machine's mouse, else the nearest enemy, else the last move), the tools (`tool_moveset`), and `test_five_blade`, which uses a fifth button that only test content has.
+
+Control layouts have the conditions `project_n:holding`, `project_n:world_feature` `{feature}` and `project_n:all` `{conditions}` (no nesting). `held_grants`, `keys` and the two sandbox layouts are gone: a sandbox
+body has its own buttons. A layout's button stands on a slot the body has, so a layout for both kinds of body names both (`layout_carrying`: the attack slot and `hand_1`).
+
+**Things put down, laid, shaped, drunk or put on** are skills like a sword's (SC2b): the behaviors `hand_place`, `hand_shape`, `hand_choice {change: turn | style}`, `hand_use` (`Assets/Game/Skill/PNHandItemBehaviors.cs`),
+one Action `project_n:hand_item_action` without tags, and the movesets of `BaseContent/movesets/hand_items.json`: `place_moveset`, `place_turn_moveset`, `place_style_moveset`, `place_turn_style_moveset`,
+`ground_moveset`, `hammer_moveset`, `use_moveset`. The item's own part still says what happens and how fast (`time`, `cooldown`); a held button repeats in that rhythm. The owner's machine chooses the place
+(`PNHandPlacing.Aim`, from `PNPlayerSkill.AimPoint` and `PNPlayerSkill.Choice`: turn, picture, no snap) and sends it as the decision `hand_spot` (the hammer's shape: `hand_shape`); with nothing to choose no cast
+begins on any machine (`PNSkillBeginChoice.TryBeginWith`). The host judges the place again when the use takes effect (`PNItemUseService.UseHeld`) and answers a refusal with its code. Turning and changing the
+picture are no casts. A potion leaves a State Ability (`ability`, for `cooldown` seconds): while it is there nothing that names it can be drunk, from the hand or from the bag; potions that name the same one wait
+for each other. The Ability is declared by a skill of a held moveset (`hand_drink`: `project_n:potion_wait`) and stands on every sandbox body, whatever it holds. `test_throw_torch` (stage `test`) is put down with one
+button and thrown with another: a use with `PNHandUse.Spend` above 0 only takes that many from the stack, the rest is the skill's effects.
+
+**What a moveset owns** (SC2c). The skill entry with the moveset's own id may declare `abilities` and `stateEffects` like a character's (`PNHeldOwnData`): they stand on the body while the thing is held. When it is
+put away every State among them ends, with its look, Buffs and numbers (what should stay longer is a Buff granted in `Exit`); cooldowns go on. `StartStateBuff` works as on a character (`PNOwnedBuff`). A form is one
+State that the behavior of each button asks when it is pressed. A profile's `borrowSlots` may name hand buttons; the borrowed button needs an input of its own that listens.
+
+**One recovery for each copy.** A Cooldown Ability of a button profile with `scope: Source` counts for each item: the host writes a short random mark into the item's state the first time it is held
+(`PNItemCopies`, state `project_n:copy`; a marked item is still a plain one for recipes, stations and hands). `PNHeldItemService.RecoversIn(stack)` says on every machine how long its own player's marked item still
+recovers, also put away, on a dead body or in another world; the quick bar fades the icon and shows the seconds. It is a picture: when the host refuses a shot after the swap, the number is wrong until the
+item is held again.
+
+**The two test weapons** (`Assets/Game/Weapon/`, stage `test`) are the pattern for real ones: a folder each, one behavior per button, a class deriving from `PNHeldMoveset` when buttons share work.
+`test_crow_staff` (calls crows, `limit` 3 in its moveset file; turns the player into a crow with four strikes: melee, projectile, area, blast) and `test_one_shot` (one shot, 30 s, per copy). Checks:
+`PNHeldWeaponChecks` (Editor), `PNHeldWeaponCoopChecks` (Players, `.utmp/Items/RunWeaponCoop.ps1`).
+
+**Between worlds** a body keeps the Abilities it was made with when the other body played by other skills (a character's own, or what the hand holds): `PNActorWorldStateProvider` carries Ability records only between
+bodies of one kind.
 
 A held item's attack is bound only once the body may execute (`PNWorldGameplay.CanExecute`): during a transfer or right after a world is built from a save it is retried the next frame.
 Binding too early threw and put the profile on the failed list for the whole session (found by the save check, IT9).

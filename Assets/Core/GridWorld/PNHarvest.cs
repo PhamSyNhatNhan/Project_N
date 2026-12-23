@@ -151,9 +151,6 @@ public static class PNHarvest
             // What cannot be dug never drops, so a material that only inherits `self` is not asked for an item.
             if (ground.Diggable || ground.Loot?.Kind != PNThingLootKind.Self) CheckLoot(hub, ground.Loot, ground.Id, true, "Ground " + ground.Id);
         }
-        foreach (var item in PNItemCatalog.Of(hub).All)
-            if (item.PartsOf<PNToolItemPart>().Any() && item.Parts.All(x => x.Factory.Id != PNHeldItemIds.Part))
-                throw new FormatException("Item " + item.Identity + ": the part " + PNToolIds.Part + " needs the part " + PNHeldItemIds.Part + " (what swings it).");
     }
     private static List<PNPlaceableDefinition> Things(EveRegistryHub hub) => hub.Instances().Snapshot().Values.OfType<PNPlaceableDefinition>().OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList();
     private static List<PNGroundDefinition> Grounds(EveRegistryHub hub) => hub.Grounds().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToList();

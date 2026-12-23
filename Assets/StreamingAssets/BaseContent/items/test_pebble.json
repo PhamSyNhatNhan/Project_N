@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_pebble", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_style_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_pebble", "cooldown": 0.1}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_pebble", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.15}, "tier": "floor", "decor": true, "health": 1, "look": {"pictures": ["things/cup.png", "things/candle.png"], "size": [0.3, 0.3], "flat": true}, "loot": "project_n:loot.test_pebble", "pickup": {}}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.test_pebble", "rolls": 1, "entries": [{"item": "project_n:test_pebble"}], "description": "Temporary decor sample (PlaceablePlan PL7): gives itself back."}
+      ]
+    }
+  }
+}

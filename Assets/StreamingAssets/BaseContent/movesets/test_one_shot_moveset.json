@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "heldMovesets": [
+        {
+          "id": "project_n:test_one_shot_moveset",
+          "skill": [
+            {
+              "id": "project_n:test_one_shot",
+              "data": {
+                "categoryIds": ["base:attack"], "affectedByAttackSpeed": false, "skill": {},
+                "action": {"id": "project_n:combo_strike_action", "start": {}, "perform": {"tags": ["base:physical"], "duration": 0.3, "radius": 1, "angle": 60, "thickness": 0.5, "canCrit": false, "hits": []}, "exit": {}, "cancel": {}},
+                "effects": [
+                  {
+                    "trigger": "OnActionStart", "kind": "Operation", "id": "base:create_projectile", "position": "Self", "direction": "Invocation",
+                    "data": {
+                      "projectileId": "base:eve_skill_homing", "input": {}, "count": 1, "spread": 0,
+                      "damage": {"value": {"amount": 400, "statId": "base:attack_power"}, "canCrit": false, "tags": ["base:physical"]}
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "slots": {"project_n:hand_1": {"profile": "project_n:test_binding_one_shot", "aim": "direction"}},
+          "releaseTransition": "CancelCurrent",
+          "description": "Checks only: one shot, then 30 seconds; every copy of the weapon counts its own."
+        }
+      ],
+      "skillBindingProfiles": [
+        {
+          "id": "project_n:test_binding_one_shot", "entrySkillId": "project_n:test_one_shot", "behaviorId": "project_n:test_one_shot",
+          "data": {"actionDataId": "project_n:test_one_shot", "readyId": "project_n:test_one_shot_ready"},
+          "input": {"PressImmediately": true},
+          "actionDataIds": ["project_n:test_one_shot"], "resetAbilitiesOnDeath": false, "displayAbilityIds": [],
+          "abilities": [{"id": "project_n:test_one_shot_ready", "kind": "Cooldown", "clock": "Game", "showInUI": true, "maximum": 1, "initialAmount": 1, "cooldown": 30, "scope": "Source"}]
+        }
+      ]
+    }
+  }
+}

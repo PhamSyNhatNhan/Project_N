@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:anvil", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_anvil", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_anvil", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "blocksPath": false, "health": 20, "work": {"types": ["project_n:pickaxe"], "left": 20}, "station": "project_n:anvil", "loot": "project_n:loot.anvil"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.anvil", "rolls": 1, "entries": [{"item": "project_n:anvil"}], "description": "A broken anvil gives itself back."}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.anvil", "station": "project_n:workbench", "inputs": [{"item": "project_n:wood", "count": 2}, {"item": "project_n:copper_ingot", "count": 5}], "outputs": [{"item": "project_n:anvil"}]}
+      ]
+    }
+  }
+}

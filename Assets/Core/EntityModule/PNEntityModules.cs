@@ -20,12 +20,14 @@ public sealed class PNWorldFeatureDefinition : EveIIdentified
 {
     public EveId Id { get; }
     public string Description { get; }
+    // The entity role a player has in a world with this feature, in place of the plain player role (invalid: this feature does not say). A world gets it from at most one of its features.
+    public EveId PlayerRole { get; }
 
-    public PNWorldFeatureDefinition(EveId id, string description = "")
+    public PNWorldFeatureDefinition(EveId id, string description = "", EveId playerRole = default)
     {
         if (!id.IsValid || id.ToString().Length > PNEntityModuleLimits.MaxText) throw new ArgumentException("A world feature needs a valid id of at most " + PNEntityModuleLimits.MaxText + " characters.", nameof(id));
         if (description != null && description.Length > PNEntityModuleLimits.MaxDescription) throw new ArgumentException("A feature description is at most " + PNEntityModuleLimits.MaxDescription + " characters.", nameof(description));
-        Id = id; Description = description ?? "";
+        Id = id; Description = description ?? ""; PlayerRole = playerRole;
     }
 }
 
@@ -54,6 +56,18 @@ public sealed class PNWorldFeatures
     public bool Has(EveId id) => lookup.Contains(id);
     // A new set with these ids added (the set itself never changes).
     public PNWorldFeatures With(IEnumerable<EveId> more) => more == null ? this : new PNWorldFeatures(ids.Concat(more));
+    // The role a player has in a world with these features (PNWorldFeatureDefinition.PlayerRole), or an invalid id: the plain player role.
+    public EveId PlayerRole(EveRegistryHub hub)
+    {
+        EveId role = default;
+        foreach (var id in ids)
+        {
+            if (!hub.Get<PNWorldFeatureDefinition>().TryGet(id, out var feature) || !feature.PlayerRole.IsValid || feature.PlayerRole == role) continue;
+            if (role.IsValid) throw new InvalidOperationException("Two features of one world name different player roles: " + role + " and " + feature.PlayerRole + ".");
+            role = feature.PlayerRole;
+        }
+        return role;
+    }
     public bool SameAs(PNWorldFeatures other) => other != null && ids.SequenceEqual(other.ids);
     public override string ToString() => string.Join(",", ids.Select(x => x.ToString()));
 }

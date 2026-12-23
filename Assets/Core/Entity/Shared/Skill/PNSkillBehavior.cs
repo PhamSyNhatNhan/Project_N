@@ -11,6 +11,9 @@ public abstract class PNSkillBehavior:IDisposable
     public virtual void Cancel() { }
     // Whether the player's Dash may cut the cast this behavior is running now (it gets Cancel). Default: a running cast refuses the Dash.
     public virtual bool CanBeCutByDash(float slack) => false;
+    // Whether a press of its own button would now cut the cast it is running and begin the next one. Default: the press is ignored or used up while a cast runs, so the authority keeps a press its player's
+    // machine already began a cast with until the running one is over (PNSkillRemoteInput). A behavior that answers yes gets that press at once.
+    public virtual bool CutsOwnCast => false;
     public virtual void Dispose() { }
 }
 public sealed class PNSkillBehaviorContext

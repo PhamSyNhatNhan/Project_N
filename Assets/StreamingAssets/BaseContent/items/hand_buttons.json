@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "handButtons": [
+        {"id": "project_n:hand_1", "order": 0, "key": "<Mouse>/leftButton", "pad": "<Gamepad>/rightTrigger", "touch": {"x": 365, "y": 201, "size": 128}, "icon": "project_n:ui_hand_1"},
+        {"id": "project_n:hand_2", "order": 1, "key": "<Mouse>/rightButton", "pad": "<Gamepad>/leftTrigger", "touch": {"x": 231, "y": 103, "size": 88}, "icon": "project_n:ui_hand_2"},
+        {"id": "project_n:hand_3", "order": 2, "key": "<Keyboard>/e", "pad": "<Gamepad>/buttonEast", "touch": {"x": 197, "y": 230, "size": 88}, "icon": "project_n:ui_hand_3"},
+        {"id": "project_n:hand_4", "order": 3, "key": "<Keyboard>/q", "pad": "<Gamepad>/buttonNorth", "touch": {"x": 352, "y": 57, "size": 88}, "icon": "project_n:ui_hand_4"}
+      ]
+    }
+  }
+}

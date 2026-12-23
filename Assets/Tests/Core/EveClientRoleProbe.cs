@@ -13,7 +13,7 @@ using UnityEngine.SceneManagement;
 // Docs/SkillNetworkingAPlan.md S0: what a CLIENT-role session does to Eve today (no authority). Report only, nothing is asserted: each probe records what happened
 // (value, refusal or exception text) in .utmp/EveClientProbe/result.txt. Edit Mode, preview scene, nothing saved.
 public sealed class EveClientRoleProbeSkill : EveCharacterSkill
-{
+{ public bool StillLoading; public override bool IsReady => !StillLoading && base.IsReady; 
     public int ConfirmedHits { get; private set; }
     public override void OnHitConfirmed(PNSkillActionContext context, PNStat target, PNDamageResult result)
     {

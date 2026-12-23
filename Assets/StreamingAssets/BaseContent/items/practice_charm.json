@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:practice_charm", "tags": ["project_n:equipment", "project_n:accessory"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:use_moveset"}}, {"part": "project_n:equip", "data": {"modifiers": [{"statId": "project_n:health", "value": 50}]}}]}
+      ]
+    }
+  }
+}

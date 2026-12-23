@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:torch", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_torch", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_torch", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 1, "depth": 1}, "blocksPath": false, "health": 5, "work": {"types": ["project_n:pickaxe"], "left": 5}, "loot": "project_n:loot.torch"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.torch", "rolls": 1, "entries": [{"item": "project_n:torch"}], "description": "A broken torch gives itself back."}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.torch", "station": "project_n:workbench", "inputs": [{"item": "project_n:wood", "count": 1}], "outputs": [{"item": "project_n:torch", "count": 2}]}
+      ]
+    }
+  }
+}

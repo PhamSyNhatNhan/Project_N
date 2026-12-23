@@ -18,7 +18,7 @@ internal static class PNBuffOperationContext
     }
 }
 
-public class PNApplyBuffOperation : PNSkillOperation
+public class PNApplyBuffOperation : PNSkillOperation, IPNBuffGrantOperation
 {
     private bool executed;
     private readonly List<PNBuffReceipt> results = new List<PNBuffReceipt>();

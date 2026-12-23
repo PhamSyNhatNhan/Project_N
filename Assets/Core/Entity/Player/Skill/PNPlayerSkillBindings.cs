@@ -28,6 +28,16 @@ public partial class PNPlayerSkill
             action.Disable();Apply(action,BindingInput(slot,InputConfigOf(slot)));
         }
     }
+    // Ends what the button is doing without waiting for the finger: the release goes out like a real one, the gesture ends here, and a control that is still down does nothing until it is pressed again.
+    protected void ReleaseButton(EveId slot)
+    {
+#if UNITY_5_3_OR_NEWER
+        var action=HasInput?ActionOf(slot):null;
+        if(action!=null&&action.controls.OfType<ButtonControl>().Any(x=>x.isPressed))
+        {action.Disable();bindingNeutral.Add(slot);Apply(action,BindingInput(slot,InputConfigOf(slot)));}
+#endif
+        ReleaseGesture(slot);
+    }
     protected override void BeforeBindingTick()
     {
 #if UNITY_5_3_OR_NEWER

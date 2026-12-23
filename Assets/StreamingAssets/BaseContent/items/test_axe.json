@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_axe", "icon": "PNItemIcons/test_axe", "tags": ["project_n:weapon"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:tool_moveset"}}, {"part": "project_n:tool", "data": {"types": [{"id": "project_n:axe", "power": 20}], "amount": 10, "interval": 0.35, "reach": 4, "damage": 20}}]}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.test_axe", "inputs": [{"item": "project_n:test_twig", "count": 3}, {"item": "project_n:test_stone_chip", "count": 2}], "outputs": [{"item": "project_n:test_axe"}], "description": "By hand, from what bare hands pick up."}
+      ]
+    }
+  }
+}

@@ -111,6 +111,9 @@ public sealed partial class PNAbilityCollection : IDisposable
         if (!definitions.ContainsKey(id)) throw new KeyNotFoundException("Unknown ability: " + id);
         return instances.Values.Where(a => a.Id == id).OrderBy(a => a.Handle.Instance).ToList().AsReadOnly();
     }
+    // Whether this entity has the state now; false too when it does not know the Ability at all.
+    public bool IsActive(EveId state) => definitions.ContainsKey(state) && instances.Values.Any(a => a.Id == state && a.IsActive);
+    public bool Defines(EveId id) => definitions.ContainsKey(id);
     public bool TryGet(PNAbilityHandle handle, out PNAbility ability)
     { ability = null; return !disposed && (instances.TryGetValue(handle, out ability) || putAway.TryGetValue(handle, out ability)); }
     public PNAbility Get(PNAbilityHandle handle)

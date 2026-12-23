@@ -19,7 +19,6 @@ public static class PNGuraContent
     public static readonly EveId DashAction = EveId.Parse("project_n:gura_dash_action");
     public static readonly EveId SlashWave = EveId.Parse("project_n:gura_slash_wave");
     public static readonly EveId ThrownTrident = EveId.Parse("project_n:gura_thrown_trident"), TridentSplash = EveId.Parse("project_n:gura_trident_splash");
-    public static readonly EveId ComboStrikeAction = EveId.Parse("project_n:combo_strike_action");
     public static readonly EveId ComboStep = EveId.Parse("project_n:gura_combo_step"), ComboWindow = EveId.Parse("project_n:gura_combo_window"),
         NextFour = EveId.Parse("project_n:gura_next_four"), WaterCoat = EveId.Parse("project_n:gura_water_coat");
     public static readonly EveId SkillProfile = EveId.Parse("project_n:binding_gura_skill"), SkillBehavior = EveId.Parse("project_n:gura_cast"),
@@ -46,8 +45,6 @@ public static class PNGuraContent
     // The Actions and behaviors (content session startup; shared definitions only, no entity state).
     public static void Register(EveRegistryHub hub)
     {
-        var action = new PNSkillActionDefinition(ComboStrikeAction, typeof(PNComboStrikeAction), (a, h) => PNComboStrikeAction.Validate(a, h), PNSkillContextRequirements.Direction).NoView();
-        hub.Actions().Register(action);
         var combat = new PNSkillActionDefinition(CombatStrikeAction, typeof(PNComboStrikeAction), ValidateCombatStrike, PNSkillContextRequirements.Direction);
         var dash = new PNSkillActionDefinition(DashAction, typeof(PNMotionAction), PNGameplayContentModule.ValidateEffectAction, PNSkillContextRequirements.Direction).WithDriverProgress();
         var throwing = new PNSkillActionDefinition(TridentAction, typeof(PNGuraTridentAction), PNGuraTridentAction.Validate, PNSkillContextRequirements.Direction);

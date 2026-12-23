@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "heldMovesets": [
+        {
+          "id": "project_n:practice_blade_moveset",
+          "skill": [
+            {
+              "id": "project_n:practice_slash",
+              "data": {
+                "categoryIds": ["base:attack"], "affectedByAttackSpeed": true, "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action", "start": {},
+                  "perform": {
+                    "tags": ["base:physical", "base:attack"], "duration": 0.4, "radius": 1.7, "angle": 120, "thickness": 0.7, "height": 0.3, "canCrit": true,
+                    "hits": [{"at": 0.12, "value": {"amount": 100, "statId": "base:attack_power"}}]
+                  },
+                  "exit": {}, "cancel": {}
+                }
+              }
+            }
+          ],
+          "slots": {"project_n:hand_1": {"profile": "project_n:binding_practice_slash", "aim": "direction", "touch": "hold"}},
+          "releaseTransition": "FinishCurrent",
+          "description": "One slash toward where the player points; holding the button slashes on."
+        }
+      ],
+      "skillBindingProfiles": [
+        {
+          "id": "project_n:binding_practice_slash", "entrySkillId": "project_n:practice_slash", "behaviorId": "project_n:held_strike",
+          "data": {"actionDataId": "project_n:practice_slash", "reach": 3},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:practice_slash"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        }
+      ]
+    }
+  }
+}

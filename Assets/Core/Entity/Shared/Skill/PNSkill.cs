@@ -16,7 +16,7 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
     // Counts the activations this machine committed (an activation starts when a press really began a skill). The authority uses it to tell a press that cast from one that was declined.
     public long ActivationSerial { get; private set; }
     protected bool CanForwardInput => InputForwarder != null && InputForwarder.IsActive;
-    protected bool HasGameplayAuthority=>(!EveRegistrySession.IsReady||EveRegistrySession.Context.HasAuthority)&&PNWorldGameplay.CanExecute(this);
+    protected internal bool HasGameplayAuthority=>(!EveRegistrySession.IsReady||EveRegistrySession.Context.HasAuthority)&&PNWorldGameplay.CanExecute(this);
     public void PrepareEntityLoad()
     { if (GetComponent<PNControlManager>() == null) gameObject.AddComponent<PNControlManager>(); }
     public override IEnumerable<Type> Dependencies => new[] { typeof(PNControlManager) };
@@ -68,12 +68,14 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
     // G6c: the key the guess and the authority's cast share (see PNSkillCastKey): the input being dispatched, else the previous key + 1.
     private void AssignCastKey(PNSkillInvocation cast)
     {
-        cast.CastKey = lastCastKey = PendingCastKey > 0 ? Math.Max(lastCastKey + 1, PNSkillCastKey.FromInput(PendingCastKey)) : lastCastKey + 1;
+        cast.CastKey = lastCastKey = NextCastKey;
         // Whether the owner's machine guessed this cast (the input said so); a cast with no input of its own (the next stroke of a held Repeat) keeps the answer of the press that began it.
         if (PendingCastKey > 0) stickyGuessed = PendingGuessed;
         cast.ShooterGuessed = stickyGuessed;
         if (cast.PredictionScope != null) cast.PredictionScope.CastKey = cast.CastKey;
     }
+    // The key the next cast gets if it begins now.
+    internal long NextCastKey => PendingCastKey > 0 ? Math.Max(lastCastKey + 1, PNSkillCastKey.FromInput(PendingCastKey)) : lastCastKey + 1;
     private long lastCastKey; private bool stickyGuessed;
     public bool PendingGuessed { get; set; }
     // Set by the wire layer around the dispatch of one input (the key that input travels under); 0 when no input is being dispatched.
@@ -201,7 +203,12 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
         executingBehavior = null; executingSlot = default;
         FinishInvocation(CurrentInvocation, cancelled, reason);
     }
-    protected float ExecutionSpeed => CurrentInvocation?.Metadata.AffectedByAttackSpeed == true ? (float)Math.Max(0, GetComponent<PNStat>().Evaluate(PNContentIds.AttackSpeed) / 100) : 1;
+    // How fast the running cast plays: the attack speed when its skill declares `affectedByAttackSpeed`, else 1. A behavior that advances frames multiplies its delta by it.
+    public float ExecutionSpeed => CurrentInvocation?.Metadata.AffectedByAttackSpeed == true ? (float)Math.Max(0, AttackSpeed / 100) : 1;
+    // In percent. Buffs, equipment and what is held count on the authority only; the owner's client is told the sum with its skill image, so its guess of a cast plays as fast as the real one.
+    // VI: Tốc độ đánh theo phần trăm. Máy của người chơi được máy chủ báo giá trị, để chiêu đoán trước chạy đúng nhịp chiêu thật.
+    public double AttackSpeed => !HasGameplayAuthority && OwnerAttackSpeed.HasValue ? OwnerAttackSpeed.Value : GetComponent<PNStat>().Evaluate(PNContentIds.AttackSpeed);
+    public double? OwnerAttackSpeed { get; set; }
     protected void AdvanceAuxiliaryEffects(float delta) => Effects?.Advance(delta);
     // G3b. The idle clock: how long the skill has stood without a cast, on the clock `delta` comes from (the Game clock). The framework runs it only while no cast is running; the skill resets it when
     // the cast that should restart the count begins (Eve: a normal Attack). It is a plain float sum, so a skill that moves its timer here keeps the exact same values.
@@ -222,11 +229,18 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
     private EveRegistryHub registry;
     private readonly Dictionary<EveId,PNSkillData> builtInData=new Dictionary<EveId,PNSkillData>();
     public virtual IEnumerable<EveId> BuiltInSkillIds => Array.Empty<EveId>();
+    // The skills beside the character's whose `skill.abilities` this body has from its loading on, on every machine: the built-in ones, and what else stands on the body whatever it does (PNSandboxSkill).
+    public virtual IEnumerable<EveId> StandingSkillIds(EveRegistryHub content) => BuiltInSkillIds;
 
     // EN: Entity-owned passive state; no action creation, ticking or consumption is implicit.
     // VI: Trạng thái thụ động thuộc entity; không ngầm tạo action, cập nhật hoặc tiêu lượng.
     public PNAbilityCollection Abilities => (GetComponent<PNAbilityManager>()
         ?? throw new InvalidOperationException("This entity has no PNAbilityManager.")).Abilities;
+
+    // Whether this body has the skills its character declares. A sandbox body has none of them: what it can do comes from what it holds. PNAbilityManager asks the same question for their Abilities.
+    public virtual bool UsesCharacterSkills => true;
+    public override void Initialize(EveCharacterDefinition character, EveRegistry<EveSkillDefinition> definitions)
+        => base.Initialize(UsesCharacterSkills || character == null ? character : new EveCharacterDefinition(character.Id, Array.Empty<EveInitialStat>(), Array.Empty<EveId>()), definitions);
 
     protected override void LoadDefinition(EveRegistryHub registry, EveId id)
     {

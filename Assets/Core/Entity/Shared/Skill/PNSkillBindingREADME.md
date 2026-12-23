@@ -85,6 +85,7 @@ Mượn ô (2026-11-30, `Docs/SkillSlotBorrowPlan.md`): profile có `borrowSlots
 Khi cast của profile đang chạy, lần bấm của ô được liệt kê đi vào Input của behavior đó trong cả cử chỉ (kể cả thả nút
 sau khi cast xong); skill gốc của ô không thấy. `PNSkillInputEvent.Slot` / `Borrowed` cho behavior phân biệt;
 `PNSkill.BorrowedInputSerial` đếm các lần được nhận (host dựa vào đó để không báo declined).
+Từ SC2c `borrowSlots` nhận cả mã nút tay cầm (`handButtons`); nút được mượn phải tự có input lắng nghe, vì nút mang profile trống không gửi gì.
 
 Ô theo trạng thái (2026-11-30): một mục `stateEffects` có thể mang
 `binding: {slot, profileId, priority?, applyTransition?, releaseTransition?}`. Authority giữ lease đúng bằng thời gian

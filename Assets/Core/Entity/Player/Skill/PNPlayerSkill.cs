@@ -132,16 +132,19 @@ public abstract partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
         CancelItemUse();
         UnloadBuiltInSkills(); bodyClock = null;
         DisableButtons();
-        closedSlots.Clear(); slotKeys.Clear(); AimPoint = null; AimRise = default; PointerTaken = false;
+        closedSlots.Clear(); AimPoint = null; AimRise = default; PointerTaken = false; Choice.Clear();
         base.Unload();
     }
 
     // ---- the frame ----
     private EveTimeScale bodyClock;
     private float BodyDelta => bodyClock!=null&&bodyClock.isActiveAndEnabled?bodyClock.DeltaTime:Time.deltaTime;
+    // This body's own time, in the seconds its casts run on: for a behavior that keeps a rhythm from one cast of a held button to the next.
+    public double BodyTime { get; private set; }
     protected override void Update()
     {
         // The delta is read again after the built-in skills: ending one may change the body's clock.
+        BodyTime += BodyDelta;
         if(!HasGameplayAuthority){AdvanceBuiltInSkills(BodyDelta,true);AdvancePredictedBindings(BodyDelta);return;}
         var delta = BodyDelta;
         AdvanceAuxiliaryEffects(delta); AdvanceBuiltInSkills(delta,false); AdvanceItemUse(delta); AdvanceBindings(delta);
@@ -164,10 +167,6 @@ public abstract partial class PNPlayerSkill : PNSkill, IPNEntityResourceOwner
             var binding = action.bindings[i];
             if (binding.isPartOfComposite) continue;
             binding.overrideInteractions = interactions;
-#if UNITY_5_3_OR_NEWER
-            // A control layout's key (plan 0.21); null puts the project's own key back.
-            binding.overridePath = KeyOverride(action, i);
-#endif
             action.ApplyBindingOverride(i, binding);
         }
         if (InputArmed && config.HasInteraction) action.Enable();

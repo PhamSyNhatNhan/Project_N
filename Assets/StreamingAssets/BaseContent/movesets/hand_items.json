@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "heldMovesets": [
+        {
+          "id": "project_n:place_moveset",
+          "skill": [
+            {
+              "id": "project_n:hand_item",
+              "data": {
+                "categoryIds": [], "affectedByAttackSpeed": false, "skill": {},
+                "action": {"id": "project_n:hand_item_action", "start": {}, "perform": {"atLeast": 0.1}, "exit": {}, "cancel": {}}
+              }
+            }
+          ],
+          "slots": {"project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "release"}},
+          "description": "A thing to put down that stands one way only."
+        },
+        {
+          "id": "project_n:place_turn_moveset",
+          "skill": [],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "release"},
+            "project_n:hand_3": {"profile": "project_n:binding_hand_turn"}
+          },
+          "description": "A thing to put down that can be turned."
+        },
+        {
+          "id": "project_n:place_style_moveset",
+          "skill": [],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "release"},
+            "project_n:hand_4": {"profile": "project_n:binding_hand_style"}
+          },
+          "description": "A thing to put down that has several pictures."
+        },
+        {
+          "id": "project_n:place_turn_style_moveset",
+          "skill": [],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "release"},
+            "project_n:hand_3": {"profile": "project_n:binding_hand_turn"},
+            "project_n:hand_4": {"profile": "project_n:binding_hand_style"}
+          },
+          "description": "A thing to put down that can be turned and has several pictures."
+        },
+        {
+          "id": "project_n:ground_moveset",
+          "skill": [],
+          "slots": {"project_n:hand_1": {"profile": "project_n:binding_hand_place", "aim": "cell", "touch": "paint"}},
+          "description": "A ground to lay: held, it is laid wherever the pointer goes."
+        },
+        {
+          "id": "project_n:hammer_moveset",
+          "skill": [],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:binding_hand_reshape", "aim": "cell", "touch": "release"},
+            "project_n:hand_2": {"profile": "project_n:binding_hand_shape", "aim": "cell"}
+          },
+          "description": "The shape hammer: a press gives the ground its next shape, the other button opens the ring of shapes."
+        },
+        {
+          "id": "project_n:use_moveset",
+          "skill": [
+            {
+              "id": "project_n:hand_drink",
+              "data": {
+                "categoryIds": [], "affectedByAttackSpeed": false,
+                "skill": {"abilities": [{"id": "project_n:potion_wait", "kind": "State", "showInUI": true, "iconPath": "", "displayOrder": 90, "duration": 3, "reapply": "Refresh", "clock": "Game"}]},
+                "action": {"id": "project_n:hand_item_action", "start": {}, "perform": {"atLeast": 0.1}, "exit": {}, "cancel": {}}
+              }
+            }
+          ],
+          "slots": {"project_n:hand_1": {"profile": "project_n:binding_hand_use"}},
+          "description": "Something to drink or to put on: once per press. What a potion leaves behind (potion_wait) stands on the body, whatever is held."
+        }
+      ],
+      "skillBindingProfiles": [
+        {
+          "id": "project_n:binding_hand_place", "entrySkillId": "project_n:hand_item", "behaviorId": "project_n:hand_place", "data": {"actionDataId": "project_n:hand_item"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:hand_item"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:binding_hand_reshape", "entrySkillId": "project_n:hand_item", "behaviorId": "project_n:hand_place", "data": {"actionDataId": "project_n:hand_item"},
+          "input": {"CanTap": true},
+          "actionDataIds": ["project_n:hand_item"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:binding_hand_shape", "entrySkillId": "project_n:hand_item", "behaviorId": "project_n:hand_shape", "data": {"actionDataId": "project_n:hand_item"},
+          "input": {"CanTap": false, "HoldMode": "SlowTap", "SlowTapDuration": 0.01},
+          "actionDataIds": ["project_n:hand_item"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:binding_hand_turn", "entrySkillId": "project_n:hand_item", "behaviorId": "project_n:hand_choice", "data": {"change": "turn"},
+          "input": {"CanTap": true},
+          "actionDataIds": [], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:binding_hand_style", "entrySkillId": "project_n:hand_item", "behaviorId": "project_n:hand_choice", "data": {"change": "style"},
+          "input": {"CanTap": true},
+          "actionDataIds": [], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:binding_hand_use", "entrySkillId": "project_n:hand_drink", "behaviorId": "project_n:hand_use", "data": {"actionDataId": "project_n:hand_drink"},
+          "input": {"CanTap": true},
+          "actionDataIds": ["project_n:hand_drink"], "resetAbilitiesOnDeath": true, "displayAbilityIds": []
+        }
+      ]
+    }
+  }
+}

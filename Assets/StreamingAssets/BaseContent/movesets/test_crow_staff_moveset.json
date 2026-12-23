@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "heldMovesets": [
+        {
+          "id": "project_n:test_crow_staff_moveset",
+          "implementation": "project_n:test_crow_staff_moveset",
+          "skill": [
+            {
+              "id": "project_n:test_crow_staff_moveset",
+              "data": {
+                "categoryIds": [],
+                "affectedByAttackSpeed": false,
+                "skill": {
+                  "abilities": [{"id": "project_n:test_crow_form", "kind": "State", "clock": "Game", "showInUI": true, "duration": 8}],
+                  "stateEffects": [
+                    {
+                      "state": "project_n:test_crow_form",
+                      "look": "project_n:test_crow_glow",
+                      "statSource": {"id": "project_n:test_crow_form_bonus", "modifiers": [{"statId": "project_n:attack_power", "value": 10, "group": 0}]}
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "project_n:test_crow_call",
+              "data": {
+                "categoryIds": ["base:skill"],
+                "affectedByAttackSpeed": false,
+                "skill": {},
+                "action": {
+                  "id": "project_n:summon_action",
+                  "start": {},
+                  "perform": {
+                    "operationId": "project_n:create_summon",
+                    "data": {"character": "project_n:test_crow", "lifetime": 60, "group": "test_crow", "limit": 3, "offset": [0.7, 0.9, -0.4]}
+                  },
+                  "exit": {},
+                  "cancel": {}
+                }
+              }
+            },
+            {
+              "id": "project_n:test_crow_turn",
+              "data": {
+                "categoryIds": ["base:skill"],
+                "affectedByAttackSpeed": false,
+                "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action",
+                  "start": {},
+                  "perform": {"tags": ["base:physical"], "duration": 0.3, "radius": 1.4, "angle": 140, "thickness": 0.7, "canCrit": false, "hits": []},
+                  "exit": {},
+                  "cancel": {}
+                }
+              }
+            },
+            {
+              "id": "project_n:test_crow_claw",
+              "data": {
+                "categoryIds": ["base:attack"],
+                "affectedByAttackSpeed": true,
+                "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action",
+                  "start": {},
+                  "perform": {
+                    "tags": ["base:physical", "base:attack"],
+                    "duration": 0.35,
+                    "radius": 1.4,
+                    "angle": 140,
+                    "thickness": 0.7,
+                    "canCrit": false,
+                    "hits": [{"at": 0.1, "value": {"amount": 100, "statId": "base:attack_power"}}]
+                  },
+                  "exit": {},
+                  "cancel": {}
+                }
+              }
+            },
+            {
+              "id": "project_n:test_crow_feather",
+              "data": {
+                "categoryIds": ["base:attack"],
+                "affectedByAttackSpeed": true,
+                "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action",
+                  "start": {},
+                  "perform": {"tags": ["base:physical", "base:attack"], "duration": 0.3, "radius": 1.4, "angle": 140, "thickness": 0.7, "canCrit": false, "hits": []},
+                  "exit": {},
+                  "cancel": {}
+                },
+                "effects": [
+                  {
+                    "trigger": "OnActionStart",
+                    "kind": "Operation",
+                    "id": "base:create_projectile",
+                    "position": "Self",
+                    "direction": "Invocation",
+                    "data": {
+                      "projectileId": "base:eve_skill_homing",
+                      "input": {},
+                      "count": 1,
+                      "spread": 0,
+                      "damage": {"value": {"amount": 80, "statId": "base:attack_power"}, "canCrit": false, "tags": ["base:physical"]}
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "project_n:test_crow_flock",
+              "data": {
+                "categoryIds": ["base:attack"],
+                "affectedByAttackSpeed": true,
+                "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action",
+                  "start": {},
+                  "perform": {"tags": ["base:physical", "base:attack"], "duration": 0.4, "radius": 1.4, "angle": 140, "thickness": 0.7, "canCrit": false, "hits": []},
+                  "exit": {},
+                  "cancel": {}
+                },
+                "effects": [
+                  {
+                    "trigger": "OnActionStart",
+                    "kind": "Operation",
+                    "id": "base:create_area",
+                    "position": "Self",
+                    "data": {
+                      "areaId": "base:timescale_area",
+                      "followCaster": false,
+                      "input": {"radius": 2.5, "reduction": 0.5, "minimumReduction": 0.5, "duration": 2, "dependent": false, "targetLayers": ["Enemy"], "layerMode": "Include"}
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "project_n:test_crow_burst",
+              "data": {
+                "categoryIds": ["base:attack"],
+                "affectedByAttackSpeed": true,
+                "skill": {},
+                "action": {
+                  "id": "project_n:combo_strike_action",
+                  "start": {},
+                  "perform": {"tags": ["base:physical", "base:attack"], "duration": 0.5, "radius": 1.4, "angle": 140, "thickness": 0.7, "canCrit": false, "hits": []},
+                  "exit": {},
+                  "cancel": {}
+                },
+                "effects": [
+                  {
+                    "trigger": "OnActionStart",
+                    "kind": "Operation",
+                    "id": "project_n:create_blast",
+                    "position": "Self",
+                    "data": {
+                      "blastId": "project_n:blast_cylinder",
+                      "dependency": "Independent",
+                      "input": {
+                        "delay": 0.4,
+                        "tail": 0.2,
+                        "radius": 2,
+                        "height": 0.6,
+                        "value": {"amount": 150, "statId": "base:attack_power"},
+                        "canCrit": false,
+                        "tags": ["base:physical"]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "slots": {
+            "project_n:hand_1": {"profile": "project_n:test_binding_crow_1", "aim": "direction"},
+            "project_n:hand_2": {"profile": "project_n:test_binding_crow_2", "aim": "direction"},
+            "project_n:hand_3": {"profile": "project_n:test_binding_crow_3", "aim": "direction"},
+            "project_n:hand_4": {"profile": "project_n:test_binding_crow_4", "aim": "direction"}
+          },
+          "releaseTransition": "FinishCurrent",
+          "description": "Checks only: calls crows and turns into one; the State of its own entry tells the buttons what to do."
+        }
+      ],
+      "skillBindingProfiles": [
+        {
+          "id": "project_n:test_binding_crow_1",
+          "entrySkillId": "project_n:test_crow_call",
+          "behaviorId": "project_n:test_crow_call",
+          "data": {"strikeId": "project_n:test_crow_claw", "calmId": "project_n:test_crow_call"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:test_crow_claw", "project_n:test_crow_call"],
+          "resetAbilitiesOnDeath": true,
+          "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:test_binding_crow_2",
+          "entrySkillId": "project_n:test_crow_turn",
+          "behaviorId": "project_n:test_crow_turn",
+          "data": {"strikeId": "project_n:test_crow_feather", "calmId": "project_n:test_crow_turn", "readyId": "project_n:test_crow_ready"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:test_crow_feather", "project_n:test_crow_turn"],
+          "resetAbilitiesOnDeath": true,
+          "displayAbilityIds": [],
+          "abilities": [
+            {
+              "id": "project_n:test_crow_ready",
+              "kind": "Cooldown",
+              "clock": "Game",
+              "showInUI": true,
+              "maximum": 1,
+              "initialAmount": 1,
+              "cooldown": 20,
+              "applyCooldownReduction": true
+            }
+          ]
+        },
+        {
+          "id": "project_n:test_binding_crow_3",
+          "entrySkillId": "project_n:test_crow_flock",
+          "behaviorId": "project_n:test_crow_strike",
+          "data": {"strikeId": "project_n:test_crow_flock"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:test_crow_flock"],
+          "resetAbilitiesOnDeath": true,
+          "displayAbilityIds": []
+        },
+        {
+          "id": "project_n:test_binding_crow_4",
+          "entrySkillId": "project_n:test_crow_burst",
+          "behaviorId": "project_n:test_crow_strike",
+          "data": {"strikeId": "project_n:test_crow_burst"},
+          "input": {"CanTap": true, "TapDuration": 0.15, "HoldMode": "Repeat", "RepeatDelay": 0.16, "RepeatInterval": 0.05},
+          "actionDataIds": ["project_n:test_crow_burst"],
+          "resetAbilitiesOnDeath": true,
+          "displayAbilityIds": []
+        }
+      ]
+    }
+  }
+}

@@ -202,7 +202,7 @@ public sealed class PNRecipeBook
 public static class PNCraft
 {
     // Only a plain stack is an ingredient: one carrying state or other items inside is never used up by a recipe.
-    private static bool Plain(PNItemStack stack) => stack != null && stack.State.IsEmpty && stack.Contents.Count == 0;
+    private static bool Plain(PNItemStack stack) => PNItemCopies.IsPlain(stack);
 
     private sealed class Pool
     {

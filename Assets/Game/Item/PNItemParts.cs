@@ -21,6 +21,7 @@ public static class PNItemPartIds
 // What every part that takes time shares.
 public abstract class PNTimedItemPart : IPNItemPart
 {
+    // Seconds until a use takes effect, and how long after that the next one of the same item can begin.
     public float Time { get; }
     public float Cooldown { get; }
     protected PNTimedItemPart(JObject data) { Time = Number(data, "time", 0f, 0f, PNItemUseLimits.MaxTime); Cooldown = Number(data, "cooldown", 0f, 0f, PNItemUseLimits.MaxCooldown); }
@@ -38,15 +39,19 @@ public abstract class PNTimedItemPart : IPNItemPart
         => data[name]?.Type == JTokenType.String ? EveId.Parse((string)data[name]) : throw new FormatException(name + " names a registered id.");
 }
 
-public sealed class PNUsableItemPart : PNTimedItemPart
+public sealed class PNUsableItemPart : PNTimedItemPart, IPNAbilityItemPart
 {
+    // The State Ability a use leaves on the body for `cooldown` seconds: while it is there nothing that names it can be used (from the hand or from the bag). Several items may share one.
+    public EveId Ability { get; }
     public sealed class Step { public EveId Operation; public JToken Data; }
     // How many of the stack one use takes (0 = the item is not used up).
     public int Consume { get; }
     public IReadOnlyList<Step> Operations { get; }
     public PNUsableItemPart(JObject data) : base(data)
     {
-        Fields(data, "time", "cooldown", "consume", "operations");
+        Fields(data, "time", "cooldown", "ability", "consume", "operations");
+        if (data["ability"] != null) Ability = Id(data, "ability");
+        if (Ability.IsValid != Cooldown > 0f) throw new FormatException("cooldown and ability come together: the seconds, and the State Ability that keeps the item from being used again.");
         var consume = data["consume"];
         if (consume != null && (consume.Type != JTokenType.Integer || (long)consume < 0 || (long)consume > PNItemUseLimits.MaxConsume)) throw new FormatException("consume is 0 to " + PNItemUseLimits.MaxConsume + ".");
         Consume = consume == null ? 1 : (int)consume;
@@ -117,18 +122,16 @@ public sealed class PNEquipItemPart : PNTimedItemPart
     }
 }
 
-// Held, not worn (plan 0.20): while this item is the selected quick slot it binds `profile` to `slot` (never dash) and its modifiers count. PNHeldItemService applies it on the host.
+// Held, not worn (Docs/SandboxControlsPlan.md 5): while this item is the selected quick slot of a sandbox body, its moveset gives the hand buttons their work and its modifiers count. PNHeldItemService applies it on the host.
 public sealed class PNHeldItemPart : IPNItemPart
 {
-    public EveId Slot { get; }
-    public EveId Profile { get; }
+    public EveId Moveset { get; }
     public IReadOnlyList<PNEquipItemPart.Modifier> Modifiers { get; }
     public PNHeldItemPart(JObject data)
     {
-        PNTimedItemPartFields.Check(data, "slot", "profile", "modifiers");
-        if (data["slot"]?.Type != JTokenType.String || data["profile"]?.Type != JTokenType.String) throw new FormatException("held takes {slot, profile[, modifiers]}.");
-        Slot = EveId.Parse((string)data["slot"]); Profile = EveId.Parse((string)data["profile"]);
-        if (!PNSkillSlots.Player.Contains(Slot) || Slot == PNSkillSlots.Dash) throw new FormatException("held binds one of the player slots other than dash.");
+        PNTimedItemPartFields.Check(data, "moveset", "modifiers");
+        if (data["moveset"]?.Type != JTokenType.String) throw new FormatException("held takes {moveset[, modifiers]}.");
+        Moveset = EveId.Parse((string)data["moveset"]);
         Modifiers = data["modifiers"] is JArray list && list.Count == 0 || data["modifiers"] == null
             ? (IReadOnlyList<PNEquipItemPart.Modifier>)Array.Empty<PNEquipItemPart.Modifier>()
             : new PNEquipItemPart(new JObject { ["modifiers"] = data["modifiers"] }).Modifiers;
@@ -162,11 +165,11 @@ public static class PNItemPartContent
         parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.ShapeHammer, typeof(PNShapeHammerItemPart), data => new PNShapeHammerItemPart(data), new[] { PNItemActions.Place }));
         parts.Register(new PNItemPartFactoryDefinition(PNItemPartIds.Equip, typeof(PNEquipItemPart), data => new PNEquipItemPart(data), new[] { PNItemPartIds.EquipAction },
             validate: (data, content) => { foreach (var m in new PNEquipItemPart((JObject)data).Modifiers) content.Stats.Get(m.Stat); }));
-        // Held in the hand (plan 0.21): a skill on a slot and stat modifiers while selected.
+        // Held in the hand: the moveset of the hand buttons and stat modifiers while selected.
         parts.Register(new PNItemPartFactoryDefinition(PNHeldItemIds.Part, typeof(PNHeldItemPart), data => new PNHeldItemPart(data), new[] { PNItemActions.Hold },
-            validate: (data, content) => { var part = new PNHeldItemPart((JObject)data); content.Get<PNSkillBindingProfile>().GetEffective(part.Profile); foreach (var m in part.Modifiers) content.Stats.Get(m.Stat); },
-            validateReferences: (data, context) => context.Require<PNSkillBindingProfile>(new PNHeldItemPart((JObject)data).Profile, "profile")));
-        // A tool (Docs/ToolWorkPlan.md 3.3): its work types and numbers; needs the held part beside it (PNHarvest.Validate).
+            validate: (data, content) => { var part = new PNHeldItemPart((JObject)data); content.HeldMovesets().GetEffective(part.Moveset); foreach (var m in part.Modifiers) content.Stats.Get(m.Stat); },
+            validateReferences: (data, context) => context.Require<PNHeldMovesetDefinition>(new PNHeldItemPart((JObject)data).Moveset, "moveset")));
+        // A tool (Docs/ToolWorkPlan.md 3.3): its work types and numbers; without the held part beside it nothing swings it (a warning when the content loads).
         parts.Register(new PNItemPartFactoryDefinition(PNToolIds.Part, typeof(PNToolItemPart), data => new PNToolItemPart(data),
             validateReferences: (data, context) => new PNToolItemPart((JObject)data).ValidateReferences(context)));
         // A part of a machine (IT6): what it does while it stays installed.

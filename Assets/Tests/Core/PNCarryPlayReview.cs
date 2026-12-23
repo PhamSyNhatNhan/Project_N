@@ -111,7 +111,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         var c = element.worldBound.center; var size = element.panel.visualTree.worldBound.size;
         return new Vector2(c.x / size.x * Screen.width, Screen.height - c.y / size.y * Screen.height);
     }
-    private static string Buttons(string prefix) => string.Join(",", new[] { "attack", "skill", "ulti", "dash", "burst" }.Where(x => Shown(prefix + x)));
+    private static string Buttons(string prefix) => string.Join(",", new[] { "attack", "skill", "ulti", "dash", "burst", "hand-1", "hand-2", "hand-3", "hand-4", "test-hand-5" }.Where(x => Shown(prefix + x)));
 
     private IEnumerator Run()
     {
@@ -148,7 +148,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
 
         var containers = PNContainerService.Of(session); var carry = PNCarryService.Of(session);
         var controller = PNGridWorldController.Find(grid);
-        var skill = body.GetComponent<PNRogueliteSkill>();
+        var skill = body.GetComponent<PNSandboxSkill>();
         string me = PNPlayerProfileService.PlayerId;
         var hands = PNCarryService.HandsOf(me, grid);
         bool Holding() => containers.World.TryGet(hands, out var c) && c[0] != null;
@@ -170,13 +170,13 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         }
         void Clear() { foreach (var thing in Of("placeable_gear").Concat(Of("placeable_machine")).ToList()) controller.Placements.Remove(thing.Id); }
         (int, int)[] gearSpots = { (2, 0), (-2, 0), (0, 2), (0, -2), (2, 1), (-2, 1) };
-        IEnumerator Idle() { yield return Wait("idle", () => skill.CurrentInvocation == null && !skill.IsDashing, 6); yield return new WaitForSeconds(.3f); }
+        IEnumerator Idle() { yield return Wait("idle", () => skill.CurrentInvocation == null, 6); yield return new WaitForSeconds(.3f); }
         IEnumerator Take()
         {
             var gear = Stand("placeable_gear", gearSpots);
             yield return null;
             carry.PickUp(grid, 0, gear.EffectiveKey);
-            yield return Wait("carrying", () => !skill.IsSlotOpen(PNSkillSlots.Attack), 5);
+            yield return Wait("carrying", () => !skill.IsSlotOpen(Id("hand_1")), 5);
             yield return new WaitForSeconds(.4f);
         }
 
@@ -184,14 +184,15 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         var bag = PNContainerService.BagOf(me, grid);
         long serial = skill.ActivationSerial;
         Verdict("sandbox, nothing held: no skill or dash button, the quick bar stays", Buttons("pc-") == "" && ui.Bag.Available, Buttons("pc-") + " bar " + ui.Bag.Available);
+        Verdict("no Ability of the character over its head", body.GetComponent<PNAbilityManager>().Abilities.Instances.All(x => x.Id == Id("potion_wait") && !x.IsActive), string.Join(",", body.GetComponent<PNAbilityManager>().Abilities.Instances.Select(x => x.Id)));
         yield return Shot("pc_00_sandbox");
         yield return Press(Key.J); yield return Press(Key.K); yield return Press(Key.U); yield return Press(Key.I); yield return Press(Key.O);
         yield return LeftClick(World);
         yield return new WaitForSeconds(.5f);
-        Verdict("J K U I O and the left button do nothing with empty hands", skill.ActivationSerial == serial && !skill.IsDashing, serial + " -> " + skill.ActivationSerial);
+        Verdict("J K U I O and the left button do nothing with empty hands", skill.ActivationSerial == serial, serial + " -> " + skill.ActivationSerial);
         containers.World.Apply(new PNItemTransaction(new PNItemAdd(bag, PNItems.Create(session.Registry, Id("practice_blade"), 1), 0)));
-        yield return Wait("armed", () => Buttons("pc-") == "attack", 5);
-        Verdict("the practice sword in quick slot 0 brings only the attack button", Buttons("pc-") == "attack", Buttons("pc-"));
+        yield return Wait("armed", () => Buttons("pc-") == "hand-1", 5);
+        Verdict("the practice sword in quick slot 0 brings only the first hand button", Buttons("pc-") == "hand-1", Buttons("pc-"));
         yield return Shot("pc_01_sword");
         serial = skill.ActivationSerial;
         yield return Press(Key.J);
@@ -209,7 +210,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         yield return Wait("held", Holding, 5);
         yield return new WaitForSeconds(.5f);
         Verdict("F picks the gear up", Holding() && !Of("placeable_gear").Any());
-        Verdict("carrying: only the put-down button, no dash, no quick bar", Buttons("pc-") == "attack" && !ui.Bag.Available, Buttons("pc-") + " bar " + ui.Bag.Available);
+        Verdict("carrying: only the put-down button, no dash, no quick bar", Buttons("pc-") == "hand-1" && !ui.Bag.Available, Buttons("pc-") + " bar " + ui.Bag.Available);
         yield return Shot("pc_02_carrying");
 
         // ---- what the layout takes ----
@@ -218,7 +219,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         serial = skill.ActivationSerial;
         yield return Press(Key.J); yield return Press(Key.K); yield return Press(Key.U); yield return Press(Key.I); yield return Press(Key.O);
         yield return new WaitForSeconds(.5f);
-        Verdict("J K U I O do nothing while carrying, the dash included", skill.ActivationSerial == serial && Holding() && !skill.IsDashing, serial + " -> " + skill.ActivationSerial);
+        Verdict("J K U I O do nothing while carrying, the dash included", skill.ActivationSerial == serial && Holding(), serial + " -> " + skill.ActivationSerial);
 
         // ---- a click on the interface is the interface's ----
         var over = At("toggle-pause"); bool covered = ui.OverUi(over); bool before = ui.MenuOpen;
@@ -270,7 +271,7 @@ public sealed class PNCarryPlayReview : MonoBehaviour
         yield return new WaitForSeconds(.8f);
         var machine = Of("placeable_machine").First();
         var slot = PNCarryService.SlotOf(machine.EffectiveKey, grid);
-        Verdict("F installs the gear and the sword's controls come back", containers.World.TryGet(slot, out var inside) && inside[0] != null && Buttons("pc-") == "attack" && ui.Bag.Available, Buttons("pc-"));
+        Verdict("F installs the gear and the sword's controls come back", containers.World.TryGet(slot, out var inside) && inside[0] != null && Buttons("pc-") == "hand-1" && ui.Bag.Available, Buttons("pc-"));
         yield return Shot("pc_04_installed");
         Clear();
 

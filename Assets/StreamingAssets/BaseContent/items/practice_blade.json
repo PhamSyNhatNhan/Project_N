@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:practice_blade", "tags": ["project_n:weapon"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:practice_blade_moveset", "modifiers": [{"statId": "project_n:attack_power", "value": 10}]}}]}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.practice_blade", "station": "project_n:workbench", "inputs": [{"item": "project_n:wood", "count": 7}], "outputs": [{"item": "project_n:practice_blade"}]}
+      ]
+    }
+  }
+}

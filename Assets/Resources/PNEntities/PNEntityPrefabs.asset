@@ -43,3 +43,7 @@ MonoBehaviour:
     Prefab: {fileID: 8059214730017314496, guid: 8d4dee20a77541f49bde9e28cba3e614, type: 3}
   - Key: project_n:starforger_star
     Prefab: {fileID: 8059214730017314496, guid: 0a92a8394289c234caa4ce16cf3b1598, type: 3}
+  - Key: project_n:sandbox_player
+    Prefab: {fileID: 4508174443292714787, guid: c18718c8761a4c30a4a82fce007bcf21, type: 3}
+  - Key: project_n:test_crow
+    Prefab: {fileID: 8059214730017314496, guid: 404574b9f5cb4b15acce5a03be4c9038, type: 3}

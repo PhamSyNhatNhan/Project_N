@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "characters": [
+    {
+      "id": "project_n:test_crow",
+      "portraitPath": "",
+      "data": {
+        "body": {"prefab": "project_n:test_crow", "aggro": "ignored", "healthBar": "hidden"},
+        "pet": {"interval": 1.2, "aimStop": 0, "searchRadius": 4, "followRate": 6, "offset": [0.7, 0.9, -0.4]},
+        "combat": {"targetLayers": ["Enemy"]}
+      },
+      "stats": [{"statId": "base:attack_power", "base": 1}, {"statId": "base:move_speed", "base": 20}, {"statId": "base:jump_speed", "base": 1}],
+      "skill": []
+    }
+  ]
+}

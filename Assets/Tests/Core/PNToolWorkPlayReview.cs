@@ -202,11 +202,11 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
         var taken = containers.World.Apply(new PNItemTransaction(new PNItemMove(key, 0, bagKey, 3, 2))); Verdict("the chest is emptied", taken.Ok && !Get(key).Filled().Any(), taken.Refusal);
         yield return Point(Middle(chest)); yield return Click(); Verdict("the empty chest comes down", controller.Placements.Get(chest.Id) == null && Dropped("wooden_crate") + Count("wooden_crate") == 1);
 
-        // ---- a swing cut before it lands ----
+        // ---- another item is taken while a swing runs: a tool's moveset says FinishCurrent, so the stroke lands with the tool it began with, and no other follows ----
         yield return Point(Middle(chair)); swings = PNHeldToolBehavior.Swings; Mouse(true); yield return null; yield return null;
         bool began = PNHeldToolBehavior.Swings == swings + 1 && chair.WorkLeft == 20;
         InputSystem.QueueStateEvent(keyboard, new KeyboardState(UnityEngine.InputSystem.Key.Digit4)); Mouse(false); yield return Frames(2); InputSystem.QueueStateEvent(keyboard, new KeyboardState()); yield return Seconds(.6f);
-        Verdict("taking another item mid-swing: no work is done", began && chair.WorkLeft == 20, "began " + began + ", left " + chair.WorkLeft);
+        Verdict("taking another item mid-swing: that swing still lands, once", began && chair.WorkLeft == 0 && PNHeldToolBehavior.Swings == swings + 1, "began " + began + ", left " + chair.WorkLeft + ", swings " + (PNHeldToolBehavior.Swings - swings));
 
         // ---- the picture of a tall thing ----
         yield return Key(UnityEngine.InputSystem.Key.Digit1); var wall = Put("placeable_test_wall", px + 4, pz - 1); yield return Seconds(.5f);
@@ -290,7 +290,8 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
     }
 
     // ---- TW6: a pad and a phone, no pointer ----
-    private void Pad(Vector2 stick, params GamepadButton[] buttons) => InputSystem.QueueStateEvent(pad, new GamepadState(buttons) { leftStick = stick });
+    // The first hand button is the right trigger, which a state holds as a pull and not as a button.
+    private void Pad(Vector2 stick, params GamepadButton[] buttons) => InputSystem.QueueStateEvent(pad, new GamepadState(buttons.Where(x => x != GamepadButton.RightTrigger).ToArray()) { leftStick = stick, rightTrigger = buttons.Contains(GamepadButton.RightTrigger) ? 1 : 0 });
     private IEnumerator Press(GamepadButton button, float held = .1f) { Pad(Vector2.zero, button); yield return Seconds(held); Pad(Vector2.zero); yield return Frames(4); }
     private void Touch(int finger, Vector2 at, UnityEngine.InputSystem.TouchPhase phase) => InputSystem.QueueStateEvent(screen, new TouchState { touchId = finger, phase = phase, position = at });
     private Vector2 ScreenOf(VisualElement element) { var p = element.worldBound.center; float scale = Screen.width / ui.HudRoot.resolvedStyle.width; return new Vector2(p.x * scale, Screen.height - p.y * scale); }
@@ -320,19 +321,19 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
 
         var table = Put("placeable_test_table", Cx() + 4, Cz() + 1); yield return Frames(3);
         Verdict("pad: a table ahead, a little to the side, is taken and outlined before any press", bag.ToolAim.Target.Id == table.Id && controller.Looks.Outlined == table.Id && bag.ToolAim.Unfit == null, bag.ToolAim.Target + " outlined " + controller.Looks.Outlined);
-        yield return Shot("31_pad_table"); int swings = PNHeldToolBehavior.Swings; int before = table.WorkLeft; yield return Press(GamepadButton.East); yield return Seconds(.6f);
-        Verdict("pad: one press of East is one swing at it", PNHeldToolBehavior.Swings == swings + 1 && table.WorkLeft == before - 10, (PNHeldToolBehavior.Swings - swings) + " swings, left " + table.WorkLeft);
+        yield return Shot("31_pad_table"); int swings = PNHeldToolBehavior.Swings; int before = table.WorkLeft; yield return Press(GamepadButton.RightTrigger); yield return Seconds(.6f);
+        Verdict("pad: one pull of the right trigger is one swing at it", PNHeldToolBehavior.Swings == swings + 1 && table.WorkLeft == before - 10, (PNHeldToolBehavior.Swings - swings) + " swings, left " + table.WorkLeft);
         int dug = tools.Dug; int Left() { var t = PNToolTargeting.Ahead(data, placements, Here().x, Here().z, 1, 0, 4, PNToolWorkService.ToolOf(body).CreatePacket()); return t.Kind == PNToolTargetKind.Ground ? controller.Ground.LeftAt(t.X, t.Z) : -1; }
-        Pad(Vector2.zero, GamepadButton.East); yield return Seconds(2f); swings = PNHeldToolBehavior.Swings; bool gone = placements.Get(table.Id) == null; int whole = Left(); var held = bag.ToolAim.Target; yield return Seconds(.8f); int after = Left(); Pad(Vector2.zero); yield return Seconds(.6f);
+        Pad(Vector2.zero, GamepadButton.RightTrigger); yield return Seconds(2f); swings = PNHeldToolBehavior.Swings; bool gone = placements.Get(table.Id) == null; int whole = Left(); var held = bag.ToolAim.Target; yield return Seconds(.8f); int after = Left(); Pad(Vector2.zero); yield return Seconds(.6f);
         Verdict("pad: holding on takes the table away and does not go on to the ground", gone && tools.Dug == dug && whole == after && held.Kind == PNToolTargetKind.None, "gone " + gone + " dug " + (tools.Dug - dug) + " " + whole + "->" + after + " aimed " + held);
 
-        yield return Tidy(); yield return Turn(Vector2.down); var cell = bag.ToolAim.Target; int full = controller.Ground.LeftAt(cell.X, cell.Z); yield return Press(GamepadButton.East); yield return Seconds(.6f);
+        yield return Tidy(); yield return Turn(Vector2.down); var cell = bag.ToolAim.Target; int full = controller.Ground.LeftAt(cell.X, cell.Z); yield return Press(GamepadButton.RightTrigger); yield return Seconds(.6f);
         Verdict("pad: turned away, a press works the ground there", cell.Kind == PNToolTargetKind.Ground && cell.Z < Cz() && controller.Ground.LeftAt(cell.X, cell.Z) == full - 10, cell + " " + full + "->" + controller.Ground.LeftAt(cell.X, cell.Z));
 
         yield return Tidy(); yield return Turn(Vector2.right); yield return Press(GamepadButton.RightShoulder); var stone = Put("placeable_test_ore", Cx() + 2, Cz()); yield return Frames(3);
-        bool red = bag.ToolAim.Target.Id == stone.Id && bag.ToolAim.Unfit == PNRefusalCodes.NeedsTool; yield return Press(GamepadButton.East); yield return Seconds(.35f); bool words = ReasonDrawn(out var off);
+        bool red = bag.ToolAim.Target.Id == stone.Id && bag.ToolAim.Unfit == PNRefusalCodes.NeedsTool; yield return Press(GamepadButton.RightTrigger); yield return Seconds(.35f); bool words = ReasonDrawn(out var off);
         Verdict("pad: an axe at ore is red, and the reason stands beside the ore", red && words && bag.ReasonShown == PNRefusalCodes.NeedsTool, red + " " + bag.ReasonShown + " off " + off); yield return Shot("32_pad_reason");
-        var tree = Put("placeable_test_tree", Cx() + 3, Cz() + 3); yield return Frames(3); bool aimed = bag.ToolAim.Target.Id == tree.Id; before = tree.WorkLeft; int? facing = PNToolWorkService.Facing(skill, bag.ToolAim.Target); yield return Press(GamepadButton.East); yield return Seconds(.6f);
+        var tree = Put("placeable_test_tree", Cx() + 3, Cz() + 3); yield return Frames(3); bool aimed = bag.ToolAim.Target.Id == tree.Id; before = tree.WorkLeft; int? facing = PNToolWorkService.Facing(skill, bag.ToolAim.Target); yield return Press(GamepadButton.RightTrigger); yield return Seconds(.6f);
         Verdict("pad: the axe passes over the ore to the tree beside it and turns toward it", aimed && tree.WorkLeft < before && facing > 15 && facing < 75, aimed + " left " + tree.WorkLeft + " of " + before + " facing " + facing);
 
         yield return Tidy(); var flower = placements.TryPlaceSmall(Def("placeable_test_flower"), PNPlacementFine.Ticks(Here().x + .6f), PNPlacementFine.Ticks(Here().z), 0, out var bloom, out _) ? bloom : null; yield return Seconds(.4f); int flowers = Count("test_flower");

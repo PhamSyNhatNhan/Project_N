@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_table", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_style_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_table", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_table", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 1}, "blocksPath": false, "health": 10, "work": {"types": ["project_n:axe", "project_n:pickaxe"], "left": 20}, "provides": [{"tag": "project_n:surface_top", "at": "top"}], "look": {"pictures": ["things/table.png", "things/table_dark.png"], "size": [1.0, 0.9], "top": 0.7}, "loot": "project_n:loot.test_table"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.test_table", "rolls": 1, "entries": [{"item": "project_n:test_table"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."}
+      ]
+    }
+  }
+}

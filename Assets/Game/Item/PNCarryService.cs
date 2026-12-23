@@ -146,7 +146,7 @@ public sealed class PNCarryService : IDisposable
 
     private bool Stand(EveWorldContext world, PNItemStack stack, Vector3 at, Vector2 facing)
     {
-        if (stack.Count != 1 || !stack.State.IsEmpty || stack.Contents.Count > 0) return false;
+        if (stack.Count != 1 || !PNItemCopies.IsPlain(stack)) return false;
         var controller = PNGridWorldController.Find(world);
         if (controller == null || !PNItemCatalog.Of(Session.Registry).TryGet(stack.Item, out var found)) return false;
         var part = found.PartsOf<PNPlaceObjectItemPart>().FirstOrDefault(); if (part == null) return false;

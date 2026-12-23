@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_stone_chip", "maxStack": 99, "tags": ["project_n:material"]}
+      ]
+    }
+  }
+}

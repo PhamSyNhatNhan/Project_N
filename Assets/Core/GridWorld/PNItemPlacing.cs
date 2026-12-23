@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using EveEngine;
-using Newtonsoft.Json.Linq;
 
 // EN: The grid side of placing an item (Docs/ItemFoundationPlan.md IT4b): the reach of a cell and putting a ground as the top layer of a ground cell through the edit gateway. A placed thing goes through
 //     PNGridPlacements.TryPlace, which has its own rules.
@@ -121,11 +120,10 @@ public static class PNItemPlacing
     }
 }
 
-// EN: The placing part of `project_n:item_use_slot` (Docs/PlaceablePlan.md 3.5, PL5): the bag slot, the cell (x, z), and optionally the direction `dir` 0..3, the picture style `style` 0..15 and, for a
-//     small thing, its fine position `px`, `pz` in ticks of the ground lattice (instead of the cell's centre). Missing fields keep the old meaning (direction 0, style 0, the cell's centre).
-//     PL6: `plain` true (the player held Shift) puts a ground down without rounding it.
-//     Parse checks the ranges only; the host's placement rules decide the rest.
-// VI: Phần đặt của lệnh dùng ô: ô túi, ô lưới, hướng, kiểu hình và vị trí mịn của đồ nhỏ; thiếu thì như cũ. Chỉ kiểm khoảng; luật đặt ở máy chủ quyết.
+// EN: Where and how something is placed (Docs/PlaceablePlan.md 3.5, PL5; Docs/SandboxControlsPlan.md 6): the bag slot it comes from, the cell (x, z), the direction 0..3, the picture style 0..15 and, for a small
+//     thing, its fine position `px`, `pz` in ticks of the ground lattice (instead of the cell's centre). PL6: `plain` (the player held Shift) puts a ground down without rounding it; the shape hammer names a
+//     shape and its variant. The owner's machine chooses it, and it travels as the choice of a cast (`Encode`). TryDecode checks the ranges only; the host's placement rules decide the rest.
+// VI: Đặt ở đâu và thế nào: ô túi, ô lưới, hướng, kiểu hình, vị trí mịn của đồ nhỏ, hình của búa. Máy người chơi chọn, đi kèm chiêu. Chỉ kiểm khoảng; luật đặt ở máy chủ quyết.
 public readonly struct PNPlaceRequest
 {
     public const int MaxStyle = 15;
@@ -145,47 +143,32 @@ public readonly struct PNPlaceRequest
     // The highest tick a world can hold (its largest side in ground cells times the lattice).
     public static int MaxTick => PNGridWorldLimits.MaxCells * PNGroundLimits.Lattice;
 
-    public JObject ToJson()
+    // One short text, because a choice travels with at most 256 bytes a message: slot|x|z|direction|style|px|pz|plain, an empty field is a missing one. The hammer's shape is a text of its own.
+    public string Encode() => string.Join("|", Slot, X, Z, Direction, Style, Px, Pz, Plain ? 1 : 0);
+    public string EncodeShape() => Shape == null ? null : Shape + "|" + Variant;
+    // False when it is no such text, a number is out of its range, or half a pair is missing.
+    public static bool TryDecode(string text, out PNPlaceRequest request) => TryDecode(text, null, out request);
+    public static bool TryDecode(string text, string shape, out PNPlaceRequest request)
     {
-        var o = new JObject { ["slot"] = Slot };
-        if (HasCell) { o["x"] = X.Value; o["z"] = Z.Value; }
-        if (Direction != 0) o["dir"] = Direction;
-        if (Style != 0) o["style"] = Style;
-        if (Fine.HasValue) { o["px"] = Px.Value; o["pz"] = Pz.Value; }
-        if (Plain) o["plain"] = true;
-        if (Shape != null) o["shape"] = Shape;
-        if (Variant != 0) o["variant"] = Variant;
-        return o;
+        request = default; if (text == null || text.Length > 128) return false;
+        var fields = text.Split('|'); if (fields.Length != 8 || fields[7] != "0" && fields[7] != "1") return false;
+        int cell = PNGridWorldLimits.MaxCells - 1;
+        if (!Whole(fields[0], PNContainerLimits.MaxSlots, out var slot) || !slot.HasValue || !Whole(fields[1], cell, out var x) || !Whole(fields[2], cell, out var z) || x.HasValue != z.HasValue
+            || !Whole(fields[3], 3, out var direction) || !Whole(fields[4], MaxStyle, out var style) || !Whole(fields[5], MaxTick, out var px) || !Whole(fields[6], MaxTick, out var pz) || px.HasValue != pz.HasValue) return false;
+        string name = null; int? variant = null;
+        if (shape != null)
+        {
+            int cut = shape.LastIndexOf('|'); if (cut <= 0 || cut > PNGridDecorLimits.IdChars || !Whole(shape.Substring(cut + 1), PNGroundLimits.MaxVariants - 1, out variant)) return false;
+            name = shape.Substring(0, cut); if (name != PNItemPlacing.AutomaticShape && !(EveId.TryParse(name, out var id) && id.IsValid)) return false;
+        }
+        request = new PNPlaceRequest(slot.Value, x, z, direction ?? 0, style ?? 0, px, pz, fields[7] == "1", name, variant ?? 0);
+        return true;
     }
-
-    // null = not a use command at all (no slot); else the request, and `refusal` a code when a field is out of range (the command is refused with it).
-    public static PNPlaceRequest? Parse(JObject p, out string refusal)
+    private static bool Whole(string text, int most, out int? value)
     {
-        refusal = null;
-        if (p == null || p["slot"]?.Type != JTokenType.Integer) return null;
-        long slot = (long)p["slot"]; if (slot < 0 || slot > PNContainerLimits.MaxSlots) return null;
-        string bad = null;
-        int? Whole(string name, long low, long high)
-        {
-            var t = p[name]; if (t == null) return null;
-            if (t.Type != JTokenType.Integer || (long)t < low || (long)t > high) { bad = bad ?? (name == "dir" ? PNPlacementReasons.Direction : name == "style" ? PNRefusalCodes.Style : PNPlacementReasons.Outside); return null; }
-            return (int)(long)t;
-        }
-        int? x = Whole("x", 0, PNGridWorldLimits.MaxCells - 1), z = Whole("z", 0, PNGridWorldLimits.MaxCells - 1);
-        int dir = Whole("dir", 0, 3) ?? 0, style = Whole("style", 0, MaxStyle) ?? 0;
-        int? px = Whole("px", 0, MaxTick), pz = Whole("pz", 0, MaxTick);
-        if (px.HasValue != pz.HasValue) bad = bad ?? PNPlacementReasons.Outside;
-        bool plain = false;
-        if (p["plain"] != null) { if (p["plain"].Type == JTokenType.Boolean) plain = (bool)p["plain"]; else bad = bad ?? PNPlacementReasons.Outside; }
-        string shape = null;
-        if (p["shape"] != null)
-        {
-            if (p["shape"].Type == JTokenType.String && ((string)p["shape"] == PNItemPlacing.AutomaticShape || ((string)p["shape"]).Length <= PNGridDecorLimits.IdChars && EveId.TryParse((string)p["shape"], out var shapeId) && shapeId.IsValid)) shape = (string)p["shape"];
-            else bad = bad ?? PNRefusalCodes.ShapeNotAllowed;
-        }
-        int variant = Whole("variant", 0, PNGroundLimits.MaxVariants - 1) ?? 0;
-        refusal = bad;
-        return new PNPlaceRequest((int)slot, x, z, dir, style, px, pz, plain, shape, variant);
+        value = null; if (text.Length == 0) return true;
+        if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number) || number > most) return false;
+        value = number; return true;
     }
 }
 

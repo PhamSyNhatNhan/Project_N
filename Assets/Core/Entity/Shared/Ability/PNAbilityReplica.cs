@@ -88,11 +88,15 @@ public sealed partial class PNAbilityCollection
     }
     private int ApplyReplicaCore(IEnumerable<PNAbilityReplicaItem> items)
     {
-        var byId = Instances.GroupBy(a => a.Id).ToDictionary(g => g.Key, g => g.ToArray()); int applied = 0;
+        var byId = Instances.GroupBy(a => a.Id).ToDictionary(g => g.Key, g => g.ToArray()); int applied = 0; answered.Clear();
         Batch(() =>
         {
             foreach (var item in items)
-                if (byId.TryGetValue(item.Id, out var list) && item.Index < list.Length && list[item.Index].Source == item.Source) { list[item.Index].ApplyReplica(item); applied++; }
+            {
+                var at = byId.TryGetValue(item.Id, out var list) && item.Index < list.Length && list[item.Index].Source == item.Source ? list[item.Index] : CopyAhead(item);
+                if (at == null) continue;
+                at.ApplyReplica(item); applied++; answered.Add(at);
+            }
         });
         return applied;
     }
@@ -107,10 +111,12 @@ public sealed partial class PNAbilityCollection
         }
         // Per item copy: the image names the one in use; the one it replaces here goes on counting put away.
         foreach (var d in definitions.Values.Where(d => d.Scope == PNBuffInstanceScope.Source).ToArray())
-        { SwitchCopy(d, rows.TryGetValue(d.Id, out var used) ? used[0].Source : null); rows.Remove(d.Id); }
+        { SwitchCopy(d, expectedCopies != null ? ExpectedCopy(d) : rows.TryGetValue(d.Id, out var used) ? used[0].Source : null); rows.Remove(d.Id); }
         foreach (var group in Instances.Where(a => a.Definition.Scope == PNBuffInstanceScope.Target).GroupBy(a => a.Id))
         {
-            rows.TryGetValue(group.Key, out var wanted); int count = wanted?.Length ?? 0;
+            // This machine holds something the image does not know yet: what came with it stays.
+            if (!rows.TryGetValue(group.Key, out var wanted) && expectedCopies != null) continue;
+            int count = wanted?.Length ?? 0;
             foreach (var extra in group.Skip(count).ToArray())
             { var before = extra.Snapshot(); instances.Remove(extra.Handle); extra.Detach(); Notify(new PNAbilityChange(PNAbilityChangeReason.Removed, before, null)); }
         }

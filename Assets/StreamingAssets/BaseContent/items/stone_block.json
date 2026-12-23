@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:stone_block", "maxStack": 999, "tags": ["project_n:block"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:ground_moveset"}}, {"part": "project_n:place_ground", "data": {"ground": "project_n:stone", "cooldown": 0.2}}]}
+      ]
+    }
+  }
+}

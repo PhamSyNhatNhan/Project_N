@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "visualGlows": [{"id": "project_n:test_crow_glow", "color": "#6a3dff", "core": "#d8c8ff", "spill": 1, "rise": 0.2, "release": 0.3}]
+    }
+  }
+}

@@ -91,6 +91,8 @@ public partial class PNSkill
     // Looks that are wanted but cannot be drawn yet (the factory answered null: the rig is not built). The engine tries them again every frame until drawn or turned off.
     private readonly HashSet<EveId> pendingLooks = new HashSet<EveId>();
     private bool lookPictureHooked;
+    // The picture said something before this body could draw (a machine that comes later gets it while the body still loads): it is drawn as soon as the body is ready.
+    private bool lookPictureEarly;
     public int EntityLookCount => entityLooks.Count;
     public int PendingLookCount => pendingLooks.Count;
     public int LookFailures { get; private set; }
@@ -133,7 +135,8 @@ public partial class PNSkill
     // Another machine's picture changed: a pure observer draws it. The authority and the owner's machine draw their own looks and ignore the picture.
     private void OnLookPicture(string key, string value)
     {
-        if (!IsReady || registry == null || HasGameplayAuthority || IsOwnerClient) return;
+        if (!IsReady || registry == null) { lookPictureEarly = true; return; }
+        if (HasGameplayAuthority || IsOwnerClient) return;
         if (value.Length == 0)
         {
             var gone = new List<EveId>();
@@ -145,7 +148,7 @@ public partial class PNSkill
         if (EveId.TryParse(value + ":" + key, out var look)) StartLook(look);
     }
 
-    // Draw what the picture already says. Nobody has to call this: a look whose factory is not ready yet is retried by the engine every frame (`RetryPendingLooks`). Kept for checks.
+    // Draw what the picture already says. The engine calls this when the picture came before the body was ready; a look whose factory is not ready yet is tried again every frame (`LateUpdate`).
     public void ReplayLooks()
     {
         if (!IsReady || registry == null) return;
@@ -155,18 +158,21 @@ public partial class PNSkill
     private void LateUpdate()
     {
         SealRunsThisFrame();
-        if (pendingLooks.Count == 0 || !IsReady || registry == null) return;
+        if (!IsReady || registry == null) return;
+        if (lookPictureEarly) { lookPictureEarly = false; ReplayLooks(); }
+        if (pendingLooks.Count == 0) return;
         foreach (var id in new List<EveId>(pendingLooks)) { pendingLooks.Remove(id); StartLook(id); }
     }
 
     private void HookLooks()
     {
         if (lookPictureHooked) return;
-        lookPictureHooked = true; Presentation.Changed += OnLookPicture;
+        lookPictureHooked = true; Presentation.Changed += OnLookPicture; lookPictureEarly = Presentation.Count > 0;
     }
 
     private void ClearEntityLooks()
     {
+        lookPictureEarly = false;
         if (lookPictureHooked) { lookPictureHooked = false; if (presentation != null) presentation.Changed -= OnLookPicture; }
         foreach (var look in entityLooks.Values)
             try { look.End(PNActionViewEnd.Cancelled); } catch (Exception error) { Debug.LogException(error, this); }

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:socket_station", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_socket_station", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_socket_station", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 1}, "blocksPath": false, "health": 15, "work": {"types": ["project_n:pickaxe"], "left": 20}, "interactable": "project_n:open_socket_station", "station": "project_n:socket_station", "loot": "project_n:loot.socket_station"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.socket_station", "rolls": 1, "entries": [{"item": "project_n:socket_station"}], "description": "A broken socket station gives itself back; the item in its slot is spilled besides."}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.socket_station", "station": "project_n:workbench", "inputs": [{"item": "project_n:wood", "count": 6}, {"item": "project_n:copper_ingot", "count": 3}], "outputs": [{"item": "project_n:socket_station"}]}
+      ]
+    }
+  }
+}

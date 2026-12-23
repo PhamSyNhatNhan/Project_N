@@ -317,7 +317,7 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
             // A hold station makes nothing by itself.
             if (station.Mode != PNStationMode.Process) continue;
             var input = c[0];
-            var recipe = input != null && input.State.IsEmpty && input.Contents.Count == 0 ? book.ProcessFor(station.Id, input.Item) : null;
+            var recipe = PNItemCopies.IsPlain(input) ? book.ProcessFor(station.Id, input.Item) : null;
             if (recipe == null || input.Count < recipe.Inputs[0].Count || !Fits(c, recipe, catalog))
             {
                 if (entry.Works.Remove(worldKey)) changed = true;
@@ -349,7 +349,7 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
         var there = c[1];
         if (!c.Type.Accepts(1, entry)) return false;
         if (there == null) return recipe.Outputs[0].Count <= c.Type.StackLimit(1, entry);
-        return there.Item == entry.Identity && there.State.IsEmpty && there.Contents.Count == 0 && there.Count + recipe.Outputs[0].Count <= c.Type.StackLimit(1, entry);
+        return there.Item == entry.Identity && PNItemCopies.IsPlain(there) && there.Count + recipe.Outputs[0].Count <= c.Type.StackLimit(1, entry);
     }
 
     // A broken station leaves what it held on the ground.

@@ -1,10 +1,15 @@
 #if UNITY_5_3_OR_NEWER
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using EveEngine;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
-// Five display-only action channels. The skill owns input; this view owns visuals.
+// Display-only: the buttons of the player's body with their keys. The skill owns input; this view owns visuals.
+// A roguelite body has its five slots at fixed places. A sandbox body (PNSandboxSkill) has a row of its hand buttons at the bottom right, only those the thing in the hand gives something to do; the
+// buttons are equal, so the row says nothing about what each does.
 internal sealed class PNPcControls : IDisposable
 {
     private sealed class Slot
@@ -14,6 +19,7 @@ internal sealed class PNPcControls : IDisposable
         internal PNMobileIconView Icon;
         internal PNHudSparkles Sparkles;
         internal readonly PNPcBindingLabel Binding=new PNPcBindingLabel();
+        internal EveId Id;
         internal bool Held;
         internal float NextShimmer;
     }
@@ -21,6 +27,9 @@ internal sealed class PNPcControls : IDisposable
     private readonly VisualElement root,cluster;
     private readonly PNSparkleGlyph centreStar;
     private readonly Slot[] slots=new Slot[5];
+    private readonly List<Slot> hands=new List<Slot>();
+    private IReadOnlyList<PNHandButtonDefinition> handButtons=Array.Empty<PNHandButtonDefinition>();
+    private const float RowRight=390,RowY=372,RowStep=76,RowKey=47;
     private bool disposed;
     // One of the body's actions: another one means another body, or a body that made its input again.
     private InputAction boundInput;
@@ -40,7 +49,8 @@ internal sealed class PNPcControls : IDisposable
         PNSettingsService.Changed+=ApplyStyle;PNMobileStyleCatalog.Changed+=ApplyStyle;
         InputSystem.onActionChange+=ActionChanged;root.style.display=DisplayStyle.None;ApplyStyle();
     }
-    private void Add(int index,string name,float x,float y,float kx,float ky)
+    private void Add(int index,string name,float x,float y,float kx,float ky){slots[index]=Make(name,x,y,kx,ky);slots[index].Id=PNSkillSlots.Player[index];}
+    private Slot Make(string name,float x,float y,float kx,float ky)
     {
         var button=new VisualElement{name="pc-"+name,pickingMode=PickingMode.Ignore};button.AddToClassList("mobile-button");button.AddToClassList("pc-action-button");
         button.style.left=x-30;button.style.top=y-30;cluster.Add(button);
@@ -49,18 +59,27 @@ internal sealed class PNPcControls : IDisposable
         // Dedicated viewport: 20% smaller than the mobile 68% viewport, leaving rings untouched.
         var icon=new PNMobileIconView();icon.AddToClassList("pc-action-icon");button.Add(icon);
         var key=new Label("—"){name="pc-"+name+"-binding",pickingMode=PickingMode.Ignore};key.AddToClassList("pc-action-binding");key.style.left=kx-10;key.style.top=ky-10;cluster.Add(key);
-        slots[index]=new Slot{Button=button,Key=key,Icon=icon,Sparkles=new PNHudSparkles(button,"pc-"+name+"-sparkles",16)};
+        return new Slot{Button=button,Key=key,Icon=icon,Sparkles=new PNHudSparkles(button,"pc-"+name+"-sparkles",16)};
     }
     private void ActionChanged(object value,InputActionChange change)
-    {if(change==InputActionChange.BoundControlsChanged)foreach(var slot in slots)slot.Binding.Invalidate();}
+    {if(change==InputActionChange.BoundControlsChanged)foreach(var slot in slots.Concat(hands))slot.Binding.Invalidate();}
+    // The row of a session's hand buttons (content: known when the first sandbox body comes).
+    private void BuildHands(IReadOnlyList<PNHandButtonDefinition> buttons)
+    {
+        if(ReferenceEquals(handButtons,buttons)||handButtons.SequenceEqual(buttons)){handButtons=buttons;return;}
+        foreach(var slot in hands){slot.Binding.Bind(null);slot.Sparkles.Clear();slot.Button.RemoveFromHierarchy();slot.Key.RemoveFromHierarchy();}
+        hands.Clear();handButtons=buttons;
+        foreach(var button in buttons){var slot=Make(button.Id.Path.Replace('_','-'),0,RowY,0,RowY-RowKey);slot.Id=button.Id;hands.Add(slot);}
+        ApplyStyle();
+    }
     private void ApplyStyle()
     {
         var prefs=PNSettingsService.Current;var icons=PNMobileStyleCatalog.ResolveIconSet(prefs.MobileIconSet);var palette=PNMobileStyleCatalog.ResolvePalette(prefs.MobilePalette);
-        centreStar.style.display=prefs.ShowPcBindingLabels?DisplayStyle.None:DisplayStyle.Flex;
-        for(int i=0;i<slots.Length;i++){slots[i].Icon.Set(icons.Icons[i],palette.Colors[i]);slots[i].Key.style.display=prefs.ShowPcBindingLabels?DisplayStyle.Flex:DisplayStyle.None;}
+        for(int i=0;i<slots.Length;i++)slots[i].Icon.Set(icons.Icons[i],palette.Colors[i]);
+        for(int i=0;i<hands.Count;i++)hands[i].Icon.Set(PNHandButtonIcons.Of(handButtons[i].Icon),palette.Colors[i%palette.Colors.Count]);
     }
     internal void Reset()
-    {foreach(var slot in slots){slot.Held=false;slot.NextShimmer=0;slot.Button.RemoveFromClassList("mobile-pressed");slot.Sparkles.Clear();}}
+    {foreach(var slot in slots.Concat(hands)){slot.Held=false;slot.NextShimmer=0;slot.Button.RemoveFromClassList("mobile-pressed");slot.Sparkles.Clear();}}
     internal void Refresh(PNStat player)
     {
         if(disposed)return;
@@ -70,17 +89,22 @@ internal sealed class PNPcControls : IDisposable
         bool show=PNSettingsService.Current.ShowPcControls&&!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)&&!owner.ShowMobileControls&&
             player!=null&&input!=null&&skill.CanInput&&!dead&&!owner.MenuOpen&&!owner.BagOpen&&!owner.TestExpanded&&Time.timeScale>0&&Application.isFocused;
         bool labels=PNSettingsService.Current.ShowPcBindingLabels;
-        for(int i=0;i<slots.Length;i++)
+        var hand=skill as PNSandboxSkill;if(hand!=null)BuildHands(hand.Buttons);
+        centreStar.style.display=hand==null&&!labels?DisplayStyle.Flex:DisplayStyle.None;
+        int row=hand==null||owner.Controls==null?0:hands.Count(x=>owner.Controls.Shows(x.Id)),place=0;
+        foreach(var slot in slots.Concat(hands))
         {
             // A control layout hides the slots it takes away; a slot that became a command button shows that button's key.
-            var slotId=PNSkillSlots.Player[i];bool shown=owner.Controls==null||owner.Controls.Shows(slotId);
-            slots[i].Button.style.display=shown?DisplayStyle.Flex:DisplayStyle.None;slots[i].Key.style.display=shown&&labels?DisplayStyle.Flex:DisplayStyle.None;
-            slots[i].Binding.Bind(owner.Controls?.ActionFor(slotId)??(skill!=null?skill.ActionOf(slotId):null));
+            bool own=skill!=null&&skill.Slots.Contains(slot.Id),shown=skill==null?hands.IndexOf(slot)<0:own&&(owner.Controls==null||owner.Controls.Shows(slot.Id));
+            slot.Button.style.display=shown?DisplayStyle.Flex:DisplayStyle.None;slot.Key.style.display=shown&&labels?DisplayStyle.Flex:DisplayStyle.None;
+            slot.Binding.Bind(owner.Controls?.ActionFor(slot.Id)??(skill!=null?skill.ActionOf(slot.Id):null));
+            if(!shown||hand==null)continue;
+            float x=RowRight-(row-1-place++)*RowStep;slot.Button.style.left=x-30;slot.Key.style.left=x-10;
         }
         root.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
         if(!show){Reset();return;}
         float now=Time.unscaledTime;
-        foreach(var slot in slots)
+        foreach(var slot in hand!=null?(IEnumerable<Slot>)hands:slots)
         {
             bool held=slot.Binding.Refresh();
             if(slot.Key.text!=slot.Binding.Text){slot.Key.text=slot.Binding.Text;slot.Key.tooltip=slot.Binding.FullText;slot.Key.style.fontSize=slot.Key.text.Length>1?Mathf.Clamp(28f/slot.Key.text.Length,4,10):13;}
@@ -103,7 +127,29 @@ internal sealed class PNPcControls : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;PNSettingsService.Changed-=ApplyStyle;PNMobileStyleCatalog.Changed-=ApplyStyle;InputSystem.onActionChange-=ActionChanged;
-        Reset();boundInput=null;foreach(var slot in slots)slot.Binding.Bind(null);root.RemoveFromHierarchy();
+        Reset();boundInput=null;foreach(var slot in slots.Concat(hands))slot.Binding.Bind(null);root.RemoveFromHierarchy();
+    }
+}
+
+// The fixed pictures of the hand buttons: one to four dots, the same for every item. An icon id this does not know shows a ring.
+internal static class PNHandButtonIcons
+{
+    private static readonly Dictionary<EveId,PNMobileIconGeometry> made=new Dictionary<EveId,PNMobileIconGeometry>();
+    private static readonly (float X,float Y)[][] Dots=
+    {
+        new[]{(.5f,.5f)},new[]{(.3f,.5f),(.7f,.5f)},new[]{(.5f,.29f),(.27f,.68f),(.73f,.68f)},new[]{(.3f,.3f),(.7f,.3f),(.3f,.7f),(.7f,.7f)},
+    };
+    internal static PNMobileIconGeometry Of(EveId icon)
+    {
+        if(made.TryGetValue(icon,out var known))return known;
+        int dots=0;for(int i=1;i<=Dots.Length;i++)if(icon==EveId.Parse("project_n:ui_hand_"+i))dots=i;
+        var paths=dots==0?new[]{Circle(.5f,.5f,.3f,false)}:Dots[dots-1].Select(d=>Circle(d.X,d.Y,dots==1?.19f:.135f,true)).ToArray();
+        return made[icon]=new PNMobileIconGeometry(paths);
+    }
+    private static PNIconPath Circle(float x,float y,float r,bool fill)
+    {
+        const float k=.5523f;PNIconCommand C(float ax,float ay,float bx,float by,float cx,float cy)=>new PNIconCommand(PNIconCommandKind.Cubic,x+ax*r,y+ay*r,x+bx*r,y+by*r,x+cx*r,y+cy*r);
+        return new PNIconPath(new[]{new PNIconCommand(PNIconCommandKind.Move,x+r,y),C(1,k,k,1,0,1),C(-k,1,-1,k,-1,0),C(-1,-k,-k,-1,0,-1),C(k,-1,1,-k,1,0),new PNIconCommand(PNIconCommandKind.Close)},fill,fill?0:.055f);
     }
 }
 #endif

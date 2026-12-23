@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:copper_ore", "maxStack": 999, "tags": ["project_n:material"]}
+      ]
+    }
+  }
+}

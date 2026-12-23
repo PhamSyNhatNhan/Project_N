@@ -30,6 +30,11 @@ public static class PNSkillChoiceChecks
         public readonly List<long> Asked = new List<long>();
         // `OnlyKey` 0: any cast takes it; otherwise only the cast with that key does (the wire layer's rule)
         public long OnlyKey;
+        public bool TryPeek(long castKey, string point, out JToken value)
+        {
+            foreach (var waiting in Waiting) if (waiting.Point == point && (OnlyKey == 0 || OnlyKey == castKey)) { value = waiting.Value; return true; }
+            value = null; return false;
+        }
         public bool TryTake(long castKey, string point, out JToken value)
         {
             Asked.Add(castKey);

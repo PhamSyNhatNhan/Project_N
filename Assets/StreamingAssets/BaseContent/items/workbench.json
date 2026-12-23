@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:workbench", "maxStack": 10, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_workbench", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_workbench", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 1}, "blocksPath": false, "health": 10, "work": {"types": ["project_n:pickaxe"], "left": 20}, "station": "project_n:workbench", "loot": "project_n:loot.workbench"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.workbench", "rolls": 1, "entries": [{"item": "project_n:workbench"}], "description": "A broken workbench gives itself back."}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.workbench", "inputs": [{"item": "project_n:wood", "count": 10}], "outputs": [{"item": "project_n:workbench"}], "description": "By hand."}
+      ]
+    }
+  }
+}

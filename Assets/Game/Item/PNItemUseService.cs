@@ -9,13 +9,15 @@ using UnityEngine;
 // EN: Using items in a play (Docs/ItemFoundationPlan.md 3.8, IT4). One service per play session, host (or offline) only decides:
 //     - For every world with `project_n:item_use`: each living player there has a sandbox bag and an equipment container (kept with the world), and what they wear is a stat source on them
 //       (`project_n:equipment`), rebuilt when the container changes and removed when they leave such a world.
-//     - `project_n:item_use_slot {slot[, x, z, dir, style, px, pz]}` (PNPlaceRequest): the item in that bag slot is used by its part. Wearing swaps at once. Drinking and placing run as the shared player cast (PNPlayerSkill.TryUseItem), so a
-//       dash, a stun, death or another cast cuts them. Everything is checked again when the use completes; an item is taken only when it took effect.
+//     - `UseHeld`: the item in a body's hand takes effect inside the cast of its hand button (PNHandItemAction, Docs/SandboxControlsPlan.md 6): put down, laid, shaped, drunk or put on. Everything is judged at that
+//       moment, on the host only; the item is taken only when it took effect.
+//     - `project_n:item_use_slot {slot}`: drinking or putting on from the bag screen, the item in any slot. Wearing swaps at once; drinking runs as the shared player cast (PNPlayerSkill.TryUseItem), so a dash, a
+//       stun, death or another cast cuts it.
 //     - Placing needs `project_n:item_building` and a cell within the part's reach (measured to the turned footprint, PL5); the direction must be one the thing's look allows (PNPlaceTurns), the
 //       style one of its pictures, a small thing goes to its fine position when one is sent.
 //     - A refused use is reported to that player (PNRefusals, owner-only `project_n:refusals`, Docs/PlaceablePlan.md 3.13) with a public reason code; `LastRefusal` keeps the code for checks.
-//     - The cooldown of an item is per player and counts after a use that took effect.
-// VI: Dùng vật phẩm: máy chủ quyết. World có tính năng thì người chơi có túi và ô trang bị; đồ đang mặc là một nguồn chỉ số. Uống và đặt chạy bằng cast chung nên bị cắt được; chỉ mất đồ khi có tác dụng.
+//     - What keeps a drink from being used again at once is a State Ability on the body (PNUsableItemPart.Ability), granted after a use that took effect; hand and bag ask the same one.
+// VI: Dùng vật phẩm: máy chủ quyết. World có tính năng thì người chơi có túi và ô trang bị; đồ đang mặc là một nguồn chỉ số. Món trên tay có tác dụng trong chiêu của nút; uống từ túi chạy bằng cast chung. Chỉ mất đồ khi có tác dụng. Thời gian chờ của thuốc là một Ability trạng thái trên thân.
 public sealed class PNItemUseService : IDisposable
 {
     private static readonly Dictionary<EveSessionContext, PNItemUseService> services = new Dictionary<EveSessionContext, PNItemUseService>();
@@ -27,7 +29,6 @@ public sealed class PNItemUseService : IDisposable
     // The worlds with items, and whether building is allowed there.
     private readonly Dictionary<Guid, (EveWorldContext World, bool Building)> worlds = new Dictionary<Guid, (EveWorldContext, bool)>();
     private readonly Dictionary<EveEntityId, Worn> worn = new Dictionary<EveEntityId, Worn>();
-    private readonly Dictionary<(string Person, EveId Item), float> cooldowns = new Dictionary<(string, EveId), float>();
     private float sinceSweep = 1f;
     // Chests that players opened, and where they stand: a player who walks away (or whose chest is gone) no longer has it open.
     private readonly Dictionary<(long Owner, PNContainerKey Key), (Guid World, int Placed, Vector3 At)> chests = new Dictionary<(long, PNContainerKey), (Guid, int, Vector3)>();
@@ -49,7 +50,7 @@ public sealed class PNItemUseService : IDisposable
     {
         foreach (var w in worlds.Values.ToList()) Disable(w.World);
         foreach (var w in worn.Values) Strip(w);
-        worn.Clear(); cooldowns.Clear(); chests.Clear();
+        worn.Clear(); chests.Clear();
         if (services.TryGetValue(Session, out var s) && ReferenceEquals(s, this)) services.Remove(Session);
     }
 
@@ -140,13 +141,10 @@ public sealed class PNItemUseService : IDisposable
     public bool IsEnabled(EveWorldContext world) => world != null && worlds.ContainsKey(world.InstanceId);
     public bool AllowsBuilding(EveWorldContext world) => world != null && worlds.TryGetValue(world.InstanceId, out var w) && w.Building;
     public static PNContainerKey EquipmentOf(string playerId, EveWorldContext world) => new PNContainerKey(PNItemUseIds.Equipment, playerId + "@" + world.DefinitionId);
-    public float CooldownOf(string playerId, EveId item) => cooldowns.TryGetValue((playerId, item), out var left) ? Math.Max(0f, left) : 0f;
 
     public void Tick(float delta)
     {
         if (!Session.HasAuthority) return;
-        if (cooldowns.Count > 0)
-            foreach (var key in cooldowns.Keys.ToList()) { float left = cooldowns[key] - delta; if (left <= 0f) cooldowns.Remove(key); else cooldowns[key] = left; }
         sinceSweep += delta;
         if (sinceSweep < 0.2f) return;
         sinceSweep = 0f;
@@ -197,11 +195,10 @@ public sealed class PNItemUseService : IDisposable
     private IEnumerable<EveEntityLoader> Players(EveWorldContext world)
         => Session.Entities.Snapshot(world).Where(x => x != null && x.IsReady && PNEntityRoles.IsPlayer(x));
 
-    // The use command of the person behind `owner`. Returns null when it was started (or done), else the refusal code (also reported to that person). `x`, `z` name the cell of a placement.
-    public string Use(long owner, int slot, int? x, int? z) => Use(owner, new PNPlaceRequest(slot, x, z));
-    public string Use(long owner, PNPlaceRequest request)
+    // Drinks or puts on what stands in the slot of the bag of the person behind `owner`, whatever they hold. Null when it was started (or done), else the refusal code (also reported to that person).
+    public string Use(long owner, int slot)
     {
-        var said = TryUse(owner, request);
+        var said = TryUse(owner, slot);
         if (said != null) Refuse(owner, said);
         return said;
     }
@@ -211,9 +208,8 @@ public sealed class PNItemUseService : IDisposable
         LastRefusal = PNRefusalCodes.Of(code);
         PNRefusals.Report(Session, owner, PNRefusals.ItemUseSource, LastRefusal);
     }
-    private string TryUse(long owner, PNPlaceRequest request)
+    private string TryUse(long owner, int slot)
     {
-        int slot = request.Slot;
         var world = containers.WorldOf(owner); string person = PNPlayerDirectories.Current.PlayerIdOf(owner);
         if (containers.World == null || world == null || person == null || !worlds.ContainsKey(world.InstanceId)) return PNRefusalCodes.NotHere;
         var body = Players(world).FirstOrDefault(b => b.LoadContext.Identity.OwnerId == owner);
@@ -223,35 +219,62 @@ public sealed class PNItemUseService : IDisposable
         var bag = PNContainerService.BagOf(person, world);
         if (!containers.World.TryGet(bag, out var c) || slot < 0 || slot >= c.Count || c[slot] == null) return PNRefusalCodes.SlotEmpty;
         if (!PNItemCatalog.Of(Session.Registry).TryGet(c[slot].Item, out var entry)) return PNRefusalCodes.UnknownItem;
-        var item = entry.Identity;
-        if (entry.PartsOf<PNEquipItemPart>().Any())
-        {
-            var r = PNItemEquip.Wear(containers.World, bag, slot, EquipmentOf(person, world));
-            if (!r.Ok) return PNRefusalCodes.Of(r.Refusal);
-            Used++; sinceSweep = 1f; return null;
-        }
-        var timed = entry.Parts.Select(p => p.Value).OfType<PNTimedItemPart>().FirstOrDefault();
-        if (timed == null) return PNRefusalCodes.NotUsed;
-        if (CooldownOf(person, item) > 0f) return PNRefusalCodes.NotReady;
-        Func<PNSkillActionContext, string> act;
-        if (timed is PNUsableItemPart usable) act = context => Run(context, usable, bag, slot, item);
-        else
-        {
-            if (!AllowsBuilding(world)) return PNRefusalCodes.NoBuilding;
-            if (!request.HasCell && !request.Fine.HasValue) return PNRefusalCodes.NeedsCell;
-            var already = CheckPlace(world, body.transform, timed, request); if (already != null) return already;
-            act = context => Place(world, body.transform, timed, bag, slot, item, request);
-        }
+        if (entry.PartsOf<PNEquipItemPart>().Any()) return Wear(person, world, bag, slot);
+        var usable = entry.PartsOf<PNUsableItemPart>().FirstOrDefault(); if (usable == null) return PNRefusalCodes.NotUsed;
+        var item = entry.Identity; var early = CheckDrink(skill, usable); if (early != null) return early;
         // `complete` runs inside the cast, so a refusal then keeps the item.
-        bool started = skill.TryUseItem(timed.Time, context =>
+        bool started = skill.TryUseItem(usable.Time, context =>
         {
-            var why = act(context);
-            if (why != null) { Refuse(owner, why); return false; }
-            Used++;
-            if (timed.Cooldown > 0f) cooldowns[(person, item)] = timed.Cooldown;
-            return true;
+            var why = CheckDrink(skill, usable) ?? Drink(context, skill, usable, bag, slot, item);
+            if (why != null) Refuse(owner, why);
+            return why == null;
         });
         return started ? null : PNRefusalCodes.CannotUseNow;
+    }
+
+    // The item in the hand of the body whose cast this is; with `spend` it only gives that many of its stack. A guess on the player's own machine changes nothing and says yes: the host decides, and what changed comes back with the world.
+    public static bool UseHeld(PNSkillActionContext context, PNPlaceRequest request, int spend = 0)
+    {
+        if (context.Mode != PNSkillMode.Authority) return true;
+        var body = context.Skill.GetComponent<EveEntityLoader>(); var identity = body.LoadContext.Identity;
+        var service = Of(identity.World?.Session); if (service == null) return false;
+        var why = service.UseInHand(body, context, request, spend);
+        if (why != null) service.Refuse(identity.OwnerId, why);
+        return why == null;
+    }
+    private string UseInHand(EveEntityLoader body, PNSkillActionContext context, PNPlaceRequest request, int spend)
+    {
+        var world = body.LoadContext.Identity.World; string person = PNPlayerDirectories.Current.PlayerIdOf(body.LoadContext.Identity.OwnerId);
+        if (containers.World == null || person == null || !worlds.ContainsKey(world.InstanceId)) return PNRefusalCodes.NotHere;
+        if (PNControlLayoutService.Of(Session)?.AllowsItems(body) == false) return PNRefusalCodes.HandsBusy;
+        // The slot travels with the choice: the player's machine meant that thing and no other.
+        if (PNHeldItemService.Of(Session)?.InHand(body, out var entry, out _, out int slot) != true || slot != request.Slot) return PNRefusalCodes.ItemGone;
+        var bag = PNContainerService.BagOf(person, world); var item = entry.Identity;
+        if (spend > 0) return Holds(bag, slot, item, spend) && containers.World.Apply(new PNItemTransaction(new PNItemRemove(bag, slot, spend, item))).Ok ? null : PNRefusalCodes.ItemGone;
+        if (entry.PartsOf<PNEquipItemPart>().Any()) return Holds(bag, slot, item, 1) ? Wear(person, world, bag, slot) : PNRefusalCodes.ItemGone;
+        var part = entry.PartsOf<PNTimedItemPart>().FirstOrDefault(); if (part == null) return PNRefusalCodes.NotUsed;
+        if (part is PNUsableItemPart usable) { var skill = body.GetComponent<PNPlayerSkill>(); return CheckDrink(skill, usable) ?? Drink(context, skill, usable, bag, slot, item); }
+        if (!AllowsBuilding(world)) return PNRefusalCodes.NoBuilding;
+        var why = Place(world, body.transform, part, bag, slot, item, request);
+        if (why == null) Used++;
+        return why;
+    }
+
+    private string Wear(string person, EveWorldContext world, PNContainerKey bag, int slot)
+    {
+        var r = PNItemEquip.Wear(containers.World, bag, slot, EquipmentOf(person, world));
+        if (!r.Ok) return PNRefusalCodes.Of(r.Refusal);
+        Used++; sinceSweep = 1f; return null;
+    }
+    // A body that does not know the Ability could drink without end, so it cannot drink that at all.
+    private static string CheckDrink(PNPlayerSkill skill, PNUsableItemPart part)
+        => !part.Ability.IsValid ? null : !skill.Abilities.Defines(part.Ability) ? PNRefusalCodes.CannotUseNow : skill.Abilities.IsActive(part.Ability) ? PNRefusalCodes.NotReady : null;
+    private string Drink(PNSkillActionContext context, PNPlayerSkill skill, PNUsableItemPart part, PNContainerKey bag, int slot, EveId item)
+    {
+        var why = Run(context, part, bag, slot, item); if (why != null) return why;
+        Used++;
+        if (part.Ability.IsValid) skill.Abilities.GrantState(part.Ability, part.Cooldown);
+        return null;
     }
 
     private bool Holds(PNContainerKey bag, int slot, EveId item, int count)
@@ -338,10 +361,9 @@ public sealed class PNItemUseCommandHandler : IPNSyncCommandHandler
     {
         var service = PNItemUseService.Of(context.Session);
         if (service == null) return;
-        var request = PNPlaceRequest.Parse(context.Payload as JObject, out var refusal);
-        if (request == null) return;
-        if (refusal != null) { service.Refuse(context.SenderOwnerId, refusal); return; }
-        service.Use(context.SenderOwnerId, request.Value);
+        if (!(context.Payload is JObject p) || p["slot"]?.Type != JTokenType.Integer) return;
+        long slot = (long)p["slot"]; if (slot < 0 || slot >= PNContainerLimits.MaxSlots) return;
+        service.Use(context.SenderOwnerId, (int)slot);
     }
 }
 #endif

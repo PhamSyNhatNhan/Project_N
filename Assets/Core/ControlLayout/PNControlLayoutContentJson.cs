@@ -5,7 +5,7 @@ using EveEngine;
 using Newtonsoft.Json.Linq;
 
 // EN: JSON of control layouts inside `extensions.project_n` (Docs/ItemFoundationPlan.md 3.9, IT6):
-//     "controlLayouts": [ { "id", "priority", "when": { "condition", "data" }, "keep": [slot ids], "buttons": [ { "slot", "command", "payload", "key" } ], "keys": { kept slot: binding path }, "items" (default false), "description" } ]
+//     "controlLayouts": [ { "id", "priority", "when": { "condition", "data" }, "keep": [slot ids], "buttons": [ { "slot", "command", "payload", "key" } ], "items" (default false), "description" } ]
 //     Conditions are registered in code.
 // VI: JSON của bộ điều khiển theo trạng thái. Loại điều kiện đăng ký bằng mã.
 public sealed partial class PNBuffContentBatch
@@ -19,7 +19,7 @@ public sealed partial class PNBuffContentBatch
     {
         foreach (var token in Array(root["controlLayouts"]))
         {
-            var obj = Object(token); Fields(obj, "id", "priority", "when", "keep", "buttons", "keys", "items", "description");
+            var obj = Object(token); Fields(obj, "id", "priority", "when", "keep", "buttons", "items", "description");
             var id = Owned(String(obj, "id"), document);
             if (controlLayouts.ContainsKey(id) || hub.ControlLayouts().TryGet(id, out _)) throw new FormatException("Duplicate control layout " + id);
             var when = Object(obj["when"]); Fields(when, "condition", "data");
@@ -33,11 +33,8 @@ public sealed partial class PNBuffContentBatch
                 var payload = b["payload"] == null ? null : Object(b["payload"]);
                 buttons.Add(ControlChecked(id, () => new PNControlButton(EveId.Parse(String(b, "slot")), EveId.Parse(String(b, "command")), payload, b["key"] == null ? null : String(b, "key"))));
             }
-            var keys = new List<KeyValuePair<EveId, string>>();
-            if (obj["keys"] != null) foreach (var p in Object(obj["keys"]).Properties())
-                { if (p.Value.Type != JTokenType.String) throw new FormatException("Control layout " + id + ": a key is a binding path."); keys.Add(new KeyValuePair<EveId, string>(EveId.Parse(p.Name), (string)p.Value)); }
             controlLayouts.Add(id, ControlChecked(id, () => new PNControlLayoutDefinition(id, Integer(obj, "priority"), condition, data, keep, buttons,
-                obj["items"] != null && Bool(obj, "items"), OptionalString(obj, "description"), keys)));
+                obj["items"] != null && Bool(obj, "items"), OptionalString(obj, "description"))));
             checks.Add(() =>
             {
                 Reference(condition, document, hub.ControlConditions());

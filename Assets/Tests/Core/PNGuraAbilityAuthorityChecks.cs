@@ -162,6 +162,36 @@ public static class PNGuraAbilityAuthorityChecks
         }
         finally { Cleanup(deathScene); }
 
+        // The authority with her player on another machine: that machine was free and began the next strike. During the hits of the strike that still runs here the press waits for its end; in the recovery, which
+        // her Attack cuts, it begins at once (a strike begun late here allows its own step back too late, and the player's body is put back).
+        var remoteScene = EditorSceneManager.NewPreviewScene();
+        try
+        {
+            EveRegistrySession.Begin(); EveRegistrySession.Start(hub, EveSessionRole.Offline, EveContentCompatibility.Create(hub, docs, "test:gura_remote_strikes"));
+            PNAbilityOwnerFixture.Attach();
+            var (loader, skill) = Gura(remoteScene); var service = new PNSyncService(hub, true, 0, EveRegistrySession.Context); var root = loader.gameObject;
+            var view = root.AddComponent<PNSkillOwnerView>(); var remote = root.AddComponent<PNSkillRemoteInput>();
+            service.RegisterObject(target, skill); view.OnBound(service, target); remote.OnBound(service, target);
+            skill.Bindings.TryGet(PNSkillSlots.Attack, out var attack); long key = 0; var advance = typeof(PNSkill).GetMethod("AdvanceBindings", BindingFlags.Instance | BindingFlags.NonPublic);
+            void Frames(int count) { for (int i = 0; i < count; i++) { advance.Invoke(skill, new object[] { .01f }); remote.Pump(.01); } }
+            void Click()
+            {
+                foreach (var phase in new[] { PNSkillInputPhase.Started, PNSkillInputPhase.Canceled })
+                {
+                    var row = new JObject { ["k"] = ++key, ["s"] = PNSkillSlots.Attack.ToString(), ["p"] = (int)phase, ["i"] = (int)PNSkillInteraction.Tap, ["f"] = attack.ToString() };
+                    if (phase == PNSkillInputPhase.Started) row["g"] = 1; service.ReceiveCommand(owner, target, PNSkillRemoteInput.Command, row);
+                }
+            }
+            Click(); var first = skill.CurrentInvocation; Check(first != null && remote.QueuedCount == 0, "the first strike of the player's machine begins here");
+            Frames(5); Check(!skill.CutsOwnCast(PNSkillSlots.Attack), "its hit is still to come"); Click();
+            Check(ReferenceEquals(skill.CurrentInvocation, first) && remote.QueuedCount == 2, "so the next press waits"); Frames(25);
+            var second = skill.CurrentInvocation; Check(second != null && !ReferenceEquals(second, first) && remote.QueuedCount == 0 && remote.Refusals.Count == 0, "and begins as soon as the strike may be cut");
+            Frames(25); Check(ReferenceEquals(skill.CurrentInvocation, second) && skill.CutsOwnCast(PNSkillSlots.Attack), "the second strike is in its recovery"); Click();
+            Check(!ReferenceEquals(skill.CurrentInvocation, second) && skill.CurrentInvocation != null && remote.QueuedCount == 0, "a press now begins the third at once");
+            remote.OnUnbound(); view.OnUnbound(); service.Dispose();
+        }
+        finally { Cleanup(remoteScene); }
+
         var clientScene = EditorSceneManager.NewPreviewScene();
         try
         {

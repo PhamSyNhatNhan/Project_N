@@ -101,6 +101,28 @@ public sealed partial class PNSkillInvocation
     }
 }
 
+public static class PNSkillBeginChoice
+{
+    // EN: Begins a cast that is nothing without one choice only the owner's machine can make (the spot under its pointer). The owner's machine chooses first and begins no cast when there is nothing to choose
+    //     (`choose` gives null); the authority of a remote owner begins it only when that choice came with the press and passes `validate`. So a held button over a spot that will not do starts nothing on
+    //     either machine. The behavior writes no network code: it gets `value` and runs its Action, or false.
+    // VI: Bắt đầu một chiêu mà thiếu lựa chọn của máy người chơi thì vô nghĩa (chỗ dưới con trỏ). Không có gì để chọn thì không máy nào bắt đầu chiêu.
+    public static bool TryBeginWith(this PNSkillBehaviorContext context, string point, Func<string> choose, Func<string, bool> validate, out string value)
+    {
+        value = null; var skill = context.Skill;
+        if (choose == null) throw new ArgumentNullException(nameof(choose));
+        var source = skill.HasGameplayAuthority ? skill.DecisionSource : null;
+        if (source != null && source.OwnerIsRemote)
+        {
+            if (!source.TryPeek(skill.NextCastKey, point, out var token) || !PNSkillDecisions.TryDecode<string>(token, skill, 0f, 0f, out var sent) || validate != null && !validate(sent)) return false;
+            if (!context.TryBegin()) return false;
+            value = skill.CurrentInvocation.Choose<string>(point, () => sent, validate); return true;
+        }
+        var chosen = choose(); if (chosen == null || !context.TryBegin()) return false;
+        value = skill.CurrentInvocation.Choose<string>(point, () => chosen, validate); return true;
+    }
+}
+
 public partial class PNSkill
 {
     // The same for a skill that may be asked outside a cast (no invocation): it is its own `compute`.

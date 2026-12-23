@@ -92,9 +92,8 @@ namespace ProjectN.Coop.Tests
         private static readonly EveId Blade = EveId.Parse("project_n:practice_blade"), Charm = EveId.Parse("project_n:practice_charm");
         // Equipment (plan 0.21): 0 head, 1 body, 2 legs, 3-8 accessories; a charm goes to the first free accessory slot.
         private const int AccessorySlot = 3;
-        // PL5: the command as the hand sends it (PNPlaceRequest), with a direction and a style.
-        private static void Use(int slot, int? x = null, int? z = null, int direction = 0, int style = 0)
-            => Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new PNPlaceRequest(slot, x, z, direction, style).ToJson());
+        // From the bag screen: drink or put on what stands in the slot. What is in the hand goes through its button (PNHandTestUse).
+        private static void Use(int slot) => Game.Sync.Send(PNSyncTarget.Session, PNItemUseIds.UseCommand, new JObject { ["slot"] = slot });
         private static EveEntityLoader BodyIn(EveWorldContext world, long owner)
             => EveRegistrySession.Context.Entities.Snapshot(world).FirstOrDefault(x => x.IsReady && PNEntityRoles.IsPlayer(x) && x.LoadContext.Identity.OwnerId == owner);
         private static double Health(EveEntityLoader body) => PNVitals.TryRead(body.GetComponent<PNStat>(), PNContentIds.Health, out var current, out _, out _) ? current : -1;
@@ -219,7 +218,7 @@ namespace ProjectN.Coop.Tests
             Mark("E", tx + " " + tz);
             bool lit = false; yield return Wait("E placed", () => lit = controller.Placements.At(tx, tz) != null && CountOf(Get(bagKey), Torch) == 2, 20);
             Verdict("E: the client's torch stands on the cell on the host", lit, Describe(Get(bagKey)) + " last=" + use.LastRefusal);
-            Verdict("E: it stands turned the way the command said and the style out of range was refused first (PL5)", lit && controller.Placements.At(tx, tz).Direction == 1 && hostLog.Entries.Any(r => r.Code == PNRefusalCodes.Style),
+            Verdict("E: it stands turned the way the player chose and the style out of range was refused first (PL5)", lit && controller.Placements.At(tx, tz).Direction == 1 && hostLog.Entries.Any(r => r.Code == PNRefusalCodes.Style),
                 "dir=" + controller.Placements.At(tx, tz)?.Direction + " log=" + string.Join(",", hostLog.Entries.Select(r => r.Code)));
             yield return Wait("c1 E", () => Has("c1-E"), 90);
             var placed = controller.Placements.At(tx, tz);
@@ -230,7 +229,7 @@ namespace ProjectN.Coop.Tests
                 Verdict("E: a broken torch drops a torch", drops.Rolled == rolled + 1 && drops.ListOf(grid).All.Any(d => d.Stack.Item.ToString() == Torch.ToString()), Describe(drops.ListOf(grid).All));
             }
 
-            // F: the host's own player, through the same command
+            // F: the host's own player
             Hurt(own);
             yield return new WaitForSeconds(.5f);
             var skill = own.GetComponent<PNPlayerSkill>();
@@ -251,7 +250,7 @@ namespace ProjectN.Coop.Tests
             bool ownCell = FindCell(controller, own.transform.position, 5, StoneGround, out int hx, out int hz);
             if (ownCell)
             {
-                Use(1, hx, hz);
+                yield return PNHandTestUse.Place(own, 1, hx, hz);
                 bool ownLaid = false; yield return Wait("F laid", () => ownLaid = TopIsStone(controller, hx, hz) && CountOf(Get(ownBagKey), Stone) == 4, 10);
                 Verdict("F: the host's stone block is laid", ownLaid, "last=" + use.LastRefusal);
                 Mark("F", hx + " " + hz);
@@ -260,7 +259,7 @@ namespace ProjectN.Coop.Tests
             bool torchCell = FindCell(controller, own.transform.position, -5, StoneGround, out int ix, out int iz);
             if (torchCell)
             {
-                Use(2, ix, iz);
+                yield return PNHandTestUse.Place(own, 2, ix, iz);
                 bool ownLit = false; yield return Wait("F torch", () => ownLit = controller.Placements.At(ix, iz) != null && CountOf(Get(ownBagKey), Torch) == 2, 10);
                 Verdict("F: the host's torch is placed", ownLit, "last=" + use.LastRefusal);
             }
@@ -351,9 +350,13 @@ namespace ProjectN.Coop.Tests
 
             yield return Wait("A", () => Has("A"), 60);
             double before = double.Parse(Read("A").Trim(), Inv);
-            Use(0);
+            yield return PNHandTestUse.Use(mine, 0);
             bool drank = false; yield return Wait("A drank", () => drank = CountOf(Get(bagKey), Potion) == 2 && Health(mine) > before + 1, 20);
             Verdict("c1: A: it sees one potion gone and its health up", drank, N(before) + " -> " + N(Health(mine)) + " " + Describe(Get(bagKey)));
+            // The hand and the bag wait for the same Ability: the button finds it here, the bag's command is refused by the host.
+            var myHand = mine.GetComponent<PNPlayerSkill>(); bool waits = false; yield return Wait("A waits", () => waits = myHand.Abilities.IsActive(EveId.Parse("project_n:potion_wait")), 3);
+            yield return PNHandTestUse.Use(mine, 0);
+            Verdict("c1: A: its own button already knows it has to wait", waits && myHand.Choice.Refused == PNRefusalCodes.NotReady, "waits " + waits + " said " + myHand.Choice.Refused);
             Use(0);
             Mark("c1-A");
 
@@ -374,18 +377,23 @@ namespace ProjectN.Coop.Tests
             var controller = PNGridWorldController.Find(world);
             yield return Wait("D", () => Has("D"), 60);
             var d = Read("D").Trim().Split(' '); int sx = int.Parse(d[0]), sz = int.Parse(d[1]);
-            Use(1, sx, sz);
+            yield return PNHandTestUse.Place(mine, 1, sx, sz);
             bool laid = false; yield return Wait("D laid", () => laid = TopIsStone(controller, sx, sz) && CountOf(Get(bagKey), Stone) == 4, 20);
             Verdict("c1: D: the stone layer shows in its copy of the world", laid, "top=" + TopIsStone(controller, sx, sz) + " " + Describe(Get(bagKey)));
-            Use(1, sx, sz); yield return new WaitForSeconds(.5f); Use(1, sx + 40 < controller.Data.Width ? sx + 40 : sx - 40, sz);
+            // This machine would not ask for these two itself; the host has to say no on its own.
+            FindCell(controller, mine.transform.position, 4, StoneGround, out int ox, out int oz);
+            // The first use runs its time out here, or the press comes while the hand is still busy. The far cell is in the world: a number that is no cell at all is no choice, and begins nothing.
+            yield return new WaitForSeconds(.5f); int far = sx > controller.Data.Width / 2 ? 0 : controller.Data.Width - 1;
+            yield return PNHandTestUse.Place(mine, 1, ox, oz, forged: new PNPlaceRequest(1, sx, sz)); yield return new WaitForSeconds(.5f);
+            yield return PNHandTestUse.Place(mine, 1, ox, oz, forged: new PNPlaceRequest(1, far, sz));
             bool told = false; yield return Wait("D refusals", () => { var log = PNRefusals.Of(mine); return told = log != null && log.Sequence >= 2 && (log.Latest?.Code == PNRefusalCodes.TooFar || log.Latest?.Code == PNPlacementReasons.Outside); }, 20);
             Verdict("c1: D: its own refusals arrive with their codes (project_n:refusals, PL5)", told, "seq=" + PNRefusals.Of(mine)?.Sequence + " latest=" + PNRefusals.Of(mine)?.Latest?.Code);
             Verdict("c1: D: the reason has words in the language tables", PNLocalization.Text(PNRefusalCodes.TooFar, null, "") != "");
             Mark("c1-D");
             yield return Wait("E", () => Has("E"), 60);
             var e = Read("E").Trim().Split(' '); int tx = int.Parse(e[0]), tz = int.Parse(e[1]);
-            Use(2, tx, tz, 1, PNPlaceRequest.MaxStyle); yield return new WaitForSeconds(.5f);
-            Use(2, tx, tz, 1);
+            yield return PNHandTestUse.Place(mine, 2, tx, tz, 1, forged: new PNPlaceRequest(2, tx, tz, 1, PNPlaceRequest.MaxStyle)); yield return new WaitForSeconds(.5f);
+            yield return PNHandTestUse.Place(mine, 2, tx, tz, 1);
             bool lit = false; yield return Wait("E placed", () => lit = controller.Placements.At(tx, tz) != null && CountOf(Get(bagKey), Torch) == 2, 20);
             Verdict("c1: E: the torch shows in its copy of the world", lit, Describe(Get(bagKey)));
             Mark("c1-E");
@@ -402,7 +410,7 @@ namespace ProjectN.Coop.Tests
                 var g = Read("G").Trim().Split(' '); int cx = int.Parse(g[0]), cz = int.Parse(g[1]);
                 long owner = EveRegistrySession.Context.LocalOwnerId ?? -1;
                 yield return Wait("crate", () => Get(bagKey)[5] != null && Get(bagKey)[25] != null, 20);
-                Use(5, cx, cz);
+                yield return PNHandTestUse.Place(mine, 5, cx, cz);
                 bool stands = false; yield return Wait("G placed", () => stands = controller.Placements.At(cx, cz) != null, 20);
                 Verdict("c1: G: its chest shows in its copy of the world", stands);
                 var scanner = new PNInteractionScanner();

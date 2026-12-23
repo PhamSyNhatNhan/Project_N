@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_rug", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_rug", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_rug", "factoryId": "project_n:placeable_marker", "data": {"footprint": {"width": 2, "depth": 2}, "tier": "floor", "health": 5, "work": {"types": ["project_n:pickaxe"], "left": 10}, "look": {"pictures": ["things/rug.png"], "size": [1.0, 1.0], "flat": true, "pivot": [0, 0]}, "loot": "project_n:loot.test_rug"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.test_rug", "rolls": 1, "entries": [{"item": "project_n:test_rug"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."}
+      ]
+    }
+  }
+}

@@ -84,8 +84,10 @@ public class PNAbilityManager : MonoBehaviour, EveIEntityLoadStep
             if (!string.IsNullOrWhiteSpace(fallback)) characterId = EveId.Parse(fallback);
         }
         var selectedSkills=new List<EveId>();
-        if(characterId.IsValid)selectedSkills.AddRange(context.Registry.Characters.Get(characterId).SkillIds);
-        var skill=GetComponent<PNSkill>();if(skill!=null)selectedSkills.AddRange(skill.BuiltInSkillIds);
+        // A body that does not use its character's skills (a sandbox body) has none of their Abilities either.
+        var skill=GetComponent<PNSkill>();
+        if(characterId.IsValid&&(skill==null||skill.UsesCharacterSkills))selectedSkills.AddRange(context.Registry.Characters.Get(characterId).SkillIds);
+        if(skill!=null)selectedSkills.AddRange(skill.StandingSkillIds(context.Registry));
         foreach(var skillId in selectedSkills.Select(context.Registry.Skills.ResolveIdentity).Distinct())
         {
             var payload=context.Registry.Skills.GetEffective(skillId).Data as JObject;

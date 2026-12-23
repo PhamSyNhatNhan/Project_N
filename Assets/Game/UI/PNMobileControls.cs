@@ -1,12 +1,14 @@
 #if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections.Generic;
+using EveEngine;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEngine.InputSystem.OnScreen;
 using UnityEngine.InputSystem;
 
 // Owns touch presentation and virtual input only. Skills interpret the five channels.
+// A sandbox body (PNSandboxSkill) borrows the buttons whose places its hand buttons declare (`touch`), a press only: pulling a button, touching the scene and icons of their own are SC3 (Docs/SandboxControlsPlan.md 8).
 internal sealed class PNMobileControls : IDisposable
 {
     private sealed class TouchControl
@@ -15,6 +17,7 @@ internal sealed class PNMobileControls : IDisposable
         public PNMobileVirtualControl Input;
         public int Pointer=-1;
         public string Channel, DefaultPath;
+        public Vector2 Place;
         public PNHudSparkles Sparkles;
         public float NextShimmer;
         public PNMobileIconView Icon;
@@ -66,7 +69,7 @@ internal sealed class PNMobileControls : IDisposable
         var image=new PNMobileIconView();
         image.AddToClassList("mobile-button-icon");
         element.Add(image); buttons.Add(element);
-        var control=Bind(element,"<Gamepad>/"+path,false); control.Channel=name;
+        var control=Bind(element,"<Gamepad>/"+path,false); control.Channel=name;control.Place=new Vector2(x,y);
         control.Icon=image;
         control.Sparkles=new PNHudSparkles(element,"mobile-"+name.ToLowerInvariant()+"-sparkles",16);
     }
@@ -137,7 +140,8 @@ internal sealed class PNMobileControls : IDisposable
         {
             if(control.Channel==null)continue;
             var slotId=PNSkillSlots.Player[(int)Enum.Parse(typeof(PNMobileControlChannel),control.Channel)];
-            InputAction action=skill!=null?skill.ActionOf(slotId):null;
+            if(skill is PNSandboxSkill hand)slotId=HandAt(hand,control.Place);
+            InputAction action=skill!=null&&slotId.IsValid?skill.ActionOf(slotId):null;
             string path=action==null?control.DefaultPath:"";
             if(action!=null)foreach(var binding in action.bindings)
                 if(!binding.isComposite && !binding.isPartOfComposite &&
@@ -145,7 +149,7 @@ internal sealed class PNMobileControls : IDisposable
                 { path=binding.effectivePath; break; }
             if(control.Input.controlPath!=path){Release(control);control.Input.Configure(path);}
             // A control layout hides the buttons of the slots it takes away.
-            var wanted=owner.Controls==null||owner.Controls.Shows(slotId)?DisplayStyle.Flex:DisplayStyle.None;
+            var wanted=slotId.IsValid&&(owner.Controls==null||owner.Controls.Shows(slotId))?DisplayStyle.Flex:DisplayStyle.None;
             if(control.Element.style.display!=wanted){Release(control);control.Sparkles?.Clear();control.Element.style.display=wanted;}
         }
         if(show!=visible)
@@ -181,6 +185,8 @@ internal sealed class PNMobileControls : IDisposable
         float scale=Mathf.Min(1,width*area.width/screenWidth*.48f/500,height*area.height/screenHeight*.52f/320);
         buttons.style.scale=new Scale(new Vector3(scale,scale,1));
     }
+    private static EveId HandAt(PNSandboxSkill hand,Vector2 place)
+    {foreach(var button in hand.Buttons)if(button.Touch.HasValue&&(new Vector2(button.Touch.Value.X,button.Touch.Value.Y)-place).sqrMagnitude<1f)return button.Id;return default;}
     private void SuppressLegacy()
     {
         foreach(var control in UnityEngine.Object.FindObjectsByType<OnScreenControl>(FindObjectsInactive.Include))

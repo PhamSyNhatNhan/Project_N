@@ -172,7 +172,7 @@ Content, `extensions.project_n.visualGlows`:
 ```
 
 - Only `id` and `color` are required. `parts` = bone ids (free parts) and slot ids; absent = the whole puppet. `key` = the paint that lights (by hue); absent = all paint but the black ink. `spill` = bleed onto the paint around, `spread` = how wide (0.25..3). Limits are refused, never clamped.
-- Every glow is also a **look** of the same ID (path: lowercase, digits, underscores, at most 24). Name it in `stateEffects[].look` (one ID or a list of up to 4), `perform.look` or `skill.SetLook`. No code, no network data: the look rides the entity's picture.
+- Every glow is also a **look** of the same ID (path: lowercase, digits, underscores, at most 24). Name it in `stateEffects[].look` (one ID or a list of up to 4), `perform.look` or `skill.SetLook`. No code, no network data: the look rides the entity's picture. A picture that reaches a machine before the body there has loaded (someone who comes later) is kept and drawn when the body is ready.
 - Several glows at once: on different parts they all show; on one part the higher `priority` wins, then the newer (no blending).
 - Code (view only): `PNVisualActor.AddGlow(PNVisualGlow)` returns a handle; `SetGlowAmount`, `RemoveGlow(handle, now)`, `ClearGlows`. The actor animates rise, pulse, blink and fade on its own clock. A new `Bind` drops all glows.
 - Optional `"warning": { "state": "<Ability state>", "seconds": 2 }` blinks in the last seconds of that state (Gura does not use it). It blinks only where the Ability is known (the host and the owner); others see a steady glow.

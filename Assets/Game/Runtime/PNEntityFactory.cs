@@ -53,7 +53,18 @@ public sealed class PNEntityFactory : IPNWorldEntityFactory
             request.World.State!=EveWorldState.Ready&&request.World.State!=EveWorldState.Paused)throw new InvalidOperationException("Stale/nonresident factory world.");
         var build=worlds.Get(request.World);
         if(request.ContentSlot==null) {if(build.Slots.Count!=1)throw new InvalidOperationException("Explicit content slot required.");request.ContentSlot=build.Slots[0].Id;}
+        SettlePlayerRole(request,build);
         return build;
+    }
+    // The world decides which kind of player body stands in it (PNWorldFeatureDefinition.PlayerRole): a request for "a player", or for the kind another world uses, becomes this world's. A role of its own (a mod's)
+    // that no feature names is left as asked. Host and client hold the same features, so both come to the same body.
+    private void SettlePlayerRole(PNEntityRequest request,PNWorldBuildContext build)
+    {
+        if(!HasRole(request))return;
+        var role=Role(request);if(!role.IsPlayer)return;
+        var wanted=build.Features.PlayerRole(session.Registry);if(!wanted.IsValid)wanted=PNEntityGameplayContent.Player;
+        if(role.Id==wanted||role.Id!=PNEntityGameplayContent.Player&&!session.Registry.WorldFeatures().Snapshot().Values.Any(x=>x.PlayerRole==role.Id))return;
+        request.Entity=request.Template=wanted.ToString();
     }
     private PNWorldSlot Slot(PNEntityRequest request)=>Resolve(request).Slots.Single(x=>x.Id==request.ContentSlot);
     private PNPlayerSpawnPoint Spawn(PNEntityRequest request)

@@ -23,8 +23,9 @@ internal sealed class PNControlButtons : IDisposable
     public PNControlLayoutDefinition Layout { get; private set; }
     public PNControlButtons(PNUiRuntime owner) => this.owner = owner;
 
-    // Whether the slot has a button or its own skill under the layout.
-    public bool Shows(EveId slot) => Layout == null || Layout.Keeps(slot) || Layout.ButtonFor(slot) != null;
+    // Whether the slot has a button or its own skill under the layout. A hand button of a sandbox body also needs something in the hand that gives it work.
+    public bool Shows(EveId slot)
+        => Layout?.ButtonFor(slot) != null || (Layout == null || Layout.Keeps(slot)) && (!(builtFor is PNSandboxSkill hand) || hand.HasWork(slot));
     // The action that stands in the slot's place, or null when the slot is the player's own.
     public InputAction ActionFor(EveId slot)
     {

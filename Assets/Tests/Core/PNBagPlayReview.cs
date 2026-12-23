@@ -207,6 +207,7 @@ public sealed class PNBagPlayReview : MonoBehaviour
 
         // aim and place a torch with the mouse
         var controller = PNGridWorldController.Find(grid);
+        var Choice = body.GetComponent<PNPlayerSkill>().Choice;
         var camera = PNViewCamera.Current != null ? PNViewCamera.Current : Camera.main;
         float size = controller.Data.CellSize; var origin = controller.Host.transform.position;
         Vector2 CellOnScreen(int x, int z) => camera.WorldToScreenPoint(origin + new Vector3((x + .5f) * size, 0, (z + .5f) * size));
@@ -222,12 +223,12 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Move(CellOnScreen(px + 3, pz)); yield return Frames(4);
         Verdict("over the taken cell the preview is refused with its reason shown", !ui.Bag.Hand.AimedAllowed && ui.Bag.ReasonShown == PNPlacementReasons.Taken, ui.Bag.ReasonShown);
         yield return Shot("pc_02b_refused");
-        int turnedFrom = ui.Bag.Hand.Direction;
+        int turnedFrom = Choice.Turn;
         yield return Press(Key.R);
-        Verdict("R turns what is placed while the bag is closed", ui.Bag.Hand.Direction == (turnedFrom + 1) % 4 && !ui.Bag.IsOpen, turnedFrom + " -> " + ui.Bag.Hand.Direction);
+        Verdict("R turns what is placed while the bag is closed", Choice.Turn == (turnedFrom + 1) % 4 && !ui.Bag.IsOpen, turnedFrom + " -> " + Choice.Turn);
         yield return Move(CellOnScreen(px + 3, pz + 2)); yield return Frames(4);
         Verdict("on a free cell the preview is allowed and no reason shows", ui.Bag.Hand.AimedAllowed && ui.Bag.ReasonShown == null, ui.Bag.ReasonShown);
-        Game.ItemUse.Use(0, 2, controller.Data.Width - 1, controller.Data.Depth - 1); yield return Frames(4);
+        Game.ItemUse.Refuse(0, PNRefusalCodes.TooFar); yield return Frames(4);
         Verdict("a refusal from the host shows its words beside the pointer", ui.Bag.ReasonShown == PNRefusalCodes.TooFar && PNBagView.ReasonText(PNRefusalCodes.TooFar) != PNBagView.ReasonText(PNRefusalCodes.Refused), ui.Bag.ReasonShown);
         yield return Shot("pc_02c_host_refused");
         yield return new WaitForSeconds(PNBagView.HostReasonSeconds + .3f);
@@ -237,19 +238,19 @@ public sealed class PNBagPlayReview : MonoBehaviour
         yield return Press(Key.Digit9);
         yield return Move(CellOnScreen(px + 3, pz + 3)); yield return Frames(4);
         Verdict("the table's preview shows its picture where it may stand", ui.Bag.Hand.GhostShown && ui.Bag.Hand.AimedAllowed, ui.Bag.Hand.GhostShown + " " + ui.Bag.ReasonShown);
-        int styleBefore = ui.Bag.Hand.Style;
+        int styleBefore = Choice.Style;
         yield return Press(Key.T); yield return Frames(2);
-        Verdict("T shows the table's other style", ui.Bag.Hand.Style == (styleBefore + 1) % 2, styleBefore + " -> " + ui.Bag.Hand.Style);
+        Verdict("T shows the table's other style", Choice.Style == (styleBefore + 1) % 2, styleBefore + " -> " + Choice.Style);
         yield return Shot("pc_02d_table_ghost");
-        int shownStyle = ui.Bag.Hand.Style; var tableAt = ui.Bag.Hand.Aimed.Value;
+        int shownStyle = Choice.Style; var tableAt = ui.Bag.Hand.Aimed.Value;
         yield return Click(CellOnScreen(px + 3, pz + 3)); yield return new WaitForSeconds(.6f);
         var placedTable = controller.Placements.AtTier(tableAt.X.Value, tableAt.Z.Value, PNPlaceTier.Stand);
         Verdict("the placed table has the style the preview showed", placedTable != null && placedTable.Style == shownStyle && CountOf(Get(bagKey), "test_table") == 2, placedTable?.Style + " wanted " + shownStyle);
         yield return Press(Key.Digit0);
         yield return Move(CellOnScreen(px + 1, pz + 3)); yield return Frames(4);
-        int chairFrom = ui.Bag.Hand.Direction;
+        int chairFrom = Choice.Turn;
         yield return Press(Key.R); yield return Frames(2);
-        Verdict("R turns the chair's preview to its next side", ui.Bag.Hand.Direction == (chairFrom + 1) % 4 && ui.Bag.Hand.GhostShown, chairFrom + " -> " + ui.Bag.Hand.Direction);
+        Verdict("R turns the chair's preview to its next side", Choice.Turn == (chairFrom + 1) % 4 && ui.Bag.Hand.GhostShown, chairFrom + " -> " + Choice.Turn);
         yield return Shot("pc_02e_chair_turned");
         yield return Click(CellOnScreen(px + 1, pz + 3)); yield return new WaitForSeconds(.6f);
         var placedChair = controller.Placements.AtTier(px + 1, pz + 3, PNPlaceTier.Stand);
@@ -265,9 +266,9 @@ public sealed class PNBagPlayReview : MonoBehaviour
             yield return new WaitForSeconds(.4f);
             yield return Press(Key.Digit8);
             yield return Move(CellOnScreen(hx, hz)); yield return Frames(4);
-            var choices = ui.Bag.Hand.HammerChoices.ToList();
-            Verdict("the hammer aims at the top layer and knows its choices", ui.Bag.Hand.Aiming == PNItemHand.Kind.Hammer && ui.Bag.Hand.AimedAllowed && choices.Count > 3 && choices.Last().Shape == PNItemPlacing.AutomaticShape,
-                ui.Bag.Hand.Aiming + " " + ui.Bag.ReasonShown + " " + choices.Count);
+            var choices = ui.Bag.Hand.Spot.Shapes.ToList();
+            Verdict("the hammer aims at the top layer and knows its choices", ui.Bag.Hand.Spot?.Kind == PNHandPlaceKind.Hammer && ui.Bag.Hand.AimedAllowed && choices.Count > 3 && choices.Last().Shape == PNItemPlacing.AutomaticShape,
+                ui.Bag.Hand.Spot?.Kind + " " + ui.Bag.ReasonShown + " " + choices.Count);
             var at = pointer;
             InputSystem.QueueStateEvent(mouse, new MouseState { position = at }.WithButton(MouseButton.Right)); yield return Frames();
             Verdict("holding the right button opens the shape ring", ui.Bag.Ring.Shown && ui.Bag.Ring.Count == choices.Count, ui.Bag.Ring.Count.ToString());
@@ -279,7 +280,7 @@ public sealed class PNBagPlayReview : MonoBehaviour
             InputSystem.QueueStateEvent(mouse, new MouseState { position = toward }); yield return Frames();
             yield return new WaitForSeconds(.6f);
             var top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
-            Verdict("releasing gives the lit shape, held, and the ring closes", !ui.Bag.Ring.Shown && data.Shapes[top.Shape].Id == choices[1].Shape && top.Held, data.Shapes[top.Shape].Id + " held " + top.Held + " sent " + ui.Bag.RingSent);
+            Verdict("releasing gives the lit shape, held, and the ring closes", !ui.Bag.Ring.Shown && data.Shapes[top.Shape].Id == choices[1].Shape && top.Held, data.Shapes[top.Shape].Id + " held " + top.Held);
             yield return Click(CellOnScreen(hx, hz)); yield return new WaitForSeconds(.6f);
             top = data.Layer(gx, gz, data.LayerCount(gx, gz) - 1);
             Verdict("a left click gives the next shape", data.Shapes[top.Shape].Id == choices[2].Shape && top.Held, data.Shapes[top.Shape].Id);

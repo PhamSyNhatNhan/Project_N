@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:red_gem", "maxStack": 99, "tags": ["project_n:gem", "project_n:material"], "parts": [{"part": "project_n:gem", "data": {"modifiers": [{"statId": "project_n:attack_power", "value": 5}]}}]}
+      ],
+      "recipes": [
+        {"id": "project_n:recipe.red_gem", "station": "project_n:workbench", "inputs": [{"item": "project_n:copper_ingot", "count": 2}, {"item": "project_n:stone_block", "count": 5}], "outputs": [{"item": "project_n:red_gem"}], "description": "A sample way to get a gem until gems drop."}
+      ]
+    }
+  }
+}

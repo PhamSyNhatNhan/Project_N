@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "items": [
+        {"id": "project_n:test_candle", "maxStack": 99, "tags": ["project_n:furniture"], "parts": [{"part": "project_n:held", "data": {"moveset": "project_n:place_turn_moveset"}}, {"part": "project_n:place_object", "data": {"placeable": "project_n:placeable_test_candle", "cooldown": 0.2}}]}
+      ],
+      "instances": [
+        {"id": "project_n:placeable_test_candle", "factoryId": "project_n:placeable_marker", "data": {"small": {"circle": 0.06}, "tier": "top", "health": 2, "work": {"types": ["project_n:pickaxe"], "left": 5}, "requires": [{"rule": "project_n:under_tag", "tag": "project_n:surface_top"}], "look": {"pictures": ["things/candle.png"], "size": [0.12, 0.3]}, "loot": "project_n:loot.test_candle"}}
+      ],
+      "lootTables": [
+        {"id": "project_n:loot.test_candle", "rolls": 1, "entries": [{"item": "project_n:test_candle"}], "description": "Temporary placing sample (PlaceablePlan PL5): gives itself back."}
+      ]
+    }
+  }
+}
