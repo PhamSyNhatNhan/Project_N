@@ -1,6 +1,7 @@
 #if UNITY_5_3_OR_NEWER
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
@@ -97,7 +98,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         }
 
         var barrierLayers = PNTerrainLayers.Assign(context.World.Session.Registry.Get<PNTerrainDefinition>().Snapshot().Values.Select(x => x.Id));
-        var host = PNGridWorldHost.Create(data, definitions.Select(x => new Color32(x.Red, x.Green, x.Blue, x.Visible ? (byte)255 : (byte)0)).ToArray(), definitions.Select(x => x.Terrain).ToArray(), barrierLayers);
+        var placeholders = definitions.Select(x => new Color32(x.Red, x.Green, x.Blue, x.Visible ? (byte)255 : (byte)0)).ToArray(); var terrains = definitions.Select(x => x.Terrain).ToArray();
+        var host = PNGridWorldHost.Create(data, placeholders, terrains, barrierLayers);
         context.Own(host.Dispose);   // registered before the chunk objects exist, so a failed or cancelled load cannot leak them
         context.SetGridWorld(data, descriptor);
         if (!replica)
@@ -119,6 +121,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         context.Own(controller.Dispose);
         controller.Meta = meta;
         controller.Editor.GroundRules = groundRules;
+        // The first real edit is then as quick as the next ones. Nothing depends on it: content it cannot try out only leaves that edit slower.
+        if (!replica) try { if (PNGridWorldHost.Rehearse(data, groundRules, placeholders, terrains, barrierLayers)) { controller.Pump(); controller.PushOutOfSolid(new List<PNGridRegion> { PNGridRegion.Cell(0, 0) }); } } catch (Exception error) { Debug.LogWarning("The trial edits of the ground failed: " + error); }
         controller.ItemTools = context.Features.Has(PNToolIds.Feature); if (controller.ItemTools) controller.EnableDigging(groundRules);   // TW4: on a client too (its copy of the half dug cells)
         context.SetGridPlacements(controller.Placements);
         host.gameObject.AddComponent<PNWorldObject>().Configure(PNGridCommands.ObjectKey);

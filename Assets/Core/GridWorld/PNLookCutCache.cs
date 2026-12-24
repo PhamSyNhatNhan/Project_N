@@ -6,26 +6,30 @@ using System.Linq;
 // EN: The folder large source pictures are cut into (PNLookCut; Docs/PlaceablePagesPlan.md 4.8, PP3), so a picture is cut once and not at every start. A file is named after the CONTENT of its picture
 //     (PNPng.Fingerprint) and the version of the format: a changed picture is another file, and nothing has to be told apart by dates. The folder never holds more than `most` bytes: what was opened
 //     longest ago goes first. It is only a cache: a missing, damaged or deleted file is cut again, and a folder that cannot be written to means the cut picture is kept in memory.
+//     A build for phones brings its large pictures cut already (`shipped`, PNLookCutBuild): those are only read, never made, touched or thrown away; one that turns out to be damaged is not looked at again.
 //     Every call may come from any thread, and two copies of the game may share the folder.
-// VI: Thư mục chứa ảnh gốc to đã cắt sẵn, đặt tên theo nội dung ảnh, có trần dung lượng, bỏ tệp lâu không dùng trước. Mất hay hỏng thì cắt lại.
+// VI: Thư mục chứa ảnh gốc to đã cắt sẵn, đặt tên theo nội dung ảnh, có trần dung lượng, bỏ tệp lâu không dùng trước. Mất hay hỏng thì cắt lại. Bản dựng cho điện thoại mang sẵn ảnh đã cắt (chỉ đọc).
 public sealed class PNLookCutCache
 {
-    private readonly string folder; private readonly long most;
+    private readonly string folder, shipped; private readonly long most;
     private readonly HashSet<string> mine = new HashSet<string>(StringComparer.OrdinalIgnoreCase); private readonly Dictionary<string, object> gates = new Dictionary<string, object>(StringComparer.Ordinal);
+    private readonly HashSet<string> spoilt = new HashSet<string>(StringComparer.Ordinal);   // damaged files that came with the build
     private readonly object room = new object(); private int made;
     // How many pictures were cut (not merely opened) since this was made.
     public int Made => made;
 
-    public PNLookCutCache(string folder, long most)
+    public static string NameOf(string png) => PNPng.Fingerprint(png) + "-" + PNLookCut.Version + ".cut";
+
+    public PNLookCutCache(string folder, long most, string shipped = null)
     {
-        this.folder = !string.IsNullOrEmpty(folder) ? folder : throw new ArgumentException("a folder is needed.", nameof(folder)); this.most = most > 0 ? most : throw new ArgumentOutOfRangeException(nameof(most));
+        this.folder = !string.IsNullOrEmpty(folder) ? folder : throw new ArgumentException("a folder is needed.", nameof(folder)); this.most = most > 0 ? most : throw new ArgumentOutOfRangeException(nameof(most)); this.shipped = shipped;
     }
 
     // Opens the cut copy of a PNG, cutting it first when there is none. `spare`: nobody waits for it; then no file this session uses makes room for it, and null means there is none. `stop`: gives up
     // (OperationCanceledException).
     public PNLookCut Open(string png, bool spare = false, Func<bool> stop = null)
     {
-        string name = PNPng.Fingerprint(png) + "-" + PNLookCut.Version + ".cut", path = Path.Combine(folder, name); object gate;
+        string name = NameOf(png), path = Path.Combine(folder, name); object gate; var ready = Shipped(name); if (ready != null) return ready;
         lock (gates) if (!gates.TryGetValue(name, out gate)) gates[name] = gate = new object();
         lock (gate)
         {
@@ -50,8 +54,14 @@ public sealed class PNLookCutCache
         }
     }
     // Throws the cut copy of a PNG away (it turned out to be damaged).
-    public void Forget(string png) { try { Delete(Path.Combine(folder, PNPng.Fingerprint(png) + "-" + PNLookCut.Version + ".cut")); } catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException) { } }
+    public void Forget(string png) { try { string name = NameOf(png); if (shipped != null) lock (room) if (spoilt.Add(name)) return; Delete(Path.Combine(folder, name)); } catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException) { } }
 
+    private PNLookCut Shipped(string name)
+    {
+        if (shipped == null) return null; lock (room) if (spoilt.Contains(name)) return null;
+        string path = Path.Combine(shipped, name); if (!File.Exists(path)) return null;
+        try { return new PNLookCut(path); } catch (Exception error) when (error is IOException || error is InvalidDataException || error is UnauthorizedAccessException) { lock (room) spoilt.Add(name); return null; }
+    }
     private static PNLookCut Existing(string path)
     {
         if (!File.Exists(path)) return null;

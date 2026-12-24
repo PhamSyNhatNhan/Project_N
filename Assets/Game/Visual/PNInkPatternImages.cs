@@ -38,6 +38,9 @@ public sealed class PNInkPatternImages
         if (pattern.IsLines) throw new ArgumentException("A pattern of lines has no picture."); if (!loaded) Load();
         return layers.TryGetValue(Key(pattern), out int layer) ? layer : throw new ArgumentException("Ink pattern " + pattern.Id + " has a picture no registered pattern has.");
     }
+    // Of the pixels of a layer: another picture, another number.
+    public ulong SumOf(int layer) => layer >= 0 && layer < sums.Count ? sums[layer] : 0;
+    private readonly List<ulong> sums = new List<ulong>();
     private void Load()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew(); loaded = true; var read = new List<Color32[]>(); if (!hub.TryGetTarget(out var registry)) return;
@@ -48,7 +51,7 @@ public sealed class PNInkPatternImages
             {
                 var dark = Ink(pattern.Image); var light = pattern.LightImage.HasValue ? Ink(pattern.LightImage.Value) : null; var pixels = new Color32[Side * Side];
                 for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32(dark[i], light != null ? light[i] : (byte)Mathf.RoundToInt(dark[i] * FainterOnLight), 0, 255);
-                layers[key] = read.Count; read.Add(pixels);
+                layers[key] = read.Count; read.Add(pixels); ulong sum = 14695981039346656037UL; foreach (var p in pixels) sum = (sum ^ (uint)(p.r << 8 | p.g)) * 1099511628211UL; sums.Add(sum);
             }
             catch (Exception error) { layers[key] = -1; if (warned.Add(key)) Debug.LogWarning("Ink pattern " + pattern.Id + " is drawn as ordinary hatching: " + error.Message); }
         }

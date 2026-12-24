@@ -62,10 +62,10 @@ public sealed class PNLookTileCache
     public int RefusedBlurry { get; private set; }
     public int Waiting => missing.Count;
     // The tiles that wait, most important first, at most `most` of them: what an owner that reads its files on other threads asks for ahead.
-    // `blocked`: pictures whose tiles cannot be baked yet; theirs are left out, so that they do not hold up the others.
+    // `blocked`: tiles that cannot be baked yet; they are left out, so that they do not hold up the others.
     public void Upcoming(List<int> into, int most = int.MaxValue, Func<int, bool> blocked = null)
     {
-        for (int i = 0; i < missing.Count && into.Count < most; i++) if (blocked == null || !blocked(tiles[missing[i]].Picture)) into.Add(missing[i]);
+        for (int i = 0; i < missing.Count && into.Count < most; i++) if (blocked == null || !blocked(missing[i])) into.Add(missing[i]);
     }
     public bool IsWaiting(int number) => tiles[number].Taken && tiles[number].Slot == PNLookTileSlots.None;
     // What a number stands for.
@@ -178,6 +178,24 @@ public sealed class PNLookTileCache
         slots.Grow(pages); return true;
     }
 
+    // Pages for so many cells, within the most allowed. True when pages were added.
+    public bool Reserve(int cells)
+    {
+        int pages = Math.Min(MaxPages, (cells + slots.CellsPerPage - 1) / slots.CellsPerPage); if (pages <= Pages) return false;
+        slots.Grow(pages); return true;
+    }
+    // How many cells the tiles of these pictures fill when all are there: their blurry copies, and the sharp ones when asked.
+    public int CellsOf(IEnumerable<int> which, bool sharp, bool blurry)
+    {
+        var all = new int[PNLookTileSlots.Kinds]; int cells = 0;
+        foreach (int index in which)
+        {
+            var picture = pictures[index]; int first = picture.First + (sharp ? 0 : picture.Tiling.Count), last = picture.First + picture.Tiling.Count + (blurry ? picture.Tiling.BlurCount : 0);
+            for (int i = first; i < last; i++) if (!tiles[i].Empty) all[tiles[i].Kind]++;
+        }
+        for (int kind = 0; kind < all.Length; kind++) cells += PNLookTileSlots.CellsFor(kind, all[kind]);
+        return cells;
+    }
     // The next tile to bake; its row already points at the slot, so it is drawn before the frame ends. `ready`: whether a picture's file is at hand (null = all are); the others keep their turn.
     public bool Next(Func<int, bool> ready, out PNLookTileJob job)
     {

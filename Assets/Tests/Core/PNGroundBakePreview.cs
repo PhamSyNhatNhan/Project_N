@@ -155,7 +155,7 @@ public static class PNGroundBakePreview
     }
 
     // The demo layout (ground cells 0..15 on each side).
-    private static void Layout(PNGridWorldData data, Func<string, ushort> m, Func<string, int> shape)
+    internal static void Layout(PNGridWorldData data, Func<string, ushort> m, Func<string, int> shape)
     {
         int n = data.GroundColumns;
         var stacks = new List<PNGroundLayer>[n, n];

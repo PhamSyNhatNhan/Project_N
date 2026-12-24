@@ -93,7 +93,7 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
             if (yielded is IEnumerator nested) stack.Push(nested); else yield return yielded;
         }
         if (failure != null) { evidence.Add("FAIL " + failure); Debug.LogWarning("Ground surface review failure: " + failure); }
-        PNGroundView.ViewRadius = previousRadius; PNGroundView.CameraOverride = null;
+        PNGroundView.ViewRadius = previousRadius; PNGroundView.WholeScreen = true; PNGroundView.CameraOverride = null;
         if (view != null && previousBudget >= 0) view.MemoryBudget = previousBudget;
         if (world != null && failure != null) { try { worlds?.Unload(world); } catch (Exception e) { evidence.Add("UNLOAD " + e); } }
         try { runtime?.EndSession(); } catch (Exception e) { failure = failure ?? e; evidence.Add("STOP " + e); }
@@ -140,6 +140,12 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         finally { if (image != null) Destroy(image); camera.targetTexture = null; RenderTexture.active = previous; RenderTexture.ReleaseTemporary(texture); }
     }
 
+    private Color32[] Pixels(int index)
+    {
+        var rt = view.PictureOf(index); var previous = RenderTexture.active; var image = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+        try { RenderTexture.active = rt; image.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); return image.GetPixels32(); }
+        finally { RenderTexture.active = previous; Destroy(image); }
+    }
     private void SavePicture(int index, string name)
     {
         var rt = view.PictureOf(index); if (rt == null) return;
@@ -243,9 +249,48 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         Aim(new Vector3(21, 0, 4)); yield return null; yield return null; Capture("game_meadow");
         Aim(new Vector3(16, 0, 14));
 
+        // ---- only what looks different is drawn again, and it ends as if all were drawn anew (Docs/PlaceablePagesPlan.md 16) ----
+        int grassIndex = data.GroundIndexOf("project_n:grass"), side = view.Baker.Parts.Count; yield return Until(() => view.PendingWanted == 0, 10, "the ground is at rest");
+        int partsBefore = view.PartsDrawn, bakesBeforeDig = view.Bakes, startedAt = Time.frameCount; data.SetStack(4, 11, new[] { data.Layer(4, 11, 0), PNGroundLayer.Square((ushort)stone) }); yield return Until(() => view.PendingWanted == 0, 5, "stone laid on one cell in the middle of a chunk");
+        Check(view.Bakes == bakesBeforeDig + 1 && view.PartsDrawn - partsBefore >= 1 && view.PartsDrawn - partsBefore <= Math.Min(4, side), "draws " + (view.PartsDrawn - partsBefore) + " of the " + side + " parts of that chunk again and touches no other, in " + (Time.frameCount - startedAt) + " frames");
+        partsBefore = view.PartsDrawn; bakesBeforeDig = view.Bakes; data.SetStack(4, 11, new[] { data.Layer(4, 11, 0) }); yield return Until(() => view.PendingWanted == 0, 5, "and dug away"); Check(view.Bakes == bakesBeforeDig + 1 && view.PartsDrawn - partsBefore <= Math.Min(4, side), "draws " + (view.PartsDrawn - partsBefore) + " parts again");
+        Check(data.LayerCount(8, 8) > 1, "the cell at the corner of four chunks has something to dig"); partsBefore = view.PartsDrawn; data.SetStack(8, 8, new[] { data.Layer(8, 8, 0) }); yield return Until(() => view.PendingWanted == 0, 5, "one cell dug where four chunks meet"); Check(view.PartsDrawn > partsBefore && view.PartsDrawn - partsBefore <= Math.Min(16, 4 * side), "draws " + (view.PartsDrawn - partsBefore) + " parts again");
+        partsBefore = view.PartsDrawn; data.SetStack(4, 11, new[] { data.Layer(4, 11, 0) }); yield return Until(() => view.PendingWanted == 0, 5, "the same written again"); Check(view.PartsDrawn == partsBefore, "draws nothing");
+        for (int round = 0; round < 4; round++)
+        {
+            var random = new System.Random(40 + round); int done = 0; partsBefore = view.PartsDrawn;
+            for (int n = 0; n < 24; n++)
+            {
+                int gx = random.Next(data.GroundColumns), gz = random.Next(data.GroundRows), count = data.LayerCount(gx, gz); if (count == 0) continue;
+                try
+                {
+                    switch (random.Next(4))
+                    {
+                        case 0: data.SetStack(gx, gz, new[] { data.Layer(gx, gz, 0) }); break;
+                        case 1: data.SetStack(gx, gz, new[] { data.Layer(gx, gz, 0), PNGroundLayer.Square((ushort)new[] { grassIndex, stone, flagstone, meadow }[random.Next(round == 0 ? 2 : 4)]) }); break;
+                        case 2: data.SetShape(gx, gz, count - 1, 1 + random.Next(data.Shapes.Count - 1), 0, false); break;
+                        default: data.SetSurface(gx, gz, count - 1, random.Next(3)); break;
+                    }
+                    done++;
+                }
+                catch (Exception) { }                    // not every shape fits everywhere
+                if (n % 6 == 5) yield return null;       // some of it while the last is being drawn
+            }
+            yield return Until(() => view.PendingWanted == 0, 20, "round " + round + ": " + done + " random edits are drawn (" + (view.PartsDrawn - partsBefore) + " parts)");
+            int off = 0; for (int i = 0; i < data.ChunkCount; i++) { var shown = Pixels(i); view.BakeChunk(i); var anew = Pixels(i); for (int k = 0; k < shown.Length; k++) if (!shown[k].Equals(anew[k])) off++; }
+            Check(off == 0, "round " + round + ": and every chunk looks as if drawn anew (" + off + " pixels differ)");
+        }
+        // A chunk of a drawn material written to in every frame still shows what was done so far, and ends right.
+        {
+            int bakesBeforeStream = view.Bakes, longest = 0, last = view.Bakes, since = 0; for (int n = 0; n < 90; n++) { int gx = 1 + n % 5, gz = 1 + n / 5 % 5; data.SetStack(gx, gz, new[] { data.Layer(gx, gz, 0), PNGroundLayer.Square((ushort)(n / 25 % 2 == 0 ? meadow : flagstone)) }); yield return null; if (view.Bakes != last) { last = view.Bakes; since = 0; } else longest = Math.Max(longest, ++since); }
+            Check(view.Bakes - bakesBeforeStream >= 2 && longest < 70, "written to in each of 90 frames, pictures still appear: " + (view.Bakes - bakesBeforeStream) + ", at most " + longest + " frames apart"); yield return Until(() => view.PendingWanted == 0, 20, "and all is drawn when it stops");
+            int off = 0; for (int i = 0; i < data.ChunkCount; i++) { var shown = Pixels(i); view.BakeChunk(i); var anew = Pixels(i); for (int k = 0; k < shown.Length; k++) if (!shown[k].Equals(anew[k])) off++; }
+            Check(off == 0, "every chunk looks as if drawn anew (" + off + " pixels differ)");
+        }
+
         // ---- the LRU ----
         previousBudget = view.MemoryBudget;
-        PNGroundView.ViewRadius = 0; view.MemoryBudget = view.BytesPerChunk * 2;
+        PNGroundView.ViewRadius = 0; PNGroundView.WholeScreen = false; view.MemoryBudget = view.BytesPerChunk * 2;
         int releasedBefore = view.Released;
         var order = new[] { new Vector3(8, 0, 8), new Vector3(24, 0, 8), new Vector3(24, 0, 24), new Vector3(8, 0, 24) };
         foreach (var target in order)
@@ -258,7 +303,7 @@ public sealed class PNGroundSurfacePlayReview : MonoBehaviour
         Check(!view.HasPicture(0) && BakedOn(0) < .5f && !view.HasPicture(1), "a released chunk falls back to the placeholder colours");
         Capture("game_lru_fallback_far");
         Aim(new Vector3(16, 0, 14)); yield return null; yield return null; Capture("game_lru_partial");
-        PNGroundView.ViewRadius = previousRadius; view.MemoryBudget = previousBudget; previousBudget = -1;
+        PNGroundView.ViewRadius = previousRadius; PNGroundView.WholeScreen = true; view.MemoryBudget = previousBudget; previousBudget = -1;
         yield return Until(() => Enumerable.Range(0, data.ChunkCount).All(i => view.HasPicture(i) && BakedOn(i) > .5f), 10, "with the budget back every chunk is baked again, one per frame");
         var stoneAgain = Mean(0, 14.5f / 16, 14.5f / 16);
         Check(Math.Abs(stoneAgain.r - stoneAfter.r) <= 2 && Math.Abs(stoneAgain.g - stoneAfter.g) <= 2 && Math.Abs(stoneAgain.b - stoneAfter.b) <= 2, "a chunk baked again is the same picture " + Text(stoneAgain));

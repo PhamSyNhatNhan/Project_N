@@ -168,7 +168,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
         var build = worlds.Get(world);
         Check(build.Features.Has(PNGridIds.GridWorldFeature) && build.GridWorld != null && build.Navigation != null && build.Slots.Count == 1 && build.Slots[0].Id == "main", "the world has the grid_world feature, its cells, its navigation source and one slot `main`");
         var data = build.GridWorld;
-        Check(data.Width == 96 && data.Depth == 64 && data.ChunkCount == 6 && data.SolidCount > 100 && data.Palette.Count == 5, "the cell data is the 96 x 64 maze with the five registered ground types (grass, room floor, sand, stone, void)");
+        Check(data.Width == 96 && data.Depth == 64 && data.ChunkCount == 6 && data.SolidCount > 100 && data.Palette.Count >= 5, "the cell data is the 96 x 64 maze with the registered ground types (" + data.Palette.Count + ")");
         var host = build.Slots[0].Roots[0].GetComponent<PNGridWorldHost>();
         Check(host != null && host.gameObject.activeInHierarchy && host.ChunkObjectCount == 6 && host.PendingChunks == 0, "the host has one object per chunk and nothing is out of date");
         Check(host.WallObjectCount >= 4 && host.WallObjectCount <= 6, "chunks with solid cells have a wall object (" + host.WallObjectCount + " of 6)");
@@ -342,7 +342,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
         yield return null; yield return null;
         Check(PNWorldNavigation.ForSession(session).GraphCount == 0, "unloading removes the world's graph from the navigation owner");
         Check(FindObjectsByType<PNGridWorldHost>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length == 0, "no grid host object is left");
-        int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && (m.name.StartsWith("ground ") || m.name.StartsWith("walls ")));
+        int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && (m.name.StartsWith("ground ") && !m.name.StartsWith("ground bake ") || m.name.StartsWith("walls ")));   // the bake's own meshes stay in the Editor when Play ends
         Check(meshes == 0, "no chunk mesh is left (" + meshes + ")");
         int materialsLeft = Resources.FindObjectsOfTypeAll<Material>().Count(m => m != null && m.name == "PN Grid World (placeholder)");
         Check(materialsLeft == 0, "the placeholder material is destroyed (" + materialsLeft + ")");

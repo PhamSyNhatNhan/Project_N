@@ -30,7 +30,7 @@ Shader "Hidden/PN/VisualInkBake"
         _HatchColour ("Pattern colour (linear)", Vector) = (0, 0, 0, 0)
         _HatchCross ("Pattern: second lines: direction, below", Vector) = (0, 0, 0, 0)
         _Pressure ("Uneven pressure of the hand", Float) = 0
-        _ArtOrigin ("Texel position of the source origin (world-anchored patterns)", Vector) = (0, 0, 0, 0)
+        _ArtOrigin ("Texel position of the source origin (world-anchored patterns); z: 1 where that may be far", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -53,6 +53,7 @@ Shader "Hidden/PN/VisualInkBake"
                 c.a *= step(0, uv.x) * step(0, uv.y) * step(uv.x, 1) * step(uv.y, 1);
                 return c;
             }
+            #define PN_INK_FAR _ArtOrigin.z
             #include "PNInkCore.hlsl"   // the marks themselves, shared with the screen-space ink of 3D placed things (Hidden/PN/PlaceableModelInk)
             float4 frag(PNBakeVarying input) : SV_Target
             {

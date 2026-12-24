@@ -48,8 +48,9 @@ The app service loads before scene boot, survives EndPlay, and applies preferenc
 immediately. PC frame limits disable VSync; JSON0 maps to Unity targetFrameRate-1.
 This favors explicit caps over VSync pacing. No ProjectSettings asset is edited.
 On Editor Play exit or app shutdown it restores the FPS/VSync values it captured.
-Mobile has a defensive native-refresh mapping for0, but its UI/device behavior is
-not accepted by the PC verification. Mobile unlimited semantics need a platform
+On mobile 0 maps to `PNSettingsService.DisplayRate`, the highest rate the display can
+show, not the one it has at that moment (a phone slows its display down while nothing
+moves). Mobile unlimited semantics need a platform
 policy and corresponding label before release.
 
 `showPcControls` (schema5) is a strict Boolean, default false for schemas1–3.

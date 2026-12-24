@@ -75,7 +75,7 @@ public sealed class PNLookStreamReviewContent : EveIContentModule
 }
 
 // EN: PP3 review (Docs/PlaceablePagesPlan.md): Play Mode from an empty scene or a Player started with `--pn-look-stream=<folder>`; nothing of the user's is touched. A world of 256 m with about 6000 things of 300 kinds
-//     and 5 buildings of 16 m is walked, dashed and jumped through with the game's camera, once with a PC's pages and once with a phone's: the pages never grow past their limit, nothing on the screen is ever blank,
+//     and 5 buildings of 16 m is walked, dashed, run (20 and 30 m/s) and jumped through with the game's camera, with this machine's pages, a small card's and a phone's: the pages never grow past their limit, nothing on the screen is ever blank,
 //     how often something is drawn from the blurry copy, how long the loading takes per frame. Then: one building near and whole with a phone's pages, pages the card dropped, two worlds, a cut file that is damaged,
 //     damaged pictures met late, and the time of uncapped frames with and without loading. Trigger file `.utmp/LookStreamTrigger.txt` (output directory). Read `results.txt` and the PNGs.
 // VI: Kiểm PP3: đi, lướt, nhảy xa trong thế giới 256 m có 300 loại đồ và 5 công trình 16 m; mức bộ nhớ của PC và của điện thoại.
@@ -111,10 +111,15 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
     }
 #endif
     private static void Begin(string folder) { var root = new GameObject("Look Stream Review"); DontDestroyOnLoad(root); root.AddComponent<PNLookStreamPlayReview>().Go(folder); }
+    // A phone is measured as fast as its display goes, on what it is and on what a phone with little memory gets; it brings its large pictures cut (PNLookCutBuild).
+    private static bool OnPhone => Application.isMobilePlatform;
+    private static readonly int Rate = OnPhone ? Mathf.Max(60, PNSettingsService.DisplayRate) : 60;
+    private static float LongFrame => 1.5f / Rate;   // a frame that came a turn of the display too late
+    private string cutFolder;
     private void Go(string directory)
     {
         output = directory; Directory.CreateDirectory(output); previousFrameRate = Application.targetFrameRate; previousVSync = QualitySettings.vSyncCount; previousBackground = Application.runInBackground;
-        Application.targetFrameRate = 60; QualitySettings.vSyncCount = 0; Application.runInBackground = true; Application.logMessageReceived += Logged; StartCoroutine(Drive(Run()));
+        Application.targetFrameRate = Rate; QualitySettings.vSyncCount = 0; Application.runInBackground = true; Application.logMessageReceived += Logged; StartCoroutine(Drive(Run()));
     }
     private void Check(bool ok, string name) { checks += ok ? 1 : 0; failed += ok ? 0 : 1; evidence.Add((ok ? "PASS " : "FAIL ") + name); File.WriteAllLines(Path.Combine(output, "progress.txt"), evidence); }
     private void Must(bool ok, string name) { Check(ok, name); if (!ok) throw new Exception(name); }
@@ -136,7 +141,7 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
         try { runtime?.EndSession(); } catch (Exception e) { failure = failure ?? e; evidence.Add("STOP " + e); }
         float deadline = Time.realtimeSinceStartup + 20; while (EveRegistrySession.State != EveSessionState.Stopped && Time.realtimeSinceStartup < deadline) { EveRegistrySession.PumpCleanup(); yield return null; }
         try { if (EveRegistrySession.State == EveSessionState.Stopped) runtime?.UnloadContent(); } catch (Exception e) { failure = failure ?? e; evidence.Add("CONTENT CLEANUP " + e); }
-        PNPlaceableLooks.PageSizeOverride = PNPlaceableLooks.MaxPagesOverride = 0; PNPlaceableLooks.PhoneOverride = false; PNPlaceableLooks.Invalidate(); PNPlaceableLookReader.FolderOverride = null; PNVisualPacks.Clear();
+        PNPlaceableLooks.PageSizeOverride = PNPlaceableLooks.MaxPagesOverride = 0; PNPictureBudget.Override = null; PNPlaceableLooks.CoverOverride = false; PNPlaceableLooks.Invalidate(); PNPlaceableLookReader.FolderOverride = PNPlaceableLookReader.BlurFolderOverride = PNPlaceableLookReader.ShippedOverride = null; PNVisualPacks.Clear();
         Application.logMessageReceived -= Logged; Application.targetFrameRate = previousFrameRate; QualitySettings.vSyncCount = previousVSync; Application.runInBackground = previousBackground;
         bool pass = failure == null && failed == 0 && errors == 0 && EveRegistrySession.State == EveSessionState.Stopped; evidence.Add("RESULT " + (pass ? "PASS" : "FAIL") + " checks=" + checks + " failed=" + failed + " errors=" + errors + " session=" + EveRegistrySession.State);
         File.WriteAllLines(Path.Combine(output, "results.txt"), evidence); Destroy(gameObject);
@@ -155,32 +160,69 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
     // What one way through the world showed, counted at the end of every frame.
     private sealed class Seen
     {
-        public int Frames, BlurryFrames, BlankFrames, MostBlurry, MostBlank, Loading, Rebuilds, Long, LongLoading, LongGround, LongChunks, LongGarbage; public string Hole; public long Moved, MovedBefore, Asked, Looked; public long Bytes; public double Keep, Look, LookSum, PlanSum; public int Looks; public readonly List<float> Times = new List<float>(); public readonly List<double> Keeps = new List<double>();
+        public int Frames, BlurryFrames, BlankFrames, MostBlurry, MostBlank, Loading, Rebuilds, Long, LongLoading, LongGround, LongChunks, LongGarbage, BareFrames, MostBare, GroundStart; public readonly List<int> Bares = new List<int>(); public string Hole; public long Moved, MovedBefore, Asked, Looked; public long Bytes; public double Keep, Look, LookSum, PlanSum; public int Looks; public readonly List<float> Times = new List<float>(); public readonly List<double> Keeps = new List<double>(), Cards = new List<double>();
         public override string ToString()
         {
             var keeps = Keeps.OrderBy(x => x).ToList(); var times = Times.OrderBy(x => x).ToList();
             return Frames + " frames, " + BlurryFrames + " with something blurry on the screen (at most " + MostBlurry + " tiles), " + BlankFrames + " with something blank (at most " + MostBlank + "), " + (Bytes >> 20) + " MB of pages; " + Looks + " looks (" + (Looks > 0 ? Asked / Looks : 0) + " things asked, " + (Looks > 0 ? Looked / Looks : 0) + " near) of " + (LookSum / Math.Max(1, Looks)).ToString("F2") + " ms (" + (PlanSum / Math.Max(1, Looks)).ToString("F2") + " of it deciding), at most " + Look.ToString("F2")
                 + "; loading in " + Loading + " frames, " + (keeps.Count == 0 ? "-" : keeps[keeps.Count / 2].ToString("F2") + " ms, 99 of 100 within " + keeps[(int)(keeps.Count * .99)].ToString("F2")) + ", at most " + Keep.ToString("F2") + " ms; frames " + (times[times.Count / 2] * 1000).ToString("F1") + " ms, 99 of 100 within " + (times[(int)(times.Count * .99)] * 1000).ToString("F1") + ", longest " + (times[times.Count - 1] * 1000).ToString("F1")
-                + "; " + Long + " frames over 25 ms, " + LongLoading + " of them after loading a picture, " + LongGround + " after baking ground, " + LongChunks + " after building a chunk of the world, " + LongGarbage + " with garbage collected; " + (Moved - MovedBefore) + " tiles moved" + (Hole != null ? "; first hole: " + Hole : "");
+                + "; " + Long + " frames over " + (LongFrame * 1000).ToString("F1") + " ms, " + LongLoading + " of them after loading a picture, " + LongGround + " after baking ground, " + LongChunks + " after building a chunk of the world, " + LongGarbage + " with garbage collected; ground without its picture on the screen in " + BareFrames + " frames (at most " + MostBare + " chunks" + (Bares.Count > 0 ? ": frames " + string.Join(" ", Bares) : "") + "; where it starts it was there after " + GroundStart + "); " + (Moved - MovedBefore) + " tiles moved" + "; the card " + (Cards.Count == 0 ? "says nothing" : Cards.OrderBy(x => x).ElementAt(Cards.Count / 2).ToString("F1") + " ms, 99 of 100 within " + Cards.OrderBy(x => x).ElementAt((int)(Cards.Count * .99)).ToString("F1") + ", known in " + Cards.Count + " frames") + (Hole != null ? "; first hole: " + Hole : "");
         }
+    }
+    // Chunks of ground on the screen, within the ring the ground view keeps, that still show the placeholder colours.
+    // Chunks that show without their picture: what lies under points spread over the whole screen, its corners among them (until 2026-12-24 a box test over the nine chunks around the focus: it counted chunks past a
+    // corner of the screen and never looked at those beyond the nine, which a phone shows from twice as far).
+    private readonly HashSet<int> bareChunks = new HashSet<int>();
+    private int Bare()
+    {
+        if (ground == null) return 0; var data = host.Data; float side = PNGridWorldLimits.ChunkCells * data.CellSize; bareChunks.Clear();
+        for (int v = 0; v <= 8; v++) for (int u = 0; u <= 16; u++)
+        {
+            var ray = eye.ViewportPointToRay(new Vector3(u / 16f, v / 8f, 0)); if (ray.direction.y > -.01f) continue; var at = ray.origin - ray.direction * ((ray.origin.y - origin.y) / ray.direction.y) - origin;
+            int x = Mathf.FloorToInt(at.x / side), z = Mathf.FloorToInt(at.z / side); if (x < 0 || z < 0 || x >= data.ChunksX || z >= data.ChunksZ) continue; int i = data.ChunkIndex(x, z); if (host.ChunkRenderer(i) != null && !ground.HasPicture(i)) bareChunks.Add(i);
+        }
+        return bareChunks.Count;
     }
     private int looksBefore, bakedBefore, chunksBefore, garbageBefore; private double groundBefore; private bool loadedBefore, groundDid, chunksDid; private PNGridWorldHost host; private PNGroundView ground;
     private void Count(Seen seen)
     {
-        PNPlaceableLooks.CountView(out _, out int blurry, out int blank); seen.Frames++; if (blurry > 0) seen.BlurryFrames++; if (blank > 0) { seen.BlankFrames++; seen.Hole = seen.Hole ?? "frame " + seen.Frames + ", " + PNPlaceableLooks.DescribeHole(); } seen.MostBlurry = Math.Max(seen.MostBlurry, blurry); seen.MostBlank = Math.Max(seen.MostBlank, blank);
-        seen.Bytes = Math.Max(seen.Bytes, PNPlaceableLooks.PageBytes); seen.Moved = PNPlaceableLooks.Tiles.Repacked; seen.Times.Add(Time.unscaledDeltaTime);
+        PNPlaceableLooks.CountView(out _, out int blurry, out int blank); seen.Frames++; int bare = Bare(); if (bare > 0) { seen.BareFrames++; if (seen.Bares.Count < 12) seen.Bares.Add(seen.Frames); } seen.MostBare = Math.Max(seen.MostBare, bare); if (blurry > 0) seen.BlurryFrames++; if (blank > 0) { seen.BlankFrames++; seen.Hole = seen.Hole ?? "frame " + seen.Frames + ", " + PNPlaceableLooks.DescribeHole(); } seen.MostBlurry = Math.Max(seen.MostBlurry, blurry); seen.MostBlank = Math.Max(seen.MostBlank, blank);
+        seen.Bytes = Math.Max(seen.Bytes, PNPlaceableLooks.PageBytes); seen.Moved = PNPlaceableLooks.Tiles.Repacked; seen.Times.Add(Time.unscaledDeltaTime); double card = PNCardTime.Milliseconds; if (card > 0) seen.Cards.Add(card);
         // the time of a frame is known in the next one
-        int garbage = GC.CollectionCount(0); if (Time.unscaledDeltaTime > .025f) { seen.Long++; if (loadedBefore) seen.LongLoading++; if (groundDid) seen.LongGround++; if (chunksDid) seen.LongChunks++; if (garbage != garbageBefore) seen.LongGarbage++; }
+        int garbage = GC.CollectionCount(0); if (Time.unscaledDeltaTime > LongFrame) { seen.Long++; if (loadedBefore) seen.LongLoading++; if (groundDid) seen.LongGround++; if (chunksDid) seen.LongChunks++; if (garbage != garbageBefore) seen.LongGarbage++; }
         garbageBefore = garbage; loadedBefore = PNPlaceableLooks.BakedTiles != bakedBefore; double baking = ground != null ? ground.TotalBakeMs : 0; groundDid = baking != groundBefore; groundBefore = baking; chunksDid = host.ChunksBuilt != chunksBefore; chunksBefore = host.ChunksBuilt;
         if (PNPlaceableLooks.Looks != looksBefore) { looksBefore = PNPlaceableLooks.Looks; seen.Looks++; seen.LookSum += PNPlaceableLooks.LookMilliseconds; seen.PlanSum += PNPlaceableLooks.PlanMilliseconds; seen.Asked += PNPlaceableLooks.Asked; seen.Looked += PNPlaceableLooks.Looked; seen.Look = Math.Max(seen.Look, PNPlaceableLooks.LookMilliseconds); }
         if (PNPlaceableLooks.BakedTiles != bakedBefore) { bakedBefore = PNPlaceableLooks.BakedTiles; seen.Loading++; seen.Keeps.Add(PNPlaceableLooks.KeepMilliseconds); seen.Keep = Math.Max(seen.Keep, PNPlaceableLooks.KeepMilliseconds); }
     }
-    private IEnumerator Settle(string what, int most = 1200) { int frames = 0; float began = Time.realtimeSinceStartup; do { yield return new WaitForEndOfFrame(); frames++; } while (frames < most && !PNPlaceableLooks.Settled(local.World)); settledFrames = frames; settledSeconds = Time.realtimeSinceStartup - began; if (what != null) Must(frames < most, what + " (" + frames + " frames, " + settledSeconds.ToString("F2") + " s)"); }
-    private int settledFrames; private float settledSeconds;
+    // `cover`: loads as under the loading cover (a world is entered); else as in play.
+    private IEnumerator Settle(string what, int most = 1200, bool cover = false) { PNPlaceableLooks.CoverOverride = cover; if (cover) yield return null; int frames = 0; float began = Time.realtimeSinceStartup; do { yield return new WaitForEndOfFrame(); frames++; } while (frames < most && !PNPlaceableLooks.Settled(local.World)); settledFrames = frames; settledSeconds = Time.realtimeSinceStartup - began; PNPlaceableLooks.CoverOverride = false; if (what != null) Must(frames < most, what + " (" + frames + " frames, " + settledSeconds.ToString("F2") + " s)"); }
+    private int settledFrames, bareWalking; private float settledSeconds;
+    // Digs and lays one cell after the other around where one stands, eight a second (the fastest tool of the game does five), and moves on slowly.
+    private IEnumerator Dig(Seen seen, PNGridWorldController controller, Vector3 from, string material)
+    {
+        var data = controller.Host.Data; float size = data.CellSize * data.GroundFactor, since = 0; var at = from; Aim(at, 6.5f); yield return Settle(null); yield return new WaitForSeconds(1); looksBefore = PNPlaceableLooks.Looks; bakedBefore = PNPlaceableLooks.BakedTiles; int parts = ground.PartsDrawn, pictures = ground.Bakes, done = 0, laid = data.GroundIndexOf(material); Must(laid >= 0, "the world has " + material);
+        var asked = new List<double>(); var applied = new List<double>(); bool edited = false;
+        for (float t = 0; t < 6; )
+        {
+            float step = Time.unscaledDeltaTime; t += step; since += step; at += new Vector3(step * 1.5f, 0, 0); Aim(at, 6.5f);
+            if (since > .125f)
+            {
+                since = 0; int gx = (int)(at.x / size) - 2 + done % 5, gz = (int)(at.z / size) - 1 + done / 5 % 3; var one = data.Layer(gx, gz, 0); var stack = data.LayerCount(gx, gz) > 1 ? new[] { one } : new[] { one, PNGroundLayer.Square((ushort)laid) };
+                double began = Time.realtimeSinceStartupAsDouble; if (controller.Editor.Submit(new PNGridEditBatch().Add(PNGridEdit.GroundStack(gx * data.GroundFactor, gz * data.GroundFactor, stack))).Accepted) done++; asked.Add((Time.realtimeSinceStartupAsDouble - began) * 1000); edited = true;
+            }
+            double pumped = Time.realtimeSinceStartupAsDouble; controller.Pump(); if (edited) { applied.Add((Time.realtimeSinceStartupAsDouble - pumped) * 1000); edited = false; } yield return new WaitForEndOfFrame(); Count(seen);
+        }
+        Note("an edit of " + material + ": the first one took " + asked[0].ToString("F1") + " ms to hand in and " + applied[0].ToString("F1") + " ms to apply, the others at most " + asked.Skip(1).Max().ToString("F1") + " and " + applied.Skip(1).Max().ToString("F1"));
+        for (int i = 0; i < 300 && ground.PendingWanted > 0; i++) { controller.Pump(); yield return null; }
+        Check(seen.BareFrames == 0, "while " + material + " is dug and laid no ground on the screen is without its picture (" + seen.BareFrames + " frames)"); Check(done > 30 && ground.PendingWanted == 0 && ground.PartsDrawn > parts, done + " cells of " + material + " laid and dug in 6 s drew " + (ground.PartsDrawn - parts) + " parts of the ground in " + (ground.Bakes - pictures) + " pictures");
+    }
     // Along a line of points, at `speed` metres per second; with `dash` every second a dash of 5 m at 20 m/s.
     private IEnumerator Walk(Seen seen, Vector3[] way, float speed, float distance, bool dash)
     {
-        var at = way[0]; float dashed = 0, since = 0; Aim(at, distance); yield return Settle(null); seen.MovedBefore = PNPlaceableLooks.Tiles.Repacked; looksBefore = PNPlaceableLooks.Looks; bakedBefore = PNPlaceableLooks.BakedTiles;
+        var at = way[0]; float dashed = 0, since = 0; Aim(at, distance); yield return Settle(null); seen.GroundStart = settledFrames;   // coming here was a jump: the ground of a jump is measured with the jumps
+        while (seen.GroundStart < 600 && ground != null && ground.MissingWanted > 0) { yield return new WaitForEndOfFrame(); seen.GroundStart++; }
+        for (int i = 0; i < 40; i++) yield return new WaitForEndOfFrame();   // what the jump asked of the card is done, and its last frames are not counted as walking
+        seen.MovedBefore = PNPlaceableLooks.Tiles.Repacked; looksBefore = PNPlaceableLooks.Looks; bakedBefore = PNPlaceableLooks.BakedTiles;
         for (int i = 1; i < way.Length; i++)
             while (at != way[i])
             {
@@ -189,11 +231,24 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
             }
     }
 
+    // From one place of the world to another, at 8 m/s with a dash every second: there is always something to load and to bake.
+    private IEnumerator Soak(float minutes, Vector3 from)
+    {
+        var random = new System.Random(5); float began = Time.realtimeSinceStartup; int blank = 0, bare = 0;
+        for (int lap = 1; Time.realtimeSinceStartup - began < minutes * 60; lap++)
+        {
+            var way = new[] { from, new Vector3(random.Next(12, 240), 0, random.Next(12, 240)), new Vector3(random.Next(12, 240), 0, random.Next(12, 240)) }; from = way[2]; var seen = new Seen(); yield return Walk(seen, way, 8, 6.5f, true); blank += seen.BlankFrames; bare += seen.BareFrames;
+            Note("lap " + lap + " until " + (Time.realtimeSinceStartup - began).ToString("F0") + " s, pages lost " + PNPlaceableLooks.Losses + ": " + seen); File.WriteAllLines(Path.Combine(output, "progress.txt"), evidence);
+        }
+        Check(blank == 0 && bare == 0, "in " + minutes + " minutes nothing was blank and no ground without its picture (" + blank + ", " + bare + " frames)");
+    }
+
     private IEnumerator Run()
     {
         Must(Application.isPlaying && EveRegistrySession.State == EveSessionState.Stopped, "starts with no running session");
         var pack = Path.Combine(output, "pack"); foreach (var _ in PNLookStreamReviewContent.Write(pack)) yield return null;
-        PNPlaceableLookReader.FolderOverride = Path.Combine(output, "cuts"); if (Directory.Exists(PNPlaceableLookReader.FolderOverride)) Directory.Delete(PNPlaceableLookReader.FolderOverride, true);
+        cutFolder = PNPlaceableLookReader.FolderOverride = Path.Combine(output, "cuts"); if (Directory.Exists(PNPlaceableLookReader.FolderOverride)) Directory.Delete(PNPlaceableLookReader.FolderOverride, true);
+        PNPlaceableLookReader.BlurFolderOverride = Path.Combine(output, "blurs"); if (Directory.Exists(PNPlaceableLookReader.BlurFolderOverride)) Directory.Delete(PNPlaceableLookReader.BlurFolderOverride, true);
         var documents = new PNGameContentSource(Path.Combine(Application.streamingAssetsPath, "BaseContent"), Path.Combine(Application.persistentDataPath, "Mods"), Array.Empty<string>()).ReadDocuments().ToArray();
         runtime = gameObject.AddComponent<PNGridEditReviewRuntime>(); runtime.Documents = documents; runtime.More = new EveIContentModule[] { new PNLookStreamReviewContent() };
         runtime.BeginSession(EveSessionRole.Offline); session = EveRegistrySession.Context; local = new PNLocalWorldContext(session);
@@ -214,43 +269,63 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
         var eyeObject = new GameObject("Look Stream Camera") { tag = "MainCamera" }; made.Add(eyeObject); eye = eyeObject.AddComponent<Camera>(); eye.fieldOfView = 38; eye.nearClipPlane = .3f; eye.farClipPlane = 200; eye.clearFlags = CameraClearFlags.SolidColor; eye.backgroundColor = new Color(.62f, .7f, .78f);
         eyeObject.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>().SetRenderer(1);
         var way = new[] { new Vector3(40, 0, 56), new Vector3(110, 0, 58), new Vector3(110, 0, 80), new Vector3(90, 0, 96) }; Aim(way[0]); yield return new WaitForSeconds(3);   // the ground near the camera is baked meanwhile
-        local.Select(world); yield return Settle("the first view is as sharp as it gets"); PNPlaceableLooks.CountView(out int sharp, out int soft, out int blank); Check(sharp > 0 && soft == 0 && blank == 0, "and nothing on it is blurry or blank (" + sharp + " tiles)");
-        yield return Capture("start.png"); var cold = new Seen(); yield return Walk(cold, new[] { way[0], new Vector3(75, 0, 57) }, 8, 6.5f, false); Note("the very first time, while the large pictures on the way are cut (" + PNPlaceableLookReader.Cache.Made + " so far): " + cold); Aim(way[0]);
-        int large = Enumerable.Range(0, PNPlaceableLooks.PictureCount).Count(i => Math.Max(PNPlaceableLooks.Tiles.Tiling(i).SourceWidth, PNPlaceableLooks.Tiles.Tiling(i).SourceHeight) > PNPlaceableLookReader.LargeSide) - 1;   // one of them is damaged
+        local.Select(world); yield return Settle("the first view is as sharp as it gets and the blurry copies of the " + PNPlaceableLooks.LiveKinds + " kinds are made", 3600, true); Note("made anew under the cover: " + PNPlaceableLooks.LiveKinds + " kinds, " + PNPlaceableLooks.BakedTiles + " tiles, " + settledFrames + " frames, " + settledSeconds.ToString("F2") + " s, " + (PNPlaceableLooks.PageBytes >> 20) + " MB of pages (" + PNPictureBudget.Current.Name + ")"); PNPlaceableLooks.CountView(out int sharp, out int soft, out int blank); Check(sharp > 0 && soft == 0 && blank == 0, "and nothing on it is blurry or blank (" + sharp + " tiles)");
+        Check(PNPlaceableLooks.LiveKinds >= PNLookStreamReviewContent.Kinds && PNPlaceableLooks.DistantKinds == 0 && PNPlaceableLooks.ResidentsReady && PNPlaceableLooks.FetchedTiles == 0, "every kind that stands in the world has its blurry copy, and none came from disk");
+        for (int i = 0; i < 240 && (PNPlaceableLooks.BrokenCount < 2 || PNPlaceableLookReader.BlurStore.Saved < PNPlaceableLooks.LiveKinds); i++) { controller.Pump(); yield return null; }
+        Check(PNPlaceableLooks.BrokenCount == 2 && PNPlaceableLookReader.BlurStore.Saved == PNPlaceableLooks.LiveKinds, "the two damaged pictures are known before anybody comes near, the blurry copies of the other " + PNPlaceableLookReader.BlurStore.Saved + " are kept on disk (" + (Directory.GetFiles(PNPlaceableLookReader.BlurFolderOverride).Sum(f => new FileInfo(f).Length) >> 10) + " kB)");
+        {
+            var fresh = Copies(); PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; yield return Settle("the same view with the blurry copies from disk", 3600, true); Note("from disk under the cover: " + PNPlaceableLooks.FetchedTiles + " of " + PNPlaceableLooks.BakedTiles + " tiles, " + settledFrames + " frames, " + settledSeconds.ToString("F2") + " s");
+            var again = Copies(); int same = fresh.Count(x => again.TryGetValue(x.Key, out ulong sum) && sum == x.Value); Check(fresh.Count > 300 && same == fresh.Count && PNPlaceableLooks.FetchedTiles == fresh.Count, "a blurry copy from disk is the one that was made, every pixel of every level (" + same + " of " + fresh.Count + " tiles)");
+        }
+        yield return Capture("start.png"); for (int i = 0; i < 3; i++) yield return null;   /* saving the shot is one long frame */ var cold = new Seen(); yield return Walk(cold, new[] { way[0], new Vector3(75, 0, 57) }, 8, 6.5f, false); Note("the very first time, while the large pictures on the way are cut (" + PNPlaceableLookReader.Cache.Made + " so far): " + cold); Aim(way[0]);
+        int large = Enumerable.Range(0, PNPlaceableLooks.Tiles.PictureCount).Count(i => Math.Max(PNPlaceableLooks.Tiles.Tiling(i).SourceWidth, PNPlaceableLooks.Tiles.Tiling(i).SourceHeight) > PNPlaceableLookReader.LargeSide) - 1;   // one of them is damaged
+        string bringing = Path.Combine(PNPackagedFiles.Root, PNPackagedFiles.CutsFolder); int brought = OnPhone && Directory.Exists(bringing) ? Directory.GetFiles(bringing).Length : 0; large -= brought; Note("the build brought " + brought + " pictures cut");
         float cutting = Time.realtimeSinceStartup; while (PNPlaceableLookReader.Cache.Made < large && Time.realtimeSinceStartup - cutting < 60) yield return null;
         Check(PNPlaceableLookReader.Cache.Made >= large, "the " + large + " large pictures are cut (" + PNPlaceableLookReader.Cache.Made + " files, the last of them while one stands still for " + (Time.realtimeSinceStartup - cutting).ToString("F1") + " s, " + (Directory.GetFiles(PNPlaceableLookReader.FolderOverride).Sum(f => new FileInfo(f).Length) >> 10) + " kB)");
+        if (OnPhone) { PNPlaceableLooks.Invalidate(); if (brought > 0) foreach (var file in Directory.GetFiles(bringing)) File.Copy(file, Path.Combine(cutFolder, Path.GetFileName(file)), true); PNPlaceableLookReader.ShippedOverride = cutFolder; PNPlaceableLookReader.FolderOverride = Path.Combine(output, "own"); if (Directory.Exists(PNPlaceableLookReader.FolderOverride)) Directory.Delete(PNPlaceableLookReader.FolderOverride, true); }   // from here as if the build had brought them
 
-        // ---- through the world, with a PC's pages and with a phone's ----
-        foreach (bool phone in new[] { false, true })
+        // ---- instead of all the rest, so many minutes without a stop (a phone getting hot, another app in front for a while) ----
+        var soak = Environment.GetCommandLineArgs().Where(x => x.StartsWith("--pn-look-stream-soak=")).Select(x => x.Substring("--pn-look-stream-soak=".Length)).FirstOrDefault(); if (soak != null) { while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; yield return Settle(null, 3600, true); yield return Soak(float.Parse(soak, System.Globalization.CultureInfo.InvariantCulture), way[0]); yield break; }
+
+        // ---- through the world, with this machine's pages, with those of a PC with a small card and with those of a phone with little memory ----
+        foreach (var budget in OnPhone ? new PNPictureBudget?[] { null, PNPictureBudget.Of(true, 0, 0, true) } : new PNPictureBudget?[] { null, PNPictureBudget.Of(false, 16000, 0, true), PNPictureBudget.Of(true, 0, 0, true) })
         {
-            string who = phone ? "phone" : "PC"; PNPlaceableLooks.PhoneOverride = phone; if (phone) eye.aspect = 19.5f / 9; else eye.ResetAspect(); PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; for (int i = 0; i < 6; i++) yield return null;
-            long most = (long)(phone ? PNPlaceableLooks.PhonePages : PNPlaceableLooks.PcPages) * PNPlaceableLooks.Tiles.PageSize * PNPlaceableLooks.Tiles.PageSize * 16 / 3 + 1024;
-            Aim(way[0]); yield return Settle(who + ": the pictures are loaded anew"); for (int i = 0; i < 600 && PNPlaceableLooks.BrokenCount == 0; i++) yield return null;   /* every large picture is opened, and the damaged one among them known */ for (int i = 0; i < 4; i++) yield return null; int rebuilds = controller.Looks.Rebuilds;
+            PNPictureBudget.Override = budget; bool phone = PNPictureBudget.Current.Phone, own = budget == null; string who = own ? "this machine" : phone ? OnPhone ? "a phone with little memory" : "phone" : "small card"; if (phone && !OnPhone) eye.aspect = 19.5f / 9; else eye.ResetAspect(); PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; for (int i = 0; i < 6; i++) yield return null;
+            long most = (long)PNPictureBudget.Current.Pages * PNPlaceableLooks.Tiles.PageSize * PNPlaceableLooks.Tiles.PageSize * 16 / 3 + 1024;
+            Aim(way[0]); yield return Settle(who + ": the pictures are loaded anew", 3600, true); for (int i = 0; i < 600 && PNPlaceableLooks.BrokenCount == 0; i++) yield return null;   /* every large picture is opened, and the damaged one among them known */ for (int i = 0; i < 4; i++) yield return null; int rebuilds = controller.Looks.Rebuilds;
             var walk = new Seen(); yield return Walk(walk, way, 8, 6.5f, false); Note(who + " walking: " + walk);
-            Check(walk.BlankFrames == 0 && walk.Bytes <= most, who + ": walking 118 m at 8 m/s nothing on the screen is ever blank and the pages stay within their limit"); if (!phone) Check(walk.BlurryFrames <= walk.Frames / 100, who + ": and hardly ever blurry (" + walk.BlurryFrames + " of " + walk.Frames + " frames)");
+            Check(walk.BlankFrames == 0 && walk.Bytes <= most, who + ": walking 118 m at 8 m/s nothing on the screen is ever blank and the pages stay within their limit"); if (own) Check(walk.BlurryFrames <= walk.Frames / 100, who + ": and hardly ever blurry (" + walk.BlurryFrames + " of " + walk.Frames + " frames)");
             var dash = new Seen(); yield return Walk(dash, way, 8, 6.5f, true); Note(who + " dashing: " + dash); Check(dash.BlankFrames == 0 && dash.Bytes <= most, who + ": with a dash every second nothing is blank (" + dash.BlurryFrames + " of " + dash.Frames + " frames show something blurry)");
-            var wide = new Seen(); yield return Walk(wide, way, 8, 13, false); Note(who + " from twice as far: " + wide); Check(wide.BlankFrames <= wide.Frames / 50 && wide.MostBlank <= 10 && wide.Bytes <= most, who + ": with the camera twice as far, more than the pages hold, a tile is missing in at most 2 of 100 frames (" + wide.BlankFrames + ", at most " + wide.MostBlank + "; " + wide.BlurryFrames + " of " + wide.Frames + " frames show something blurry)");
+            var wide = new Seen(); yield return Walk(wide, way, 8, 13, false); Note(who + " from twice as far: " + wide); Check(wide.BlankFrames == 0 && wide.Bytes <= most, who + ": with the camera twice as far nothing is blank (" + wide.BlurryFrames + " of " + wide.Frames + " frames show something blurry)");
+            if (eye.aspect > 2 && own == OnPhone) { PNGroundView.WholeScreen = false; var ring = new Seen(); yield return Walk(ring, way, 8, 13, false); PNGroundView.WholeScreen = true; Note(who + " from twice as far on a long screen: ground without its picture in " + wide.BareFrames + " frames, with the ring alone in " + ring.BareFrames + " of " + ring.Frames); }
+            bareWalking = walk.BareFrames + dash.BareFrames + wide.BareFrames; foreach (float speed in new[] { 20f, 30f }) { var run = new Seen(); yield return Walk(run, way, speed, 6.5f, false); bareWalking += run.BareFrames; Note(who + " at " + speed + " m/s: " + run); Check(run.BlankFrames == 0 && run.Bytes <= most, who + ": running at " + speed + " m/s without a stop nothing is blank (" + run.BlurryFrames + " of " + run.Frames + " frames show something blurry)"); }
             Check(controller.Looks.Rebuilds == rebuilds, who + ": no chunk mesh was built again because pictures came and went");
-            if (!phone)
+            Check(bareWalking == 0, who + ": no ground on the screen was without its picture while walking, dashing, running or seen from twice as far (" + bareWalking + " frames)"); bareWalking = 0;
+            if (own)
             {
+                var dig = new Seen(); yield return Dig(dig, controller, way[2], "project_n:stone"); Note("digging stone: " + dig); var drawn = new Seen(); yield return Dig(drawn, controller, way[2] + new Vector3(0, 0, 40), "project_n:flagstone"); Note("digging flagstone (hand-drawn): " + drawn);
                 PNPlaceableLooks.KeepEverything = true; for (int i = 0; i < 1200 && !(PNPlaceableLooks.Everything && PNPlaceableLooks.Tiles.Waiting == 0 && i > 3); i++) yield return null; var none = new Seen(); yield return Walk(none, way, 8, 6.5f, false); PNPlaceableLooks.KeepEverything = false;
                 Note("the same way with every tile kept, so nothing to find or load: " + none); yield return Settle(null);
             }
-            Check(walk.LookSum / walk.Looks < .5 && dash.LookSum / dash.Looks < .5, who + ": finding what is on the screen takes " + (walk.LookSum / walk.Looks).ToString("F2") + " ms a time, less than half a millisecond");
+            double lookMs = Math.Max(walk.LookSum / walk.Looks, dash.LookSum / dash.Looks), lookMost = Application.isEditor || OnPhone ? 1 : .5; Check(lookMs < lookMost, who + ": finding what is on the screen takes " + lookMs.ToString("F2") + " ms a time, less than " + lookMost + " ms (the Editor and a phone run scripts slower than a PC's Player)");
             // jumps nobody covers: how long until the new place shows, and until it is sharp
-            var whole = new List<int>(); var sharpAt = new List<int>(); var seconds = new List<float>();
+            var whole = new List<int>(); var sharpAt = new List<int>(); var seconds = new List<float>(); var bareAt = new List<int>(); var longest = new List<float>();
             for (int i = 0; i < 12; i++)
             {
-                Aim(i % 3 == 0 ? homes[i / 3] - new Vector3(0, 0, 1.5f) : new Vector3(random.Next(10, 245), 0, random.Next(10, 245))); int frames = 0, shown = -1; float began = Time.realtimeSinceStartup;
-                do { yield return new WaitForEndOfFrame(); frames++; PNPlaceableLooks.CountView(out _, out _, out int hole); if (shown < 0 && PNPlaceableLooks.Looks > 0 && hole == 0 && frames > 1) shown = frames; } while (frames < 1200 && !PNPlaceableLooks.Settled(world));
-                whole.Add(shown < 0 ? 1200 : shown); sharpAt.Add(frames); seconds.Add(Time.realtimeSinceStartup - began);
+                Aim(i % 3 == 0 ? homes[i / 3] - new Vector3(0, 0, 1.5f) : new Vector3(random.Next(10, 245), 0, random.Next(10, 245))); int frames = 0, shown = -1; float began = Time.realtimeSinceStartup, slowest = 0; void Took() { if (frames > 1) slowest = Mathf.Max(slowest, Time.unscaledDeltaTime * 1000); }
+                do { yield return new WaitForEndOfFrame(); frames++; Took(); PNPlaceableLooks.CountView(out _, out _, out int hole); if (shown < 0 && PNPlaceableLooks.Looks > 0 && hole == 0 && frames > 1) shown = frames; } while (frames < 1200 && !PNPlaceableLooks.Settled(world));
+                if (shown < 0 && frames < 1200) shown = frames;   // sharp at once: all of it was still kept
+                whole.Add(shown < 0 ? 1200 : shown); sharpAt.Add(frames); seconds.Add(Time.realtimeSinceStartup - began); while (frames < 600 && Bare() > 0) { yield return new WaitForEndOfFrame(); frames++; Took(); } bareAt.Add(frames); for (int k = 0; k < 20; k++) { yield return new WaitForEndOfFrame(); frames++; Took(); } longest.Add(slowest);
             }
-            Check(sharpAt.Max() < 1200, who + ": after a jump across the world everything shows within " + whole.Max() + " frames (" + string.Join(" ", whole) + ") and is sharp within " + sharpAt.Max() + " (" + string.Join(" ", sharpAt) + "), at most " + seconds.Max().ToString("F2") + " s");
+            Note(who + ": after those jumps the ground on the screen had its pictures after at most " + bareAt.Max() + " frames (" + string.Join(" ", bareAt) + "; counted from the jump); the longest frame of each took " + string.Join(" ", longest.Select(x => x.ToString("F0"))) + " ms");
+            Check(sharpAt.Max() < 1200 && whole.Max() <= 3, who + ": after a jump across the world everything shows within " + whole.Max() + " frames (" + string.Join(" ", whole) + ") and is sharp within " + sharpAt.Max() + " (" + string.Join(" ", sharpAt) + "), at most " + seconds.Max().ToString("F2") + " s");
         }
+
+        if (OnPhone) Check(PNPlaceableLookReader.Cache.Made == 0, "nothing was cut on the phone: every large picture came cut (" + PNPlaceableLookReader.Cache.Made + ")");
 
         // ---- one building of 16 m with a phone's pages: sharp where one stands, blurry far away, never blank ----
         {
-            eye.aspect = 19.5f / 9; var door = homes[4] + new Vector3(0, 0, -1.2f); Aim(door); yield return Settle("a phone in front of the largest building"); PNPlaceableLooks.CountView(out sharp, out soft, out blank); Check(sharp > 10 && soft == 0 && blank == 0, "all of it that shows is sharp (" + sharp + " tiles)"); yield return Capture("phone_building_door.png");
+            if (!OnPhone) eye.aspect = 19.5f / 9; var door = homes[4] + new Vector3(0, 0, -1.2f); Aim(door); yield return Settle("a phone in front of the largest building"); PNPlaceableLooks.CountView(out sharp, out soft, out blank); Check(sharp > 10 && soft == 0 && blank == 0, "all of it that shows is sharp (" + sharp + " tiles)"); yield return Capture("phone_building_door.png");
             for (int side = -1; side <= 1; side++) { Aim(door + new Vector3(side * 6, 0, 0), 9); yield return Settle(null); PNPlaceableLooks.CountView(out sharp, out soft, out blank); Check(soft == 0 && blank == 0 && settledFrames < 1200, "walking along it, 9 m away: " + sharp + " tiles, " + soft + " blurry"); }
             eye.transform.rotation = Quaternion.Euler(38, 0, 0); eye.transform.position = origin + door + new Vector3(0, 6, 0) - eye.transform.forward * 26; yield return Settle("the whole building and its surroundings"); PNPlaceableLooks.CountView(out sharp, out soft, out blank);
             Check(blank == 0 && sharp > 0, "from 26 m away nothing is blank; " + sharp + " tiles are sharp, " + soft + " drawn from the blurry copy, " + (PNPlaceableLooks.PageBytes >> 20) + " MB"); yield return Capture("phone_building_whole.png");
@@ -259,10 +334,10 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
         // ---- the card drops the pages (a phone back from another app) ----
         {
             Check(Moves(out var how), "a tile moved on its page, or to another, keeps every pixel of every mip level (" + how + ")");
-            Aim(homes[1] + new Vector3(3, 0, -1.2f)); yield return Settle(null); yield return Capture("loss_before.png"); int losses = PNPlaceableLooks.Losses; PNPlaceableLooks.Pages.Release(); int frames = 0; do { yield return new WaitForEndOfFrame(); frames++; } while (frames < 1200 && (PNPlaceableLooks.Losses == losses || !PNPlaceableLooks.Settled(world)));
+            Aim(homes[1] + new Vector3(3, 0, -1.2f)); yield return Settle(null); for (int i = 0; i < 600 && PNGroundView.Live.Any(v => v.PendingWanted > 0); i++) yield return null; yield return Capture("loss_before.png"); int losses = PNPlaceableLooks.Losses; PNPlaceableLooks.Pages.Release(); int frames = 0; do { yield return new WaitForEndOfFrame(); frames++; } while (frames < 1200 && (PNPlaceableLooks.Losses == losses || !PNPlaceableLooks.Settled(world)));
             Check(PNPlaceableLooks.Losses == losses + 1 && frames < 1200, "pages the card dropped are loaded again within " + frames + " frames"); yield return Capture("loss_after.png"); int differ = Differ("loss_before.png", "loss_after.png"); Check(differ < 2500, "and the screen looks the same (" + differ + " of 2.5 million pixels off by more than one step: a small tile in another place of a page is halved a little differently)");
         }
-        PNPlaceableLooks.PhoneOverride = false; eye.ResetAspect(); PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; yield return Settle(null);
+        PNPictureBudget.Override = null; eye.ResetAspect(); PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; yield return Settle(null, 3600, true);
 
         // ---- two worlds on one machine: only the one that is looked at loads ----
         {
@@ -277,23 +352,24 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
 
         // ---- files that turn out to be damaged ----
         {
-            var cuts = Directory.GetFiles(PNPlaceableLookReader.FolderOverride, "*.cut"); PNPlaceableLooks.Invalidate(); for (int i = 0; i < 30; i++) yield return null; int hurt = 0;
+            var cuts = Directory.GetFiles(cutFolder, "*.cut"); PNPlaceableLooks.Invalidate(); for (int i = 0; i < 30; i++) yield return null; int hurt = 0;
             foreach (var file in cuts) { var bytes = File.ReadAllBytes(file); for (int i = bytes.Length / 2; i < bytes.Length; i++) bytes[i] = 0xFF; try { File.WriteAllBytes(file, bytes); hurt++; } catch (IOException) { } }
             int cutBefore = PNPlaceableLookReader.Cache.Made; while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; Aim(homes[4] + new Vector3(0, 0, -1.2f)); yield return Settle("with every cut file damaged (" + hurt + ") the building is loaded", 3600); PNPlaceableLooks.CountView(out sharp, out soft, out blank);
             Check(PNPlaceableLookReader.Cache.Made > cutBefore && soft == 0 && blank == 0, "from the picture, cut anew (" + (PNPlaceableLookReader.Cache.Made - cutBefore) + " so far)");
-            Check(controller.Looks.Shows(bad.Id), "a damaged picture nobody came near counts as good"); Aim(new Vector3(236, 0, 29)); yield return Settle(null); for (int i = 0; i < 240 && (controller.Looks.Shows(bad.Id) || controller.Looks.Shows(badLarge.Id)); i++) { controller.Pump(); yield return null; }
-            Check(!controller.Looks.Shows(bad.Id) && !controller.Looks.Shows(badLarge.Id) && PNPlaceableLooks.BrokenCount == 2, "once near, both things with a damaged picture lose it (" + controller.Looks.Shows(bad.Id) + ", " + controller.Looks.Shows(badLarge.Id) + ", " + PNPlaceableLooks.BrokenCount + ")"); for (int i = 0; i < 6; i++) { controller.Pump(); yield return null; }
+            Aim(new Vector3(236, 0, 29)); yield return Settle(null); for (int i = 0; i < 240 && (controller.Looks.Shows(bad.Id) || controller.Looks.Shows(badLarge.Id)); i++) { controller.Pump(); yield return null; }
+            Check(!controller.Looks.Shows(bad.Id) && !controller.Looks.Shows(badLarge.Id) && PNPlaceableLooks.BrokenCount == 2, "both things with a damaged picture lose it (" + controller.Looks.Shows(bad.Id) + ", " + controller.Looks.Shows(badLarge.Id) + ", " + PNPlaceableLooks.BrokenCount + ")"); for (int i = 0; i < 6; i++) { controller.Pump(); yield return null; }
             Check(GameObject.Find("marker " + bad.Id) != null && GameObject.Find("marker " + badLarge.Id) != null, "and stand there as markers"); yield return Capture("damaged.png");
         }
 
         // ---- uncapped: the time of a frame that loads against one that does not ----
+        if (!OnPhone)   // a phone never draws faster than its display
         {
             Application.targetFrameRate = -1; PNPlaceableLooks.Invalidate(); while (!PNPlaceableLooks.Prepare(session.Registry, 8)) yield return null; Aim(way[0]); yield return Settle(null, 6000); for (int i = 0; i < 120; i++) yield return null;
             var still = new List<float>(); for (int i = 0; i < 600; i++) { yield return null; still.Add(Time.unscaledDeltaTime * 1000); }
             var busy = new List<float>(); var idle = new List<float>(); var at = way[0]; int baked = PNPlaceableLooks.BakedTiles; bool did = false;
             for (int i = 1; i < 3; i++) while (at != way[i]) { at = Vector3.MoveTowards(at, way[i], 8 * Mathf.Min(.05f, Time.unscaledDeltaTime)); Aim(at); yield return new WaitForEndOfFrame(); bool now = PNPlaceableLooks.BakedTiles != baked; baked = PNPlaceableLooks.BakedTiles; (did ? busy : idle).Add(Time.unscaledDeltaTime * 1000); did = now; }   // the time of a frame is known in the next one
             string Of(List<float> list) { list.Sort(); return list.Count == 0 ? "none" : list.Count + " frames, " + list[list.Count / 2].ToString("F1") + " ms, 99 of 100 within " + list[(int)(list.Count * .99)].ToString("F1") + ", longest " + list[list.Count - 1].ToString("F1"); }
-            Note("uncapped, standing: " + Of(still)); Note("uncapped, walking, frames that load nothing: " + Of(idle)); Note("uncapped, walking, frames after loading: " + Of(busy)); Application.targetFrameRate = 60;
+            Note("uncapped, standing: " + Of(still)); Note("uncapped, walking, frames that load nothing: " + Of(idle)); Note("uncapped, walking, frames after loading: " + Of(busy)); Application.targetFrameRate = Rate;
         }
     }
 
@@ -324,6 +400,22 @@ public sealed class PNLookStreamPlayReview : MonoBehaviour
         }
         finally { pages.Release(); DestroyImmediate(pages); DestroyImmediate(noise); }
         return right;
+    }
+    // A number for the pixels of every blurry tile that is there, all levels.
+    private static Dictionary<int, ulong> Copies()
+    {
+        var found = new Dictionary<int, ulong>(); var tiles = PNPlaceableLooks.Tiles; float page = tiles.PageSize;
+        for (int p = 0; p < tiles.PictureCount; p++) for (int i = 0; i < tiles.Tiling(p).BlurCount; i++)
+        {
+            int number = tiles.BlurNumber(p, i); if (!tiles.IsKept(number)) continue; var row = tiles.Row(number); int kind = tiles.KindOf(number), x = Mathf.RoundToInt(row.X * page) - PNLookTiling.Gutter, y = Mathf.RoundToInt(row.Y * page) - PNLookTiling.Gutter; ulong sum = 14695981039346656037UL;
+            for (int level = 0; level < PNLookTiling.Levels; level++)
+            {
+                var asked = UnityEngine.Rendering.AsyncGPUReadback.Request(PNPlaceableLooks.Pages, level, x >> level, PNLookTileSlots.WidthOf(kind) >> level, y >> level, PNLookTileSlots.HeightOf(kind) >> level, row.Page, 1, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB); asked.WaitForCompletion(); if (asked.hasError) throw new Exception("the pages could not be read");
+                foreach (uint pixel in asked.GetData<uint>()) sum = (sum ^ pixel) * 1099511628211UL;
+            }
+            found[number] = sum;
+        }
+        return found;
     }
     private int Differ(string one, string two)
     {

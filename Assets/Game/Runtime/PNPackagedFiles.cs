@@ -3,15 +3,16 @@ using System.IO;
 using System.IO.Compression;
 using UnityEngine;
 
-// EN: Where the files that ship in StreamingAssets (BaseContent, GraphicsStates) can be read as ordinary files. On a PC that is StreamingAssets itself. On Android it lies inside the APK, which
-//     File and Directory cannot open, so the first call after an install or an update copies the two folders beside the player's data, once; every later start finds the copy and reads nothing.
+// EN: Where the files that ship in StreamingAssets (BaseContent, GraphicsStates, and on a phone LookCuts: large pictures cut by the build) can be read as ordinary files. On a PC that is StreamingAssets itself. On Android it lies inside the APK, which
+//     File and Directory cannot open, so the first call after an install or an update copies these folders beside the player's data, once; every later start finds the copy and reads nothing.
 //     Runtime code asks for `Root`, never for Application.streamingAssetsPath.
 // VI: Nơi đọc được các tệp đi kèm bản cài (BaseContent, GraphicsStates) như tệp thường. PC đọc thẳng StreamingAssets. Trên Android chúng nằm trong gói cài nên lần chạy đầu sau khi cài hoặc cập nhật
 //     chép ra một lần cạnh dữ liệu người chơi; các lần sau dùng lại. Mã lúc chạy hỏi `Root`, không dùng Application.streamingAssetsPath.
 public static class PNPackagedFiles
 {
     private const string FolderName = "Packaged";
-    private static readonly string[] Folders = { "BaseContent/", "GraphicsStates/" };
+    public const string CutsFolder = "LookCuts";   // written by PNLookCutBuild, for phones only
+    private static readonly string[] Folders = { "BaseContent/", "GraphicsStates/", CutsFolder + "/" };
 #if UNITY_5_3_OR_NEWER
     private static string root;
 

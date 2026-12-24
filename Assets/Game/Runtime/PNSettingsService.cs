@@ -197,11 +197,17 @@ public static class PNSettingsService
     }
     // The Visual look reads the player's overlap-shadow and ink choices from here (actors re-select their material on the next tick).
     private static void ApplyVisualPolicy() { PNVisualPaperSettings.Mode = current.PaperShadow; PNVisualPaperSettings.Ink = current.InkMode; }
+    // The most the display can show in a second. A phone slows its display down whenever little moves (a Galaxy S23 Ultra to 60, 48, 30, 24 or 10), so what it does at the moment of asking says nothing:
+    // settings applied at such a moment would hold the game at that rate until the next start.
+    public static int DisplayRate
+    {
+        get { double most = Screen.currentResolution.refreshRateRatio.value; foreach (var mode in Screen.resolutions) most = Math.Max(most, mode.refreshRateRatio.value); return (int)Math.Round(most); }
+    }
     private static void ApplyFramePolicy()
     {
         if (!ownsFramePolicy) { previousFps = Application.targetFrameRate; previousVSync = QualitySettings.vSyncCount; ownsFramePolicy = true; }
         if (!Application.isMobilePlatform) QualitySettings.vSyncCount = 0;
-        Application.targetFrameRate = current.TargetFrameRate == 0 ? (Application.isMobilePlatform ? Math.Max(30, (int)Screen.currentResolution.refreshRateRatio.value) : -1) : current.TargetFrameRate;
+        Application.targetFrameRate = current.TargetFrameRate == 0 ? (Application.isMobilePlatform ? Math.Max(30, DisplayRate) : -1) : current.TargetFrameRate;
     }
     private static bool Persist()
     {

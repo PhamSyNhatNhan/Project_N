@@ -52,16 +52,16 @@ registry.RegisterBase(EveId.Parse("base:prewarm_myeffect"), id, "project_n");  /
 ## Phase B: recorded graphics states (DX12, Vulkan, Metal)
 Shader variants are not the whole cost on DX12: each draw also needs a pipeline state object (PSO). `GraphicsStateCollection` records the PSOs a real run used and compiles
 them ahead of time. DX11 has no PSOs, so there the recording is skipped (the variant warm-up above still applies).
-- **File**: `Assets/StreamingAssets/GraphicsStates/<RuntimePlatform>_<GraphicsDeviceType>.graphicsstate` (now `WindowsPlayer_Direct3D12`, 42 states / 91 variants: the three earlier recordings plus one of the solo flow Hall -> lobby -> room with the baked ground, 2026-12-07, `.utmp/Camera/RecordGroundStates.ps1`). `PNShaderWarmup.Begin`
+- **File**: `Assets/StreamingAssets/GraphicsStates/<RuntimePlatform>_<GraphicsDeviceType>.graphicsstate` (now `WindowsPlayer_Direct3D12`, 111 states / 112 variants, recorded anew on 2026-12-24 after the shaders of the placeables, the ground and the ink bake had changed: sandbox bag, placeable review, finger review, rogue touch run, run, trial fight, `.utmp/PP4/record_pc.sh`, plus 8 states of shaders those runs do not draw, taken from the earlier file). `PNShaderWarmup.Begin`
   loads it (skipped with a log line when missing, unreadable, or recorded for another platform/API) and `Pump` calls `WarmUpProgressively(8)` per frame after the variants;
   `IsDone`/`Fraction` include it. Android needs a real file path (StreamingAssets is inside the APK): `PNPackagedFiles.Root` is the copy
-  made at the first start. `Android_Vulkan` (103 variants, 85 states; Hall, sandbox bag, placeable review, fights, touch run) was recorded on a Galaxy S23 Ultra on 2026-12-22 and loads there in full; OpenGL ES has no recording.
+  made at the first start. `Android_Vulkan` (109 variants, 109 states; the same six runs, `.utmp/PP4/record.sh`) was recorded anew on a Galaxy S23 Ultra on 2026-12-24 and loads there in full; OpenGL ES has no recording.
 - **Record**: tracing works only in **Development** Players (a release build records nothing: variants=0). Start such a Player with `-pn-gsc-record=<file>` (optional
   `-pn-gsc-record-seconds=<n>` quits and saves after n seconds); play the content you want covered (Hall, a run, Eve skills and Dash, enemies, lorica break, buffs, popups),
   quit. `PNGraphicsStateRecorder` writes the file on quit. Record with the real game camera (HDR/MSAA decide the render target formats and so the PSOs): a synthetic review camera only
   approximates it.
-- **Install**: `Unity.exe -batchmode -quit -projectPath <project> -executeMethod PNGraphicsStateTools.Install -pn-gsc-inputs=a.graphicsstate;b.graphicsstate -pn-gsc-output=<file>`
-  (default output is the StreamingAssets path above; all inputs must share platform and API). Re-record when shaders, the URP asset or the Unity version change.
+- **Install**: `Unity.exe -batchmode -quit -projectPath <project> -executeMethod PNGraphicsStateTools.Install -pn-gsc-inputs=a.graphicsstate;b.graphicsstate [-pn-gsc-older=<file>] [-pn-gsc-output=<file>]`
+  (default output is the StreamingAssets path above; all inputs must share platform and API). `older` = a copy of the file in use until now: only shaders the new recordings never drew are taken from it, so nothing stale of a changed shader stays and a removed shader drops out. The placeable review needs the High ground sharpness, or it stops early and records little. Re-record when shaders, the URP asset or the Unity version change.
 - **Result so far**: first lorica break on DX12 stays at 17-22 ms with the recording installed (same as variants only): the remaining cost is creating the particle systems, and this
   machine's driver cache hides cold PSO compilation, so the benefit of the recording itself is not measured here.
 - **Waiting for the warm-up**: `PNShaderWarmup.Warming` is true while work is left and the cover pumped it in the last two frames. A system that draws with a registered shader under the

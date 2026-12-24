@@ -82,6 +82,14 @@ public sealed class PNGridWorldHost : MonoBehaviour
         return host;
     }
 
+    // The trial edits (PNGridEditRehearsal) with the chunk built again after each one, on a host that is never shown and gone when this returns: the first real edit then takes no longer than the next ones.
+    public static bool Rehearse(PNGridWorldData like, PNGroundRules rules, Color32[] groundColors, EveId[] terrains, IReadOnlyDictionary<EveId, int> barrierLayers)
+    {
+        PNGridWorldHost trial = null; var kinds = terrains.Distinct().ToList();
+        try { return PNGridEditRehearsal.Once(like, rules, i => kinds.IndexOf(terrains[i]), data => { if (trial == null) trial = Create(data, groundColors, terrains, barrierLayers); trial.RebuildDirty(int.MaxValue); }); }
+        finally { if (trial != null) trial.Dispose(); }
+    }
+
     // ---- the edge of the world (Docs/ToolWorkPlan.md TW0) ----
     // Four invisible walls just outside the world, on the `Boundary` layer (PNLayers: it never lets a body pass): they stop walkers and flyers alike, dashes too (the motion sweep sees every layer), while a projectile
     // (its environment is `Wall`) flies on as before. They depend on the size of the world only, so an edit never rebuilds them and a client builds the same ones.

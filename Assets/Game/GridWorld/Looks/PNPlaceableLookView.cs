@@ -50,7 +50,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
     // PL4c: the things whose look is a 3D model (instanced, same events and fade).
     public PNPlaceableModelView Models { get; private set; }
 
-    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; public Reach SolidReach = Reach.None, FlatReach = Reach.None; public readonly List<PNLookShown> Shown = new List<PNLookShown>();
+    private sealed class Chunk { public readonly SortedSet<int> Ids = new SortedSet<int>(); public Mesh Solid, Flat; public GameObject SolidObject, FlatObject; public Reach SolidReach = Reach.None, FlatReach = Reach.None; public readonly List<PNLookShown> Shown = new List<PNLookShown>(); public int[] Kinds = Array.Empty<int>();   // the pictures of Shown, each once
         // The box of all of it, shadows included: a look round asks every chunk of the world for it, and asking the meshes takes far longer.
         public Vector3 Min { get; private set; } public Vector3 Max { get; private set; }
         public void Measure()
@@ -453,7 +453,7 @@ public sealed class PNPlaceableLookView : MonoBehaviour
             else holder.SetActive(true);
             if (!flat) SetFoot(holder);
         }
-        chunk.Measure(); decorPerChunk[index] = decorCounted;
+        chunk.Measure(); decorPerChunk[index] = decorCounted; var pictures = chunk.Shown.Select(x => x.Picture).Distinct().OrderBy(x => x).ToArray(); if (!pictures.SequenceEqual(chunk.Kinds)) { chunk.Kinds = pictures; kindsDue = true; }
         Rebuilds++;
     }
 
@@ -522,17 +522,32 @@ public sealed class PNPlaceableLookView : MonoBehaviour
         keptFrame = Time.frameCount; PNPlaceableLooks.Keep();
     }
     private bool NeedsAll(Camera camera) => lookDue || PNPlaceableLooks.Stale || !PNPlaceableLooks.IsWatched(this) || !SeesTheSame(camera, lookedAll, PNPlaceableLooks.FarStep - .1f);
+    // Which kinds stand in this world, the nearest first: their blurry copies stay on the card (PNPlaceableLooks.Live).
+    private const float KindsStep = 16; private bool kindsDue = true; private Vector2 kindsFrom; private static readonly Dictionary<int, float> kindsAway = new Dictionary<int, float>(); private static readonly List<(int Picture, float Away)> kindsNear = new List<(int, float)>();
+    private void TellKinds()
+    {
+        kindsDue = false; kindsFrom = new Vector2(sight.FocusX, sight.FocusZ); kindsAway.Clear();
+        foreach (var chunk in chunks.Values)
+        {
+            if (chunk.Kinds.Length == 0) continue; float x = Mathf.Max(0, Mathf.Max(chunk.Min.x - kindsFrom.x, kindsFrom.x - chunk.Max.x)), z = Mathf.Max(0, Mathf.Max(chunk.Min.z - kindsFrom.y, kindsFrom.y - chunk.Max.z)), away = x * x + z * z;
+            foreach (int kind in chunk.Kinds) if (!kindsAway.TryGetValue(kind, out float known) || away < known) kindsAway[kind] = away;
+        }
+        kindsNear.Clear(); foreach (var pair in kindsAway) kindsNear.Add((pair.Key, pair.Value)); kindsNear.Sort((a, b) => { int c = a.Away.CompareTo(b.Away); return c != 0 ? c : a.Picture.CompareTo(b.Picture); });
+        PNPlaceableLooks.Live(kindsNear);
+    }
     private void Look(Camera camera, bool all)
     {
         var at = camera.transform; lookDue = false; looked = new Eye { At = at.position, Forward = at.forward, Up = at.up, Lens = Lens(camera) }; if (all) lookedAll = looked;
         Vector3 p = root.InverseTransformPoint(looked.At), f = root.InverseTransformDirection(looked.Forward), u = root.InverseTransformDirection(looked.Up), lens = looked.Lens;
         float pitch = PNCameraFacing.PitchDegrees(looked.Forward.x, looked.Forward.y, looked.Forward.z) * Mathf.Deg2Rad;
         sight.Set(p.x, p.y, p.z, f.x, f.y, f.z, u.x, u.y, u.z, lens.x, lens.y, camera.nearClipPlane, camera.farClipPlane, Mathf.Cos(pitch), Mathf.Sin(pitch), camera.orthographic);
-        sight.LeanX = PNDrawnShadows.Direction.x; sight.LeanZ = PNDrawnShadows.Direction.y; PNPlaceableLooks.BeginLook(this, sight, all);
+        sight.LeanX = PNDrawnShadows.Direction.x; sight.LeanZ = PNDrawnShadows.Direction.y; bool fresh = !PNPlaceableLooks.IsWatched(this); PNPlaceableLooks.BeginLook(this, sight, all);
+        if (all && (kindsDue || fresh || !(PNPlaceableLooks.DistantKinds == 0 && PNPlaceableLooks.ResidentsReady) && (new Vector2(sight.FocusX, sight.FocusZ) - kindsFrom).sqrMagnitude > KindsStep * KindsStep)) TellKinds();   // with every kind's copy there, which is nearer does not matter
+        if (all) PNPlaceableLooks.Measure();
         if (!all) PNPlaceableLooks.ShowAgain();
         else foreach (var chunk in chunks.Values)
         {
-            if (chunk.Shown.Count == 0 || sight.Outside(chunk.Min.x, chunk.Min.y, chunk.Min.z, chunk.Max.x, chunk.Max.y, chunk.Max.z) > PNPlaceableLooks.BlurMargin) continue;
+            if (chunk.Shown.Count == 0 || sight.Outside(chunk.Min.x, chunk.Min.y, chunk.Min.z, chunk.Max.x, chunk.Max.y, chunk.Max.z) > PNPlaceableLooks.Reach) continue;
             foreach (var thing in chunk.Shown) PNPlaceableLooks.Show(thing);
         }
         if (all) foreach (var thing in looseShown) PNPlaceableLooks.Show(thing);

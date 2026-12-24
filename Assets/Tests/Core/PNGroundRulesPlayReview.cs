@@ -335,12 +335,12 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
                 int Held(string id) => list.All.Where(d => d.Stack.Item == EveId.Parse(id)).Sum(d => d.Stack.Count);
                 int wood = Held("project_n:wood");
                 bool put = controller.Placements.TryPlace(Broken("project_n:review_crate", new Newtonsoft.Json.Linq.JObject { ["item"] = "project_n:wood", ["count"] = 3 }), 40, 8, 0, out var crate, out var why);
-                put &= controller.Placements.TryPlace(Broken("project_n:placeable_torch", "self"), 44, 8, 0, out var torch, out var why2);
+                put &= controller.Placements.TryPlace(Broken("project_n:placeable_workbench", "self"), 44, 8, 0, out var bench, out var why2);
                 Check(put, "two things are put down to be broken (" + why + why2 + ")");
                 if (put)
                 {
-                    controller.Placements.Damage(crate.Id, 5); controller.Placements.Damage(torch.Id, 5);
-                    Check(Held("project_n:wood") == wood + 3 && Held("project_n:torch") == 1, "a broken thing drops the item it names (3 wood) and one with loot self drops the item that places it (1 torch)");
+                    controller.Placements.Damage(crate.Id, 5); controller.Placements.Damage(bench.Id, 5);
+                    Check(Held("project_n:wood") == wood + 3 && Held("project_n:workbench") == 1, "a broken thing drops the item it names (3 wood) and one with loot self drops the item that places it (1 workbench)");
                 }
             }
             finally { drops.Dispose(); containers.Dispose(); }

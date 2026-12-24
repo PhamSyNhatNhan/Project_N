@@ -21,6 +21,13 @@ public static class PNInkBake
         // Cross: the direction of the second layer of lines and the brightness it starts under (0 = none). Pressure: PNInkDefinition `pressure`.
         public Vector4 Cross; public float Pressure;
         public PNInkPatternImages Images;
+        // All of it, for the name of something baked with it that is kept on disk: the same words, the same marks.
+        public string Words()
+        {
+            var words = new System.Text.StringBuilder(); void Say(float v) => words.Append(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(' '); void All(Vector4 v) { Say(v.x); Say(v.y); Say(v.z); Say(v.w); }
+            foreach (float v in new[] { Paper, PaperScale, Outline, Sketch, Drawn, DryInk, Hatch, HatchCoverage, Pigment, Wobble, Loose, DryFiber, Pressure }) Say(v);
+            All(Ink); All(Pattern); All(Shape); All(PatternColour); All(Cross); if (Images != null) words.Append(Images.SumOf(Mathf.RoundToInt(Pattern.x) - 1).ToString("x")); return words.ToString();
+        }
         // The same marks turned by `degrees` (PNVisualPartDefinition.InkAngle).
         public Preset Turned(float degrees)
         {
@@ -129,13 +136,14 @@ public static class PNInkBake
     }
     // GPU to GPU (Docs/GroundSurfacePlan.md GS4, the ground bake): draws `source` with the ink marks of `preset` into `target` (same size, no border, nothing read back). `scale` is source texels per screen pixel
     // at the reference game scale (stroke widths); the art-space pattern sizes follow it so they keep their size against the outline as on an actor (ReferenceScale = the puppets' own). `artOrigin`: the texel position of the source's corner in a shared space (world texels for chunks), so neighbouring pictures join without a seam.
-    public static void BakeInto(Texture source, RenderTexture target, Preset preset, float scale, Vector2 artOrigin = default, float hatchSoftness = HatchSoftness)
+    // `far`: that space is a world, whose corner may be a hundred thousand art pixels away: the noise takes its numbers from whole-number arithmetic (PNInkCore.hlsl), so the marks lie elsewhere than without it.
+    public static void BakeInto(Texture source, RenderTexture target, Preset preset, float scale, Vector2 artOrigin = default, float hatchSoftness = HatchSoftness, bool far = false)
     {
         if (source == null) throw new System.ArgumentNullException(nameof(source));
         if (target == null) throw new System.ArgumentNullException(nameof(target));
         if (!(scale > 0)) throw new System.ArgumentOutOfRangeException(nameof(scale));
         var m = GpuMaterial(); Numbers(m, preset);
-        m.SetFloat("_Scale", scale); m.SetFloat("_ArtPerTexel", ReferenceScale / scale); m.SetFloat("_AaScale", hatchSoftness); m.SetVector("_ArtOrigin", artOrigin);
+        m.SetFloat("_Scale", scale); m.SetFloat("_ArtPerTexel", ReferenceScale / scale); m.SetFloat("_AaScale", hatchSoftness); m.SetVector("_ArtOrigin", new Vector4(artOrigin.x, artOrigin.y, far ? 1 : 0, 0));
         Graphics.Blit(source, target, m, 0);
     }
     private static Material gpuMaterial;

@@ -13,10 +13,11 @@ using UnityEngine.Rendering;
 //     number; the shader finds the tile in the TABLE (one texel per number, PNPlaceablePages.hlsl), so a tile may come, go or move without a mesh being rebuilt.
 //     Only what is NEAR THE SCREEN of the world this machine looks at is kept (PP3): the view of that world says what its camera sees (Watches, Show), sharp tiles up to SharpMargin metres outside the
 //     screen, blurry copies up to BlurMargin, and the blurry copies of what lies in the player's quick bar. Loading goes by order: blurry on the screen, sharp on the screen, blurry further out, sharp
-//     beside it. When the pages are full, what was not needed for longest makes room; when what is needed does not fit, the sharp tiles furthest from the middle of the screen are drawn blurry.
+//     beside it. The blurry copies of EVERY KIND that stands in that world stay on the card as long as one is in it (Live), so that however fast one runs nothing is ever blank: a blurry copy of a building takes a
+//     hundred steps to make, far too long for when it comes into view. They are made once and kept on disk (PNLookBlurStore), may fill BlurShare of the pages, and with more kinds than that the nearest have it. When the pages are full, what was not needed for longest makes room; when what is needed does not fit, the sharp tiles furthest from the middle of the screen are drawn blurry.
 //     Files are read on other threads (PNPlaceableLookReader; a large picture is cut into a cache folder once and read in parts), and a frame bakes only so many pixels (PixelsPerFrame) unless the loading
 //     cover is up or the camera has just jumped. The cover waits for Settled. Without a local player (the ink editor, the map tool, most checks) or with KeepEverything every tile is kept, up to the most
-//     pages allowed (PcPages, PhonePages).
+//     pages allowed. How many those are, and how much a frame bakes, goes by the machine's memory (PNPictureBudget).
 //     An entry is a picture WITH the ink, the width in metres and the hatching of the look that names it: strokes are sized in metres, so one picture drawn at two sizes is baked twice. A look with
 //     `"ink": null` is kept as it is. An ink that is not registered is said once and the picture has none.
 //     A picture that cannot be used is said once and every definition naming it is drawn as the placeholder marker (a mod's mistake must not stop the game): a missing file or one that is no PNG is seen
@@ -24,22 +25,24 @@ using UnityEngine.Rendering;
 //     The card may drop the pages (a phone that comes back from another app): Keep, once a frame, sees it and bakes them again, a few milliseconds per frame.
 //     Sharpness: at the Low ground sharpness pictures are kept at half the density. Invalidate drops everything so the next Prepare rebuilds. Nothing here is sent or saved but the cache folder.
 // VI: Ảnh vật đặt trên card: mỗi ảnh cắt thành mảnh, nướng mực từng mảnh rồi vẽ vào một ô của chồng tấm; lưới gọi mảnh theo số, shader tra bảng ra chỗ. Chỉ giữ mảnh ở gần màn hình của thế giới đang
-//     xem (công cụ và bài kiểm thì giữ hết), đọc tệp ở luồng phụ, mỗi khung nướng một ít. Hết chỗ thì bỏ mảnh lâu không cần; vẫn thiếu thì mảnh xa giữa màn hình hiện bản mờ. Ảnh hỏng thì món đó vẽ
+//     xem (công cụ và bài kiểm thì giữ hết), đọc tệp ở luồng phụ, mỗi khung nướng một ít. Bản mờ của MỌI loại đồ đứng trong thế giới thì giữ sẵn suốt, nên chạy nhanh mấy cũng không có chỗ trống. Hết chỗ thì bỏ mảnh lâu không cần; vẫn thiếu thì mảnh xa giữa màn hình hiện bản mờ. Ảnh hỏng thì món đó vẽ
 //     khối đánh dấu và cảnh báo một lần. Card làm mất ảnh thì nướng lại dần.
 public static class PNPlaceableLooks
 {
     public const float PuppetPixelsPerMetre = 1630f;   // the puppet art density PNInkBake.ReferenceScale is stated at (PNInkBake: 1630 px/m art)
-    public const int PcPageSize = 2048, PhonePageSize = 1024, PcPages = 8, PhonePages = 16;   // about 170 MB and 85 MB at most
     public const float SharpMargin = 2, BlurMargin = 16;   // metres outside the screen (Docs/PlaceablePagesPlan.md Q4)
     public const double RebakeMilliseconds = 6;        // per frame, while lost pages are baked again
     private const double CoverMilliseconds = 8, HurryMilliseconds = 4;   // under the loading cover; for HurryFrames after the camera jumped
     private const int HurryFrames = 30; private const float Jump = 6;    // metres the middle of the screen moved between two looks
-    // What a frame may bake (Q5): six sharp tiles on a PC, three on a phone (the trial of PP0 kept 119 frames a second with eight). One step is always done, however large (one of a blurry copy is as much as three
-    // sharp tiles). While there is a hole on the screen, three times as much.
-    public const long PcPixels = 6 * TilePixels, PhonePixels = 3 * TilePixels; private const long TilePixels = (PNLookTileSlots.CellSize + 2 * PNLookTiling.Reach) * (PNLookTileSlots.CellSize + 2 * PNLookTiling.Reach);
+    // What a frame may bake (Q5): PNPictureBudget.TilesPerFrame sharp tiles (the trial of PP0 kept 119 frames a second on a phone with eight). One step is always done, however large (one of a blurry copy is as much as
+    // three sharp tiles). It may grow to three times as much while there is a hole on the screen and to eight times after a jump, as far as the card goes along (PNPicturePace); under the loading cover CoverTimes (more
+    // would only make its picture stutter).
+    private const int CoverTimes = 24; private const long TilePixels = (PNLookTileSlots.CellSize + 2 * PNLookTiling.Reach) * (PNLookTileSlots.CellSize + 2 * PNLookTiling.Reach);
     private const int BlurPart = 64;                   // a blurry tile is baked in squares of this many of its own pixels: baking it whole would need a texture of 2700 pixels a side
     private const int TableWidth = 256;
-    private const int Upcoming = 24, StepsAhead = 3, MostParts = 10, MostHeld = 16;   // how far ahead files are read: tiles, steps of one tile, parts of large pictures and small pictures at hand
+    public const float BlurShare = .4f;                // of the most pages: what the blurry copies of the world's kinds may fill
+    private const float Headroom = .25f;               // pages given out under the cover beyond what the world's kinds need: what is built later brings its own
+    private const int Upcoming = 24, StepsAhead = 3, MostParts = 10, MostHeld = 16, MostFetched = 12;   // how far ahead files are read: tiles, steps of one tile, parts of large pictures and small pictures at hand
     private static readonly int PagesId = Shader.PropertyToID("_PNLookPages"), TableId = Shader.PropertyToID("_PNLookTable"), TexelId = Shader.PropertyToID("_PNLookPageTexel");
 
     private sealed class Entry
@@ -50,6 +53,9 @@ public static class PNPlaceableLooks
         public PNPlaceableLookReading Reading;                   // a small picture being read, a large one being cut
         public Texture2D Source; public RenderTexture Shrunk;    // a small picture at hand on the card, at the size it is baked from
         public PNLookCut Cut; public int Tries;                  // a large one
+        public List<Entry> Kin;                                  // the other pictures of its looks (an open door, the frames of a fire): any may show the next moment
+        // Its finished blurry copies on disk: the words they are named by (null: none are kept), being read, read, or known not to be there.
+        public string Recipe; public PNPlaceableLookReading Fetching; public PNLookBlurs Blurs; public bool Unmade, Kept; public PNLookBlurs.Tile[] Finished;
         public Texture Held => Shrunk != null ? Shrunk : (Texture)Source;
     }
     // A blurry tile in the making: it is drawn in steps, over several frames when it belongs to a large picture, and goes to its slot when it is whole.
@@ -59,10 +65,12 @@ public static class PNPlaceableLooks
     private static readonly List<Entry> entries = new List<Entry>();        // the ones with a readable header, by the index the bookkeeping knows them by
     private static readonly Dictionary<string, int> indexOf = new Dictionary<string, int>(StringComparer.Ordinal);   // what can be drawn
     private static readonly HashSet<string> broken = new HashSet<string>(StringComparer.Ordinal), warned = new HashSet<string>(StringComparer.Ordinal);
-    private static readonly List<int> held = new List<int>(), upcoming = new List<int>(), all = new List<int>(), onScreen = new List<int>(), blurOnScreen = new List<int>(), gone = new List<int>();
+    private static readonly List<int> held = new List<int>(), upcoming = new List<int>(), all = new List<int>(), onScreen = new List<int>(), blurOnScreen = new List<int>(), gone = new List<int>(), fetched = new List<int>();
+    // The kinds of the watched world, and the numbers of their blurry tiles that stay on the card, the nearest kind first.
+    private static readonly List<int> kinds = new List<int>(), residents = new List<int>(); private static readonly HashSet<int> lived = new HashSet<int>(); private static readonly int[] residentTiles = new int[PNLookTileSlots.Kinds];
     private static readonly Dictionary<int, Making> makings = new Dictionary<int, Making>();
     private static readonly Dictionary<long, PNPlaceableLookReading> parts = new Dictionary<long, PNPlaceableLookReading>();   // by tile number and step
-    private static readonly List<long> goneParts = new List<long>(); private static readonly List<Texture2D> canvases = new List<Texture2D>();
+    private static readonly List<long> goneParts = new List<long>(); private static readonly List<Texture2D> canvases = new List<Texture2D>(), slabs = new List<Texture2D>();
     private static int next, ahead, hurryUntil, generation; private static bool planned, everything, brokeLate, refusedSaid;
     private static PNPlaceableLookView watched; private static PNLookSight sight; private static Vector3 focus;
 
@@ -77,6 +85,12 @@ public static class PNPlaceableLooks
     public static int BrokenCount => broken.Count;
     public static int InkedCount { get; private set; }
     public static int BakedTiles { get; private set; }
+    // Of those, the blurry ones that came from disk.
+    public static int FetchedTiles { get; private set; }
+    // The kinds of the watched world, and those of them whose blurry copies found no place in BlurShare (they are loaded when they come near).
+    public static int LiveKinds => kinds.Count;
+    public static int DistantKinds { get; private set; }
+    public static bool ResidentsReady { get { foreach (int n in residents) if (Tiles.IsWaiting(n)) return false; return true; } }
     // The last look: sharp tiles on the screen that are there, that are drawn from the blurry copy, and that show nothing.
     // Why the first tile that is on the screen and not there is missing (checks); null when nothing is.
     public static string DescribeHole()
@@ -116,14 +130,14 @@ public static class PNPlaceableLooks
     // A check may keep every tile although there is a local player, or say which view is looked at and with which camera although there is none.
     public static bool KeepEverything; public static Camera EyeCamera; public static PNPlaceableLookView EyeView;
     public static bool Everything => KeepEverything || EyeView == null && PNLocalWorldContext.Current == null;
-    // A check may load like a phone on a PC.
-    public static bool PhoneOverride; private static bool Phone => PhoneOverride || Application.isMobilePlatform;
-    private static int PageSize => PageSizeOverride > 0 ? PageSizeOverride : Phone ? PhonePageSize : PcPageSize;
-    private static int MaxPages => MaxPagesOverride > 0 ? MaxPagesOverride : Phone ? PhonePages : PcPages;
+    // A check may load like another machine (PNPictureBudget.Override).
+    private static PNPictureBudget Budget => PNPictureBudget.Current;
+    private static int PageSize => PageSizeOverride > 0 ? PageSizeOverride : Budget.PageSize;
+    private static int MaxPages => MaxPagesOverride > 0 ? MaxPagesOverride : Budget.Pages;
     private static bool LowNow => (DetailOverride > 0 ? DetailOverride : PNSettingsService.GroundPixelsPerMetre) <= PNGroundDetails.LowPixelsPerMetre;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    private static void Reset() { Release(); hub = null; warned.Clear(); Changed = null; PageSizeOverride = MaxPagesOverride = DetailOverride = 0; KeepEverything = PhoneOverride = false; EyeCamera = null; EyeView = null; }
+    private static void Reset() { Release(); hub = null; warned.Clear(); Changed = null; PageSizeOverride = MaxPagesOverride = DetailOverride = 0; KeepEverything = CoverOverride = false; EyeCamera = null; EyeView = null; }
 
     // One kept picture: the file, the width in metres it is drawn at (its density and its strokes follow it) and, with an ink, the ink and whether it is hatched.
     public static string Key(PNPlaceableLook look, PNLookPicture picture)
@@ -141,11 +155,13 @@ public static class PNPlaceableLooks
         if (!ReferenceEquals(hub, registry))
         {
             Release(); hub = registry; Low = LowNow;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new Dictionary<string, Entry>(StringComparer.Ordinal); var family = new List<Entry>();
             foreach (var definition in Definitions(registry))
             {
                 var look = definition.Settings.Look;
-                foreach (var picture in look.AllPictures()) { var key = Key(look, picture); if (seen.Add(key)) pending.Add(new Entry { Picture = picture, Ink = look.Ink, Hatch = look.Hatch, Width = (float)look.Width, Key = key }); }
+                family.Clear();
+                foreach (var picture in look.AllPictures()) { var key = Key(look, picture); if (!seen.TryGetValue(key, out var entry)) { seen[key] = entry = new Entry { Picture = picture, Ink = look.Ink, Hatch = look.Hatch, Width = (float)look.Width, Key = key }; pending.Add(entry); } if (!family.Contains(entry)) family.Add(entry); }
+                if (family.Count > 1) foreach (var one in family) foreach (var other in family) if (one != other && !(one.Kin ?? (one.Kin = new List<Entry>())).Contains(other)) one.Kin.Add(other);
             }
             Tiles = new PNLookTileCache(PageSize, MaxPages) { Copy = (from, to) => Pages != null && Pages.IsCreated() && PNInkBake.MovePart(Pages, new RectInt(from.X, from.Y, from.Width, from.Height), from.Page, to.X, to.Y, to.Page) };
         }
@@ -175,13 +191,17 @@ public static class PNPlaceableLooks
         if (Everything) { if (!everything) NeedEverything(); if (Tiles.Waiting > 0) Work(RebakeMilliseconds, long.MaxValue, false); }
         else
         {
-            bool cover = PNTransitionController.Current != null && PNTransitionController.Current.Covers; long pixels = Phone ? PhonePixels : PcPixels;
-            if (Tiles.Waiting > 0) Work(cover ? CoverMilliseconds : HurryMilliseconds, cover ? long.MaxValue : Time.frameCount < hurryUntil ? pixels * 8 : Hole() ? pixels * 3 : pixels, false);
+            bool cover = Covered; long pixels = Budget.TilesPerFrame * TilePixels;
+            bool hole = !cover && Tiles.Waiting > 0 && Hole(); long most = cover ? pixels * CoverTimes : pace.Next(hole ? pixels * 2 : Math.Max(1, pixels / 2), pixels * (Time.frameCount < hurryUntil ? 8 : hole ? 3 : 1));
+            if (Tiles.Waiting > 0) Work(cover ? CoverMilliseconds : HurryMilliseconds, most, cover);
             CutAhead(cover);
         }
         KeepMilliseconds = time.Elapsed.TotalMilliseconds;
         if (brokeLate) { brokeLate = false; Raise(); }
     }
+    private static readonly PNPicturePace pace = new PNPicturePace();
+    public static bool CoverOverride;   // a check loads as under the loading cover
+    private static bool Covered => CoverOverride || PNTransitionController.Current != null && PNTransitionController.Current.Covers;
     private static bool Hole() { foreach (int n in onScreen) if (Tiles.Row(n).Page == PNLookTileRow.Missing) return true; return false; }
     private static void Raise() { try { Changed?.Invoke(); } catch (Exception error) { Debug.LogException(error); } }
 
@@ -201,6 +221,7 @@ public static class PNPlaceableLooks
                 entry.Preset = preset; entry.Scale = PNInkBake.ReferenceScale * (float)entry.Tiling.Density / PuppetPixelsPerMetre * (float)ink.Value("scale"); InkedCount++;
             }
             entry.Halvings = Math.Max(0, -(entry.Tiling.Doublings + Finer(entry))); indexOf[entry.Key] = Tiles.Add(entry.Tiling); entries.Add(entry);
+            if (PNPlaceableLookReader.BlurStore != null) entry.Recipe = Application.buildGUID + "|" + SystemInfo.graphicsDeviceType + "|" + (Low ? "low|" : "|") + entry.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + entry.Scale.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" + entry.Preset?.Words();
         }
         catch (Exception error) { Break(entry, error.Message); }
     }
@@ -215,20 +236,19 @@ public static class PNPlaceableLooks
         if (warned.Add(entry.Key)) Debug.LogWarning("Placeable picture " + entry.Picture + " cannot be read (" + why + "); the things that show it are drawn as markers.");
     }
 
-    // The table and the first pages. A phone gets all the pages it will need at once (adding pages later holds it up for 20 to 30 ms, plan 11); a PC adds them when a look needs more.
+    // The table and the first page. The rest of the pages is given out with the first look at a world (Live).
     private static void Lay()
     {
         if (entries.Count == 0) return;
         Table = new Texture2D(TableWidth, (Tiles.Numbers + TableWidth - 1) / TableWidth, TextureFormat.RGBAFloat, false, true) { name = "PN Placeable Table", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
         if (Everything) { NeedEverything(); return; }
-        if (Phone) Tiles.Reserve();
         MakePages(); WriteTable();
     }
 
     // Every tile of every picture, as many as the pages may hold, the blurry copies first; when all of them fit, picture by picture, so that each file is read once.
     private static void NeedEverything()
     {
-        everything = true; watched = null; onScreen.Clear(); blurOnScreen.Clear();
+        everything = true; watched = null; onScreen.Clear(); blurOnScreen.Clear(); kinds.Clear(); residents.Clear();
         for (int pass = 0; pass < 2; pass++)
         {
             Tiles.Begin();
@@ -299,6 +319,9 @@ public static class PNPlaceableLooks
     // `all`: the view shows every thing near it (Show). Otherwise the camera moved less than FarStep since such a look: ShowAgain, which goes over only the things at most that much too far to matter by now, and
     // asks again for the blurry copies of the many further away as they were asked for then.
     internal const float FarStep = 2;
+    // How far outside the screen a look goes over the things. While the blurry copy of every kind of this world is there and stays (Live), nothing further out has anything to ask for but its sharp tiles: hardly half as many.
+    internal static float Reach { get; private set; } = BlurMargin;
+    internal static void Measure() => Reach = DistantKinds == 0 && residents.Count > 0 && ResidentsReady ? SharpMargin + FarStep : BlurMargin;
     public static bool Partial { get; private set; }   // the last look was such a one (checks)
     private static readonly List<PNLookShown> closeBy = new List<PNLookShown>(); private static readonly List<(int Number, float Order)> further = new List<(int, float)>(); private static bool noting;
     internal static void ShowAgain()
@@ -310,27 +333,44 @@ public static class PNPlaceableLooks
     {
         noting = all; Partial = !all; if (all) { closeBy.Clear(); further.Clear(); }
         everything = false; Stale = false; sight = from; var middle = new Vector3(from.FocusX, from.FocusY, from.FocusZ);
+        if (watched != view) { kinds.Clear(); residents.Clear(); }
         if (watched != view || (middle - focus).sqrMagnitude > Jump * Jump) hurryUntil = Time.frameCount + HurryFrames;
         watched = view; focus = middle; onScreen.Clear(); blurOnScreen.Clear(); Asked = Looked = 0; Tiles.Begin(); clock.Restart();
     }
     private static readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+    // Within a look: the kinds (pictures) that stand anywhere in the world, the nearest first. Said again when they changed, and when the camera is elsewhere.
+    internal static void Live(List<(int Picture, float Away)> near)
+    {
+        kinds.Clear(); residents.Clear(); lived.Clear(); Array.Clear(residentTiles, 0, residentTiles.Length); DistantKinds = 0; int most = (int)(Tiles.MaxPages * Tiles.Slots.CellsPerPage * BlurShare), cells = 0;
+        foreach (var (picture, _) in near) if (lived.Add(picture)) kinds.Add(picture);
+        for (int i = 0, shown = kinds.Count; i < shown; i++) if (entries[kinds[i]].Kin != null) foreach (var other in entries[kinds[i]].Kin) if (indexOf.TryGetValue(other.Key, out int index) && lived.Add(index)) kinds.Add(index);
+        foreach (int picture in kinds)
+        {
+            var tiling = Tiles.Tiling(picture); int before = cells;
+            for (int i = 0; i < tiling.BlurCount; i++) { int kind = Tiles.KindOf(Tiles.BlurNumber(picture, i)); if (residentTiles[kind]++ % PNLookTileSlots.PerCell(kind) == 0) cells++; }
+            if (cells <= most) { for (int i = 0; i < tiling.BlurCount; i++) residents.Add(Tiles.BlurNumber(picture, i)); continue; }
+            for (int i = 0; i < tiling.BlurCount; i++) residentTiles[Tiles.KindOf(Tiles.BlurNumber(picture, i))]--; cells = before; DistantKinds++;
+        }
+        // Adding pages holds the card up (40 to 75 ms measured for eight of 2048): all that the kinds of this world can ever fill is given out at once, under the cover.
+        if (!Covered && Tiles.Kept > 0) return; int all = Tiles.CellsOf(kinds, true, true); if (Tiles.Reserve(all + (int)(all * Headroom))) MakePages();
+    }
     // Who gets a ROOM first (order): the blurry copies on the screen and up to BlurFirst metres outside it (with them nothing is blank), then the sharp tiles on it, nearest first, the blurry copies further away, the
-    // sharp tiles just outside.
+    // sharp tiles just outside. The blurry copies of the world's kinds (Resident) come before every sharp tile.
     // Who is BAKED first (urge): the blurry copies on the screen, its sharp tiles (first those with no blurry copy to stand in), the blurry copies that come on it next (BlurFirst), the sharp ones just outside, then the blurry copies further away. The blurry copy of a large picture takes dozens of steps: when only a few
     // sharp tiles of it show, those come first.
-    private const float BlurFirst = 7, InHand = 900, SharpOnScreen = 1000, AfterSharp = 1950, SoonSeen = 1951, NextToScreen = 1960, BlurOutside = 2000, SharpOutside = 3000;
+    private const float BlurFirst = 7, Resident = 8, ResidentSoon = 2500, InHand = 900, SharpOnScreen = 1000, AfterSharp = 1950, SoonSeen = 1951, NextToScreen = 1960, BlurOutside = 2000, SharpOutside = 3000;
     // Things of the areas near the view, and those of them near it themselves, in the last look (checks).
     public static int Asked { get; private set; }
     public static int Looked { get; private set; }
     internal static void Show(in PNLookShown thing)
     {
-        Asked++; if (sight.Beyond(thing, BlurMargin)) return; Looked++; var tiling = Tiles.Tiling(thing.Picture); int blurs = tiling.BlurCount;
+        Asked++; if (sight.Beyond(thing, Reach)) return; Looked++; var tiling = Tiles.Tiling(thing.Picture); int blurs = tiling.BlurCount;
         float px = thing.Width / (tiling.Width - 2 * tiling.Border), py = thing.Height / (tiling.Height - 2 * tiling.Border), half = tiling.Width * .5f * px, foot = -tiling.Border * py, head = foot + tiling.Height * py;
         // the shadow of what is beside the screen is drawn from the blurry copy; it matters only when it may lie on the screen
-        float reach = thing.Casts ? sight.ShadowReach(thing, head) : -1, whole = sight.Outside(thing, -half, half, foot, head, BlurMargin + reach); if (whole > BlurMargin + reach) return;
+        float reach = thing.Casts ? sight.ShadowReach(thing, head) : -1, whole = sight.Outside(thing, -half, half, foot, head, Reach + reach); if (whole > Reach + reach) return;
         // (a large thing that touches the screen may show the shadow of its other parts)
         bool casts = thing.Casts && whole <= SharpMargin + reach && (whole > 0 || blurs > 1); float cast = casts && whole > 0 ? sight.ShadowOutside(thing, -half, half, foot, head) : float.PositiveInfinity;
-        if (Mathf.Min(whole, cast) > BlurMargin) return; bool away = noting && whole > BlurFirst + FarStep + Mathf.Max(0, reach); if (noting && !away) closeBy.Add(thing);
+        if (Mathf.Min(whole, cast) > Reach) return; bool away = noting && whole > BlurFirst + FarStep + Mathf.Max(0, reach); if (noting && !away) closeBy.Add(thing);
         for (int i = 0; i < blurs; i++)
         {
             float part = whole, shade = cast;
@@ -339,7 +379,7 @@ public static class PNPlaceableLooks
                 var blur = tiling.BlurTile(i); int d = tiling.BlurDivisor; Span(thing, tiling, new PNLookTile(blur.X * d, blur.Y * d, blur.Width * d, blur.Height * d), px, py, out float left, out float right, out float bottom, out float top);
                 part = sight.Outside(thing, left, right, bottom, top); shade = casts && part > 0 ? sight.ShadowOutside(thing, left, right, bottom, top) : float.PositiveInfinity;
             }
-            float outside = Mathf.Min(part, shade); if (outside > BlurMargin) continue;
+            float outside = Mathf.Min(part, shade); if (outside > Reach) continue;
             int number = Tiles.BlurNumber(thing.Picture, i); if (away) further.Add((number, BlurOutside + outside)); if (outside > SharpMargin) { if (outside > BlurFirst) Tiles.Need(number, BlurOutside + outside); else Tiles.Need(number, outside, SoonSeen + outside); continue; }   // most of what is looked at
             int seen = part <= SharpMargin ? ShowSharp(thing, tiling, i, part, px, py) : 0, steps = StepsOf(number); float near = Mathf.Max(0, outside);
             Tiles.Need(number, near, steps > 4 && seen * 2 < steps ? AfterSharp : near); if (outside <= 0) blurOnScreen.Add(number);
@@ -380,19 +420,20 @@ public static class PNPlaceableLooks
     }
     internal static void EndLook()
     {
+        for (int i = 0; i < residents.Count; i++) Tiles.Need(residents[i], Resident + i * .001f, ResidentSoon + i * .001f);
         double shown = clock.Elapsed.TotalMilliseconds; bool grown = Tiles.Plan(); PlanMilliseconds = clock.Elapsed.TotalMilliseconds - shown; if (grown) MakePages();
         Looks++; LookMilliseconds = clock.Elapsed.TotalMilliseconds;
         if (Tiles.RefusedSharp + Tiles.RefusedBlurry == 0 || refusedSaid) return; refusedSaid = true;
         Debug.Log("Placeable pictures: what is near the screen does not fit " + Tiles.MaxPages + " pages of " + Tiles.PageSize + " (" + Tiles.RefusedSharp + " sharp tiles, " + Tiles.RefusedBlurry + " blurry); what is furthest from its middle is drawn blurry. Said once.");
     }
-    // True when all that is on the screen of a world is as sharp as it will get: the loading cover waits for it (PNTransitionController).
+    // True when all that is on the screen of a world is as sharp as it will get and the blurry copies of its kinds are there: the loading cover waits for it (PNTransitionController).
     public static bool Settled(EveWorldContext world)
     {
         if (!Ready || entries.Count == 0 || Everything) return true;
         var view = EyeView != null ? EyeView : PNGridWorldController.Find(world)?.Looks; if (view == null || !Watches(view, out var camera)) return true;   // no grid world, or nothing looks at it
         if (watched != view || Stale || !view.IsLookCurrent(camera)) return false;
         foreach (int n in blurOnScreen) if (Tiles.IsWaiting(n)) return false; foreach (int n in onScreen) if (Tiles.IsWaiting(n)) return false;
-        return true;
+        return ResidentsReady;
     }
 
     // ---- loading ----
@@ -404,7 +445,7 @@ public static class PNPlaceableLooks
         {
             while (Tiles.Waiting > 0)
             {
-                bool any = false; upcoming.Clear(); if (!everything) BeginCuts(); Tiles.Upcoming(upcoming, Upcoming, everything ? null : BeingCut); Ask();
+                bool any = false; upcoming.Clear(); if (!everything) BeginCuts(); Tiles.Upcoming(upcoming, Upcoming, everything ? null : HeldUp); Ask();
                 foreach (int number in upcoming)
                 {
                     while (Tiles.IsWaiting(number) && Step(number, ref pixels))
@@ -414,7 +455,7 @@ public static class PNPlaceableLooks
                     if (everything && Tiles.IsWaiting(number)) break;   // strictly in order, so that every tile gets the same slot each time (tools compare frames pixel by pixel)
                 }
                 if (any) continue;
-                double left = budgetMs - time.Elapsed.TotalMilliseconds; if (!wait || left <= 0) return Tiles.Waiting == 0;
+                double left = budgetMs - time.Elapsed.TotalMilliseconds; if (!wait || left <= 0 || !PNPlaceableLookReader.Busy) return Tiles.Waiting == 0;
                 PNPlaceableLookReader.Await(left);
             }
             return true;
@@ -423,14 +464,16 @@ public static class PNPlaceableLooks
     }
 
     // A large picture takes a second or more to be cut the first time it is met: its tiles are passed over meanwhile.
-    private static readonly Func<int, bool> BeingCut = picture => { var entry = entries[picture]; return entry.Large && entry.Cut == null && entry.Reading?.Done != true; };
-    private static int Cutters => Phone ? 1 : 2;
+    private static readonly Func<int, bool> HeldUp = number => { var entry = entries[Tiles.PictureOf(number)]; return entry.Large && entry.Cut == null && entry.Reading?.Done != true && !(Tiles.IsBlurry(number) && OnDisk(entry)); };
+    private static int Cutters => Budget.Phone ? 1 : 2;
+    // Its blurry copies may lie finished on disk (or it is not known yet that they do not).
+    private static bool OnDisk(Entry entry) => !everything && entry.Recipe != null && !entry.Unmade;
     private static void BeginCuts()
     {
         if (PNPlaceableLookReader.Cutting >= Cutters) return; all.Clear(); Tiles.Upcoming(all);
         foreach (int number in all)
         {
-            var entry = entries[Tiles.PictureOf(number)]; if (!entry.Large || entry.Cut != null || entry.Reading != null) continue;
+            var entry = entries[Tiles.PictureOf(number)]; if (!entry.Large || entry.Cut != null || entry.Reading != null || Tiles.IsBlurry(number) && OnDisk(entry)) continue;
             entry.Reading = StartCut(entry, false); if (PNPlaceableLookReader.Cutting >= Cutters) return;
         }
     }
@@ -448,6 +491,11 @@ public static class PNPlaceableLooks
         foreach (int number in upcoming)
         {
             var entry = entries[Tiles.PictureOf(number)];
+            if (Tiles.IsBlurry(number) && OnDisk(entry))
+            {
+                if (entry.Blurs == null && entry.Fetching == null && PNPlaceableLookReader.Fetching < MostFetched) entry.Fetching = PNPlaceableLookReader.Fetch(PNPlaceableLookReader.BlurStore, entry.Path, entry.Recipe, entry.Tiling);
+                continue;
+            }
             if (!entry.Large) { if (entry.Held == null && entry.Reading == null && PNPlaceableLookReader.Reading < readers) entry.Reading = PNPlaceableLookReader.Whole(entry.Path, entry.Tiling); continue; }
             if (entry.Cut == null) { if (entry.Reading == null && PNPlaceableLookReader.Cutting < cutters) entry.Reading = StartCut(entry, false); continue; }
             int done = makings.TryGetValue(number, out var making) ? making.Done : 0, steps = StepsOf(number);
@@ -479,6 +527,7 @@ public static class PNPlaceableLooks
     private static bool Step(int number, ref long pixels)
     {
         int picture = Tiles.PictureOf(number); var entry = entries[picture]; bool blurry = Tiles.IsBlurry(number); makings.TryGetValue(number, out var making); int step = making?.Done ?? 0;
+        if (blurry && OnDisk(entry)) return FromDisk(picture, entry, number, ref pixels);
         Texture from; int partX = 0, partY = 0;
         if (entry.Large)
         {
@@ -501,12 +550,51 @@ public static class PNPlaceableLooks
                 if (++making.Done == StepsOf(number))
                 {
                     if (Tiles.Give(number, out var job)) for (int level = 0; level < PNLookTiling.Levels; level++) PNInkBake.Place(making.Texture, new RectInt(0, 0, job.Slot.Width >> level, job.Slot.Height >> level), Pages, job.Slot.X >> level, job.Slot.Y >> level, level, level, job.Slot.Page, true);
-                    makings.Remove(number); RenderTexture.ReleaseTemporary(making.Texture); BakedTiles++;
+                    Remember(picture, entry, number, making.Texture); makings.Remove(number); RenderTexture.ReleaseTemporary(making.Texture); BakedTiles++;
                 }
             }
         }
         finally { RenderTexture.ReleaseTemporary(drawn); }
         BakeMilliseconds += time.Elapsed.TotalMilliseconds; return true;
+    }
+    // A blurry tile that was finished once. False when the file is not read yet, or there is none: then it is baked.
+    private static bool FromDisk(int picture, Entry entry, int number, ref long pixels)
+    {
+        if (entry.Blurs == null)
+        {
+            var reading = entry.Fetching; if (reading == null || !reading.Done) return false;
+            entry.Fetching = null; if (reading.Blurs == null) { entry.Unmade = true; return false; }
+            entry.Blurs = reading.Blurs; fetched.Add(picture); Empty(picture, reading.Blurs.Empty); if (!Tiles.IsWaiting(number)) return true;
+        }
+        var tile = entry.Blurs.Tiles[Tiles.IndexOf(number)]; if (tile == null) { entry.Unmade = true; return false; }
+        var time = System.Diagnostics.Stopwatch.StartNew(); int at = slabs.FindIndex(x => x.width == tile.Width && x.height == tile.Height); Texture2D slab;
+        if (at >= 0) { slab = slabs[at]; slabs.RemoveAt(at); }
+        else
+        {
+            if (slabs.Count == 8) { UnityEngine.Object.DestroyImmediate(slabs[0]); slabs.RemoveAt(0); }
+            slab = new Texture2D(tile.Width, tile.Height, TextureFormat.RGBA32, PNLookTiling.Levels, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        }
+        slabs.Add(slab); for (int level = 0; level < PNLookTiling.Levels; level++) slab.SetPixelData(tile.Levels[level], level); slab.Apply(false, false);
+        if (Tiles.Give(number, out var job)) for (int level = 0; level < PNLookTiling.Levels; level++) PNInkBake.Place(slab, new RectInt(0, 0, tile.Width >> level, tile.Height >> level), Pages, job.Slot.X >> level, job.Slot.Y >> level, level, level, job.Slot.Page, true);
+        pixels -= (long)tile.Width * tile.Height; BakedTiles++; FetchedTiles++; BakeMilliseconds += time.Elapsed.TotalMilliseconds; return true;
+    }
+    // A blurry tile just finished is read back as it is (no frame waits for it); when all of its picture are there they are written to disk.
+    private static void Remember(int picture, Entry entry, int number, RenderTexture slate)
+    {
+        if (entry.Recipe == null || entry.Kept || everything) return; int index = Tiles.IndexOf(number), of = generation, left = PNLookTiling.Levels, width = slate.width, height = slate.height;
+        if (entry.Finished == null) entry.Finished = new PNLookBlurs.Tile[entry.Tiling.BlurCount]; if (entry.Finished[index] != null) return; var levels = new byte[PNLookTiling.Levels][];
+        for (int i = 0; i < PNLookTiling.Levels; i++)
+        {
+            int level = i;
+            AsyncGPUReadback.Request(slate, level, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, asked =>
+            {
+                if (generation != of || entry.Kept || entry.Finished == null) return; if (asked.hasError) { entry.Kept = true; entry.Finished = null; return; }
+                levels[level] = asked.GetData<byte>().ToArray(); if (--left > 0) return; entry.Finished[index] = new PNLookBlurs.Tile(width, height, levels);
+                for (int other = 0; other < entry.Finished.Length; other++) if (entry.Finished[other] == null && !Tiles.IsEmpty(Tiles.BlurNumber(picture, other))) return;
+                var nothing = new bool[entry.Tiling.Count]; for (int tile = 0; tile < nothing.Length; tile++) nothing[tile] = Tiles.IsEmpty(Tiles.SharpNumber(picture, tile));
+                entry.Kept = true; if (!broken.Contains(entry.Key)) PNPlaceableLookReader.Store(PNPlaceableLookReader.BlurStore, entry.Path, entry.Recipe, new PNLookBlurs(nothing, entry.Finished)); entry.Finished = null;
+            });
+        }
     }
     private static RenderTexture Slate(int number)
     {
@@ -577,6 +665,11 @@ public static class PNPlaceableLooks
             for (int i = held.Count - 1; i >= 0; i--) if (!all.Contains(held[i])) { Drop(entries[held[i]]); held.RemoveAt(i); }
             for (int i = 0; i < held.Count && held.Count > MostHeld; i++) if (all.IndexOf(held[i]) >= Upcoming) { Drop(entries[held[i]]); held.RemoveAt(i--); }
         }
+        for (int i = fetched.Count - 1; i >= 0; i--)
+        {
+            bool waits = false; for (int blur = 0; blur < Tiles.Tiling(fetched[i]).BlurCount && !waits; blur++) waits = Tiles.IsWaiting(Tiles.BlurNumber(fetched[i], blur));
+            if (!waits) { entries[fetched[i]].Blurs = null; fetched.RemoveAt(i); }
+        }
         if (makings.Count > 0)
         {
             gone.Clear(); foreach (int n in makings.Keys) if (!Tiles.IsWaiting(n)) gone.Add(n);
@@ -591,7 +684,7 @@ public static class PNPlaceableLooks
     private static void DropSources()
     {
         foreach (int p in held) Drop(entries[p]); held.Clear(); foreach (var making in makings.Values) RenderTexture.ReleaseTemporary(making.Texture); makings.Clear();
-        foreach (var canvas in canvases) UnityEngine.Object.DestroyImmediate(canvas); canvases.Clear();
+        foreach (var canvas in canvases) UnityEngine.Object.DestroyImmediate(canvas); canvases.Clear(); foreach (var slab in slabs) UnityEngine.Object.DestroyImmediate(slab); slabs.Clear();
     }
 
     // ---- the steps of a bake ----
@@ -671,8 +764,8 @@ public static class PNPlaceableLooks
     public static void Release()
     {
         generation++; DropSources(); foreach (var entry in entries) { entry.Cut?.Dispose(); entry.Cut = null; if (entry.Reading?.Done == true) entry.Reading.Cut?.Dispose(); } parts.Clear();
-        pending.Clear(); entries.Clear(); indexOf.Clear(); broken.Clear(); onScreen.Clear(); blurOnScreen.Clear(); Tiles = null; next = ahead = hurryUntil = 0; planned = Ready = brokeLate = Low = everything = refusedSaid = Stale = false; watched = null; sight = null;
-        LoadMilliseconds = BakeMilliseconds = LookMilliseconds = 0; InkedCount = BakedTiles = Losses = Looks = 0;
+        pending.Clear(); entries.Clear(); indexOf.Clear(); broken.Clear(); onScreen.Clear(); blurOnScreen.Clear(); kinds.Clear(); residents.Clear(); lived.Clear(); fetched.Clear(); Tiles = null; next = ahead = hurryUntil = 0; planned = Ready = brokeLate = Low = everything = refusedSaid = Stale = false; watched = null; sight = null;
+        LoadMilliseconds = BakeMilliseconds = LookMilliseconds = 0; InkedCount = BakedTiles = FetchedTiles = DistantKinds = Losses = Looks = 0;
         if (Pages != null) { Shader.SetGlobalTexture(PagesId, null); Pages.Release(); UnityEngine.Object.DestroyImmediate(Pages); }
         if (Table != null) { Shader.SetGlobalTexture(TableId, null); UnityEngine.Object.DestroyImmediate(Table); }
         Pages = null; Table = null; PNPlaceableLookReader.Release();

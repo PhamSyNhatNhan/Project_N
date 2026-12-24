@@ -79,6 +79,9 @@ public sealed class PNWorldNavigation : IDisposable
                 graph.RecalculateAllConnections();
             });
             Astar.FlushWorkItems();
+            // One cell looked at again, with nothing changed: the first real change of a cell then takes no longer than the next ones (it took 14 ms of a frame; Docs/PlaceablePagesPlan.md 17).
+            var corner = new PNGridRegion(0, 0, 0, 0).Expand(source.Influence).Clip(source.Width, source.Depth);
+            if (corner.IsValid) { Astar.AddWorkItem(ctx => PNWorldNavigationLease.Refresh(graph, source, corner)); Astar.FlushWorkItems(); }
             lease.Publish(); return lease;
         }
         catch { lease.Retire(); throw; }
@@ -182,15 +185,17 @@ public sealed class PNWorldNavigationLease : IDisposable
         if (copy.Count == 0) return;
         owner.Astar.AddWorkItem(ctx =>
         {
-            foreach (var grown in copy)
-            {
-                for (int z = grown.Z0; z <= grown.Z1; z++) for (int x = grown.X0; x <= grown.X1; x++)
-                { var node = graph.GetNode(x, z); bool walkable = source.Passable(x, z); node.Tag = (uint)source.Tag(x, z); node.WalkableErosion = walkable; node.Walkable = walkable; }
-                graph.RecalculateConnectionsInRegion(new Pathfinding.IntRect(grown.X0, grown.Z0, grown.X1, grown.Z1).Expand(1));
-            }
+            foreach (var grown in copy) Refresh(graph, source, grown);
         });
         GridUpdates++;
         if (Changed != null) foreach (var grown in copy) Changed(grown);
+    }
+    // Inside an A* work item: the cells of a region read again, then their connections.
+    internal static void Refresh(GridGraph graph, IPNNavigationSource source, PNGridRegion grown)
+    {
+        for (int z = grown.Z0; z <= grown.Z1; z++) for (int x = grown.X0; x <= grown.X1; x++)
+        { var node = graph.GetNode(x, z); bool walkable = source.Passable(x, z); node.Tag = (uint)source.Tag(x, z); node.WalkableErosion = walkable; node.Walkable = walkable; }
+        graph.RecalculateConnectionsInRegion(new Pathfinding.IntRect(grown.X0, grown.Z0, grown.X1, grown.Z1).Expand(1));
     }
     // True when a region changed after `serial` that a body at `position` (metres) following `route` from `corner` on should care about: the route passes within `margin` metres of it, or the
     // body itself is within `reach` metres of it. If more changes happened than the lease remembers, the answer is yes. `serial` is updated to the current one.
