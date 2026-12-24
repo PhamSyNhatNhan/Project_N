@@ -7,10 +7,10 @@ write their own files. Storage is JSON, with no authored ScriptableObject asset.
 Runtime path: `<Application.persistentDataPath>/Settings/settings.json`.
 
 ```json
-{ "schemaVersion": 9, "locale": "vi", "targetFrameRate": 60,
+{ "schemaVersion": 10, "locale": "vi", "targetFrameRate": 60,
   "mobileIconSet": "project_n:mobile_icons_shapes", "mobilePalette": "project_n:mobile_palette_u",
   "autoTargetMode": "nearest", "showPcControls": false, "showPcBindingLabels": true, "paperShadow": "actors", "inkMode": "baked",
-  "groundDetail": "device", "windowMode": "default", "resolution": "default", "touchScene": true }
+  "groundDetail": "device", "pictureMemory": "device", "renderScale": "device", "windowMode": "default", "resolution": "default", "touchScene": true }
 ```
 
 Locale is a validated code, allowed to be temporarily absent from the loaded

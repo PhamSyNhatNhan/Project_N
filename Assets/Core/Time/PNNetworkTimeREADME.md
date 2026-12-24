@@ -93,3 +93,10 @@ captured scale. The producer, optimized required encoder, baseline and
 recovery census preserve it. Omission means 1. Observers seek and draw from
 the captured value of each run. Legacy service-off replay uses neutral scale.
 This slice uses NetworkVersion 31, RulesVersion project_n:171 and ModAPI 8.
+
+## Deadlines of loading work (`PNAwakeClock`, 2026-12-24)
+
+A phone freezes a game that was left for another app, and the real clock runs on. `PNAwakeClock.Now` is the real clock without that time: between two frames at most `PNAwakeCounter.LongestFrame` (1 s) counts.
+Use it for a deadline of work that only goes on while frames run, and read it every frame while the deadline runs. Users: world load (`PNWorldRuntime`), state transition (`PNWorldLifetimeController`), transfer
+(`PNWorldTransitionCoordinator`), room change (`PNRunDirector`), the waits of `PNGameFlow`, building an actor (`EveEntityPreparationScheduler`, given its clock by `PNGameSession`) and its first Stat capture
+(`PNNetworkManager.AwaitingAt`). Not for the network (heartbeat, grace, resume: the other machines went on), not for gameplay time, not for the loading cover, which still counts real seconds.

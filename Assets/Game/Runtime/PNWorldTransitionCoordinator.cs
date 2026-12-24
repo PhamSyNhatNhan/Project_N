@@ -85,7 +85,7 @@ public sealed class PNWorldTransitionCoordinator : IDisposable,IPNWorldTransferT
         {if(previous.Item1!=signature)throw new InvalidOperationException("Transfer ID was reused with different participants/destination.");return previous.Item2;}
         if(active.Count>=32||history.Count>=4096||request.Actors.Count>(Transport?.MaximumParticipants??PNGameBootstrap.Config.Network.MaximumClients+1)||ids.Any(x=>reservedActors.Contains(x)))throw new InvalidOperationException("Transfer capacity or per-actor reservation exceeded.");
         if(!ReferenceEquals(request.Destination.Session,session)||!Admit(request))throw new InvalidOperationException("Mode rejected the destination/transfer.");
-        var work=new Work{Request=request,Entities=ids,Signature=signature,Started=Time.realtimeSinceStartupAsDouble,Receipt=new PNWorldTransferReceipt{Id=request.Id,State=PNWorldTransferState.Requested}};
+        var work=new Work{Request=request,Entities=ids,Signature=signature,Started=PNAwakeClock.Now,Receipt=new PNWorldTransferReceipt{Id=request.Id,State=PNWorldTransferState.Requested}};
         foreach(var id in ids)reservedActors.Add(id);active.Add(request.Id,work);history.Add(request.Id,(signature,work.Receipt));
         try
         {
@@ -105,7 +105,7 @@ public sealed class PNWorldTransitionCoordinator : IDisposable,IPNWorldTransferT
         if(work.Receipt.IsTerminal&&!work.Receipt.CleanupPending)return true;
         if(work.Receipt.CleanupPending){Finish(work,false);return !work.Receipt.CleanupPending;}
         if(!session.IsActive||work.Cancelled){Fail(work,new OperationCanceledException("Transfer cancelled before commit."));return work.Receipt.IsTerminal&&!work.Receipt.CleanupPending;}
-        if(Time.realtimeSinceStartupAsDouble-work.Started>60){Fail(work,new TimeoutException("Transfer transition deadline exceeded."));return work.Receipt.IsTerminal&&!work.Receipt.CleanupPending;}
+        if(PNAwakeClock.Now-work.Started>60){Fail(work,new TimeoutException("Transfer transition deadline exceeded."));return work.Receipt.IsTerminal&&!work.Receipt.CleanupPending;}
         switch(work.Receipt.State)
         {
             case PNWorldTransferState.Requested:work.Receipt.State=PNWorldTransferState.Validating;break;
@@ -230,7 +230,7 @@ public sealed class PNWorldTransitionCoordinator : IDisposable,IPNWorldTransferT
             var watch=Stopwatch.StartNew();
             try
             {
-                if(work.Cancelled||Time.realtimeSinceStartupAsDouble-work.Started>60){Fail(work,new OperationCanceledException("Transfer cancelled/expired before fixed commit."));continue;}
+                if(work.Cancelled||PNAwakeClock.Now-work.Started>60){Fail(work,new OperationCanceledException("Transfer cancelled/expired before fixed commit."));continue;}
                 foreach(var actor in work.Actors)ValidateActor(actor);
                 if(Transport!=null&&work.Actors.Any(x=>!Transport.IsHeld(x.Context)))continue;
                 if(work.Request.ReplacementTemplate!=null)

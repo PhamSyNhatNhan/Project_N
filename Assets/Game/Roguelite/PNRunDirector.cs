@@ -195,7 +195,7 @@ public sealed class PNRunDirector : IDisposable
     // ---- room change ----
     private void ChangeRoom(PNRoomDefinition room)
     {
-        nextRoom = room; phaseStarted = Time.realtimeSinceStartupAsDouble;
+        nextRoom = room; phaseStarted = PNAwakeClock.Now;
         // PL9: the room's world gets a seed of this run (run seed, floor, room), so its scatter steps differ between runs and repeat when a saved run is continued.
         ulong roomSeed = PNGridRandom.Mix(State.Random.Seed ^ PNGridRandom.Fnv(room.Id.ToString()) ^ PNGridRandom.Mix((ulong)(State.Floor + 1) * 0x9E3779B97F4A7C15UL));
         destination = game.Worlds.Create(room.World, Guid.Empty, 1, PNRunFeatures.Of(Definition).Ids, roomSeed);
@@ -231,7 +231,7 @@ public sealed class PNRunDirector : IDisposable
     {
         if (destination.State == EveWorldState.Failed || destination.State == EveWorldState.Unloading || destination.State == EveWorldState.Disposed)
         { Fail("The map world of room " + nextRoom.Id + " did not load: " + (destination.Failure?.Message ?? destination.State.ToString())); return; }
-        if (Time.realtimeSinceStartupAsDouble - phaseStarted > RoomDeadlineSeconds) { Fail("The map world of room " + nextRoom.Id + " took too long to load."); return; }
+        if (PNAwakeClock.Now - phaseStarted > RoomDeadlineSeconds) { Fail("The map world of room " + nextRoom.Id + " took too long to load."); return; }
         if (!destination.CanExecute) return;
         var slot = game.Worlds.Get(destination).Slots.FirstOrDefault(x => x.Roots.Any(r => r != null && r.GetComponentsInChildren<PNPlayerSpawnPoint>(true).Any(p => p.SpawnEntry == "player")));
         if (slot == null) { Fail("The map of room " + nextRoom.Id + " has no \"player\" spawn point."); return; }
@@ -239,7 +239,7 @@ public sealed class PNRunDirector : IDisposable
         if (players.Length == 0) { Fail("No player is left to move into room " + nextRoom.Id + "."); return; }
         var characters = players.ToDictionary(x => x.LoadContext.Identity.OwnerId, x => (State.TryGetPlayer(x.LoadContext.Identity.OwnerId, out var known) ? known.Character : CharacterOf(x)).ToString());
         receipt = game.Transfers.Request(new PNWorldTransferRequest(Guid.NewGuid(), players, destination, slot.Id, "player", PlayerRole, characters: characters, stateProviders: new[] { PNRunActorStateProvider.Id }));
-        phaseStarted = Time.realtimeSinceStartupAsDouble; Phase = PNRunPhase.Transferring; Raise();
+        phaseStarted = PNAwakeClock.Now; Phase = PNRunPhase.Transferring; Raise();
     }
 
     private void WaitForTransfer()

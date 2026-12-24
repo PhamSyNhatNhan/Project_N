@@ -53,7 +53,7 @@ namespace ProjectN.Coop
             if(!NetworkServer.active||!IsPlaying||candidate?.Loader?.IsReady!=true||candidate.Loader.LoadContext.Identity.World!=request.World)throw new InvalidOperationException("Restored host candidate required.");
             var identity=candidate.Loader.LoadContext.Identity;
             var metadata=new PNActorMetadata{HostSession=subscribedSession.SessionId,World=identity.World.InstanceId,WorldIncarnation=identity.World.Incarnation,MembershipRevision=identity.MembershipRevision,ContentSlot=request.ContentSlot,Template=request.Template,SpawnEntry=request.SpawnEntry,Position=request.Position,Owner=identity.OwnerId,Entity=identity.Id.Value,Generation=identity.Generation,Character=request.Character,SceneKey=request.SceneKey,EntityKey=request.EntityKey};
-            var binding=new Binding{Candidate=candidate,Metadata=metadata,Token=checked(++nextToken),AwaitingAt=Time.realtimeSinceStartupAsDouble,WorldLease=identity.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
+            var binding=new Binding{Candidate=candidate,Metadata=metadata,Token=checked(++nextToken),AwaitingAt=PNAwakeClock.Now,WorldLease=identity.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
             try{ConfigureMove(binding,candidate.Loader);PublishMove(binding);awaitingSpawn.Add(binding);}catch{CleanupBinding(binding);throw;}
         }
         private Binding TransferBinding(PNWorldTransferContext context)
@@ -106,7 +106,7 @@ namespace ProjectN.Coop
             metadata.World=identity.World.InstanceId;metadata.WorldIncarnation=identity.World.Incarnation;metadata.MembershipRevision=identity.MembershipRevision;
             metadata.ContentSlot=context.Target.ContentSlot;metadata.SpawnEntry=context.Target.SpawnEntry;metadata.Template=context.Target.Template;
             metadata.SceneKey=context.Target.SceneKey;metadata.EntityKey=context.Target.EntityKey;metadata.Position=context.Target.Position;
-            var binding=new Binding{Candidate=context.Replacement?context.ReplacementCandidate:previous.Candidate,Metadata=metadata,Token=checked(++nextToken),OwnerConnection=previous.OwnerConnection,AwaitingAt=Time.realtimeSinceStartupAsDouble,WorldLease=identity.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
+            var binding=new Binding{Candidate=context.Replacement?context.ReplacementCandidate:previous.Candidate,Metadata=metadata,Token=checked(++nextToken),OwnerConnection=previous.OwnerConnection,AwaitingAt=PNAwakeClock.Now,WorldLease=identity.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
             ConfigureMove(binding,context.Actor);PublishMove(binding);awaitingSpawn.Add(binding);
             Factory.Published(context.Actor);
         }

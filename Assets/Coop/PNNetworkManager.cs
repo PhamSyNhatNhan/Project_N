@@ -108,7 +108,7 @@ namespace ProjectN.Coop
                 foreach(var binding in awaitingSpawn.ToArray())
                 {
                     if(binding.Candidate?.Loader==null||!binding.Candidate.Loader.IsReady||binding.Shell!=null||!WorldCanPublish(binding))continue;
-                    if(Time.realtimeSinceStartupAsDouble-binding.AwaitingAt>Scheduler.TimeoutMilliseconds/1000d)throw new TimeoutException("Initial Stat capture timed out.");
+                    if(PNAwakeClock.Now-binding.AwaitingAt>Scheduler.TimeoutMilliseconds/1000d)throw new TimeoutException("Initial Stat capture timed out.");
                     var stat=binding.Candidate.Loader.GetComponent<PNStatReplication>();if(stat!=null&&!stat.CanCaptureReplication){var buffs=binding.Candidate.Loader.GetComponent<PNBuffManager>();if(buffs!=null&&buffs.StateCaptureFaulted)throw new InvalidOperationException("Initial Stat mutation source failed.");continue;}
                     var root=CreateShell<PNActorShell>("Actor "+binding.Metadata.Entity);binding.Shell=root.GetComponent<PNActorShell>();binding.Shell.Metadata=binding.Metadata;
                     HookStat(binding);HookBuff(binding);binding.Shell.HasBuff=binding.Buffs.Component!=null;binding.Shell.HasMove=binding.Movement.Component!=null;CaptureStat(binding);
@@ -261,7 +261,7 @@ namespace ProjectN.Coop
             if(request.World==null||request.WorldIncarnation!=request.World.Incarnation)throw new InvalidOperationException("Enrollment requires explicit current world membership.");
             var metadata=new PNActorMetadata {World=request.World.InstanceId,WorldIncarnation=request.World.Incarnation,MembershipRevision=1,ContentSlot=request.ContentSlot,SpawnEntry=request.SpawnEntry,Template=request.Template,Position=request.Position,HostSession=EveRegistrySession.Context.SessionId,Owner=request.Owner,Character=request.Character,SceneKey=request.SceneKey,EntityKey=request.EntityKey,Generation=1,Scale=(float)request.Scale};
             metadata.Entity=EveRegistrySession.Context.Entities.AllocateHostId().Value;
-            var binding=new Binding {Metadata=metadata,Token=checked(++nextToken),OwnerConnection=owner,AwaitingAt=Time.realtimeSinceStartupAsDouble,WorldLease=request.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
+            var binding=new Binding {Metadata=metadata,Token=checked(++nextToken),OwnerConnection=owner,AwaitingAt=PNAwakeClock.Now,WorldLease=request.World.AcquireLease("replication binding",EveWorldLeaseKind.Resident)};
             awaitingSpawn.Add(binding);
             binding.Candidate=PNEntitySpawner.Enqueue(Scheduler,Factory,request,loader=>
             {
@@ -418,6 +418,12 @@ namespace ProjectN.Coop
         private uint heartbeatSequence;
         private bool paused,clientInputReady=false;
         private double hostInterrupted=-1;
+        // EN: The host's machine put the game in the background. With a guest in the room the others stand waiting, so the mode's grace ends the room. With no guest nobody waits and no peer
+        //     has to agree on the state: the room stays however long the absence is (user decision 2026-12-24; on a phone a call is already longer than the grace). Judged when the absence starts.
+        // VI: Máy chủ phòng đưa game xuống nền. Có khách thì người khác phải đứng chờ, nên hết thời gian chờ của mode là đóng phòng. Không có khách thì không ai chờ: giữ phòng, không giới hạn. Xét lúc bắt đầu rời.
+        private bool hostInterruptedGuests;
+        private static bool HasGuests=>NetworkServer.connections.Values.Any(x=>x.authenticationData is PNPeer peer&&peer.Owner>0);
+        private bool HostGraceExpired(double now)=>hostInterruptedGuests&&now-hostInterrupted>=GraceLimit;
         private uint lastResponseSequence;
         private uint clientResumeFloor;
         private PNResume? pendingFinalResume;
@@ -461,13 +467,14 @@ namespace ProjectN.Coop
                 if(EveRegistrySession.IsReady&&EveRegistrySession.Context.Cleanup.Scheduler.QuarantineCount>0&&(Worlds==null||Scheduler.HasUnscopedResidents)){LastFailure="Authoritative cleanup quarantined; session consistency cannot be established.";StopHost();return;}
                 if(value)
                 {
-                    if(hostInterrupted<0)hostInterrupted=now;
+                    if(hostInterrupted<0){hostInterrupted=now;hostInterruptedGuests=HasGuests;}
                     foreach(var binding in bindings.Values)SetInput(binding,false);
                     foreach(var conn in NetworkServer.connections.Values)if(conn.authenticationData is PNPeer peer&&peer.Owner>0)Interrupt(peer);
                 }
                 else if(hostInterrupted>=0)
                 {
-                    if(now-hostInterrupted>=GraceLimit||!EveRegistrySession.IsReady||!EveRegistrySession.Context.IsActive||!AdaptersSettled()||bindings.Values.Any(x=>x.Candidate.Loader==null||!x.Candidate.Loader.IsReady))
+                    // Without guests an actor that was still being built when the game was left goes on being built, as in ordinary play.
+                    if(HostGraceExpired(now)||!EveRegistrySession.IsReady||!EveRegistrySession.Context.IsActive||hostInterruptedGuests&&(!AdaptersSettled()||bindings.Values.Any(x=>x.Candidate.Loader==null||!x.Candidate.Loader.IsReady)))
                     {LastFailure="Host cannot safely continue after interruption.";StopHost();return;}
                     hostInterrupted=-1;foreach(var binding in bindings.Values.Where(x=>x.Metadata.Owner==0))SetInput(binding,true);
                 }
@@ -589,7 +596,7 @@ namespace ProjectN.Coop
             if(!NetworkServer.active&&NetworkClient.active&&(NetworkClient.connection==null||!NetworkClient.connection.isAuthenticated)&&now-clientStartedAt>=Profile.AdmissionSeconds){LastFailure="Admission timeout.";StopClient();return;}
             if(NetworkServer.active)
             {
-                if(hostInterrupted>=0&&now-hostInterrupted>=GraceLimit){LastFailure="Host interruption grace expired.";StopHost();return;}
+                if(hostInterrupted>=0&&HostGraceExpired(now)){LastFailure="Host interruption grace expired.";StopHost();return;}
                 foreach(var conn in NetworkServer.connections.Values.ToArray())
                 {
                     if(!(conn.authenticationData is PNPeer peer)||peer.Owner==0)continue;

@@ -148,10 +148,10 @@ public sealed class PNGameFlow : MonoBehaviour
         string failure = null;
         var load = LoadScene(path);
         while (true) { bool more; try { more = load.MoveNext(); } catch (Exception error) { failure = error.Message; break; } if (!more) break; yield return load.Current; }
-        double until = Time.realtimeSinceStartupAsDouble + RunTimeout;
+        double until = PNAwakeClock.Now + RunTimeout;
         while (failure == null && !(EveRegistrySession.IsReady && PNLocalWorldContext.Current?.World != null))
         {
-            if (Time.realtimeSinceStartupAsDouble > until) failure = "The scene's play did not become ready.";
+            if (PNAwakeClock.Now > until) failure = "The scene's play did not become ready.";
             else yield return null;
         }
         if (failure != null) { Debug.LogWarning("Boot scene failed: " + failure); yield return Return(null,"project_n:error.boot_failed"); yield break; }
@@ -231,8 +231,8 @@ public sealed class PNGameFlow : MonoBehaviour
         expectSession = false;
         PNGameBootstrap.LobbyDriver?.StopDiscovery();
         PNGameBootstrap.End();
-        double until = Time.realtimeSinceStartupAsDouble + SessionEndTimeout;
-        while (Time.realtimeSinceStartupAsDouble < until)
+        double until = PNAwakeClock.Now + SessionEndTimeout;
+        while (PNAwakeClock.Now < until)
         {
             var state = EveRegistrySession.State;
             bool sessionDone = state != EveSessionState.Starting && state != EveSessionState.Ready && state != EveSessionState.Stopping;
@@ -270,10 +270,10 @@ public sealed class PNGameFlow : MonoBehaviour
             }
             catch (Exception error) { failure = error.Message; }
         }
-        double until = Time.realtimeSinceStartupAsDouble + ConnectTimeout;
+        double until = PNAwakeClock.Now + ConnectTimeout;
         while (failure == null && !(EveRegistrySession.IsReady && PNLocalWorldContext.Current?.World != null && (mode == PNFlowMode.Offline || PNGameBootstrap.IsPlaying)))
         {
-            if (Time.realtimeSinceStartupAsDouble > until) failure = LobbyFailure() ?? "Không kết nối được tới phòng.";
+            if (PNAwakeClock.Now > until) failure = LobbyFailure() ?? "Không kết nối được tới phòng.";
             else if (mode != PNFlowMode.Offline && !PNGameBootstrap.IsRoomOpen) failure = LobbyFailure() ?? "Phòng không khả dụng.";
             else yield return null;
         }
@@ -285,8 +285,8 @@ public sealed class PNGameFlow : MonoBehaviour
         expectSession = true; Raise();
         if (!solo) yield break;
         // The player is built a moment after the session is ready; the run takes it along, so wait for it.
-        double waitUntil = Time.realtimeSinceStartupAsDouble + ConnectTimeout;
-        while (Time.realtimeSinceStartupAsDouble < waitUntil && !(EveRegistrySession.IsReady && PNLocalWorldContext.Current?.Actor?.IsReady == true)) yield return null;
+        double waitUntil = PNAwakeClock.Now + ConnectTimeout;
+        while (PNAwakeClock.Now < waitUntil && !(EveRegistrySession.IsReady && PNLocalWorldContext.Current?.Actor?.IsReady == true)) yield return null;
         yield return BeginRun();
         coverHold = false; EndLoading(); Raise();
     }
@@ -306,10 +306,10 @@ public sealed class PNGameFlow : MonoBehaviour
             try { PNGameBootstrap.Begin(new PNPlayConfig(EveSessionRole.Offline, "hall", "localhost", network, preparation, true)); }
             catch (Exception error) { failure = error.Message; }
         }
-        double until = Time.realtimeSinceStartupAsDouble + RunTimeout;
+        double until = PNAwakeClock.Now + RunTimeout;
         while (failure == null && !(EveRegistrySession.IsReady && PNLocalWorldContext.Current?.World != null))
         {
-            if (Time.realtimeSinceStartupAsDouble > until) failure = "Hall did not start.";
+            if (PNAwakeClock.Now > until) failure = "Hall did not start.";
             else yield return null;
         }
         EndLoading(); CurrentMode = PNFlowMode.Offline;
@@ -333,11 +333,11 @@ public sealed class PNGameFlow : MonoBehaviour
             if (!begun) failure = reason;
         }
         catch (Exception error) { failure = error.Message; }
-        double until = Time.realtimeSinceStartupAsDouble + RunTimeout;
+        double until = PNAwakeClock.Now + RunTimeout;
         while (failure == null && runs.Phase != PNRunPhase.Playing)
         {
             if (runs.Phase == PNRunPhase.Ended || runs.Phase == PNRunPhase.None) failure = runs.Error ?? "The run ended before it started.";
-            else if (Time.realtimeSinceStartupAsDouble > until) failure = "Chuyển sang run quá lâu.";
+            else if (PNAwakeClock.Now > until) failure = "Chuyển sang run quá lâu.";
             else yield return null;
         }
         if (failure == null) { try { driver?.MarkRunStarted(); } catch (Exception error) { failure = error.Message; } }

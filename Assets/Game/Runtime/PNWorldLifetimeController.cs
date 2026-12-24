@@ -116,12 +116,12 @@ public sealed partial class PNWorldLifetimeController : IDisposable
     private void Require(EveWorldContext world)
     {if(!session.HasAuthority||!session.IsActive||!ReferenceEquals(world?.Session,session)||world.State!=EveWorldState.Ready&&world.State!=EveWorldState.Paused||active.ContainsKey(world.InstanceId))throw new InvalidOperationException("Current authority world required.");}
     private Work New(EveWorldContext world,PNWorldLifetimeState state)
-    {var work=new Work{Receipt=new PNWorldLifetimeOperation{World=world,State=state},StartedAt=Time.realtimeSinceStartupAsDouble};active.Add(world.InstanceId,work);return work;}
+    {var work=new Work{Receipt=new PNWorldLifetimeOperation{World=world,State=state},StartedAt=PNAwakeClock.Now};active.Add(world.InstanceId,work);return work;}
     private bool SafeStep(Work work)
     {try{if(work.Receipt.CleanupPending)return TryFailureCleanup(work);return Step(work);}catch(Exception error){Fail(work,error);return !work.Receipt.CleanupPending;}}
     private bool Step(Work work)
     {
-        var world=work.Receipt.World;if(Time.realtimeSinceStartupAsDouble-work.StartedAt>60)throw new TimeoutException("World state transition deadline exceeded.");
+        var world=work.Receipt.World;if(PNAwakeClock.Now-work.StartedAt>60)throw new TimeoutException("World state transition deadline exceeded.");
         var policy=session.Registry.Get<PNWorldDefinition>().Get(world.DefinitionId).Policy;
         if(work.Receipt.State==PNWorldLifetimeState.Capturing)
         {

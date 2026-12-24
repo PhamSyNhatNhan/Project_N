@@ -114,7 +114,7 @@ public sealed class PNWorldRuntime : IPNWorldRuntime,IPNWorldPopulation
         var features=Compose(selected,creator,supplied);
         var world=subscription==0?session.Worlds.Create(id,incarnation,selected.Id,selected.ContentHash):session.Worlds.CreateReplica(instance,incarnation,selected.Id,selected.ContentHash,subscription);
         RememberCreator(world.InstanceId,creator);
-        var entry=new Entry{Build=new PNWorldBuildContext(world,default,features),Started=Time.realtimeSinceStartupAsDouble,DeferReady=deferReady,MakeDefault=makeDefault};entries.Add(world.InstanceId,entry);
+        var entry=new Entry{Build=new PNWorldBuildContext(world,default,features),Started=PNAwakeClock.Now,DeferReady=deferReady,MakeDefault=makeDefault};entries.Add(world.InstanceId,entry);
         try
         {
             var owner=CreateOwner(world);
@@ -143,7 +143,7 @@ public sealed class PNWorldRuntime : IPNWorldRuntime,IPNWorldPopulation
     {
         var world=entry.Build.World;
         if(entry.Closing||!entry.Build.IsCurrent){DisposeLoad(entry);return true;}
-        if(Time.realtimeSinceStartupAsDouble-entry.Started>60)throw new TimeoutException("World load exceeded transition deadline.");
+        if(PNAwakeClock.Now-entry.Started>60)throw new TimeoutException("World load exceeded transition deadline.");
         if(entry.Load==null)
         {
             if(activeLoads>=2)return false;

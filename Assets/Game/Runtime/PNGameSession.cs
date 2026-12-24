@@ -58,7 +58,8 @@ public sealed class PNGameSession : MonoBehaviour
         service.Session=session;
         if(session.Role==EveSessionRole.Offline)PNTimeService.Attach(session,new PNLocalTimeline(session.SessionId,()=>Time.unscaledTimeAsDouble));
         service.WorldAssets=(runtime as EveGameRuntime)?.WorldAssets;service.WorldAssets?.BindSession(session);
-        service.Scheduler=new EveEntityPreparationScheduler(session,PNGameBootstrap.Config.Preparation);
+        // An actor may take so long to be built while the game runs: the time a phone kept the game frozen does not count.
+        service.Scheduler=new EveEntityPreparationScheduler(session,PNGameBootstrap.Config.Preparation,()=>PNAwakeClock.Now*1000d);
         service.Worlds=new PNWorldRuntime(session,service.Scheduler);
         // A client is given each world's features by the host; the host and an offline player work them out, the mode's first.
         if(session.Role!=EveSessionRole.Client)service.Worlds.ModeFeatureSource=()=>PNModeDefinition.Select(session.Registry,PNGameBootstrap.ModeId,PNGameBootstrap.Config.Network).Features;
