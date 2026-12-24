@@ -64,6 +64,11 @@ public static class PNSettingsEditorChecks
             int grounds=0;Action onGround=()=>grounds++;PNSettingsService.GroundDetailChanged+=onGround;
             Check(PNSettingsService.Apply(PNSettingsService.Current.WithGroundDetail(PNGroundDetail.High))&&grounds==0&&PNSettingsService.GroundPixelsPerMetre==64,"choosing the device's own level rebakes nothing");
             Check(PNSettingsService.Apply(PNSettingsService.Current.WithGroundDetail(PNGroundDetail.Low))&&grounds==1&&PNSettingsService.GroundPixelsPerMetre==16&&new PNSettingsStore(dir).Load().Value.GroundDetail==PNGroundDetail.Low,"a lower level is stored and announced once");
+            // Memory for pictures: the same event, only when what this machine keeps changes.
+            var own=PNPictureBudget.OwnHere;Check(PNSettingsService.Apply(PNSettingsService.Current.WithPictureMemory(own))&&grounds==1&&PNSettingsService.PictureBudget.Megabytes==PNPictureBudget.Here(PNPictureMemory.Device).Megabytes,"choosing the machine's own memory rebuilds nothing ("+own+")");
+            var other=own==PNPictureMemory.Low?PNPictureMemory.Medium:PNPictureMemory.Low;
+            Check(PNSettingsService.Apply(PNSettingsService.Current.WithPictureMemory(other))&&grounds==2&&PNSettingsService.PictureBudget.Megabytes==PNPictureBudget.Here(other).Megabytes&&PNPictureBudget.Here(other).Megabytes!=PNPictureBudget.Here(own).Megabytes&&new PNSettingsStore(dir).Load().Value.PictureMemory==other,"another level is stored, in force and announced once ("+PNPictureBudget.Here(other).Megabytes+" MB)");
+            Check(PNSettingsService.Apply(PNSettingsService.Current.WithRenderScale(70))&&grounds==2&&(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset==null||UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.renderScale==1),"a render scale leaves the pictures alone and is not applied off a phone");
             PNSettingsService.GroundDetailChanged-=onGround;
             // Window size and mode: tried first, stored only when confirmed.
             Check(PNSettingsService.Apply(PNSettingsService.Current.WithScreenSize(1280,720).WithFrameRate(60))&&PNSettingsService.DisplayPending,"a new window size waits for confirmation");

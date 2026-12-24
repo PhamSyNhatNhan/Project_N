@@ -3,10 +3,10 @@ using System.Collections;
 using EveEngine;
 using UnityEngine;
 
-// EN: Applies a changed ground sharpness to the grid worlds that are loaded. The Settings Save raises PNSettingsService.GroundDetailChanged (only allowed in the Title or the Hall): every view lets its
+// EN: Applies a changed ground sharpness, or a changed memory for pictures, to the grid worlds that are loaded. The Settings Save raises PNSettingsService.GroundDetailChanged (only allowed in the Title or the Hall): every view lets its
 //     pictures and baker go, the shared looks are rebuilt at the new picture size in steps (the placeable pictures too, PL4b), and each view bakes its ring again. It happens behind the opaque Settings screen, so there is no loading cover.
 //     With no grid world loaded there is nothing to do: the next one loads at the new size. Machine-local presentation: nothing is sent, mods are not involved.
-// VI: Đổi độ nét nền thì các thế giới ô đang mở vẽ lại nền: nhả ảnh, dựng lại ảnh vật liệu theo bước, rồi nướng lại.
+// VI: Đổi độ nét nền hay bộ nhớ ảnh thì các thế giới ô đang mở vẽ lại nền: nhả ảnh, dựng lại ảnh vật liệu theo bước, rồi nướng lại.
 public sealed class PNGroundDetailApply : MonoBehaviour
 {
     private static PNGroundDetailApply running;
@@ -37,7 +37,7 @@ public sealed class PNGroundDetailApply : MonoBehaviour
         {
             if (view == null) continue;
             var focus = view.LastFocus;
-            view.Resume(density);
+            view.MemoryBudget = PNSettingsService.PictureBudget.GroundBytes; view.Resume(density);
             var prepare = view.Prepare(focus);
             while (view != null && prepare.MoveNext()) yield return null;
         }

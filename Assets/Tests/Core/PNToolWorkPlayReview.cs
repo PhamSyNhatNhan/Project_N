@@ -15,7 +15,7 @@ using MouseButton = UnityEngine.InputSystem.LowLevel.MouseButton;
 
 // EN: Working placed things with a held tool on the real path (Docs/ToolWorkPlan.md TW2), in Play Mode of the main Editor: a host goes from the Hall to the flat sandbox world, holds the sample tools in its
 //     bag and clicks with a simulated mouse, so the aim, the skill, the host's checks, the guard, the loot and the reasons on screen all run as they do for a person. Start: scene PNTitle in Play Mode with the
-//     trigger file `.utmp/ToolWorkTrigger.txt` (line 1 = output directory), then PNGameFlow.StartBoot(Hall); read `result.txt` and the PNG files. Saves nothing (its profile lies in the output directory).
+//     trigger file `.utmp/ToolWorkTrigger.txt` (line 1 = output directory); read `result.txt` and the PNG files. Saves nothing (its profile lies in the output directory).
 // VI: Kiểm việc vung công cụ trên đường chạy thật trong Play Mode: chủ phòng vào sandbox phẳng, cầm công cụ mẫu và bấm chuột giả lập.
 public sealed class PNToolWorkPlayReview : MonoBehaviour
 {
@@ -24,7 +24,6 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
     private int passes, fails;
     private readonly List<string> log = new List<string>(), errors = new List<string>();
     private Keyboard keyboard; private Mouse mouse; private Gamepad pad; private Touchscreen screen; private Vector2 pointer;
-    private readonly List<InputDevice> silenced = new List<InputDevice>();
     private InputSettings.BackgroundBehavior background; private InputSettings.EditorInputBehaviorInPlayMode editorInput;
     private PNUiRuntime ui;
     private EveWorldContext grid; private PNGridWorldController controller; private EveEntityLoader body; private PNContainerService containers; private PNContainerKey bagKey;
@@ -70,7 +69,7 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
         InputSystem.settings.backgroundBehavior = background; InputSystem.settings.editorInputBehaviorInPlayMode = editorInput;
         if (ui != null) ui.ShowMobileControls = false; if (pad != null) InputSystem.RemoveDevice(pad); if (screen != null) InputSystem.RemoveDevice(screen); pad = null; screen = null;
         if (keyboard != null) InputSystem.RemoveDevice(keyboard); if (mouse != null) InputSystem.RemoveDevice(mouse); keyboard = null; mouse = null;
-        foreach (var device in silenced) if (device.added) InputSystem.EnableDevice(device); silenced.Clear();
+        PNReviewInput.Restore();
     }
     private void OnDestroy() => Restore();
 
@@ -103,13 +102,16 @@ public sealed class PNToolWorkPlayReview : MonoBehaviour
 
     private IEnumerator Run()
     {
-        yield return Wait("hall", () => PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
+        // From the title the Hall has to be asked for: until something boots, the flow calls the title "Hall" too.
+        bool Title() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "PNTitle";
+        if (Application.isEditor && Title()) { yield return new WaitForSecondsRealtime(1f); PNGameFlow.StartBoot(PNBootTarget.Hall); }
+        yield return Wait("hall", () => !Title() && PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
         PNGameFlow.StartRoguelite(PNFlowMode.Host);
         PNNetworkManager manager = null;
         yield return Wait("lobby", () => PNGameFlow.Phase == PNFlowPhase.Lobby && !PNGameFlow.Busy && EveRegistrySession.IsReady && (manager = NetworkManager.singleton as PNNetworkManager) != null && manager.IsPlaying, 120);
         ui = FindAnyObjectByType<PNUiRuntime>();
         if (ui == null || manager == null) { Verdict("the host is up", false); yield break; }
-        foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) { InputSystem.DisableDevice(device); silenced.Add(device); }
+        PNReviewInput.Silence();
         keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>(); keyboard.MakeCurrent(); mouse.MakeCurrent();
 
         grid = manager.Worlds.Create(PNGridIds.SandboxTestFlat);

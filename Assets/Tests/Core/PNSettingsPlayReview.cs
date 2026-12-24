@@ -41,8 +41,8 @@ public sealed class PNSettingsPlayReview : MonoBehaviour
         Check(root.Q("pn-settings-ground-detail-trigger").enabledSelf&&root.Q("pn-settings-resolution-trigger")!=null&&root.Q("pn-settings-window-mode-trigger")!=null,"ground sharpness, resolution and window rows present");
         Check(Disk().GroundDetail==PNGroundDetail.Device&&Disk().ScreenWidth==0&&Disk().WindowMode==PNWindowMode.Default,"nothing chosen yet");
         Press(root,"pn-settings-ground-detail-trigger");yield return new WaitForSecondsRealtime(.4f);yield return Shot("ground_dropdown");
-        Check(new[]{"high","medium","low"}.All(id=>root.Q("pn-settings-ground-detail-option-"+id)!=null),"ground sharpness offers three levels");
-        Press(root,"pn-settings-ground-detail-option-high");yield return new WaitForSecondsRealtime(.25f);Check(!root.Q<Button>("pn-settings-save").enabledSelf,"picking the level already shown is no change");
+        Check(new[]{"device","high","medium","low"}.All(id=>root.Q("pn-settings-ground-detail-option-"+id)!=null),"ground sharpness offers three levels and the machine's own");
+        Press(root,"pn-settings-ground-detail-option-device");yield return new WaitForSecondsRealtime(.25f);Check(!root.Q<Button>("pn-settings-save").enabledSelf,"picking the level already shown is no change");
         yield return Pick(root,"ground-detail","medium");yield return SaveSettings(root);
         Check(Disk().GroundDetail==PNGroundDetail.Medium&&PNSettingsService.GroundPixelsPerMetre==32&&!PNSettingsService.DisplayPending&&!Asking(root),"ground sharpness is stored on Save without a question");
         int width=Screen.width,height=Screen.height;trace.Add("window at start "+width+"x"+height+" "+Screen.fullScreenMode);

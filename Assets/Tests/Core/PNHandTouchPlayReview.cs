@@ -14,7 +14,7 @@ using Phase = UnityEngine.InputSystem.TouchPhase;
 
 // EN: The sandbox on a phone, with simulated fingers on the real path (Docs/SandboxControlsPlan.md SC3): a host goes from the Hall to the flat sandbox world and uses every kind of thing by its buttons (tap,
 //     pull) and by touching the scene, walks at the same time, changes its mind. It cannot say how the controls FEEL: speeds, places and sizes are settled by hand on a phone.
-//     Start: the Editor in Play Mode from PNTitle with the trigger file `.utmp/HandTouchTrigger.txt` (line 1 = output directory), then PNGameFlow.StartBoot(Hall); or a development Player with
+//     Start: the Editor in Play Mode from PNTitle with the trigger file `.utmp/HandTouchTrigger.txt` (line 1 = output directory); or a development Player with
 //     `--pn-hand-touch-review=<dir> --pn-auto-start=hall --pn-content-test`. Read `result.txt` and the PNG files. Saves nothing (its profile lies in the output directory).
 //     With `--pn-hand-touch-play` as well it only stocks the bag and sets up things to work on and to strike (dummies that do not fight back), then leaves the sandbox to a real hand: this is how the feel is judged on a phone.
 // VI: Sandbox trên điện thoại, kiểm bằng ngón tay giả lập trên đường chạy thật: từng món bằng nút (chạm, kéo) và bằng chạm thẳng, vừa đi vừa chạm, đổi ý giữa chừng. Không nói được cảm giác tay.
@@ -27,7 +27,6 @@ public sealed class PNHandTouchPlayReview : MonoBehaviour
     private int passes, fails;
     private readonly List<string> log = new List<string>(), errors = new List<string>();
     private Touchscreen screen;
-    private readonly List<InputDevice> silenced = new List<InputDevice>();
     private InputSettings.BackgroundBehavior background;
 #if UNITY_EDITOR
     private InputSettings.EditorInputBehaviorInPlayMode editorInput;
@@ -85,7 +84,7 @@ public sealed class PNHandTouchPlayReview : MonoBehaviour
         InputSystem.settings.editorInputBehaviorInPlayMode = editorInput;
 #endif
         if (ui != null) ui.ShowMobileControls = false; if (screen != null) InputSystem.RemoveDevice(screen); screen = null;
-        foreach (var device in silenced) if (device.added) InputSystem.EnableDevice(device); silenced.Clear();
+        if (!Play) PNReviewInput.Restore();
     }
     private void OnDestroy() => Restore();
 
@@ -144,12 +143,16 @@ public sealed class PNHandTouchPlayReview : MonoBehaviour
 
     private IEnumerator Run()
     {
-        yield return Wait("hall", () => PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
+        // From the title the Hall has to be asked for: until something boots, the flow calls the title "Hall" too.
+        bool Title() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "PNTitle";
+        if (Application.isEditor && Title()) { yield return new WaitForSecondsRealtime(1f); PNGameFlow.StartBoot(PNBootTarget.Hall); }
+        yield return Wait("hall", () => !Title() && PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
         PNGameFlow.StartRoguelite(PNFlowMode.Host); PNNetworkManager manager = null;
         yield return Wait("lobby", () => PNGameFlow.Phase == PNFlowPhase.Lobby && !PNGameFlow.Busy && EveRegistrySession.IsReady && (manager = NetworkManager.singleton as PNNetworkManager) != null && manager.IsPlaying, 120);
         ui = FindAnyObjectByType<PNUiRuntime>(); if (ui == null || manager == null) { Verdict("the host is up", false); yield break; }
-        if (!Play) foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) { InputSystem.DisableDevice(device); silenced.Add(device); }
-        ui.ShowMobileControls = true; if (!Play) screen = InputSystem.AddDevice<Touchscreen>("PNHandTouch"); yield return Seconds(1f);
+        if (!Play) PNReviewInput.Silence();
+        ui.ShowMobileControls = true; if (!Play) screen = InputSystem.AddDevice<Touchscreen>("PNHandTouch");
+        yield return Wait("the phone's buttons", () => Buttons.Length > 0, 10); yield return Seconds(1f);
         Verdict("a roguelite body keeps its five buttons and half the screen to walk", Buttons == "attack,skill,ulti,dash,burst" && FullZone && !Shown("mobile-scene"), Buttons);
 
         grid = manager.Worlds.Create(PNGridIds.SandboxTestFlat); yield return Wait("grid", () => grid.State == EveWorldState.Ready, 60);

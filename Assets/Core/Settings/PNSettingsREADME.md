@@ -1,6 +1,6 @@
 # Machine settings
 
-`PNUserSettings` / `PNSettingsStore` own schema 9 for the local machine. The game
+`PNUserSettings` / `PNSettingsStore` own schema 10 for the local machine. The game
 owner is `Assets/Game/Runtime/PNSettingsService.cs`; UI and Localization do not
 write their own files. Storage is JSON, with no authored ScriptableObject asset.
 
@@ -78,7 +78,7 @@ It independently hides the five PC keycaps; icons and press/hold feedback remain
 `SetShowPcBindingLabels` uses the same writer/store. Every With* method preserves it;
 read of an older schema never writes, explicit save upgrades to5. Its appearance in
 schemas1–4 is unknown and protects the file, as do newer schema versions.
-Settings now groups General, Combat and Interface vertically, at most two columns
+Settings groups General, Graphics, Combat and Interface vertically, at most two columns
 inside each section, labels left and dropdowns right. Headers have a soft underline;
 section dividers have a centred star. No heading constellation or scrollbar bling.
 Scroll thumbs appear at alpha.5 on scroll, fade150ms after600ms idle. All view content
@@ -102,9 +102,9 @@ The exit animation of the view: the corner buttons and the rows/headings leave i
 
 Machine-local presentation: nothing is sent over the network, no content and no mod is involved. Schemas 1-7 read as `device` / `default` / `default`; the fields in an older file protect it as unknown.
 
-- `groundDetail`: `device` (nothing chosen: PC high, phone low) | `high` | `medium` | `low` = 64 / 32 / 16 px per metre of the baked ground (`PNGroundDetails`). Changes only where the look changes (Title, Hall);
-  `Apply` raises `GroundDetailChanged` when the pixels per metre in force change and `PNGroundDetailApply` bakes the loaded grid worlds again. The picture memory budget stays the device's (160 / 32 MB), so a phone
-  that picks `high` keeps fewer chunks beyond the view, and may exceed the budget with the chunks in view.
+- `groundDetail`: `device` (nothing chosen: PC high, a phone with 8 GB or more medium, one with less low) | `high` | `medium` | `low` = 64 / 32 / 16 px per metre of the baked ground (`PNGroundDetails`).
+  Changes only where the look changes (Title, Hall); `Apply` raises `GroundDetailChanged` when the pixels per metre or the picture memory in force change, and `PNGroundDetailApply` makes the pictures of the
+  loaded grid worlds again. `high` on a phone with little picture memory keeps fewer chunks beyond the view, and may exceed the memory with the chunks in view.
 - `windowMode`: `default` | `fullscreen` | `windowed`; `resolution`: `default` or `WIDTHxHEIGHT` (640x360 .. 16384). `default` / `default` leaves the window as the system or the command line opened it; a stored choice
   is applied at load and overrides the command line. Desktop only (the rows are not shown on a phone, and a phone ignores the fields). Once chosen, the view offers no way back to `default`.
 - A new window size or mode is TRIED, not stored: `Apply` saves everything else, changes the window and sets `DisplayPending`; `ConfirmDisplay` stores it, `RevertDisplay` goes back. The view asks, and reverts on
@@ -115,3 +115,19 @@ Machine-local presentation: nothing is sent over the network, no content and no 
 `touchScene` (bool, default true; schemas 1-8 read as true, the field in an older file protects it as unknown): on a phone, a finger on the scene uses the thing in the hand of a sandbox body
 (`Docs/SandboxControlsPlan.md` 8.2). Off, such a finger only chooses the place and the move zone keeps its full half of the screen. The row "Chạm màn hình để dùng" (`pn-settings-touch-scene`, key
 `project_n:settings.touch_scene`) stands under the auto target and only where the phone's rows stand. Machine-local: no network, no content, no mod access.
+
+## Graphics level, picture memory, the scene's resolution (schema 10, 2026-12-24)
+
+Machine-local presentation again: nothing is sent, no content and no mod is involved. Schemas 1-9 read as `device` / `device`; the fields in an older file protect it as unknown.
+
+- `pictureMemory`: `device` | `low` | `medium` | `high` (`PNPictureMemory`), the memory the pictures of a grid world may take. What a level is on a machine, which one it takes by itself and the most it can
+  bear are `PNPictureBudget`'s (`Own`, `Most`, `Of`): PC 170 / 340 / 680 MB, own by the card, one above it allowed; phone 85 / 170 / 340 MB, more than its own only from 12 GB (Android closes a game that takes
+  too much). A stored level above the most counts as the most. The service sets `PNPictureBudget.Chosen`; ask `PNSettingsService.PictureBudget`. Changes only in the Title and the Hall.
+- `renderScale`: `device` or a percentage `50` .. `100` as text (`PNRenderScales`; the view offers 100 / 85 / 70). Phones only: the scene is drawn in fewer pixels (`UniversalRenderPipeline.asset.renderScale`) and
+  stretched, UI Toolkit draws over it at the full screen, `Screen.width` and touch positions stay as they are. World-space bars and damage numbers belong to the scene and soften with it. It applies anywhere, also in
+  a run. Never write the pipeline asset off a phone: in the Editor that would change the project.
+- The **graphics level** (`PNGraphicsLevels`: automatic, low, medium, high, custom) is NOT stored: it is what `groundDetail`, `pictureMemory` and, on a phone, `renderScale` amount to. `Apply` sets those rows,
+  `Of` reads the level back; anything that is no preset is Custom. Shadow, ink and frame rate are taste and stay out of it. The table is `PNGraphicsLevels.Rows`: a new preset value goes there and nowhere else.
+- The view has a Graphics section: the level, ground, memory (hidden where the machine bears one level only), the scene's resolution (phones), shadow, ink. "Automatic (…)" says what it comes to here.
+- The work a frame spends on pictures (`PNPicturePace`) is not a setting: it follows the card by itself.
+- Player review for a PC and a phone: `-pn-graphics-review=<out> -pn-settings-fixture=<root>` (`PNGraphicsLevelPlayReview`).

@@ -131,7 +131,7 @@ public static class PNPlaceableLooks
     public static bool KeepEverything; public static Camera EyeCamera; public static PNPlaceableLookView EyeView;
     public static bool Everything => KeepEverything || EyeView == null && PNLocalWorldContext.Current == null;
     // A check may load like another machine (PNPictureBudget.Override).
-    private static PNPictureBudget Budget => PNPictureBudget.Current;
+    private static PNPictureBudget Budget => PNSettingsService.PictureBudget;
     private static int PageSize => PageSizeOverride > 0 ? PageSizeOverride : Budget.PageSize;
     private static int MaxPages => MaxPagesOverride > 0 ? MaxPagesOverride : Budget.Pages;
     private static bool LowNow => (DetailOverride > 0 ? DetailOverride : PNSettingsService.GroundPixelsPerMetre) <= PNGroundDetails.LowPixelsPerMetre;
@@ -151,7 +151,7 @@ public static class PNPlaceableLooks
     public static bool Prepare(EveRegistryHub registry, double budgetMs)
     {
         if (registry == null) throw new ArgumentNullException(nameof(registry));
-        if (ReferenceEquals(hub, registry) && Ready && LowNow != Low) Invalidate();   // a sharpness chosen since (Settings while no grid world was loaded)
+        if (ReferenceEquals(hub, registry) && Ready && (LowNow != Low || Tiles != null && (Tiles.PageSize != PageSize || Tiles.MaxPages != MaxPages))) Invalidate();   // a sharpness or memory chosen since (Settings while no grid world was loaded)
         if (!ReferenceEquals(hub, registry))
         {
             Release(); hub = registry; Low = LowNow;

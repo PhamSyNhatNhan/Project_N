@@ -4,7 +4,7 @@ using Newtonsoft.Json.Linq;
 // Machine preferences, independent of profile/world/gameplay content.
 public sealed class PNUserSettings
 {
-    public const int SchemaVersion = 9, MaxBytes = 16384;
+    public const int SchemaVersion = 10, MaxBytes = 16384;
     public static bool ValidFrameRate(int value) => value == 0 || value == 30 || value == 60 || value == 90 || value == 120 || value == 144;
     public string Locale { get; private set; }
     public int TargetFrameRate { get; private set; }
@@ -25,6 +25,9 @@ public sealed class PNUserSettings
     public int ScreenHeight { get; private set; }
     // A finger on the scene uses what is held in the sandbox (schema 9; older files read as on). Off, it only chooses the place.
     public bool TouchScene { get; private set; } = true;
+    // Schema 10 (older files read as: this machine's own memory for pictures, the scene drawn at the full screen).
+    public PNPictureMemory PictureMemory { get; private set; }
+    public int RenderScale { get; private set; }
     public PNUserSettings(string locale = null, int targetFrameRate = 60)
         :this(locale,targetFrameRate,PNMobileStyleDefaults.IconSet,PNMobileStyleDefaults.Palette) { }
     public PNUserSettings(string locale,int targetFrameRate,string mobileIconSet,string mobilePalette,PNTargetMode autoTargetMode=PNTargetMode.Nearest)
@@ -58,6 +61,8 @@ public sealed class PNUserSettings
     public PNUserSettings WithGroundDetail(PNGroundDetail value) => With(c => c.GroundDetail = Known(value));
     public PNUserSettings WithWindowMode(PNWindowMode value) => With(c => c.WindowMode = Known(value));
     public PNUserSettings WithTouchScene(bool value) => With(c => c.TouchScene = value);
+    public PNUserSettings WithPictureMemory(PNPictureMemory value) => With(c => c.PictureMemory = Known(value));
+    public PNUserSettings WithRenderScale(int percent) => With(c => c.RenderScale = PNRenderScales.Valid(percent) ? percent : throw new ArgumentOutOfRangeException(nameof(percent)));
     public PNUserSettings WithScreenSize(int width, int height) => With(c =>
     {
         if (!PNScreenSizes.Valid(width, height)) throw new ArgumentOutOfRangeException(nameof(width));
@@ -68,7 +73,7 @@ public sealed class PNUserSettings
     public string ToJson()
     {
         if (Locale == null) throw new InvalidOperationException("Default locale must be resolved before saving.");
-        return new JObject(new JProperty("schemaVersion", SchemaVersion), new JProperty("locale", Locale), new JProperty("targetFrameRate", TargetFrameRate),new JProperty("mobileIconSet",MobileIconSet),new JProperty("mobilePalette",MobilePalette),new JProperty("autoTargetMode",PNTargetRule.ModeId(AutoTargetMode)),new JProperty("showPcControls",ShowPcControls),new JProperty("showPcBindingLabels",ShowPcBindingLabels),new JProperty("paperShadow",PNPaperShadowModes.Id(PaperShadow)),new JProperty("inkMode",PNInkModes.Id(InkMode)),new JProperty("groundDetail",PNGroundDetails.Id(GroundDetail)),new JProperty("windowMode",PNWindowModes.Id(WindowMode)),new JProperty("resolution",PNScreenSizes.Id(ScreenWidth,ScreenHeight)),new JProperty("touchScene",TouchScene)).ToString();
+        return new JObject(new JProperty("schemaVersion", SchemaVersion), new JProperty("locale", Locale), new JProperty("targetFrameRate", TargetFrameRate),new JProperty("mobileIconSet",MobileIconSet),new JProperty("mobilePalette",MobilePalette),new JProperty("autoTargetMode",PNTargetRule.ModeId(AutoTargetMode)),new JProperty("showPcControls",ShowPcControls),new JProperty("showPcBindingLabels",ShowPcBindingLabels),new JProperty("paperShadow",PNPaperShadowModes.Id(PaperShadow)),new JProperty("inkMode",PNInkModes.Id(InkMode)),new JProperty("groundDetail",PNGroundDetails.Id(GroundDetail)),new JProperty("windowMode",PNWindowModes.Id(WindowMode)),new JProperty("resolution",PNScreenSizes.Id(ScreenWidth,ScreenHeight)),new JProperty("touchScene",TouchScene),new JProperty("pictureMemory",PNPictureMemories.Id(PictureMemory)),new JProperty("renderScale",PNRenderScales.Id(RenderScale))).ToString();
     }
     public static PNUserSettings Parse(string json, out bool unsupported)
     {
@@ -79,7 +84,7 @@ public sealed class PNUserSettings
         if (version > SchemaVersion) { unsupported = true; return null; }
         if (version < 1) throw new FormatException("Invalid settings schema.");
         foreach (var field in root.Properties())
-            if (field.Name != "schemaVersion" && field.Name != "locale" && field.Name != "targetFrameRate" && !(version>=2&&(field.Name=="mobileIconSet"||field.Name=="mobilePalette")) && !(version>=3&&field.Name=="autoTargetMode") && !(version>=4&&field.Name=="showPcControls") && !(version>=5&&field.Name=="showPcBindingLabels") && !(version>=6&&field.Name=="paperShadow") && !(version>=7&&field.Name=="inkMode") && !(version>=8&&(field.Name=="groundDetail"||field.Name=="windowMode"||field.Name=="resolution")) && !(version>=9&&field.Name=="touchScene")) { unsupported = true; return null; }
+            if (field.Name != "schemaVersion" && field.Name != "locale" && field.Name != "targetFrameRate" && !(version>=2&&(field.Name=="mobileIconSet"||field.Name=="mobilePalette")) && !(version>=3&&field.Name=="autoTargetMode") && !(version>=4&&field.Name=="showPcControls") && !(version>=5&&field.Name=="showPcBindingLabels") && !(version>=6&&field.Name=="paperShadow") && !(version>=7&&field.Name=="inkMode") && !(version>=8&&(field.Name=="groundDetail"||field.Name=="windowMode"||field.Name=="resolution")) && !(version>=9&&field.Name=="touchScene") && !(version>=10&&(field.Name=="pictureMemory"||field.Name=="renderScale"))) { unsupported = true; return null; }
         if (root["locale"]?.Type != JTokenType.String || root["targetFrameRate"]?.Type != JTokenType.Integer) throw new FormatException("Invalid settings fields.");
         long fps = (long)root["targetFrameRate"];
         if (fps < 0 || fps > int.MaxValue || !ValidFrameRate((int)fps)) throw new FormatException("Unsupported frame rate.");
@@ -93,9 +98,11 @@ public sealed class PNUserSettings
         if(version>=7&&root["inkMode"]?.Type!=JTokenType.String)throw new FormatException("Invalid ink mode preference.");
         if(version>=8&&(root["groundDetail"]?.Type!=JTokenType.String||root["windowMode"]?.Type!=JTokenType.String||root["resolution"]?.Type!=JTokenType.String))throw new FormatException("Invalid ground detail or display preference.");
         if(version>=9&&root["touchScene"]?.Type!=JTokenType.Boolean)throw new FormatException("Invalid touch preference.");
+        if(version>=10&&(root["pictureMemory"]?.Type!=JTokenType.String||root["renderScale"]?.Type!=JTokenType.String))throw new FormatException("Invalid picture memory or render scale.");
         var read = new PNUserSettings((string)root["locale"], (int)fps,(string)root["mobileIconSet"],(string)root["mobilePalette"],PNTargetRule.ParseMode((string)root["autoTargetMode"]),version>=4&&(bool)root["showPcControls"],version<5||(bool)root["showPcBindingLabels"],version<6?PNPaperShadowMode.Actors:PNPaperShadowModes.Parse((string)root["paperShadow"]),version<7?PNInkMode.Baked:PNInkModes.Parse((string)root["inkMode"]));
         if (version < 8) return read;
         PNScreenSizes.Parse((string)root["resolution"], out int width, out int height);
-        return read.WithGroundDetail(PNGroundDetails.Parse((string)root["groundDetail"])).WithWindowMode(PNWindowModes.Parse((string)root["windowMode"])).WithScreenSize(width, height).WithTouchScene(version < 9 || (bool)root["touchScene"]);
+        read = read.WithGroundDetail(PNGroundDetails.Parse((string)root["groundDetail"])).WithWindowMode(PNWindowModes.Parse((string)root["windowMode"])).WithScreenSize(width, height).WithTouchScene(version < 9 || (bool)root["touchScene"]);
+        return version < 10 ? read : read.WithPictureMemory(PNPictureMemories.Parse((string)root["pictureMemory"])).WithRenderScale(PNRenderScales.Parse((string)root["renderScale"]));
     }
 }

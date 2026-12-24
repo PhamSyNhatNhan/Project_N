@@ -18,13 +18,13 @@ internal sealed class PNSettingsView : IDisposable
     private readonly ScrollView rowScroll;
     private readonly Label error;
     private readonly PNMenuCorner corners;
-    private readonly PNSettingsDropdown language,fps,autoTarget,paperShadow,ink,groundDetail,resolution,windowMode;
+    private readonly PNSettingsDropdown language,fps,autoTarget,paperShadow,ink,level,groundDetail,pictureMemory,renderScale,resolution,windowMode;
     // A new window size or mode is on screen but not stored: keep it within DisplayConfirmSeconds or it goes back.
     private const float DisplayConfirmSeconds=15;
     private readonly VisualElement displayConfirm;private readonly Label displayText;private readonly Button displayKeep,displayRevert;
     private bool displayAsked;private float displayLeft;
-    // What the rows show while nothing was chosen (the device's ground, the window as it is): picking that again is no change.
-    private string shownGround,shownResolution,shownWindowMode;private Vector3Int shownScreen;
+    // What the window rows show while nothing was chosen (the window as it is): picking that again is no change. The graphics rows say "Automatic" instead.
+    private string shownResolution,shownWindowMode;private Vector3Int shownScreen;
     // The view edits a draft; nothing changes until Save (one write, everything applied together).
     private PNUserSettings draft;
     private readonly Button saveButton,discardButton,keepButton;private readonly Label saveStatus,lookReason,confirmText;private readonly VisualElement confirm;
@@ -51,20 +51,28 @@ internal sealed class PNSettingsView : IDisposable
         rowScroll=new ScrollView(ScrollViewMode.Vertical){name="pn-settings-rows",horizontalScrollerVisibility=ScrollerVisibility.Hidden,verticalScrollerVisibility=ScrollerVisibility.Auto};rowScroll.AddToClassList("pn-settings-rows");Root.Add(rowScroll);rows=rowScroll.contentContainer;
         bool showMobile=mobileOptions||PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen)||((Debug.isDebugBuild||Application.isEditor)&&Array.Exists(Environment.GetCommandLineArgs(),a=>a.StartsWith("-pn-mobile-style-review=")));
         bool desktop=!PNMobilePlatform.IsMobile(PNMobilePlatform.UsesSimulatedScreen);
-        var general=Section("general",false);var combat=Section("combat",true);var appearance=Section("interface",true);
+        var general=Section("general",false);var graphics=Section("graphics",true);var combat=Section("combat",true);var appearance=Section("interface",true);
         var languageRow=AddRow(general,"language","language");var fpsRow=AddRow(general,"fps","fps");
         // The window rows exist only where the game has a window to change.
         var resolutionRow=desktop&&PNSettingsService.DisplaySupported?AddRow(general,"resolution","resolution"):null;
         var windowRow=resolutionRow!=null?AddRow(general,"window-mode","window_mode"):null;
-        var shadowRow=AddRow(general,"paper-shadow","paper_shadow");var inkRow=AddRow(general,"ink","ink");var groundRow=AddRow(general,"ground-detail","ground_detail");
+        // One graphics level over the rows it sets (PNGraphicsLevels); a row changed by hand turns it into Custom. The memory row only where there is more than one level the machine can bear, the scene's
+        // resolution only on a phone (a PC has its window size).
+        bool phone=Application.isMobilePlatform;
+        var levelRow=AddRow(graphics,"graphics-level","graphics_level");var groundRow=AddRow(graphics,"ground-detail","ground_detail");
+        var memoryRow=PNPictureBudget.MostHere>PNPictureMemory.Low?AddRow(graphics,"picture-memory","picture_memory"):null;var scaleRow=phone?AddRow(graphics,"render-scale","render_scale"):null;
+        var shadowRow=AddRow(graphics,"paper-shadow","paper_shadow");var inkRow=AddRow(graphics,"ink","ink");
         var targetRow=AddRow(combat,"auto-target","auto_target");
         language=new PNSettingsDropdown("pn-settings-language",languageRow,Root,Opening,code=>Edit(d=>d.WithLocale(PNLocalizationCatalog.Code(code))));
         fps=new PNSettingsDropdown("pn-settings-fps",fpsRow,Root,Opening,code=>Edit(d=>d.WithFrameRate(int.Parse(code))));
         autoTarget=new PNSettingsDropdown("pn-settings-auto-target",targetRow,Root,Opening,id=>Edit(d=>d.WithAutoTargetMode(PNTargetRule.ParseMode(id))));
         paperShadow=new PNSettingsDropdown("pn-settings-paper-shadow",shadowRow,Root,Opening,id=>Edit(d=>d.WithPaperShadow(PNPaperShadowModes.Parse(id))));
         ink=new PNSettingsDropdown("pn-settings-ink",inkRow,Root,Opening,id=>Edit(d=>d.WithInkMode(PNInkModes.Parse(id))));
-        groundDetail=new PNSettingsDropdown("pn-settings-ground-detail",groundRow,Root,Opening,id=>{if(id!=shownGround)Edit(d=>d.WithGroundDetail(PNGroundDetails.Parse(id)));});
-        dropdowns.Add(language);dropdowns.Add(fps);dropdowns.Add(autoTarget);dropdowns.Add(paperShadow);dropdowns.Add(ink);dropdowns.Add(groundDetail);
+        groundDetail=new PNSettingsDropdown("pn-settings-ground-detail",groundRow,Root,Opening,id=>Edit(d=>d.WithGroundDetail(PNGroundDetails.Parse(id))));
+        level=new PNSettingsDropdown("pn-settings-graphics-level",levelRow,Root,Opening,id=>Edit(d=>PNGraphicsLevels.Apply(d,PNGraphicsLevels.Parse(id),phone)));
+        dropdowns.Add(language);dropdowns.Add(fps);dropdowns.Add(autoTarget);dropdowns.Add(paperShadow);dropdowns.Add(ink);dropdowns.Add(level);dropdowns.Add(groundDetail);
+        if(memoryRow!=null){pictureMemory=new PNSettingsDropdown("pn-settings-picture-memory",memoryRow,Root,Opening,id=>Edit(d=>d.WithPictureMemory(PNPictureMemories.Parse(id))));dropdowns.Add(pictureMemory);}
+        if(scaleRow!=null){renderScale=new PNSettingsDropdown("pn-settings-render-scale",scaleRow,Root,Opening,id=>Edit(d=>d.WithRenderScale(PNRenderScales.Parse(id))));dropdowns.Add(renderScale);}
         if(resolutionRow!=null)
         {
             resolution=new PNSettingsDropdown("pn-settings-resolution",resolutionRow,Root,Opening,id=>{if(id==shownResolution)return;Edit(d=>{PNScreenSizes.Parse(id,out int w,out int h);return d.WithScreenSize(w,h);});});
@@ -72,7 +80,7 @@ internal sealed class PNSettingsView : IDisposable
             dropdowns.Add(resolution);dropdowns.Add(windowMode);
         }
         // The look rows only change in the Title and the Hall: a short reason under the section when they are locked.
-        lookReason=new Label{name="pn-settings-look-reason"};lookReason.AddToClassList("pn-settings-reason");general.parent.Add(lookReason);
+        lookReason=new Label{name="pn-settings-look-reason"};lookReason.AddToClassList("pn-settings-reason");graphics.parent.Add(lookReason);
         if(desktop)
         {
             pcControls=new PNSettingsDropdown("pn-settings-pc-controls",AddRow(appearance,"pc-controls","pc_controls"),Root,Opening,id=>Edit(d=>d.WithShowPcControls(id=="on")));
@@ -186,6 +194,31 @@ internal sealed class PNSettingsView : IDisposable
         windowMode.SetOptions(windowIds,windowIds.Select(m=>PNLocalization.Text("project_n:settings.window_mode."+m)).ToArray(),shownWindowMode);
         resolution.Trigger.tooltip=PNLocalization.Text("project_n:settings.resolution");windowMode.Trigger.tooltip=PNLocalization.Text("project_n:settings.window_mode");
     }
+    // "Automatic" says what it comes to on this machine. The scene's resolution can change anywhere; the others need their pictures made again.
+    private void RefreshGraphicsRows()
+    {
+        bool phone=Application.isMobilePlatform;string Text(string key)=>PNLocalization.Text("project_n:settings."+key);
+        string Auto(string what)=>Text("automatic").Replace("{0}",what);
+        var now=PNGraphicsLevels.Of(draft,phone);var levels=PNGraphicsLevels.Choices.ToList();if(now==PNGraphicsLevel.Custom)levels.Add(now);
+        level.SetOptions(levels.Select(PNGraphicsLevels.Id).ToArray(),levels.Select(x=>Text("graphics_level."+PNGraphicsLevels.Id(x))).ToArray(),PNGraphicsLevels.Id(now));
+        var own=PNGroundDetails.Effective(PNGroundDetail.Device,phone,SystemInfo.systemMemorySize);
+        PNGroundDetail[] grounds={PNGroundDetail.Device,PNGroundDetail.High,PNGroundDetail.Medium,PNGroundDetail.Low};
+        groundDetail.SetOptions(grounds.Select(PNGroundDetails.Id).ToArray(),grounds.Select(x=>x==PNGroundDetail.Device?Auto(Text("graphics_level."+PNGroundDetails.Id(own))):Text("ground_detail."+PNGroundDetails.Id(x))).ToArray(),PNGroundDetails.Id(draft.GroundDetail));
+        if(pictureMemory!=null)
+        {
+            // Only what the machine can bear, each with the most it takes; a choice above that (a file from another machine, the High level) shows as the most.
+            var most=PNPictureBudget.MostHere;string Size(PNPictureMemory x)=>PNPictureBudget.Here(x).Megabytes+" MB";
+            var memories=new List<PNPictureMemory>{PNPictureMemory.Device};for(var x=most;x>=PNPictureMemory.Low;x--)memories.Add(x);
+            var chosen=draft.PictureMemory>most?most:draft.PictureMemory;
+            pictureMemory.SetOptions(memories.Select(PNPictureMemories.Id).ToArray(),memories.Select(x=>x==PNPictureMemory.Device?Auto(Size(x)):Text("graphics_level."+PNPictureMemories.Id(x))+" ("+Size(x)+")").ToArray(),PNPictureMemories.Id(chosen));
+        }
+        if(renderScale!=null)
+        {
+            var scales=new List<int>(PNRenderScales.Offered);if(draft.RenderScale!=PNRenderScales.Device&&!scales.Contains(draft.RenderScale))scales.Add(draft.RenderScale);scales.Sort((a,b)=>b.CompareTo(a));scales.Insert(0,PNRenderScales.Device);
+            renderScale.SetOptions(scales.Select(PNRenderScales.Id).ToArray(),scales.Select(x=>x==PNRenderScales.Device?Auto(PNRenderScales.Effective(x,true)+"%"):x+"%").ToArray(),PNRenderScales.Id(draft.RenderScale));
+        }
+        level.Trigger.tooltip=Text("graphics_level");groundDetail.Trigger.tooltip=Text("ground_detail");if(pictureMemory!=null)pictureMemory.Trigger.tooltip=Text("picture_memory");if(renderScale!=null)renderScale.Trigger.tooltip=Text("render_scale");
+    }
     private void KeepEditing(){confirm.style.display=DisplayStyle.None;rows.SetEnabled(true);corners.SetEnabled(true);}
     private void Refresh()
     {
@@ -202,12 +235,9 @@ internal sealed class PNSettingsView : IDisposable
         string[] inks={PNInkModes.BakedId,PNInkModes.LiveKeyActorsId,PNInkModes.LiveActorsId,PNInkModes.LiveAllId};
         ink.SetOptions(inks,inks.Select(m=>PNLocalization.Text("project_n:settings.ink."+m)).ToArray(),PNInkModes.Id(draft.InkMode));
         ink.Trigger.tooltip=PNLocalization.Text("project_n:settings.ink");
-        shownGround=PNGroundDetails.Id(PNGroundDetails.Effective(draft.GroundDetail,Application.isMobilePlatform));
-        string[] grounds={PNGroundDetails.Id(PNGroundDetail.High),PNGroundDetails.Id(PNGroundDetail.Medium),PNGroundDetails.Id(PNGroundDetail.Low)};
-        groundDetail.SetOptions(grounds,grounds.Select(m=>PNLocalization.Text("project_n:settings.ground_detail."+m)).ToArray(),shownGround);
-        groundDetail.Trigger.tooltip=PNLocalization.Text("project_n:settings.ground_detail");
+        RefreshGraphicsRows();
         RefreshDisplayRows();
-        bool lookLocked=!PNSettingsService.VisualLookChangeAllowed;paperShadow.Trigger.SetEnabled(!lookLocked);ink.Trigger.SetEnabled(!lookLocked);groundDetail.Trigger.SetEnabled(!lookLocked);
+        bool lookLocked=!PNSettingsService.VisualLookChangeAllowed;paperShadow.Trigger.SetEnabled(!lookLocked);ink.Trigger.SetEnabled(!lookLocked);groundDetail.Trigger.SetEnabled(!lookLocked);level.Trigger.SetEnabled(!lookLocked);pictureMemory?.Trigger.SetEnabled(!lookLocked);
         lookReason.text=lookLocked?PNLocalization.Text("project_n:settings.locked_outside_hall"):"";lookReason.style.display=lookLocked?DisplayStyle.Flex:DisplayStyle.None;
         paperShadow.Trigger.tooltip=PNLocalization.Text("project_n:settings.paper_shadow");
         if(icons!=null)
@@ -244,9 +274,11 @@ internal sealed class PNSettingsView : IDisposable
     }
     public void Tick(float dt)
     {
-        if(disposed)return;elapsed+=dt;clock+=dt;
+        if(disposed)return;
+        // A long frame (making the view the first time is one) must not carry the entrance to its end unseen.
+        float real=dt;dt=Mathf.Min(dt,.05f);elapsed+=dt;clock+=dt;
         // The countdown ignores a long frame (the window change itself can stall one).
-        if(displayAsked){displayLeft-=Mathf.Min(dt,.5f);if(displayLeft<=0)RevertDisplay();else RefreshDisplayText();}
+        if(displayAsked){displayLeft-=Mathf.Min(real,.5f);if(displayLeft<=0)RevertDisplay();else RefreshDisplayText();}
         if(resolution!=null&&ScreenState()!=shownScreen)RefreshDisplayRows();
         float width=Root.resolvedStyle.width,height=Root.resolvedStyle.height;if(!float.IsFinite(width)||width<=0||!float.IsFinite(height)||height<=0)return;
         artProgress=exiting?exitFrom*(1-Ease(elapsed/.7f)):Ease(elapsed/.76f);

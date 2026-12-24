@@ -93,7 +93,7 @@ public sealed class PNToolWorkCoopChecks : MonoBehaviour
     // ---- the simulated hands of this machine's player ----
     private void Hands()
     {
-        foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) InputSystem.DisableDevice(device);
+        PNReviewInput.Silence();
         keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>(); keyboard.MakeCurrent(); mouse.MakeCurrent();
         foreach (var document in FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude)) foreach (var name in new[] { "pn-lobby-action", "pn-lobby-team" }) document.rootVisualElement.Q(name)?.RemoveFromHierarchy();
     }

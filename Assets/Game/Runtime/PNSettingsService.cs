@@ -15,7 +15,7 @@ public static class PNSettingsService
     public static event Action Changed;
     // Raised by Apply (the one Save) after it is stored, when the ink or shadow choice changed: the Hall re-builds its atlases under the cover (PNVisualLookApply).
     public static event Action VisualLookChanged;
-    // Raised by Apply after it is stored, when the ground's sharpness in force changed: grid worlds that are loaded bake their ground again (PNGroundDetailApply).
+    // Raised by Apply after it is stored, when the ground's sharpness or the memory for pictures in force changed: grid worlds that are loaded make their pictures again (PNGroundDetailApply).
     public static event Action GroundDetailChanged;
     // Resolution / window mode are tried first and stored only when the player confirms (ConfirmDisplay); otherwise the window goes back.
     public static bool DisplayPending { get; private set; }
@@ -23,7 +23,10 @@ public static class PNSettingsService
     private static PNUserSettings pendingDisplay;
     private static int revertWidth, revertHeight;
     private static FullScreenMode revertMode;
-    public static int GroundPixelsPerMetre { get { return PNGroundDetails.PixelsPerMetre(Current.GroundDetail, Application.isMobilePlatform); } }
+    public static int GroundPixelsPerMetre { get { return GroundPixelsOf(Current); } }
+    private static int GroundPixelsOf(PNUserSettings settings) => PNGroundDetails.PixelsPerMetre(settings.GroundDetail, Application.isMobilePlatform, SystemInfo.systemMemorySize);
+    // The memory and the work a frame of the pictures of a grid world, at the level chosen. Ask here, not PNPictureBudget: this makes sure the settings are read.
+    public static PNPictureBudget PictureBudget { get { EnsureLoaded(); return PNPictureBudget.Current; } }
     public static PNUserSettings Current { get { EnsureLoaded(); return current; } }
     public static string FilePath { get { EnsureLoaded(); return store.FilePath; } }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -143,8 +146,9 @@ public static class PNSettingsService
     public static bool Apply(PNUserSettings draft)
     {
         EnsureLoaded();if(draft==null)throw new ArgumentNullException(nameof(draft));
-        if(!VisualLookChangeAllowed){draft=draft.WithInkMode(current.InkMode).WithPaperShadow(current.PaperShadow).WithGroundDetail(current.GroundDetail);}
-        bool ground=PNGroundDetails.PixelsPerMetre(draft.GroundDetail,Application.isMobilePlatform)!=GroundPixelsPerMetre;
+        if(!VisualLookChangeAllowed){draft=draft.WithInkMode(current.InkMode).WithPaperShadow(current.PaperShadow).WithGroundDetail(current.GroundDetail).WithPictureMemory(current.PictureMemory);}
+        var before=PNPictureBudget.Here(current.PictureMemory);var after=PNPictureBudget.Here(draft.PictureMemory);
+        bool ground=GroundPixelsOf(draft)!=GroundPixelsPerMetre||before.Megabytes!=after.Megabytes||before.GroundBytes!=after.GroundBytes;
         // A new window size or mode is only tried here: the file keeps the old one until ConfirmDisplay.
         if(DisplayPending)RevertDisplay();
         var wanted=draft;bool display=DisplaySupported&&DisplayChangedBy(draft);
@@ -196,7 +200,15 @@ public static class PNSettingsService
         Screen.SetResolution(width,height,mode);
     }
     // The Visual look reads the player's overlap-shadow and ink choices from here (actors re-select their material on the next tick).
-    private static void ApplyVisualPolicy() { PNVisualPaperSettings.Mode = current.PaperShadow; PNVisualPaperSettings.Ink = current.InkMode; }
+    private static void ApplyVisualPolicy()
+    { PNVisualPaperSettings.Mode = current.PaperShadow; PNVisualPaperSettings.Ink = current.InkMode; PNPictureBudget.Chosen = current.PictureMemory; if (Application.isMobilePlatform) DrawAt(PNRenderScales.Effective(current.RenderScale, true)); }
+    // The scene of a phone in fewer pixels, stretched to the screen; UI Toolkit draws over it at the full screen, and Screen.width and the fingers stay as they are (Screen.SetResolution would change them all).
+    // Only ever called on a phone: in the Editor this would write into the pipeline asset.
+    private static void DrawAt(int percent)
+    {
+        var pipeline = UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset; if (pipeline == null) return;
+        if (!Mathf.Approximately(pipeline.renderScale, percent / 100f)) pipeline.renderScale = percent / 100f;
+    }
     // The most the display can show in a second. A phone slows its display down whenever little moves (a Galaxy S23 Ultra to 60, 48, 30, 24 or 10), so what it does at the moment of asking says nothing:
     // settings applied at such a moment would hold the game at that rate until the next start.
     public static int DisplayRate

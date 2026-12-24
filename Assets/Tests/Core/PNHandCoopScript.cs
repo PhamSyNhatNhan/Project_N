@@ -70,7 +70,7 @@ public abstract class PNHandCoopScript : MonoBehaviour
 
     protected void Hands()
     {
-        foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) InputSystem.DisableDevice(device);
+        PNReviewInput.Silence();
         if (Finger) { ui = FindAnyObjectByType<PNUiRuntime>(); ui.ShowMobileControls = true; screen = InputSystem.AddDevice<Touchscreen>(); }
         else { keyboard = InputSystem.AddDevice<Keyboard>(); mouse = InputSystem.AddDevice<Mouse>(); keyboard.MakeCurrent(); mouse.MakeCurrent(); }
         foreach (var document in FindObjectsByType<UIDocument>(FindObjectsInactive.Exclude)) foreach (var name in new[] { "pn-lobby-action", "pn-lobby-team" }) document.rootVisualElement.Q(name)?.RemoveFromHierarchy();

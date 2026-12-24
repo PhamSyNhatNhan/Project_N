@@ -16,8 +16,8 @@ using UnityEngine;
 //     - Budget: one part a frame (CalmWork), begun AheadSeconds before it is needed; more when somebody waits: up to WorkPerFrame for what changed or is about to come on the screen, up to SeenTimes as much while a
 //       chunk on the screen has no picture (after a jump). It grows and shrinks with what the card can take (PNPicturePace). At most BakeBudgetMs of submit time; those on the screen without a picture come first.
 //       Under the loading cover Prepare draws the first ring.
-//     - Density: the player's ground sharpness (Settings, machine-local: 64 / 32 / 16 px/m; until chosen PC 64, phone 16), lowered when the whole canvas would pass 4096 px (big cells). A changed choice rebakes
-//       the loaded worlds (Suspend / Resume, driven by PNGroundDetailApply). The memory budget stays the device's (PNPictureBudget).
+//     - Density: the player's ground sharpness (Settings, machine-local: 64 / 32 / 16 px/m; until chosen PC 64, a phone 32 or 16 by its memory), lowered when the whole canvas would pass 4096 px (big cells). A changed choice rebakes
+//       the loaded worlds (Suspend / Resume, driven by PNGroundDetailApply). The memory follows the player's choice within what the machine bears (PNPictureBudget).
 //     Presentation only: every machine bakes its own cells (host or replica), nothing is sent. No camera (a headless run) = nothing is baked.
 // VI: Nền nướng trong game: mỗi chunk gần tầm nhìn có ảnh riêng (có mip) gắn vào renderer của chunk; ngoài ngân sách bộ nhớ thì nhả theo LRU; mỗi khung chỉ vẽ vài mảnh, sửa ô thì chỉ vẽ lại các mảnh quanh ô đổi hình.
 public sealed class PNGroundView : MonoBehaviour
@@ -32,7 +32,7 @@ public sealed class PNGroundView : MonoBehaviour
     public static long WorkOverride;                 // checks: another WorkPerFrame (0 = the machine's own)
     // What a frame may draw when somebody waits for it: about 4 ms of a GTX 1650 Ti at its full clock, which takes 2.5 ms for a million, three or four times as long at the clock it rests at (a chunk at 64 px/m with
     // three layers: 9 million in 16 parts of 1.4 ms; at once it was 24 ms). A phone at 16 px/m: about a chunk, one part.
-    public static long WorkPerFrame => WorkOverride > 0 ? WorkOverride : PNPictureBudget.Current.Phone ? 500000 : 1600000;
+    public static long WorkPerFrame => WorkOverride > 0 ? WorkOverride : PNSettingsService.PictureBudget.Phone ? 500000 : 1600000;
     private const float Margin = 3;                  // metres past the edge of the screen: a view that turns round while it dashes (20 m/s) still gives a chunk its time
     private const int SightChunks = 3;               // how far from the focus a chunk on the screen may lie; what a level view shows beyond that keeps the placeholder colours
     private const float AheadSeconds = 1.5f, Jump = 8;   // a view that moves further than Jump metres in a frame did not walk there
@@ -101,7 +101,7 @@ public sealed class PNGroundView : MonoBehaviour
         var view = host.gameObject.AddComponent<PNGroundView>();
         view.Host = host; view.lookByMaterial = looks; view.weights = surfaceWeights;
         view.BuildBaker(pixelsPerMetre);
-        view.MemoryBudget = PNPictureBudget.Current.GroundBytes;
+        view.MemoryBudget = PNSettingsService.PictureBudget.GroundBytes;
         view.block = new MaterialPropertyBlock();
         live.Add(view);
         return view;

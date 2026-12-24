@@ -209,7 +209,7 @@ Shader "PN/PlaceableLook"
                 if (input.fade > .5)
                 {
                     // a dot grid: every other pixel on a 2 x 2 checker (half the picture shows, the character shows through the rest)
-                    float2 pixel = floor(input.screen.xy / input.screen.w * _ScreenParams.xy);
+                    float2 pixel = floor(input.screen.xy / input.screen.w * _ScaledScreenParams.xy);
                     if (fmod(pixel.x + pixel.y, 2) < 1) discard;
                 }
                 return colour;

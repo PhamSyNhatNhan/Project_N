@@ -77,7 +77,7 @@ Shader "PN/PlaceableModel"
         {
             if (fade > .5)
             {
-                float2 pixel = floor(screen.xy / screen.w * _ScreenParams.xy);
+                float2 pixel = floor(screen.xy / screen.w * _ScaledScreenParams.xy);
                 if (fmod(pixel.x + pixel.y, 2) < 1) discard;
             }
         }
