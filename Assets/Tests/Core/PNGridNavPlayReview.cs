@@ -285,7 +285,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
         for (int x = 0; x <= 20; x++) batch.AddGround(x, 28, rock);   // a band of rock across the open field (z 14 m, x 0..10.5 m)
         for (int x = 15; x <= 17; x++) for (int z = 53; z <= 55; z++) batch.AddGround(x, z, rock);   // a block of rock around the goal (8, 27) = cell (16, 54)
         Check(controller.Editor.Submit(batch).Accepted, "painting rock over the field and the goal is accepted");
-        controller.Pump(); AstarPath.active.FlushWorkItems();
+        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
         Check(lease.GridUpdates > updates && !lease.TryProject(new Vector3(8.25f, 0, 27.25f), .1f, out _) && lease.TryProject(new Vector3(8.25f, 0, 27.25f), .1f, out _, airMask), "the graph tags the rock: a walker cannot be put on it, a flyer can");
         foreach (var flying in new[] { false, true })
         {

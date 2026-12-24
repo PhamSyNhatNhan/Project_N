@@ -23,6 +23,8 @@ public class PNEnemyMove : PNMove
     private int seenChange;
     // Metres around the body inside which a changed cell makes the route worth recomputing.
     private const float ChangeReach = 16f;
+    // How far before the end of a route that ends on the way the next one is asked for.
+    private const float StageLead = 4f;
     private bool workerPending;
     private readonly HashSet<Guid> suspensions = new HashSet<Guid>();
     private RaycastHit[] obstacles = new RaycastHit[32];
@@ -43,10 +45,16 @@ public class PNEnemyMove : PNMove
     public override void Load(EveEntityLoadContext context)
     {
         navigation.Validate(); generation = Guid.NewGuid(); base.Load(context); base.CanJump = false;
-        seeker = GetComponent<Pathfinding.Seeker>() ?? gameObject.AddComponent<Pathfinding.Seeker>();
         locomotion = GetComponent<IPNLocomotionSource>(); seenLocomotion = locomotion != null ? locomotion.LocomotionRevision : 0;
-        if (GetComponent<Pathfinding.FunnelModifier>() == null) gameObject.AddComponent<Pathfinding.FunnelModifier>();
         PoseRelocated += Relocated;
+    }
+    // The two components the package's search needs on the body; only a world that uses it asks for them (goes with the package, WN3).
+    internal Pathfinding.Seeker PackageSeeker()
+    {
+        if (seeker != null) return seeker;
+        seeker = GetComponent<Pathfinding.Seeker>(); if (seeker == null) seeker = gameObject.AddComponent<Pathfinding.Seeker>();
+        if (GetComponent<Pathfinding.FunnelModifier>() == null) gameObject.AddComponent<Pathfinding.FunnelModifier>();
+        return seeker;
     }
     public PNEnemyNavigationRequest GoTo(Vector3 goal, float stopDistance, Func<bool> ownerIsCurrent = null)
         => GoToCore(goal, stopDistance, null, ownerIsCurrent);
@@ -175,12 +183,12 @@ public class PNEnemyMove : PNMove
         {
             workerPending = request.Pending = true; request.SubmittedGoal = request.Goal; request.RouteGeneration = Guid.NewGuid();
             var routeGeneration = request.RouteGeneration; var lease = navigationWorld;
-            bool started = lease.Start(request, seeker, Body.position, request.Goal, navigation.EndpointTolerance, (route, error) =>
+            bool started = lease.Start(request, Body.position, request.Goal, navigation.EndpointTolerance, (route, staged, error) =>
             {
                 workerPending = request.Pending = false;
                 if (!Owns(request) || !ReferenceEquals(navigationWorld, lease) || !lease.IsCurrent || request.RouteGeneration != routeGeneration) return;
                 if (error != null) { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.NoPath, diagnostic: error); return; }
-                request.Route = route; request.Corner = 1;
+                request.Route = route; request.Staged = staged; request.Corner = 1;
                 request.NeedsPath = (request.Goal - request.SubmittedGoal).sqrMagnitude >= navigation.GoalThreshold * navigation.GoalThreshold;
                 request.Status = PNEnemyNavigationStatus.Following;
             }, lease.MaskOf(this));
@@ -191,9 +199,12 @@ public class PNEnemyMove : PNMove
         if (request.Route != null && request.Corner == request.Route.Length - 1 && !request.NeedsPath && planarGoal.magnitude <= request.StopDistance + navigation.ArrivalEpsilon)
         { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.Arrived); return; }
         if (request.Route == null) { SetMoveDirection(Vector2.zero); request.Status = PNEnemyNavigationStatus.PendingPath; return; }
-        while (request.Corner < request.Route.Length - 1 && PlanarDistance(position, request.Route[request.Corner]) <= navigation.CornerTolerance) request.Corner++;
+        while (request.Corner < request.Route.Length - 1 && PlanarDistance(position, request.Route[request.Corner]) <= navigation.CornerTolerance &&
+            navigationWorld.Turns(position, request.Route[request.Corner], request.Route[request.Corner + 1], this)) request.Corner++;
         var corner = request.Route[request.Corner]; var direction = new Vector2(corner.x - position.x, corner.z - position.z);
         float distance = direction.magnitude;
+        // The route only led part of the way (the goal is far away in a big world): look for the next part before this one ends.
+        if (request.Staged && request.Corner == request.Route.Length - 1 && distance <= StageLead) request.NeedsPath = true;
         float travel = request.Corner == request.Route.Length - 1 ? Mathf.Min(distance, Mathf.Max(0, planarGoal.magnitude - request.StopDistance)) : distance;
         var unit = distance > .0001f ? direction / distance : Vector2.zero; float step = CurrentMoveSpeed * delta;
         float speed = CurrentMoveSpeed; bool turning = false;
@@ -202,6 +213,7 @@ public class PNEnemyMove : PNMove
             var options = request.Options;
             float remaining = distance;
             for (int i = request.Corner + 1; i < request.Route.Length; i++) remaining += PlanarDistance(request.Route[i - 1], request.Route[i]);
+            if (request.Staged) remaining += PlanarDistance(request.Route[request.Route.Length - 1], request.Goal);
             remaining = Mathf.Max(0, remaining - request.StopDistance);
             float maximum = CurrentMoveSpeed * options.SpeedFraction; float desired = maximum;
             if (options.MaximumSpeedEnabled) desired = maximum = Mathf.Min(maximum, options.MaximumSpeed);

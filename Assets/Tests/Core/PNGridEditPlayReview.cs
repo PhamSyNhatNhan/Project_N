@@ -211,7 +211,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
     private double PumpAndFlush()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        controller.Pump(); AstarPath.active.FlushWorkItems();
+        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
         return clock.Elapsed.TotalMilliseconds;
     }
 
@@ -604,7 +604,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
             placements.TryPlace(wall, 400 + i * 40, 900, 0, out _, out _);
             regions.Clear(); editor.Tick(512, regions);
             double cells = watch.Elapsed.TotalMilliseconds; watch.Restart();
-            lease.ApplyGridChanges(regions); AstarPath.active.FlushWorkItems();
+            lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges();
             double graph = watch.Elapsed.TotalMilliseconds;
             if (i >= 3) { cellSamples.Add(cells); graphSamples.Add(graph); }   // the first three warm up the code paths
         }
@@ -616,7 +616,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         foreach (var piece in placements.All.ToArray())
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            placements.Remove(piece.Id); regions.Clear(); editor.Tick(512, regions); lease.ApplyGridChanges(regions); AstarPath.active.FlushWorkItems();
+            placements.Remove(piece.Id); regions.Clear(); editor.Tick(512, regions); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges();
             removeSamples.Add(watch.Elapsed.TotalMilliseconds);
         }
         removeSamples.Sort();
@@ -630,7 +630,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         for (int at = 0; at < regions.Count; at += sliceCount)
         {
             var slice = regions.GetRange(at, Math.Min(sliceCount, regions.Count - at)); var watch = System.Diagnostics.Stopwatch.StartNew();
-            lease.ApplyGridChanges(slice); AstarPath.active.FlushWorkItems(); sliceTimes.Add(watch.Elapsed.TotalMilliseconds);
+            lease.ApplyGridChanges(slice); PNWorldNavigation.ForSession(session).FlushChanges(); sliceTimes.Add(watch.Elapsed.TotalMilliseconds);
         }
         Note($"256 spread placements: submit {submit:F2} ms, cells + clearance {ticked - submit:F2} ms, graph in {sliceTimes.Count} frames of {sliceCount} regions: max {sliceTimes.Max():F2} ms, total {sliceTimes.Sum():F2} ms; {regions.Count} regions, {taken} cells in one tick, {editor.QueuedCells} left");
         Check(placed == 256 && taken == 256 && editor.QueuedCells == 0 && regions.Count == 256, "256 spread things are 256 cells in one tick and 256 small regions");
@@ -638,7 +638,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         Check(!lease.TryProject(new Vector3(50.25f, 0, 50.25f), .1f, out _) && lease.TryProject(new Vector3(51.75f, 0, 51.75f), .1f, out _), "the graph follows them");        // 256 clustered things (a 16 x 16 block of cells): one region
         placed = 0; batchWatch.Restart();
         for (int i = 0; i < 256; i++) if (placements.TryPlace(wall, 1530 + i % 16, 1530 + i / 16, 0, out _, out _)) placed++;
-        regions.Clear(); taken = editor.Tick(512, regions); lease.ApplyGridChanges(regions); AstarPath.active.FlushWorkItems(); double total = batchWatch.Elapsed.TotalMilliseconds;
+        regions.Clear(); taken = editor.Tick(512, regions); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges(); double total = batchWatch.Elapsed.TotalMilliseconds;
         Note($"256 clustered placements: {total:F2} ms, {regions.Count} region(s)");
         Check(placed == 256 && regions.Count == 1 && taken == 256 && !lease.TryProject(new Vector3(769.25f, 0, 769.25f), .1f, out _) && lease.TryProject(new Vector3(763.25f, 0, 769.25f), .1f, out _), "256 clustered things are one region");
         // a route across the world still works with all of it in place

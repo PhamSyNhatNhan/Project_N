@@ -111,8 +111,8 @@ public sealed partial class PNEnemyMoveSkillPlayReview : MonoBehaviour
         if (type != LogType.Error && type != LogType.Exception) return;
         bool search = message.StartsWith("ArgumentOutOfRangeException") && stack.Contains("UnityEditor.Search.SearchDatabase");
         bool injected = injectingCleanupFailure && message.StartsWith("InvalidOperationException: Intentional retained-resource release failure") &&
-            stack.Contains("RetainedResource.Dispose") && stack.Contains("PNEnemySkill:Fault");
-        if (followupFaultWindow && message.Contains("Intentional followup ") && stack.Contains("PNEnemySkill:Fault"))
+            stack.Contains("RetainedResource.Dispose") && stack.Contains("PNBehaviorSkill:Fault");
+        if (followupFaultWindow && message.Contains("Intentional followup ") && stack.Contains("PNBehaviorSkill:Fault"))
         { followupFaultLogs++; File.AppendAllText(Path.Combine(output, "errors.txt"), "EXPECTED_FOLLOWUP_FAULT " + message + "\n" + stack + "\n"); return; }
         if (search) searchErrors++; else if (injected) expectedCleanupErrors++; else errors++;
         File.AppendAllText(Path.Combine(output, "errors.txt"), (search ? "EDITOR_SEARCH " : injected ? "EXPECTED_INJECTED_CLEANUP " : "FEATURE_OR_OTHER ") + message + "\n" + stack + "\n");

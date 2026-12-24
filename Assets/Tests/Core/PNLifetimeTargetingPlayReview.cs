@@ -304,7 +304,7 @@ public sealed class PNLifetimeTargetingPlayReview : MonoBehaviour
         Check(targeting.Keep(player), "and keeps it");
         Check(PNGridSight.Clear(controller.Data, 4, 6.25f, 8, 6.25f), "the cells let the sight through before a wall is placed");
         Check(PNGridCommands.ApplyPlace(session.Registry, controller, new Vector3(5, 0, 6.25f), new JObject { ["def"] = "project_n:placeable_vanish", ["x"] = 12, ["z"] = 12, ["dir"] = 0 }), "a wall is placed on cell (12, 12) between them");
-        controller.Pump(); AstarPath.active.FlushWorkItems();
+        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
         yield return Until(() => controller.Host.PendingChunks == 0, 5, "the wall's chunk is rebuilt");
         var physics = world.PhysicsOwner.GetPhysicsScene();
         bool rayBlocked = physics.Raycast(new Vector3(4, .2f, 6.25f), Vector3.right, 4f, LayerMask.GetMask("Wall"), QueryTriggerInteraction.Ignore);
@@ -312,7 +312,7 @@ public sealed class PNLifetimeTargetingPlayReview : MonoBehaviour
         index.Refresh(true);
         Check(targeting.Acquire() == null && !targeting.Keep(player), "the targeting no longer acquires or keeps the player behind the wall");
         for (int hit = 0; hit < 6; hit++) PNGridCommands.ApplyBreak(controller, new Vector3(5, 0, 6.25f), new JObject { ["x"] = 12, ["z"] = 12 });
-        controller.Pump(); AstarPath.active.FlushWorkItems();
+        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
         yield return Until(() => controller.Host.PendingChunks == 0 && controller.Placements.At(12, 12) == null, 5, "the wall is broken and its chunk rebuilt");
         index.Refresh(true);
         Check(targeting.Acquire() == player, "the player is acquired again once the wall is gone");

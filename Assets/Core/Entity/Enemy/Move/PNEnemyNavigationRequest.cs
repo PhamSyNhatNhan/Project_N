@@ -17,6 +17,8 @@ public sealed class PNEnemyNavigationRequest
     internal Vector2 FollowHeading;
     internal Vector3 PreviousBody, SubmittedGoal;
     internal bool Pending, NeedsPath = true;
+    // The route ends on the way to the goal (PNGridPathPlan: a goal beyond every window).
+    internal bool Staged;
     public long Id { get; }
     public int PathAttempts { get; internal set; }
     public Vector3 Goal { get; internal set; }

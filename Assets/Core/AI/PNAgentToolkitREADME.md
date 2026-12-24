@@ -105,9 +105,9 @@ dùng world.GameplayTime giữa các quan sát. Unknown/occluded không có Read
 Không có audio sensor hoặc omniscient aggro tự động. Relation/FOV/LOS/anchors cần tuning.
 
 Point query tối đa64 candidates (default16), 4 geometry candidates/Tick. Query độc lập
-follower Seeker, một probe pending/actor load; dùng cùng4 path starts/frame/session.
+yêu cầu đường của follower, một probe pending/actor load; dùng cùng4 path starts/frame/session.
 FIFO giữa probe callers và giữ một lượt khi probe đợi, còn lượt cho follower. Backend
-retirement đợi callback drain; cancel không giật pooled path/graph khỏi worker.
+retirement trả lời ngay mọi câu đang chờ; kết quả tới muộn bị bỏ.
 NoCandidate không tự nới tolerance, band hoặc đi thẳng xuyên tường.
 
 ## Nhóm, tín hiệu và ví dụ hỗ trợ

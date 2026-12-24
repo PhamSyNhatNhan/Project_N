@@ -198,7 +198,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Check(controller.Editor.Submit(stacks).Accepted, "the river and the lake's stone are accepted by the gateway");
         controller.Pump(); controller.Pump();
         Check(controller.Editor.Submit(shapes).Accepted, "the four 2 x 2 arcs of the lake are accepted");
-        controller.Pump(); controller.Pump(); AstarPath.active.FlushWorkItems();
+        controller.Pump(); controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
         yield return Until(() => host.PendingChunks == 0 && controller.Editor.QueuedCells == 0, 5, "the edited chunks are rebuilt");
         Check(controller.Editor.RejectedEdits == 0, "no edit was rejected");
         Note("barriers: " + host.BarrierBoxCount + " boxes, " + host.BarrierPrismCount + " slanted prisms over 4 chunks; building them took " + (host.BarrierMilliseconds - barrierBefore).ToString("F2") + " ms in the rebuild");

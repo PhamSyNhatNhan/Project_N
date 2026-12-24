@@ -46,7 +46,7 @@ public static class PNGridPathRefiner
         return best;
     }
 
-    private struct Rect { public float X0, Z0, X1, Z1; }
+    internal struct Rect { public float X0, Z0, X1, Z1; }
 
     private static void Window(float x0, float z0, float x1, float z1, IPNNavigationSource source, Action<int, int, Rect> visit)
     {
@@ -76,7 +76,7 @@ public static class PNGridPathRefiner
     }
 
     // Distance between a segment and a rectangle. `corner` is the rectangle's nearest point, `onSegment` the parameter of the segment's nearest point (0 or 1 = an end point).
-    private static float SegmentRect(PNGridPoint a, PNGridPoint b, Rect r, out PNGridPoint corner, out PNGridPoint segmentPoint, out float onSegment)
+    internal static float SegmentRect(PNGridPoint a, PNGridPoint b, Rect r, out PNGridPoint corner, out PNGridPoint segmentPoint, out float onSegment)
     {
         // a segment that crosses the rectangle is at distance 0
         float t0 = 0, t1 = 1, dx = b.X - a.X, dz = b.Z - a.Z;
