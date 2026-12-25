@@ -180,13 +180,13 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     // ---- what every machine asks ----
     public static PNContainerKey StationKeyOf(PNPlacedObject placed, PNStationDefinition station, EveWorldContext world)
         => new PNContainerKey(station.Container.Value, placed.EffectiveKey + "@" + world.DefinitionId);
-    public PNStationDefinition StationOf(PNPlacedObject placed)
+    public PNStationDefinition StationOf(PNPlacedObject placed) => StationOf(placed.Definition);
+    public PNStationDefinition StationOf(PNPlaceableDefinition definition)
     {
-        var id = placed.Definition.Settings.Station;
+        var id = definition.Settings.Station;
         if (id == null || !EveId.TryParse(id, out var station) || !Session.Registry.Stations().TryGet(station, out _)) return null;
         return Session.Registry.Stations().GetEffective(Session.Registry.Stations().ResolveIdentity(station));
     }
-    private static bool IsChest(PNPlacedObject placed) => placed.Definition.Settings.Interactable == PNItemUseIds.OpenChestInteraction.ToString();
     private static Vector3 Local(PNGridWorldController controller, Vector3 at) => at - controller.Host.transform.position;
     private static double DistanceTo(PNGridWorldController controller, PNPlacedObject placed, Vector3 local)
         => PNCraft.Distance(controller.Data.CellSize, placed.X, placed.Z, placed.CellsX, placed.CellsZ, local.x, local.z);
@@ -196,10 +196,11 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     {
         var found = new HashSet<EveId>(); var controller = PNGridWorldController.Find(world); if (controller == null) return found;
         var local = Local(controller, at);
-        foreach (var placed in controller.Placements.All)
+        // Each kind of thing is asked once what it is; only the stations themselves are measured.
+        foreach (var kind in controller.Placements.Kinds)
         {
-            var station = StationOf(placed);
-            if (station != null && station.Mode == PNStationMode.Instant && !found.Contains(station.Id) && DistanceTo(controller, placed, local) <= station.Range) found.Add(station.Id);
+            var station = StationOf(kind.Definition); if (station == null || station.Mode != PNStationMode.Instant || found.Contains(station.Id)) continue;
+            for (int i = 0; i < kind.Things.Count; i++) if (DistanceTo(controller, kind.Things[i], local) <= station.Range) { found.Add(station.Id); break; }
         }
         return found;
     }
@@ -207,8 +208,14 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
     {
         var found = new List<PNContainerKey>(); var controller = PNGridWorldController.Find(world); if (controller == null) return found;
         var local = Local(controller, at);
-        foreach (var placed in controller.Placements.All.OrderBy(x => x.Id))
-            if (IsChest(placed) && placed.EffectiveKey != null && DistanceTo(controller, placed, local) <= PNRecipeLimits.DefaultRange) found.Add(PNItemUseService.ChestKeyOf(placed, world));
+        var near = new List<PNPlacedObject>();
+        foreach (var kind in controller.Placements.Kinds)
+        {
+            if (!PNItemUseService.IsChest(kind.Definition)) continue;
+            for (int i = 0; i < kind.Things.Count; i++) if (DistanceTo(controller, kind.Things[i], local) <= PNRecipeLimits.DefaultRange) near.Add(kind.Things[i]);
+        }
+        near.Sort((a, b) => a.Id.CompareTo(b.Id));
+        foreach (var placed in near) if (placed.EffectiveKey != null) found.Add(PNItemUseService.ChestKeyOf(placed, world));
         return found;
     }
     // How far the work of a process station is (0 to 1), or null when it works on nothing. The host reads its own works; a client reads the block and moves the bar on with the host's clock.
@@ -306,10 +313,9 @@ public sealed class PNCraftService : IDisposable, IPNGridSaveSection
         var world = entry.World; var controller = PNGridWorldController.Find(world); if (controller == null) return;
         var book = PNRecipeBook.Of(Session.Registry); var catalog = PNItemCatalog.Of(Session.Registry);
         bool changed = false; var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var placed in controller.Placements.All.ToList())
+        foreach (var placed in controller.Placements.Of(d => StationOf(d)?.Container.HasValue == true))
         {
-            var station = StationOf(placed);
-            if (station == null || !station.Container.HasValue || placed.EffectiveKey == null) continue;
+            var station = StationOf(placed); if (placed.EffectiveKey == null) continue;
             string worldKey = placed.EffectiveKey; var key = StationKeyOf(placed, station, world);
             if (!containers.World.TryGet(key, out var c)) c = containers.OpenIn(key, world);
             var interactable = controller.InteractableOf(placed.Id);

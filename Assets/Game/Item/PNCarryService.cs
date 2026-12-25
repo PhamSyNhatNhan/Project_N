@@ -75,8 +75,10 @@ public sealed class PNCarryService : IDisposable
 
     public static PNContainerKey HandsOf(string playerId, EveWorldContext world) => new PNContainerKey(PNCarryIds.Hands, playerId + "@" + world.DefinitionId);
     public static PNContainerKey SlotOf(string worldKey, EveWorldContext world) => new PNContainerKey(PNCarryIds.MachineSlot, worldKey + "@" + world.DefinitionId);
-    private static bool IsPart(PNPlacedObject placed) => placed.Definition.Settings.Interactable == PNCarryIds.PickUpInteraction.ToString();
-    private static bool IsMachine(PNPlacedObject placed) => placed.Definition.Settings.Interactable == PNCarryIds.MachineInteraction.ToString();
+    private static bool IsPart(PNPlaceableDefinition thing) => thing.Settings.Interactable == PNCarryIds.PickUpInteraction.ToString();
+    private static bool IsMachine(PNPlaceableDefinition thing) => thing.Settings.Interactable == PNCarryIds.MachineInteraction.ToString();
+    private static bool IsPart(PNPlacedObject placed) => IsPart(placed.Definition);
+    private static bool IsMachine(PNPlacedObject placed) => IsMachine(placed.Definition);
 
     // ---- what a player asks ----
     public bool PickUp(EveWorldContext world, long owner, string worldKey)
@@ -213,9 +215,9 @@ public sealed class PNCarryService : IDisposable
     {
         var world = entry.World; var controller = PNGridWorldController.Find(world); if (controller == null) return;
         var working = new HashSet<int>();
-        foreach (var placed in controller.Placements.All.ToList())
+        foreach (var placed in controller.Placements.Of(d => IsPart(d) || IsMachine(d)))
         {
-            bool part = IsPart(placed), machine = IsMachine(placed); if (!part && !machine) continue;
+            bool part = IsPart(placed);
             var interactable = controller.InteractableOf(placed.Id);
             if (part) { if (interactable != null && interactable.IsBound && !interactable.Available) interactable.SetAvailable(true); continue; }
             var slot = SlotOf(placed.EffectiveKey, world);

@@ -10,8 +10,9 @@ using System.Collections.Generic;
 //     tương tác. Là trạng thái, không phải lệnh: host so điều client đã biết với điều host đang có và gửi phần chênh (Add, Remove, Health), chỉ cho vật trong vòng quan tâm; lệnh gỡ luôn được gửi.
 public static class PNGridPlacementLimits
 {
-    // Items per packet, packets per peer per frame, and the most a client keeps waiting to be applied (a bound, not a promise: an honest host paces itself).
-    public const int MaxItemsPerPacket = 64, PacketsPerFrame = 2, MaxQueued = 8192;
+    // Items per packet, packets per peer per frame, and the most a client keeps waiting to be applied. The host does not know how far the client is: it goes on sending while the client still builds its world,
+    // and sends more per frame than a client applies. So the bound holds every thing of the fullest world and as many changes: only a broken host passes it.
+    public const int MaxItemsPerPacket = 64, PacketsPerFrame = 2, MaxQueued = 2 * PNPlaceableLimits.MaxPlaced;
     public const int DefinitionChars = 96;
     // A thing leaves the client's list only when it is this many chunks beyond the ring it was sent in.
     public const int Slack = 1;
@@ -72,6 +73,7 @@ public sealed class PNGridPlacementSender
     private readonly List<PNGridPlacementItem> held = new List<PNGridPlacementItem>();
     private readonly List<int> removed = new List<int>();
     private readonly List<(int Distance, int Id)> adds = new List<(int, int)>();
+    private readonly List<PNPlacedObject> around = new List<PNPlacedObject>();
     private int scanRevision = -1, scanGround = -1;
     private long scanFocusKey;
     private long scanTime;
@@ -143,20 +145,24 @@ public sealed class PNGridPlacementSender
         }
         var changes = new List<PNGridPlacementItem>();
         int interest = PNGridChunkLimits.InterestRadius;
-        foreach (var placed in placements.All)
+        // What the client was told of: gone out of reach, or changed. Then what lies in the chunks around it and is new to it. Never the whole list: a world holds up to 100,000 things.
+        foreach (var pair in known)
         {
-            int distance = Distance(placed, chunks);
-            if (known.TryGetValue(placed.Id, out var told))
-            {
-                if (distance > interest + PNGridPlacementLimits.Slack) pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Remove, Id = placed.Id });
-                else
-                {
-                    if (told.Health != placed.Health) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Health, Id = placed.Id, Health = placed.Health });
-                    if (told.Share != placed.WorkShare || told.Hits != placed.WorkHits) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Work, Id = placed.Id, Share = placed.WorkShare, Hits = placed.WorkHits });
-                }
-            }
-            else if (distance <= interest) adds.Add((distance, placed.Id));
+            var placed = placements.Get(pair.Key); if (placed == null) continue;   // it left the list: said above
+            var told = pair.Value;
+            if (Distance(placed, chunks) > interest + PNGridPlacementLimits.Slack) { pending.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Remove, Id = placed.Id }); continue; }
+            if (told.Health != placed.Health) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Health, Id = placed.Id, Health = placed.Health });
+            if (told.Share != placed.WorkShare || told.Hits != placed.WorkHits) changes.Add(new PNGridPlacementItem { Kind = PNGridPlacementKind.Work, Id = placed.Id, Share = placed.WorkShare, Hits = placed.WorkHits });
         }
+        for (int f = 0; f < chunks.Count; f++)
+            for (int z = Math.Max(0, chunks[f].Z - interest); z <= Math.Min(data.ChunksZ - 1, chunks[f].Z + interest); z++)
+                for (int x = Math.Max(0, chunks[f].X - interest); x <= Math.Min(data.ChunksX - 1, chunks[f].X + interest); x++)
+                {
+                    bool read = false; for (int e = 0; e < f && !read; e++) read = Math.Max(Math.Abs(x - chunks[e].X), Math.Abs(z - chunks[e].Z)) <= interest;
+                    if (read) continue;   // an earlier player of the same client had it
+                    around.Clear(); placements.InChunk(x, z, around);
+                    foreach (var placed in around) if (!known.ContainsKey(placed.Id)) adds.Add((Distance(placed, chunks), placed.Id));
+                }
         adds.Sort((a, b) => a.Distance != b.Distance ? a.Distance.CompareTo(b.Distance) : a.Id.CompareTo(b.Id));
         foreach (var add in adds)
         {
@@ -209,7 +215,7 @@ public sealed class PNGridPlacementQueue
     public long ItemsReceived { get; private set; }
     public long ItemsApplied { get; private set; }
 
-    // Keeps a packet's items. Malformed items or a queue that would pass the bound are a protocol failure (an honest host paces itself).
+    // Keeps a packet's items. Malformed items or a queue that would pass the bound are a protocol failure (only a broken host does that).
     public void Offer(IReadOnlyList<PNGridPlacementItem> items)
     {
         if (items == null || items.Count == 0 || items.Count > PNGridPlacementLimits.MaxItemsPerPacket) throw new FormatException("A placement packet holds 1 to " + PNGridPlacementLimits.MaxItemsPerPacket + " items.");

@@ -22,7 +22,7 @@ internal static class PNPlacementWorkService
         var region = new PNGridRegion(Mathf.FloorToInt((point.x - radius) / cell), Mathf.FloorToInt((point.z - radius) / cell), Mathf.FloorToInt((point.x + radius) / cell), Mathf.FloorToInt((point.z + radius) / cell));
         var reached = new List<PNPlacedObject>();
         foreach (var placed in controller.Placements.InRegion(region)) if (Near(placed, point, radius, cell)) reached.Add(placed);
-        // Collected first: breaking a thing changes the list the region was read from.
+        // Collected first, then worked: a thing that breaks may take others with it.
         foreach (var placed in reached)
         {
             var outcome = controller.Placements.Work(placed.Id, packet);

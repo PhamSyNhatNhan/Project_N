@@ -345,13 +345,17 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         }
     }
 
+    // Worked out again only when a thing changed: every change of what it reads raises the list's revision.
+    private int placedSignature, placedSignatureRevision = -1;
     private int PlacedSignature()
     {
+        if (placedSignatureRevision == Controller.Placements.Revision) return placedSignature;
         unchecked
         {
             int hash = 17;
             foreach (var x in Controller.Placements.All) hash = hash * 31 + (x.Id * 7 + x.X * 13 + x.Z * 17 + x.Direction * 19 + x.Health * 23 + (x.Fine?.X ?? 0) * 29 + (x.Fine?.Z ?? 0) * 37 + x.Style * 41);
-            return hash * 31 + Controller.Placements.Count;
+            placedSignatureRevision = Controller.Placements.Revision;
+            return placedSignature = hash * 31 + Controller.Placements.Count;
         }
     }
 

@@ -68,10 +68,9 @@ public sealed class PNSpawnPlanner
     {
         var list = new List<PNSpawnSource>();
         if (placements == null) return list;
-        foreach (var thing in placements.All)
+        foreach (var thing in placements.Of(d => d.Settings.SafetyRadius > 0 && (d.Settings.SpawnBlock || Math.Abs(d.Settings.SpawnRateScale - 1) >= 1e-9)))
         {
             var s = thing.Definition.Settings;
-            if (s.SafetyRadius <= 0 || !s.SpawnBlock && Math.Abs(s.SpawnRateScale - 1) < 1e-9) continue;
             var r = thing.Region;
             list.Add(new PNSpawnSource((r.X0 + r.X1 + 1) * .5f * cellSize, (r.Z0 + r.Z1 + 1) * .5f * cellSize, (float)s.SafetyRadius, s.SpawnBlock, s.SpawnRateScale));
         }

@@ -97,10 +97,9 @@ public sealed class PNAmbienceView : MonoBehaviour
         if (meta != null)
             for (int i = 0; i < meta.Ambience.Count; i++) Keep("map:" + i, meta.Ambience[i], 0, i, PNAmbienceRegion.Of(meta.Ambience[i], width, depth), seen);
         if (controller != null && controller.Placements != null)
-            foreach (var placed in controller.Placements.All)
+            foreach (var placed in controller.Placements.Of(d => d.Settings.Ambience.Count > 0))
             {
                 var zones = placed.Definition.Settings.Ambience;
-                if (zones.Count == 0) continue;
                 Centre(placed, out double cx, out double cz);
                 for (int i = 0; i < zones.Count; i++) Keep("thing:" + placed.Id + ":" + i, zones[i], placed.Id, i, PNAmbienceRegion.Of(zones[i], width, depth, cx, cz), seen);
             }

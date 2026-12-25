@@ -413,6 +413,20 @@ public sealed class PNPlacedObject
         return (Shape.X * unit, Shape.Z * unit, Shape.Hx * 2 * unit, Shape.Hz * 2 * unit);
     }
     public PNGridRegion Region => new PNGridRegion(X, Z, X + CellsX - 1, Z + CellsZ - 1);
+    // Where it stands in the list of its kind (PNPlacedKind), so it leaves that list at once.
+    internal int KindAt;
+}
+
+// The things of one definition that stand in a world now (PNGridPlacements.Kinds). A world has tens of kinds and up to 100,000 things: who looks for chests asks each kind once, not each thing.
+public sealed class PNPlacedKind
+{
+    internal readonly List<PNPlacedObject> List = new List<PNPlacedObject>();
+    public PNPlaceableDefinition Definition { get; }
+    // In no particular order.
+    public IReadOnlyList<PNPlacedObject> Things => List;
+    internal PNPlacedKind(PNPlaceableDefinition definition) { Definition = definition; }
+    internal void Add(PNPlacedObject placed) { placed.KindAt = List.Count; List.Add(placed); }
+    internal void Remove(PNPlacedObject placed) { int last = List.Count - 1; var moved = List[last]; List[placed.KindAt] = moved; moved.KindAt = placed.KindAt; List.RemoveAt(last); }
 }
 
 // The placed things of one grid world. Every cell it changes goes through the edit gateway, so the navigation, the colliders and the meshes follow.
@@ -437,6 +451,9 @@ public sealed class PNGridPlacements : IPNPlacementView
     // PL3: the LEANING TABLE: the things with `requires`, by block of BlockCells x BlockCells cells their cells reach into. A change asks only the blocks near it, never the whole list.
     private readonly Dictionary<long, List<int>> leaning = new Dictionary<long, List<int>>();
     public const int BlockCells = 16;
+    // Every thing, by what it is and by the blocks (BlockCells) its cells reach into: nothing that runs while a world is played walks the whole list (`All`), which holds up to 100,000 things.
+    private readonly Dictionary<PNPlaceableDefinition, PNPlacedKind> kinds = new Dictionary<PNPlaceableDefinition, PNPlacedKind>();
+    private readonly Dictionary<long, List<PNPlacedObject>> blocks = new Dictionary<long, List<PNPlacedObject>>();
     // TW5: the things a bare hand takes, by every cell they reach into, so a player's list asks only the cells around them and never walks the things of the world.
     private readonly Dictionary<long, List<int>> pickables = new Dictionary<long, List<int>>();
     private readonly Queue<PNGridRegion> unsettled = new Queue<PNGridRegion>();
@@ -478,7 +495,19 @@ public sealed class PNGridPlacements : IPNPlacementView
     public int Count => byId.Count;
     // Set by the live world: true when a body stands inside the region. A thing that blocks the way is not placed on top of one (G8b); a restored save is not asked.
     public Func<PNGridRegion, bool> BlockedByBody { get; set; }
+    // Every thing: for a save, a tool or a picture that is made anew. What runs again and again asks Kinds, Of, InRegion or the cells.
     public IEnumerable<PNPlacedObject> All => byId.Values;
+    // The definitions that stand in the world now, each with its things.
+    public IReadOnlyCollection<PNPlacedKind> Kinds => kinds.Values;
+    // The things whose definition passes, by id. A copy: things may come and go while it is read. `which` is asked once per definition, so it depends on the definition only.
+    public List<PNPlacedObject> Of(Func<PNPlaceableDefinition, bool> which)
+    {
+        if (which == null) throw new ArgumentNullException(nameof(which));
+        var found = new List<PNPlacedObject>();
+        foreach (var kind in kinds.Values) if (which(kind.Definition)) found.AddRange(kind.List);
+        found.Sort(ById); return found;
+    }
+    private static readonly Comparison<PNPlacedObject> ById = (a, b) => a.Id.CompareTo(b.Id);
     public PNGridWorldData Data => data;
     // TW4: the digging of this world's ground (null in a world nobody set it for): its half done cells travel with the placed things.
     public PNGroundWork Ground { get; set; }
@@ -549,7 +578,30 @@ public sealed class PNGridPlacements : IPNPlacementView
     }
     public PNPlacedObject AtTier(int x, int z, PNPlaceTier tier) => tier == PNPlaceTier.Hang ? null : Find(Slots(tier), Key(x, z));
     public PNPlacedObject HangAt(int x, int z, int face) => face < 0 || face > 3 ? null : Find(hang, Key(x, z) * 4 + face);
-    public IEnumerable<PNPlacedObject> InRegion(PNGridRegion region) => byId.Values.Where(o => o.X <= region.X1 && o.X + o.CellsX - 1 >= region.X0 && o.Z <= region.Z1 && o.Z + o.CellsZ - 1 >= region.Z0);
+    // The things whose cells reach into a region, by id. A copy, like Of.
+    public List<PNPlacedObject> InRegion(PNGridRegion region)
+    {
+        var found = new List<PNPlacedObject>();
+        bool In(PNPlacedObject o) => o.X <= region.X1 && o.X + o.CellsX - 1 >= region.X0 && o.Z <= region.Z1 && o.Z + o.CellsZ - 1 >= region.Z0;
+        int bx0 = Math.Max(0, region.X0) / BlockCells, bz0 = Math.Max(0, region.Z0) / BlockCells, bx1 = Math.Min(data.Width - 1, region.X1) / BlockCells, bz1 = Math.Min(data.Depth - 1, region.Z1) / BlockCells;
+        if ((long)(bx1 - bx0 + 1) * (bz1 - bz0 + 1) > byId.Count) { foreach (var o in byId.Values) if (In(o)) found.Add(o); }
+        else
+            for (int bz = bz0; bz <= bz1; bz++) for (int bx = bx0; bx <= bx1; bx++)
+            {
+                if (!blocks.TryGetValue(BlockKey(bx, bz), out var here)) continue;
+                // A thing over several blocks is taken at the first of them that is read.
+                foreach (var o in here) if (Math.Max(Math.Max(0, o.X) / BlockCells, bx0) == bx && Math.Max(Math.Max(0, o.Z) / BlockCells, bz0) == bz && In(o)) found.Add(o);
+            }
+        found.Sort(ById); return found;
+    }
+    // The things whose LOWEST cell lies in a chunk (PNGridWorldLimits.ChunkCells): each thing belongs to exactly one.
+    public void InChunk(int chunkX, int chunkZ, List<PNPlacedObject> into)
+    {
+        const int per = PNGridWorldLimits.ChunkCells / BlockCells;
+        for (int bz = chunkZ * per; bz < (chunkZ + 1) * per; bz++) for (int bx = chunkX * per; bx < (chunkX + 1) * per; bx++)
+            if (blocks.TryGetValue(BlockKey(bx, bz), out var here))
+                foreach (var o in here) if (Math.Max(0, o.X) / BlockCells == bx && Math.Max(0, o.Z) / BlockCells == bz) into.Add(o);
+    }
 
     // ---- the check (PL1) ----
     // Whether the placement may go ahead, and if not why. Order: the definition and direction, room in the world, inside the world; per cell the tier's slot, a solid cell (floor and stand only) and one
@@ -751,6 +803,9 @@ public sealed class PNGridPlacements : IPNPlacementView
     private void Attach(PNPlacedObject placed)
     {
         byId[placed.Id] = placed; AddKey(placed); if (placed.Id >= nextId) nextId = placed.Id + 1;
+        if (!kinds.TryGetValue(placed.Definition, out var kind)) kinds[placed.Definition] = kind = new PNPlacedKind(placed.Definition);
+        kind.Add(placed);
+        ForBlocks(placed.Region, key => { if (!blocks.TryGetValue(key, out var here)) blocks[key] = here = new List<PNPlacedObject>(1); here.Add(placed); });
         var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
         for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
         {
@@ -771,11 +826,14 @@ public sealed class PNGridPlacements : IPNPlacementView
     private void ForBlocks(PNGridRegion region, Action<long> visit)
     {
         int bx0 = Math.Max(0, region.X0) / BlockCells, bz0 = Math.Max(0, region.Z0) / BlockCells, bx1 = Math.Min(data.Width - 1, region.X1) / BlockCells, bz1 = Math.Min(data.Depth - 1, region.Z1) / BlockCells;
-        for (int bz = bz0; bz <= bz1; bz++) for (int bx = bx0; bx <= bx1; bx++) visit((long)bz * 65536 + bx);
+        for (int bz = bz0; bz <= bz1; bz++) for (int bx = bx0; bx <= bx1; bx++) visit(BlockKey(bx, bz));
     }
+    private static long BlockKey(int bx, int bz) => (long)bz * 65536 + bx;
     private void Unattach(PNPlacedObject placed)
     {
         byId.Remove(placed.Id); worked.Remove(placed.Id); var effectiveKey = placed.EffectiveKey; if (effectiveKey != null) byKey.Remove(effectiveKey);
+        var kind = kinds[placed.Definition]; kind.Remove(placed); if (kind.List.Count == 0) kinds.Remove(placed.Definition);
+        ForBlocks(placed.Region, key => { if (blocks.TryGetValue(key, out var here)) { here.Remove(placed); if (here.Count == 0) blocks.Remove(key); } });
         var settings = placed.Definition.Settings; var slots = Slots(settings.Tier);
         for (int cz = placed.Z; cz < placed.Z + placed.CellsZ; cz++) for (int cx = placed.X; cx < placed.X + placed.CellsX; cx++)
         {

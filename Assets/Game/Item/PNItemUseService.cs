@@ -79,7 +79,8 @@ public sealed class PNItemUseService : IDisposable
     }
 
     // ---- chests ----
-    private static bool IsChest(PNPlacedObject placed) => placed.Definition.Settings.Interactable == PNItemUseIds.OpenChestInteraction.ToString();
+    public static bool IsChest(PNPlaceableDefinition thing) => thing.Settings.Interactable == PNItemUseIds.OpenChestInteraction.ToString();
+    private static bool IsChest(PNPlacedObject placed) => IsChest(placed.Definition);
     public static PNContainerKey ChestKeyOf(PNPlacedObject placed, EveWorldContext world) => PNContainerService.ChestOf(placed.EffectiveKey, world);
     // The interaction: the actor now has this chest open.
     public bool OpenChest(EveWorldContext world, long owner, string worldKey)
@@ -123,7 +124,7 @@ public sealed class PNItemUseService : IDisposable
         foreach (var w in worlds.Values)
         {
             var controller = PNGridWorldController.Find(w.World); if (controller == null) continue;
-            foreach (var placed in controller.Placements.All.Where(IsChest))
+            foreach (var placed in controller.Placements.Of(IsChest))
             {
                 var interactable = controller.InteractableOf(placed.Id);
                 if (interactable != null && interactable.IsBound && !interactable.Available) interactable.SetAvailable(true);
