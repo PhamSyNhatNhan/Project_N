@@ -23,7 +23,8 @@ public sealed class PNForcedMotion : MonoBehaviour
     private sealed class Command
     {
         public uint Id; public Vector3 Displacement; public float Duration, Height, Elapsed, AppliedS;
-        public Vector3 Start; public Vector3 Expected; public float Grace; public bool Watch;
+        // Only on the host for a client's player (Watch): where the body was, what this push and those beside it add up to, and how far from Start its owner has been seen since.
+        public Vector3 Start, Sum; public float Far, Grace; public bool Watch;
     }
     private readonly List<Command> active = new List<Command>();
     private readonly List<Command> waiting = new List<Command>();
@@ -104,8 +105,9 @@ public sealed class PNForcedMotion : MonoBehaviour
         }
         else
         {
-            // The host does not write this pose: where the body should end up (walls stop it) is what the safety net compares the owner's pose against.
-            command.Watch = true; command.Expected = command.Start + ClipPath(command.Start, displacement);
+            // The host does not write this pose; the safety net compares what the owner reports with where all pushes that run together lead (two that cancel each other out move nobody).
+            command.Watch = true; command.Sum = Flat(displacement);
+            foreach (var c in active) if (c.Watch) { command.Sum += Flat(c.Displacement) * (1f - Ease(c.AppliedS)); c.Sum += Flat(displacement); }
             AcquireControl();
         }
         active.Add(command);
@@ -147,7 +149,11 @@ public sealed class PNForcedMotion : MonoBehaviour
         lease?.Dispose(); lease = null;
     }
 
-    private Vector3 ClipPath(Vector3 from, Vector3 displacement)
+    private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
+    private void See(Command c) { if (c.Watch) c.Far = Mathf.Max(c.Far, Flat(move.Body.position - c.Start).magnitude); }
+
+    // How much of the way from where the body is now is free: walls stop it.
+    private Vector3 ClipPath(Vector3 displacement)
     {
         var capsule = move.GetComponent<CapsuleCollider>(); float distance = displacement.magnitude;
         if (capsule == null || capsule.direction != 1 || distance < .0001f) return displacement;
@@ -180,7 +186,7 @@ public sealed class PNForcedMotion : MonoBehaviour
         for (int i = active.Count - 1; i >= 0; i--)
         {
             var c = active[i];
-            c.Elapsed += delta; if (waits) continue; float s = Mathf.Clamp01(c.Elapsed / c.Duration);
+            See(c); c.Elapsed += delta; if (waits) continue; float s = Mathf.Clamp01(c.Elapsed / c.Duration);
             step += c.Displacement * (Ease(s) - Ease(c.AppliedS)) + Vector3.up * (c.Height * (Arc(s) - Arc(c.AppliedS)));
             c.AppliedS = s;
             if (s >= 1f) { active.RemoveAt(i); if (c.Watch) { c.Grace = OwnerGraceSeconds; waiting.Add(c); } }
@@ -189,21 +195,23 @@ public sealed class PNForcedMotion : MonoBehaviour
         if (active.Count == 0 && motion != null) Release();
     }
 
-    // The host's safety net for a client's player: a command is over and the owner's pose never moved towards it, so the body goes to the end point by the existing relocation (a Teleport correction).
+    // The host's safety net for a client's player: a push is over and its owner was never seen away from where it began, so it did not run there (lost, late, refused): the body is put where the push leads, as a
+    // Teleport correction. Left alone: an owner that was pushed and walked back, pushes that cancel each other out, a body a wall held, and a dead one (its owner drops every push).
     private void LateUpdate() { TickSafety(Time.deltaTime); }
 
     public void TickSafety(float delta)
     {
         for (int i = waiting.Count - 1; i >= 0; i--)
         {
-            var c = waiting[i]; c.Grace -= delta;
+            var c = waiting[i]; c.Grace -= delta; bool usable = move != null && move.NetworkUsable && move.NetworkRole == PNMoveNetworkRole.RemoteOwnerHost;
+            if (usable) See(c);
             if (c.Grace > 0f) continue;
             waiting.RemoveAt(i);
-            if (move == null || !move.NetworkUsable || move.NetworkRole != PNMoveNetworkRole.RemoteOwnerHost) continue;
-            var expected = new Vector2(c.Expected.x - c.Start.x, c.Expected.z - c.Start.z); var current = move.Body.position;
-            float wanted = expected.magnitude, moved = new Vector2(current.x - c.Start.x, current.z - c.Start.z).magnitude;
-            if (wanted < .5f || moved >= wanted * .25f) continue;
-            try { move.RelocateToPoint(new Vector2(c.Expected.x, c.Expected.z)); Relocated?.Invoke(c.Expected); }
+            if (!usable || move.HostMovement != null && move.HostMovement.Mirror.Dead) continue;
+            float wanted = c.Sum.magnitude; if (wanted < .5f || c.Far >= wanted * .25f) continue;
+            var at = move.Body.position; var left = ClipPath(Flat(c.Start + c.Sum - at)); if (left.magnitude < .5f) continue;
+            var end = at + left;
+            try { move.RelocateToPoint(new Vector2(end.x, end.z)); Relocated?.Invoke(end); }
             catch (InvalidOperationException) { }
         }
         if (active.Count == 0 && waiting.Count == 0 && lease != null && motion == null) { lease.Dispose(); lease = null; }

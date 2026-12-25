@@ -123,6 +123,15 @@ public static class PNForcedMotionEditorChecks
             // the owner moved: no correction
             relocated = false; rbody.position = new Vector3(10, 1, 0); Physics.SyncTransforms(); rlayer.Issue(Vector3.right * 2f, .5f, 0f); Run(rlayer, .6f); rbody.position = new Vector3(12, 1, 0); Physics.SyncTransforms();
             rlayer.TickSafety(1f); Check(!relocated, "an owner that moved is not corrected");
+            // The net works for real since 2026-12-25, so it may only catch pushes the owner never ran.
+            void Put(Vector3 at) { rbody.position = at; Physics.SyncTransforms(); relocated = false; }
+            Put(new Vector3(10, 1, 0)); rlayer.Issue(Vector3.right * 2f, .5f, 0f); Run(rlayer, .3f); rbody.position = new Vector3(11.6f, 1, 0); Physics.SyncTransforms(); Run(rlayer, .3f); rbody.position = new Vector3(10, 1, 0); Physics.SyncTransforms();
+            rlayer.TickSafety(1f); Check(!relocated && Near(rbody.position.x, 10f), "an owner that was pushed and walked back is left alone");
+            Put(new Vector3(10, 1, 0)); rlayer.Issue(Vector3.right * 2f, .5f, 0f); rlayer.Issue(Vector3.left * 2f, .5f, 0f); Run(rlayer, .6f);
+            rlayer.TickSafety(1f); Check(!relocated && Near(rbody.position.x, 10f), "two pushes that cancel each other out move nobody, and the net knows it (" + rbody.position + ")");
+            Put(new Vector3(10, 1, 0)); rlayer.Issue(Vector3.right * 2f, .5f, 0f); rlayer.Issue(Vector3.forward * 2f, .5f, 0f); Run(rlayer, .6f);
+            rlayer.TickSafety(1f); Check(relocated && Near(rbody.position.x, 12f, .1) && Near(rbody.position.z, 2f, .1), "two pushes at once that the owner never ran: the body is put where both end (" + rbody.position + ")");
+            Put(new Vector3(10, 1, 0));
             Check(Throws<Exception>(() => rlayer.Receive(5, Vector3.right, 1f, 0f, 0f)) == false && rlayer.Receive(5, Vector3.right, 1f, 0f, 0f) == false, "a host body does not take a command meant for the owner's machine");
             SetRole(rmove, PNMoveNetworkRole.Observer); Check(!PNForcedMotion.CanDecide(rmove) && rlayer.Issue(Vector3.right, 1f, 0f) == 0, "an observer never decides");
             SetRole(rmove, PNMoveNetworkRole.Local);

@@ -187,6 +187,18 @@ public static class PNMoveReplicationEditorChecks
                     remote.DisableMove();world.Advance(1.4);Check(!retainedModel.Ready,"host disabled Move fences owner reports");
                     remote.EnableMove();world.Advance(1.5);
                     Check(retainedModel.Ready && remote.Body.isKinematic && retainedModel.LastCorrection.Id==MoveOrder.Next(beforeDisable),"host re-enable emits one fresh baseline without waiting forever for owner rebind");
+                    // The world puts a client's body somewhere on the host (the safety net of a push, 2026-12-25): the owner must be told the NEW place.
+                    uint epoch=retainedModel.Epoch;Check(world.Receive(new MovePoseReport(remoteId,2,epoch,retainedModel.Mirror.Revision,retainedModel.LastCorrection.Id,new MovementState(new MoveVector(6,3,0),new MoveVector(3,2,1))),7,1.6)==MoveReportResult.Accepted,"the owner walks on after the new baseline");
+                    uint beforePut=retainedModel.LastCorrection.Id;int told=0;var running=remote.RegisterMotion(PNControlIds.VoluntaryMotion,()=>told++);remote.RelocateToPoint(new Vector2(11,7));var put=retainedModel.LastCorrection;
+                    Check(put.Id==MoveOrder.Next(beforePut) && put.Reason==MoveCorrectionReason.Teleport && put.State.Position.Near(new MoveVector(11,3,7),.001f),"RelocateToPoint on the host's copy of a client's body sends the owner the new place ("+put.State.Position.X+", "+put.State.Position.Y+", "+put.State.Position.Z+")");
+                    Check(put.State.Velocity.Near(new MoveVector(0,2,0),.001f) && put.Recovery.ResumeVelocity.Near(new MoveVector(0,2,0),.001f),"it stands still there, its fall goes on");
+                    Check(told==1 && !running.IsValid,"the motion the host keeps time for ends, as it does on the owner's machine");
+                    Check(world.Receive(new MovePoseReport(remoteId,3,epoch,retainedModel.Mirror.Revision,beforePut,new MovementState(new MoveVector(6.2f,3,0),default)),7,1.7)==MoveReportResult.Fenced,"a report from before the relocation is refused");
+                    world.Advance(1.8);Check(retainedModel.State.Position.Near(new MoveVector(11,3,7),.001f) && Vector3.Distance(remote.Body.position,new Vector3(11,3,7))<.001f && Vector3.Distance(remote.transform.position,new Vector3(11,3,7))<.001f,"and the host keeps it there");
+                    // A push that kills: the owner's machine drops it, the net must not drag the dead body to its end.
+                    var pushed=PNForcedMotion.Of(remote);pushed.Issue(Vector3.right*2,.5f,0);for(int i=0;i<12;i++)pushed.Tick(.05f);var alive=retainedModel.Mirror;
+                    retainedModel.SetMirror(new MoveMirror(alive.Identity,MoveOrder.Next(alive.Revision),alive.LifeRevision,true,MoveRights.None,alive.MoveSpeed,alive.JumpSpeed,alive.Scale,alive.RawScale,Array.Empty<string>(),alive.Locomotion));
+                    pushed.TickSafety(1);Check(Math.Abs(remote.Body.position.x-11)<.001f,"the safety net leaves a dead body where it is ("+remote.Body.position.x+")");
                 }
             }
             Check(!remote.Body.isKinematic,"host movement teardown restores owned kinematic setting");End();

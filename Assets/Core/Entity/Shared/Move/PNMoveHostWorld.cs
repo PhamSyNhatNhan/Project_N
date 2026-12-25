@@ -54,9 +54,21 @@ public sealed class PNMoveHostWorld : IDisposable
         var mirror=ReadMirror(actor,1);
         actor.Model=new MoveHostModel(identity,entity.OwnerId,mirror,move.ReadMovementState(),move.ReadMovementRecovery(),new Constraints(move)){Ready=true};
         Actors.Add(identity,actor);
-        actor.Relocation=()=>actor.Model.Correct(move.ReadMovementState(),move.ReadMovementRecovery(),MoveCorrectionReason.Teleport);
+        actor.Relocation=()=>Relocated(actor);
         move.PoseRelocated+=actor.Relocation;
         if(remoteOwned)move.BindRemoteOwnerHost(actor.Model);
+    }
+    // The world put the body somewhere (EveMove.RelocateToPoint, or a teleport of a body this host moves). A client's body has no pose of its own here: the host keeps the one its owner reported last, so the new
+    // place is read from the body itself. The owner gets it as a Teleport correction and reports from before it are refused; like on a local body the planar velocity is cleared, the fall goes on, motions end.
+    private static void Relocated(Actor actor)
+    {
+        var move=actor.Move;var model=actor.Model;
+        if(!actor.Remote){model.Correct(move.ReadMovementState(),move.ReadMovementRecovery(),MoveCorrectionReason.Teleport);return;}
+        var old=model.State;var held=model.LastCorrection.Recovery;float scale=model.Mirror.Scale;
+        var state=new MovementState(PNMove.Vector(move.Body.position),new MoveVector(0,old.Velocity.Y,0),old.Facing,old.Grounded,old.VerticalView);
+        var recovery=new MoveRecovery(new MoveVector(0,scale>0?old.Velocity.Y/scale:held.ResumeVelocity.Y,0),held.ResumeAngularVelocity,scale>0?!old.Grounded && old.VerticalView==1:held.AwaitingGroundDeparture);
+        var correction=model.Correct(state,recovery,MoveCorrectionReason.Teleport);
+        if(move.NetworkUsable)move.ApplyHostRelocation(correction,model.Mirror);
     }
     private MoveMirror ReadMirror(Actor actor,uint revision)
     {
