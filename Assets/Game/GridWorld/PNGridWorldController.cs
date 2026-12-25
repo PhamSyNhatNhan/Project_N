@@ -14,11 +14,6 @@ public sealed class PNGridWorldController : MonoBehaviour
     // The edits applied per frame: at least this many, and more while the frame's edit budget (EditBudgetMilliseconds) lasts, up to PNGridEditLimits.MaxCellsPerTickTimed (G8b).
     public const int CellsPerFrame = 512;
     public const double EditBudgetMilliseconds = 1.5;
-    // Regions handed to the graph per frame: a graph update costs about 0.2 to 0.4 ms per region plus a constant 1.2 to 2.3 ms (measured on a 2048 x 2048 world, the machine varies), so a burst of far-apart edits is spread over frames.
-    public const int NavRegionsPerFrame = 8;
-    private readonly Queue<PNGridRegion> navPending = new Queue<PNGridRegion>();
-    private readonly List<PNGridRegion> navSlice = new List<PNGridRegion>();
-    public int PendingNavRegions => navPending.Count;
     private static readonly Dictionary<EveWorldContext, PNGridWorldController> controllers = new Dictionary<EveWorldContext, PNGridWorldController>();
     private readonly List<PNGridRegion> regions = new List<PNGridRegion>();
     private readonly Dictionary<int, GameObject> markers = new Dictionary<int, GameObject>();
@@ -83,12 +78,9 @@ public sealed class PNGridWorldController : MonoBehaviour
             : Editor.Tick(CellsPerFrameLimit, regions);
         LastTaken = taken;
         if (taken > 0) TicksWithEdits++;
-        foreach (var region in regions) navPending.Enqueue(region);
-        if (regions.Count > 0) PushOutOfSolid(regions);
-        if (navPending.Count == 0) return taken;
-        navSlice.Clear();
-        while (navPending.Count > 0 && navSlice.Count < NavRegionsPerFrame) navSlice.Add(navPending.Dequeue());
-        PNWorldNavigation.Find(World)?.ApplyGridChanges(navSlice);
+        if (regions.Count == 0) return taken;
+        PushOutOfSolid(regions);
+        PNWorldNavigation.Find(World)?.ApplyGridChanges(regions);   // only marks what changed; the tables are made again when a search asks for them
         return taken;
     }
 

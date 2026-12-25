@@ -456,7 +456,7 @@ namespace ProjectN.Coop.Tests
                 yield return VerifyCells("hash-5", "c1-verified-5", false);
                 yield return VerifyCells("hash-6", "c1-verified-6", false);
                 yield return Wait("ask corrupt", () => Has("ask-corrupt"), 120);
-                { var wrong = Manager.Worlds.Get(Replica()).GridWorld; wrong.SetSolid(12, 12, !wrong.IsSolid(12, 12), false); Mark("c1-corrupted"); }
+                { var wrong = Manager.Worlds.Get(Replica()).GridWorld; wrong.SetSolid(12, 12, !wrong.IsSolid(12, 12)); Mark("c1-corrupted"); }
                 yield return VerifyCells("hash-7", "c1-verified-7", true);
                 yield return Wait("go rejoin", () => Has("go-rejoin"), 400);
                 // leave the room and join it again

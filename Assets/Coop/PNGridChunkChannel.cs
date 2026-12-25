@@ -230,9 +230,9 @@ namespace ProjectN.Coop
         {
             if(string.IsNullOrEmpty(offer.Descriptor))return true;
             var descriptor=PNGridWorldDescriptor.Parse(JToken.Parse(offer.Descriptor));
-            if(PNNetworkAuthenticator.PlatformGroup=="Mobile"&&(long)descriptor.Width*descriptor.Depth>PNGridChunkLimits.MobileMaxCells)
+            if(PNGridPhoneLimits.Refuses(descriptor))
             {
-                SetKeyedFailure("project_n:error.map_too_large_mobile","Map too large for a mobile device ("+descriptor.Width+" x "+descriptor.Depth+" cells, at most 512 x 512).");
+                SetKeyedFailure(PNGridPhoneLimits.RefusedKey,PNGridPhoneLimits.Refusal(descriptor));
                 NetworkClient.Send(new PNWorldLoaded{Ticket=offer.Ticket,Success=false});return false;
             }
             PNGridChunkInboxes.Get(subscribedSession,offer.Ticket.World).Declare(offer.Descriptor,offer.Ticket.Subscription);return true;

@@ -11,8 +11,25 @@ using Newtonsoft.Json.Linq;
 // VI: Dữ liệu ô của world lưới (SandboxPlan G1). Thuần C#: ô là sự thật duy nhất của nền (đặc, độ cao, loại đất); đi được, khoảng thoáng và mesh đều là dẫn xuất.
 public static class PNGridWorldLimits
 {
-    public const int ChunkCells = 32, MinCells = 32, MaxCells = 2048, ClearanceCap = 8, MaxPalette = 65534, MaxMapIdLength = 128;
+    public const int ChunkCells = 32, MinCells = 32, MaxCells = 10240, ClearanceCap = 8, MaxPalette = 65534, MaxMapIdLength = 128;
     public const float MinCellSize = .25f, MaxCellSize = 1f, GroundMeters = 2f, HeightStep = .25f, WallHeight = 2f;
+}
+
+// The one place that says which grid worlds a phone plays (Docs/WorldNavigationPlan.md 6.4), for opening one (PNGridWorldProvider) and for joining one (PNNetworkManager.AcceptGridOffer) alike: up to 1536 cells a side, 768 m of
+// half metre cells.
+public static class PNGridPhoneLimits
+{
+    public const int MaxCells = 1536;
+    public const string RefusedKey = "project_n:error.map_too_large_mobile";
+    public static bool Fits(PNGridWorldDescriptor world) => world.Width <= MaxCells && world.Depth <= MaxCells;
+    public static string Refusal(PNGridWorldDescriptor world) => "Map too large for a mobile device (" + world.Width + " x " + world.Depth + " cells, at most " + MaxCells + " x " + MaxCells + ").";
+#if UNITY_5_3_OR_NEWER
+    // A check on a PC may stand in for a phone.
+    public static bool? Simulated;
+    public static bool Refuses(PNGridWorldDescriptor world) => (Simulated ?? UnityEngine.Application.isMobilePlatform) && !Fits(world);
+    [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void Reset() => Simulated = null;
+#endif
 }
 
 // An inclusive rectangle of cells.
@@ -58,7 +75,7 @@ public sealed class PNGridWorldDescriptor
         if (float.IsNaN(cellSize) || float.IsInfinity(cellSize) || cellSize < PNGridWorldLimits.MinCellSize || cellSize > PNGridWorldLimits.MaxCellSize)
             throw new ArgumentException("A cell is " + PNGridWorldLimits.MinCellSize + " to " + PNGridWorldLimits.MaxCellSize + " metres.");
         float factor = PNGridWorldLimits.GroundMeters / cellSize;
-        if (Math.Abs(factor - Math.Round(factor)) > 1e-4f) throw new ArgumentException("The cell size must divide the ground cell (" + PNGridWorldLimits.GroundMeters + " m) evenly.");
+        if (Math.Abs(factor - Math.Round(factor)) > 1e-4f || PNGridWorldLimits.ChunkCells % (int)Math.Round(factor) != 0) throw new ArgumentException("The cell size must divide the ground cell (" + PNGridWorldLimits.GroundMeters + " m) evenly, and a chunk hold whole ground cells (.25, .5 or 1 m).");
         if (string.IsNullOrEmpty(map) || map.Length > PNGridWorldLimits.MaxMapIdLength || !EveId.TryParse(map, out _)) throw new ArgumentException("A map id of the form namespace:name is required.");
         if (restore != null && (restore.Length == 0 || restore.Length > 64 || restore.Any(c => !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')))) throw new ArgumentException("A restore token is 1 to 64 lowercase hexadecimal characters.");
         var scale = new SortedDictionary<string, double>(StringComparer.Ordinal);
@@ -138,15 +155,30 @@ public sealed class PNGridWorldData
     private readonly List<string> palette;
     private readonly Dictionary<string, int> paletteIndex = new Dictionary<string, int>(StringComparer.Ordinal);
     private readonly List<PNGroundShape> shapes = new List<PNGroundShape>();
-    // Layer stacks, per chunk: `starts[chunk]` has one entry per ground cell of the chunk plus one; `layers[chunk]` holds the packed layers of its cells one after the other (bottom first).
+    // How the cells are kept (Docs/WorldNavigationPlan.md 6.1): everything per chunk. A chunk whose cells are all alike points at arrays every chunk like it SHARES (they are never written); the first change gives it a
+    // copy of its own of just the array that changes (`Own*`, noted in `owned`). A world of 5 km that is mostly one ground takes a few MB instead of half a GB, and writing into a shared array would change every such
+    // chunk at once: nothing outside the Own* helpers and ImportChunk may write into these arrays.
+    [Flags] private enum Owned : byte { Nothing = 0, Starts = 1, Layers = 2, Top = 4, Height = 8, Solid = 16 }
+    private const int Shift = 5, Mask = PNGridWorldLimits.ChunkCells - 1;
+    private readonly int groundShift;   // GroundFactor is 2, 4 or 8
+    private readonly Owned[] owned;
+    // Layer stacks: `starts[chunk]` has one entry per ground cell of the chunk plus one; `layers[chunk]` holds the packed layers of its cells one after the other (bottom first).
     private readonly ushort[][] starts;
     private readonly ulong[][] layers;
-    // The derived top material per ground cell (Mixed when its navigation cells differ; those are in `mixedTop`).
-    private readonly ushort[] groundTop;
+    // The derived top material per ground cell (Mixed when its navigation cells differ; those are in `mixedTop`, by ground cell of the world).
+    private readonly ushort[][] top;
     private readonly Dictionary<int, ushort[]> mixedTop = new Dictionary<int, ushort[]>();
-    private readonly short[] height;
-    private readonly byte[] solid;
-    private readonly byte[] clearance;
+    private readonly short[][] height;
+    private readonly byte[][] solid;
+    // The shared forms: a floor at 0, no solid cell, one layer (or none) in every ground cell, and per packed layer / per material the arrays of a chunk that has it everywhere.
+    private static readonly short[] level = new short[CellsPerChunk];
+    private static readonly byte[] open = new byte[CellsPerChunk];
+    private static readonly ulong[] noLayers = new ulong[0];
+    private readonly ushort[] oneEach, noneEach;
+    private readonly Dictionary<ulong, ulong[]> sameLayers = new Dictionary<ulong, ulong[]>();
+    private readonly Dictionary<ushort, ushort[]> sameTop = new Dictionary<ushort, ushort[]>();
+    // Cells whose floor is not at height 0.
+    private int raised;
     private readonly int[] chunkVersion;
     // Content revision per chunk (step G8b): moves by one for every change of a cell OF that chunk (ground, height, solid) and not for the neighbour touch that only makes a mesh rebuild; the chunk channel compares it.
     private readonly int[] chunkRevision;
@@ -171,29 +203,51 @@ public sealed class PNGridWorldData
         Width = descriptor.Width; Depth = descriptor.Depth; CellSize = descriptor.CellSize; Seed = descriptor.Seed;
         ChunksX = Width / PNGridWorldLimits.ChunkCells; ChunksZ = Depth / PNGridWorldLimits.ChunkCells;
         GroundFactor = (int)Math.Round(PNGridWorldLimits.GroundMeters / CellSize);
+        while (1 << groundShift < GroundFactor) groundShift++;
         GroundColumns = Width / GroundFactor; GroundRows = Depth / GroundFactor;
-        groundTop = new ushort[GroundColumns * GroundRows];
-        height = new short[Width * Depth];
-        solid = new byte[Width * Depth];
-        clearance = new byte[Width * Depth];
-        chunkVersion = new int[ChunksX * ChunksZ];
-        chunkRevision = new int[chunkVersion.Length]; journalFloor = new int[chunkVersion.Length];
-        decor = new List<PNGridDecor>[chunkVersion.Length];
+        int n = ChunksX * ChunksZ;
+        chunkVersion = new int[n]; chunkRevision = new int[n]; journalFloor = new int[n]; loggedAt = new long[n];
+        decor = new List<PNGridDecor>[n];
+        owned = new Owned[n]; starts = new ushort[n][]; layers = new ulong[n][]; top = new ushort[n][]; height = new short[n][]; solid = new byte[n][];
+        noneEach = new ushort[GroundCellsPerChunk + 1]; oneEach = new ushort[GroundCellsPerChunk + 1]; for (int k = 0; k < oneEach.Length; k++) oneEach[k] = (ushort)k;
         // A new world is the first palette entry everywhere (one full square each), or empty when that entry is the void.
-        int g = GroundPerChunk; var first = VoidIndex == 0 ? (ulong?)null : PNGroundLayer.Square(0).Pack();
-        starts = new ushort[chunkVersion.Length][]; layers = new ulong[chunkVersion.Length][];
-        for (int i = 0; i < chunkVersion.Length; i++)
-        {
-            var s = new ushort[g * g + 1]; for (int k = 0; k <= g * g; k++) s[k] = (ushort)(first.HasValue ? k : 0);
-            var l = new ulong[first.HasValue ? g * g : 0]; for (int k = 0; k < l.Length; k++) l[k] = first.Value;
-            starts[i] = s; layers[i] = l;
-        }
-        for (int i = 0; i < groundTop.Length; i++) groundTop[i] = first.HasValue ? (ushort)0 : EmptyGround;
-        RecomputeClearance(new PNGridRegion(0, 0, Width - 1, Depth - 1));
+        for (int i = 0; i < n; i++) { ShareGround(i, VoidIndex == 0 ? (ulong?)null : PNGroundLayer.Square(0).Pack()); height[i] = level; solid[i] = open; }
     }
 
+    // ---- shared and own arrays ----
+    private ushort[] OwnStarts(int c) { if ((owned[c] & Owned.Starts) == 0) { starts[c] = (ushort[])starts[c].Clone(); owned[c] |= Owned.Starts; } return starts[c]; }
+    private ulong[] OwnLayers(int c) { if ((owned[c] & Owned.Layers) == 0) { layers[c] = (ulong[])layers[c].Clone(); owned[c] |= Owned.Layers; } return layers[c]; }
+    private ushort[] OwnTop(int c) { if ((owned[c] & Owned.Top) == 0) { top[c] = (ushort[])top[c].Clone(); owned[c] |= Owned.Top; } return top[c]; }
+    private short[] OwnHeight(int c) { if ((owned[c] & Owned.Height) == 0) { height[c] = (short[])height[c].Clone(); owned[c] |= Owned.Height; } return height[c]; }
+    private byte[] OwnSolid(int c) { if ((owned[c] & Owned.Solid) == 0) { solid[c] = (byte[])solid[c].Clone(); owned[c] |= Owned.Solid; } return solid[c]; }
+    // The ground of a whole chunk becomes the shared form of one plain square layer in every cell (`packed`), or of nothing.
+    private void ShareGround(int c, ulong? packed)
+    {
+        ushort above = EmptyGround;
+        if (packed.HasValue)
+        {
+            above = PNGroundLayer.Unpack(packed.Value).Material; starts[c] = oneEach;
+            if (!sameLayers.TryGetValue(packed.Value, out var all)) { all = new ulong[GroundCellsPerChunk]; for (int k = 0; k < all.Length; k++) all[k] = packed.Value; sameLayers.Add(packed.Value, all); }
+            layers[c] = all;
+        }
+        else { starts[c] = noneEach; layers[c] = noLayers; }
+        if (!sameTop.TryGetValue(above, out var tops)) { tops = new ushort[GroundCellsPerChunk]; for (int k = 0; k < tops.Length; k++) tops[k] = above; sameTop.Add(above, tops); }
+        if (mixedTop.Count > 0 && (owned[c] & Owned.Top) != 0) for (int k = 0; k < top[c].Length; k++) if (top[c][k] == Mixed) mixedTop.Remove(GroundIndex(c, k));
+        top[c] = tops; owned[c] &= ~(Owned.Starts | Owned.Layers | Owned.Top);
+    }
+    private int GroundIndex(int c, int local) { int g = GroundPerChunk; return (c / ChunksX * g + local / g) * GroundColumns + c % ChunksX * g + local % g; }
+    // A chunk may share its ground when every cell has the same single layer and that layer is a plain square of no cluster (such a cell depends on no other cell).
+    private static bool IsPlain(ulong packed) { var layer = PNGroundLayer.Unpack(packed); return layer.Shape == 0 && !layer.InCluster; }
+    // Two chunks with the same (not null) form hold the same cells: one ground everywhere, a floor at 0, no solid cell, no decor. For whoever keeps something per chunk (a save's blobs): once per form is enough.
+    public object PlainForm(int index) => owned[index] == Owned.Nothing && decor[index] == null ? layers[index] : null;
+    // The same for the ground alone, whatever stands on it.
+    public object PlainGround(int index) => (owned[index] & (Owned.Starts | Owned.Layers | Owned.Top)) == 0 ? layers[index] : null;
+    // Chunks that hold arrays of their own (diagnostics).
+    public int OwnedChunks { get { int n = 0; foreach (var o in owned) if (o != Owned.Nothing) n++; return n; } }
+
     public bool InBounds(int x, int z) => x >= 0 && z >= 0 && x < Width && z < Depth;
-    private int Index(int x, int z) => z * Width + x;
+    private int ChunkOf(int x, int z) => (z >> Shift) * ChunksX + (x >> Shift);
+    private static int LocalOf(int x, int z) => ((z & Mask) << Shift) + (x & Mask);
     private void Require(int x, int z) { if (!InBounds(x, z)) throw new ArgumentOutOfRangeException("cell", "Cell (" + x + "," + z + ") is outside the world."); }
 
     // ---- palettes (Docs/GroundSurfacePlan.md 3.4) ----
@@ -223,8 +277,7 @@ public sealed class PNGridWorldData
     // What an empty ground cell reads as: the void material when the palette has it, NoGround otherwise.
     public ushort EmptyGround => VoidIndex >= 0 ? (ushort)VoidIndex : NoGround;
     private void RequireGround(int gx, int gz) { if (gx < 0 || gz < 0 || gx >= GroundColumns || gz >= GroundRows) throw new ArgumentOutOfRangeException("ground cell", "Ground cell (" + gx + "," + gz + ") is outside the world."); }
-    private int GroundPerChunkSide => PNGridWorldLimits.ChunkCells / GroundFactor;
-    private void Locate(int gx, int gz, out int chunk, out int local) { int g = GroundPerChunkSide; chunk = (gz / g) * ChunksX + gx / g; local = (gz % g) * g + gx % g; }
+    private void Locate(int gx, int gz, out int chunk, out int local) { int s = Shift - groundShift, m = (1 << s) - 1; chunk = (gz >> s) * ChunksX + (gx >> s); local = ((gz & m) << s) + (gx & m); }
 
     public int LayerCount(int gx, int gz) { RequireGround(gx, gz); Locate(gx, gz, out int c, out int l); return starts[c][l + 1] - starts[c][l]; }
     public PNGroundLayer Layer(int gx, int gz, int index)
@@ -275,10 +328,9 @@ public sealed class PNGridWorldData
     public ushort GroundAt(int x, int z)
     {
         Require(x, z);
-        int gi = (z / GroundFactor) * GroundColumns + x / GroundFactor;
-        ushort top = groundTop[gi];
-        if (top != Mixed) return top;
-        return mixedTop[gi][(z % GroundFactor) * GroundFactor + x % GroundFactor];
+        ushort value = top[ChunkOf(x, z)][((z & Mask) >> groundShift << Shift - groundShift) + ((x & Mask) >> groundShift)];
+        if (value != Mixed) return value;
+        return mixedTop[(z / GroundFactor) * GroundColumns + x / GroundFactor][(z % GroundFactor) * GroundFactor + x % GroundFactor];
     }
     // TW4: the same if the top layer of its ground cell were gone (what a dig would lay bare).
     public ushort GroundUnderTop(int x, int z)
@@ -461,25 +513,25 @@ public sealed class PNGridWorldData
         Locate(gx, gz, out int c, out int l);
         ulong packed = layer.Pack(); int at = starts[c][l] + index;
         if (layers[c][at] == packed) return;
-        layers[c][at] = packed;
+        OwnLayers(c)[at] = packed;
         Mutated(c, PNGridJournalKind.Ground, l); TouchGround(gx, gz);
     }
 
     private void Write(int gx, int gz, PNGroundLayer[] stack)
     {
         Locate(gx, gz, out int c, out int l);
-        var s = starts[c]; int from = s[l], count = s[l + 1] - from;
+        int from = starts[c][l], count = starts[c][l + 1] - from;
         if (count == stack.Length)
         {
-            for (int i = 0; i < count; i++) layers[c][from + i] = stack[i].Pack();
+            var own = OwnLayers(c); for (int i = 0; i < count; i++) own[from + i] = stack[i].Pack();
         }
         else
         {
-            var old = layers[c]; var next = new ulong[old.Length - count + stack.Length];
+            var s = OwnStarts(c); var old = layers[c]; var next = new ulong[old.Length - count + stack.Length];
             Array.Copy(old, 0, next, 0, from);
             for (int i = 0; i < stack.Length; i++) next[from + i] = stack[i].Pack();
             Array.Copy(old, from + count, next, from + stack.Length, old.Length - from - count);
-            layers[c] = next;
+            layers[c] = next; owned[c] |= Owned.Layers;
             int delta = stack.Length - count; for (int k = l + 1; k < s.Length; k++) s[k] = (ushort)(s[k] + delta);
         }
         Mutated(c, PNGridJournalKind.Ground, l); TouchGround(gx, gz);
@@ -493,10 +545,10 @@ public sealed class PNGridWorldData
     private void Derive(int gx, int gz)
     {
         int gi = gz * GroundColumns + gx, n = LayerCount(gx, gz), f = GroundFactor;
-        mixedTop.Remove(gi);
-        if (n == 0) { groundTop[gi] = EmptyGround; return; }
-        var top = Layer(gx, gz, n - 1);
-        if (!top.InCluster && top.Shape == 0) { groundTop[gi] = top.Material; return; }
+        if (mixedTop.Count > 0) mixedTop.Remove(gi);
+        if (n == 0) { SetTop(gx, gz, EmptyGround); return; }
+        var highest = Layer(gx, gz, n - 1);
+        if (!highest.InCluster && highest.Shape == 0) { SetTop(gx, gz, highest.Material); return; }
         var cells = new ushort[f * f]; bool same = true;
         for (int lz = 0; lz < f; lz++) for (int lx = 0; lx < f; lx++)
         {
@@ -505,9 +557,10 @@ public sealed class PNGridWorldData
             for (int i = n - 1; i >= 0; i--) if (Covers(gx, gz, i, px, pz)) { value = Layer(gx, gz, i).Material; break; }
             cells[lz * f + lx] = value; if (value != cells[0]) same = false;
         }
-        if (same) groundTop[gi] = cells[0];
-        else { groundTop[gi] = Mixed; mixedTop[gi] = cells; }
+        if (same) SetTop(gx, gz, cells[0]);
+        else { SetTop(gx, gz, Mixed); mixedTop[gi] = cells; }
     }
+    private void SetTop(int gx, int gz, ushort value) { Locate(gx, gz, out int c, out int l); if (top[c][l] != value) OwnTop(c)[l] = value; }
 
     // True when layer `index` of the ground cell covers the point (lattice units inside the cell).
     public bool Covers(int gx, int gz, int index, int px, int pz)
@@ -523,85 +576,46 @@ public sealed class PNGridWorldData
     }
 
     // ---- floor height (steps of PNGridWorldLimits.HeightStep) ----
-    public short HeightRaw(int x, int z) { Require(x, z); return height[Index(x, z)]; }
+    public short HeightRaw(int x, int z) { Require(x, z); return height[ChunkOf(x, z)][LocalOf(x, z)]; }
     public float Height(int x, int z) => HeightRaw(x, z) * PNGridWorldLimits.HeightStep;
     public void SetHeightRaw(int x, int z, short raw)
     {
-        Require(x, z); int i = Index(x, z); if (height[i] == raw) return;
-        height[i] = raw; MutatedCell(x, z, PNGridJournalKind.Height); Touch(PNGridRegion.Cell(x, z));
+        Require(x, z); int c = ChunkOf(x, z), l = LocalOf(x, z); short old = height[c][l]; if (old == raw) return;
+        OwnHeight(c)[l] = raw; raised += (raw != 0 ? 1 : 0) - (old != 0 ? 1 : 0); Mutated(c, PNGridJournalKind.Height, l); Touch(PNGridRegion.Cell(x, z));
     }
     // True while every cell is at height 0 (the navigation of the first release only supports a flat floor).
-    public bool IsFlat()
-    {
-        for (int i = 0; i < height.Length; i++) if (height[i] != 0) return false;
-        return true;
-    }
+    public bool IsFlat() => raised == 0;
 
     // ---- solid cells (a wall, a rock, the footprint of something that blocks) ----
-    public bool IsSolid(int x, int z) => InBounds(x, z) ? solid[Index(x, z)] != 0 : true;   // the edge of the world is a wall
-    // `recomputeClearance: false` is for a caller that changes many cells and then calls RecomputeClearance once per cluster (the edit gateway); until then the clearance field is stale around the cell.
-    public void SetSolid(int x, int z, bool value, bool recomputeClearance = true)
+    public bool IsSolid(int x, int z) => InBounds(x, z) ? solid[ChunkOf(x, z)][LocalOf(x, z)] != 0 : true;   // the edge of the world is a wall
+    public void SetSolid(int x, int z, bool value) { Require(x, z); if (PutSolid(x, z, value)) Touch(PNGridRegion.Cell(x, z)); }
+    private bool PutSolid(int x, int z, bool value)
     {
-        Require(x, z); int i = Index(x, z); if ((solid[i] != 0) == value) return;
-        solid[i] = value ? (byte)1 : (byte)0; SolidCount += value ? 1 : -1;
-        MutatedCell(x, z, PNGridJournalKind.Solid);
-        Touch(PNGridRegion.Cell(x, z)); if (recomputeClearance) RecomputeClearance(PNGridRegion.Cell(x, z));
+        int c = ChunkOf(x, z), l = LocalOf(x, z); if ((solid[c][l] != 0) == value) return false;
+        OwnSolid(c)[l] = value ? (byte)1 : (byte)0; SolidCount += value ? 1 : -1; Mutated(c, PNGridJournalKind.Solid, l); return true;
     }
     public void FillSolid(PNGridRegion region, bool value)
     {
         var r = region.Clip(Width, Depth); if (!r.IsValid) return;
         bool any = false;
-        for (int z = r.Z0; z <= r.Z1; z++) for (int x = r.X0; x <= r.X1; x++)
-        {
-            int i = Index(x, z); if ((solid[i] != 0) == value) continue;
-            solid[i] = value ? (byte)1 : (byte)0; SolidCount += value ? 1 : -1; any = true; MutatedCell(x, z, PNGridJournalKind.Solid);
-        }
-        if (!any) return;
-        Touch(r); RecomputeClearance(r);
+        for (int z = r.Z0; z <= r.Z1; z++) for (int x = r.X0; x <= r.X1; x++) any |= PutSolid(x, z, value);
+        if (any) Touch(r);
     }
 
     // Distance in cells (Chebyshev) from this cell to the nearest solid cell or world edge: 0 on a solid cell, 1 beside a wall, and PNGridWorldLimits.ClearanceCap when there is nothing nearer than that.
-    public int Clearance(int x, int z) => InBounds(x, z) ? clearance[Index(x, z)] : 0;
-
-    // Recompute the clearance field around a change. The cells that can change are the changed ones plus `ClearanceCap` around them; to get those right the pass runs over twice that margin.
-    public void RecomputeClearance(PNGridRegion changed)
+    // Found when it is asked, ring by ring (there is no field to keep up to date): about a microsecond in the open, and next to nothing where no chunk in reach has a wall of its own.
+    public int Clearance(int x, int z)
     {
-        int cap = PNGridWorldLimits.ClearanceCap;
-        var write = changed.Expand(cap).Clip(Width, Depth); var calc = changed.Expand(2 * cap).Clip(Width, Depth);
-        if (!write.IsValid || !calc.IsValid) return;
-        int w = calc.Width, d = calc.Depth; var buffer = new byte[w * d];
-        for (int z = 0; z < d; z++) for (int x = 0; x < w; x++)
+        if (IsSolid(x, z)) return 0;
+        int reach = Math.Min(PNGridWorldLimits.ClearanceCap, Math.Min(Math.Min(x, z), Math.Min(Width - 1 - x, Depth - 1 - z)) + 1);   // an outside cell is solid, so the border row is 1 away from one
+        bool walls = false;
+        for (int cz = (z - reach + 1) >> Shift; cz <= (z + reach - 1) >> Shift; cz++) for (int cx = (x - reach + 1) >> Shift; cx <= (x + reach - 1) >> Shift; cx++) walls |= (owned[cz * ChunksX + cx] & Owned.Solid) != 0;
+        for (int r = 1; walls && r < reach; r++)
         {
-            int cx = calc.X0 + x, cz = calc.Z0 + z;
-            int edge = Math.Min(Math.Min(cx, cz), Math.Min(Width - 1 - cx, Depth - 1 - cz)) + 1;   // an outside cell is solid, so the border row is 1 away from one
-            buffer[z * w + x] = solid[Index(cx, cz)] != 0 ? (byte)0 : (byte)Math.Min(cap, edge);
+            for (int i = -r; i <= r; i++) if (IsSolid(x + i, z - r) || IsSolid(x + i, z + r)) return r;
+            for (int i = 1 - r; i < r; i++) if (IsSolid(x - r, z + i) || IsSolid(x + r, z + i)) return r;
         }
-        for (int z = 0; z < d; z++) for (int x = 0; x < w; x++)
-        {
-            int best = buffer[z * w + x];
-            if (x > 0) best = Math.Min(best, buffer[z * w + x - 1] + 1);
-            if (z > 0)
-            {
-                best = Math.Min(best, buffer[(z - 1) * w + x] + 1);
-                if (x > 0) best = Math.Min(best, buffer[(z - 1) * w + x - 1] + 1);
-                if (x < w - 1) best = Math.Min(best, buffer[(z - 1) * w + x + 1] + 1);
-            }
-            buffer[z * w + x] = (byte)Math.Min(best, cap);
-        }
-        for (int z = d - 1; z >= 0; z--) for (int x = w - 1; x >= 0; x--)
-        {
-            int best = buffer[z * w + x];
-            if (x < w - 1) best = Math.Min(best, buffer[z * w + x + 1] + 1);
-            if (z < d - 1)
-            {
-                best = Math.Min(best, buffer[(z + 1) * w + x] + 1);
-                if (x < w - 1) best = Math.Min(best, buffer[(z + 1) * w + x + 1] + 1);
-                if (x > 0) best = Math.Min(best, buffer[(z + 1) * w + x - 1] + 1);
-            }
-            buffer[z * w + x] = (byte)Math.Min(best, cap);
-        }
-        for (int z = write.Z0; z <= write.Z1; z++) for (int x = write.X0; x <= write.X1; x++)
-            clearance[Index(x, z)] = buffer[(z - calc.Z0) * w + (x - calc.X0)];
+        return reach;
     }
 
     // ---- chunks ----
@@ -632,18 +646,14 @@ public sealed class PNGridWorldData
         var s = starts[chunk];
         for (int i = 0; i < g * g; i++) countsOut[i] = (byte)(s[i + 1] - s[i]);
         int n = s[g * g]; Array.Copy(layers[chunk], 0, layersOut, 0, n);
-        for (int z = 0; z < c; z++)
-        {
-            int at = Index(cx * c, cz * c + z);
-            Array.Copy(height, at, heightOut, z * c, c); Array.Copy(solid, at, solidOut, z * c, c);
-        }
+        Array.Copy(height[chunk], heightOut, c * c); Array.Copy(solid[chunk], solidOut, c * c);
         return n;
     }
 
     // Replaces one chunk from a copy (a restored save or map, a chunk from the host). `materialMap` / `shapeMap` turn the copy's palette indices into this world's (null = the same palette). `legacy` is a format 1
     // copy: a cell whose only layer is the void becomes empty. Every layer is checked on its own (palettes, bottom square, the void is no layer, a multi-cell shape stays inside the world, at most 8 layers);
-    // clusters may cross into chunks not imported yet, so whole clusters are checked by FindBrokenCluster after the last chunk. The clearance field is NOT recomputed: call RecomputeClearance once over the
-    // whole world after the last chunk. The chunk's version moves on, so the mesh and any other user rebuild.
+    // clusters may cross into chunks not imported yet, so whole clusters are checked by FindBrokenCluster after the last chunk. The chunk's version moves on, so the mesh and any other user rebuild.
+    // What is the same all over goes back to the shared form.
     // PL7: the chunk's decor becomes `decorIn` (null = none; checked like AddDecor, each must lie in this chunk).
     public void ImportChunk(int cx, int cz, byte[] countsIn, ulong[] layersIn, int layerCount, short[] heightIn, byte[] solidIn, int[] materialMap = null, int[] shapeMap = null, bool legacy = false, IReadOnlyList<PNGridDecor> decorIn = null)
     {
@@ -673,19 +683,45 @@ public sealed class PNGridWorldData
             if (decorIn.Select(d => d.Definition).Distinct(StringComparer.Ordinal).Count() > PNGridDecorLimits.MaxKindsPerChunk) throw new FormatException("A chunk's decor names at most " + PNGridDecorLimits.MaxKindsPerChunk + " kinds.");
         }
         s[g * g] = (ushort)packed.Count;
-        starts[chunk] = s; layers[chunk] = packed.ToArray();
-        for (int z = 0; z < c; z++)
-        {
-            int at = Index(cx * c, cz * c + z);
-            for (int x = 0; x < c; x++) SolidCount += solidIn[z * c + x] - solid[at + x];
-            Array.Copy(heightIn, z * c, height, at, c); Array.Copy(solidIn, z * c, solid, at, c);
-        }
-        bool hadDecor = decor[chunk] != null && decor[chunk].Count > 0;
+        bool plain = packed.Count == 0 || packed.Count == g * g && IsPlain(packed[0]);
+        for (int i = 0; i < g * g && plain && packed.Count > 0; i++) if (countsIn[i] != 1 || packed[i] != packed[0]) plain = false;
+        if (plain) ShareGround(chunk, packed.Count == 0 ? (ulong?)null : packed[0]);
+        else { starts[chunk] = s; layers[chunk] = packed.ToArray(); owned[chunk] |= Owned.Starts | Owned.Layers; }
+        int solids = 0, raise = 0; for (int i = 0; i < c * c; i++) { solids += solidIn[i]; if (heightIn[i] != 0) raise++; }
+        PutFlat(chunk, raise == 0, solids == 0);
+        if (raise > 0) { Array.Copy(heightIn, OwnHeight(chunk), c * c); raised += raise; }
+        if (solids > 0) { Array.Copy(solidIn, OwnSolid(chunk), c * c); SolidCount += solids; }
+        Imported(cx, cz, chunk, decorIn);
+    }
+
+    // Takes the floor heights and solid flags of a chunk out of the counts, and gives it the shared arrays where asked.
+    private void PutFlat(int chunk, bool shareHeight, bool shareSolid)
+    {
+        if ((owned[chunk] & Owned.Height) != 0) { foreach (var h in height[chunk]) if (h != 0) raised--; if (shareHeight) { height[chunk] = level; owned[chunk] &= ~Owned.Height; } }
+        if ((owned[chunk] & Owned.Solid) != 0) { foreach (var f in solid[chunk]) SolidCount -= f; if (shareSolid) { solid[chunk] = open; owned[chunk] &= ~Owned.Solid; } }
+    }
+    private void Imported(int cx, int cz, int chunk, IReadOnlyList<PNGridDecor> decorIn)
+    {
+        int g = GroundPerChunk; bool hadDecor = decor[chunk] != null && decor[chunk].Count > 0;
         decor[chunk] = decorIn != null && decorIn.Count > 0 ? new List<PNGridDecor>(decorIn) : null;
         chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk];
         Touch(ChunkRegion(cx, cz));
         RederiveAround(cx * g, cz * g, cx * g + g - 1, cz * g + g - 1);
         if (hadDecor || decor[chunk] != null) DecorChanged?.Invoke(chunk);
+    }
+
+    // The quick way for a copy that is known to be one plain square layer in every cell (`packed`, null = nothing there), flat, open and without decor (PNGridChunkCopy.IsPlain): the same as ImportChunk of that copy, without looking
+    // at its cells. A large world is mostly made of such chunks.
+    public void ImportPlainChunk(int cx, int cz, ulong? packed, int[] materialMap = null, int[] shapeMap = null, bool legacy = false)
+    {
+        int chunk = ChunkIndex(cx, cz);
+        if (packed.HasValue)
+        {
+            var layer = MapLayer(Unpacked(packed.Value), materialMap, shapeMap);
+            if (legacy && layer.Material == VoidIndex) packed = null;
+            else { CheckImported(cx * GroundPerChunk, cz * GroundPerChunk, new[] { layer }); packed = layer.Pack(); if (!IsPlain(packed.Value)) throw new FormatException("A plain chunk is one square layer."); }
+        }
+        ShareGround(chunk, packed); PutFlat(chunk, true, true); Imported(cx, cz, chunk, null);
     }
 
     // ---- decor (PL7, Docs/PlaceablePlan.md 3.9) ----
@@ -736,7 +772,7 @@ public sealed class PNGridWorldData
     }
     private void DecorMutated(int chunk)
     {
-        chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk]; chunkVersion[chunk]++;
+        chunkRevision[chunk]++; journalFloor[chunk] = chunkRevision[chunk]; Changed(chunk);
         DecorChanged?.Invoke(chunk);
     }
 
@@ -806,7 +842,12 @@ public sealed class PNGridWorldData
     {
         int reach = PNGroundLimits.MaxShapeCells - 1;
         int x1 = Math.Min(GroundColumns - 1, gx1 + reach), z1 = Math.Min(GroundRows - 1, gz1 + reach);
-        for (int gz = gz0; gz <= z1; gz++) for (int gx = gx0; gx <= x1; gx++) Derive(gx, gz);
+        int g = GroundPerChunk;
+        for (int cz = gz0 / g; cz <= z1 / g; cz++) for (int cx = gx0 / g; cx <= x1 / g; cx++)
+        {
+            if ((owned[cz * ChunksX + cx] & (Owned.Starts | Owned.Layers | Owned.Top)) == 0) continue;   // plain squares: what is on top depends on nothing beside them and is right already
+            for (int gz = Math.Max(gz0, cz * g); gz <= Math.Min(z1, cz * g + g - 1); gz++) for (int gx = Math.Max(gx0, cx * g); gx <= Math.Min(x1, cx * g + g - 1); gx++) Derive(gx, gz);
+        }
         if (x1 > gx1 || z1 > gz1) Touch(new PNGridRegion(gx0 * GroundFactor, gz0 * GroundFactor, (x1 + 1) * GroundFactor - 1, (z1 + 1) * GroundFactor - 1));
     }
 
@@ -817,6 +858,7 @@ public sealed class PNGridWorldData
         for (int chunk = 0; chunk < layers.Length; chunk++)
         {
             // most chunks hold squares only: nothing to look at (a member has cluster bits, an anchor a shape that is not the square)
+            if ((owned[chunk] & Owned.Layers) == 0) continue;
             bool any = false; var list = layers[chunk];
             for (int i = 0; i < list.Length && !any; i++) if ((list[i] >> 16 & 0xFF) != 0 || (list[i] >> 33) != 0) any = true;
             if (!any) continue;
@@ -897,11 +939,6 @@ public sealed class PNGridWorldData
     public bool Settling => settleDepth > 0;
     public bool HoldsUpdates(long now) => settleDepth > 0 && now - settleSince < (long)(PNGridChunkLimits.SettleSeconds * System.Diagnostics.Stopwatch.Frequency);
 
-    private void MutatedCell(int x, int z, PNGridJournalKind kind)
-    {
-        int c = PNGridWorldLimits.ChunkCells;
-        Mutated((z / c) * ChunksX + x / c, kind, (z % c) * c + x % c);
-    }
     private void Mutated(int chunk, PNGridJournalKind kind, int local)
     {
         int revision = ++chunkRevision[chunk];
@@ -914,8 +951,29 @@ public sealed class PNGridWorldData
     {
         var r = region.Expand(1).Clip(Width, Depth); if (!r.IsValid) return;
         int c = PNGridWorldLimits.ChunkCells;
-        for (int cz = r.Z0 / c; cz <= r.Z1 / c; cz++) for (int cx = r.X0 / c; cx <= r.X1 / c; cx++) chunkVersion[cz * ChunksX + cx]++;
+        for (int cz = r.Z0 / c; cz <= r.Z1 / c; cz++) for (int cx = r.X0 / c; cx <= r.X1 / c; cx++) Changed(cz * ChunksX + cx);
     }
+
+    // ---- which chunks changed (Docs/WorldNavigationPlan.md 6.2) ----
+    // A user that looks after every chunk (a save, the sender of a client) reads this log instead of comparing the version of a hundred thousand chunks each time. It holds the last LogSize entries; an entry is left out when
+    // the same chunk is already in it and nobody has read that far yet, so a blast in one chunk is one entry.
+    public const int LogSize = 8192;
+    private readonly int[] log = new int[LogSize];
+    private readonly long[] loggedAt;
+    private long logged, readTo;
+    private void Changed(int chunk)
+    {
+        chunkVersion[chunk]++; if (loggedAt[chunk] > readTo) return;
+        log[(int)(logged % LogSize)] = chunk; loggedAt[chunk] = ++logged;
+    }
+    // Adds the chunks whose version moved since `cursor` (a chunk may come more than once) and moves the cursor to now. False when that is further back than the log reaches, or for a new cursor (-1): every chunk may have changed.
+    public bool TakeChanges(ref long cursor, List<int> into)
+    {
+        long from = cursor; cursor = readTo = logged; if (from < 0 || logged - from > LogSize) return false;
+        for (long n = from; n < logged; n++) into.Add(log[(int)(n % LogSize)]);
+        return true;
+    }
+    public bool HasChanges(long cursor) => cursor < logged;
 }
 
 public enum PNGridJournalKind : byte { Solid = 0, Ground = 1, Height = 2 }

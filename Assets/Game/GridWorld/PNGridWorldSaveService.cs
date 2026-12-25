@@ -87,7 +87,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
 
     private sealed class Job
     {
-        public PNGridChunkCopy[] Copies; public PNGridSavedPlacement[] Placed; public PNGridSavedPlayer[] Players; public double Time;
+        public PNGridChunkCopy[] Copies; public (int Index, int Version, byte[] Blob)[] Ready; public PNGridSavedPlacement[] Placed; public PNGridSavedPlayer[] Players; public double Time;
         public PNGridWorldDescriptor Descriptor; public IReadOnlyList<string> Palette, Shapes; public byte[][] Blobs; public PNGridMapMeta Meta;
         public PNWorldFileStore Store; public string Key; public Guid SaveId; public string DefinitionId, ContentHash; public EveContentCompatibility Compatibility;
         public long Revision; public int Bytes; public int PlacedSignature, PlayersSignature; public Dictionary<string, JObject> Data; public long DataSignature;
@@ -98,6 +98,10 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     private readonly List<int> pending = new List<int>();
     private readonly Dictionary<string, Vector3> players = new Dictionary<string, Vector3>();
     private int[] savedVersion; private byte[][] blobs;
+    // The chunks that may differ from what was last saved, kept from the world's log of changes (Docs/WorldNavigationPlan.md 6.2) instead of comparing every chunk each time.
+    private readonly HashSet<int> dirty = new HashSet<int>(); private readonly List<int> changes = new List<int>(); private long changeCursor = -1;
+    // Chunks of this save that share their form with others: their blob is there already, nothing is copied.
+    private readonly List<(int Index, int Version, byte[] Blob)> ready = new List<(int, int, byte[])>();
     private Phase phase; private int cursor, rounds; private float sinceSave; private bool disposed;
     private Task<Job> task; private Job job;
     private int savedPlacedSignature, savedPlayersSignature;
@@ -120,7 +124,9 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     public int Saves { get; private set; }
     public long LastRevision { get; private set; }
     public int LastBytes { get; private set; }
+    // Of the last save: chunks copied and encoded, and chunks written with a blob that was there already (one ground all over).
     public int LastChunksCopied { get; private set; }
+    public int LastChunksShared { get; private set; }
     public int LastRounds { get; private set; }
     public double LongestSliceMilliseconds { get; private set; }
     // The longest a whole frame of this service took on the main thread while a save ran (copying, handing over to the worker, taking the result back).
@@ -189,8 +195,19 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     // True when something a save keeps has changed since the last save.
     public bool IsDirty()
     {
-        for (int i = 0; i < savedVersion.Length; i++) if (Data.ChunkVersionAt(i) != savedVersion[i] || blobs[i] == null) return true;
+        if (FindDirty()) return true;
         return PlacedSignature() != savedPlacedSignature || PlayersSignature() != savedPlayersSignature || DataSignature() != savedDataSignature;
+    }
+
+    private bool FindDirty()
+    {
+        if (Data.HasChanges(changeCursor))
+        {
+            changes.Clear();
+            if (Data.TakeChanges(ref changeCursor, changes)) foreach (int i in changes) dirty.Add(i); else for (int i = 0; i < savedVersion.Length; i++) dirty.Add(i);
+            dirty.RemoveWhere(i => Data.ChunkVersionAt(i) == savedVersion[i] && blobs[i] != null);
+        }
+        return dirty.Count > 0;
     }
 
     private long DataSignature()
@@ -213,8 +230,8 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     public bool SaveNow()
     {
         if (disposed || Store == null || phase != Phase.Idle || !IsDirty()) return false;
-        pending.Clear(); copies.Clear();
-        for (int i = 0; i < savedVersion.Length; i++) if (Data.ChunkVersionAt(i) != savedVersion[i] || blobs[i] == null) pending.Add(i);
+        pending.Clear(); copies.Clear(); ready.Clear();
+        FindDirty(); pending.AddRange(dirty); pending.Sort();
         cursor = 0; rounds = 0; phase = Phase.Capturing; LongestSliceMilliseconds = 0; LongestUpdateMilliseconds = 0; LongestChunkCopyMilliseconds = 0; collectionsAtStart = GC.CollectionCount(0); CollectionsDuringSave = 0; LastError = null;
         return true;
     }
@@ -231,18 +248,22 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         var clock = Stopwatch.StartNew();
         while (cursor < pending.Count)
         {
-            int index = pending[cursor++]; long began = Stopwatch.GetTimestamp();
-            copies.Add(PNGridChunkCopy.Capture(Data, index % Data.ChunksX, index / Data.ChunksX));
+            int index = pending[cursor++]; long began = Stopwatch.GetTimestamp(); var shared = PNGridPlainBlobs.Of(Data, index);
+            if (shared != null) ready.Add((index, Data.ChunkVersionAt(index), shared)); else copies.Add(PNGridChunkCopy.Capture(Data, index % Data.ChunksX, index / Data.ChunksX));
             LongestChunkCopyMilliseconds = Math.Max(LongestChunkCopyMilliseconds, (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency);
             if (clock.Elapsed.TotalMilliseconds >= milliseconds) break;
         }
         LongestSliceMilliseconds = Math.Max(LongestSliceMilliseconds, clock.Elapsed.TotalMilliseconds);
         if (cursor < pending.Count) return;
         // A chunk that changed while the others were being copied is copied again, so the file never holds half of an edit that spans chunks (after three rounds the chunk is written as it is and stays dirty).
-        var changed = copies.Where(c => Data.ChunkVersionAt(c.Index) != c.Version).ToList();
-        if (changed.Count > 0 && rounds < 3)
+        bool any = false; foreach (var c in copies) if (Data.ChunkVersionAt(c.Index) != c.Version) { any = true; break; }
+        if (!any) foreach (var c in ready) if (Data.ChunkVersionAt(c.Index) != c.Version) { any = true; break; }
+        if (any && rounds < 3)
         {
-            rounds++; pending.Clear(); pending.AddRange(changed.Select(c => c.Index)); copies.RemoveAll(c => changed.Contains(c)); cursor = 0; return;
+            rounds++; pending.Clear(); cursor = 0;
+            copies.RemoveAll(c => { if (Data.ChunkVersionAt(c.Index) == c.Version) return false; pending.Add(c.Index); c.Release(); return true; });
+            ready.RemoveAll(c => { if (Data.ChunkVersionAt(c.Index) == c.Version) return false; pending.Add(c.Index); return true; });
+            return;
         }
         Launch();
     }
@@ -255,7 +276,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         var definition = World.Session.Registry.Get<PNWorldDefinition>().Get(World.DefinitionId);
         return new Job
         {
-            Copies = copies.ToArray(), Placed = placed, Players = kept, Time = Math.Max(0, World.GameplayTime), Descriptor = Descriptor, Palette = Data.Palette.ToArray(), Shapes = Data.Shapes.Select(x => x.Id).ToArray(), Blobs = blobs, Meta = Controller.Meta,
+            Copies = copies.ToArray(), Ready = ready.ToArray(), Placed = placed, Players = kept, Time = Math.Max(0, World.GameplayTime), Descriptor = Descriptor, Palette = Data.Palette.ToArray(), Shapes = Data.Shapes.Select(x => x.Id).ToArray(), Blobs = blobs, Meta = Controller.Meta,
             Store = Store, Key = Key, SaveId = SaveWorldId, DefinitionId = World.DefinitionId.ToString(), ContentHash = definition.ContentHash, Compatibility = World.Session.Compatibility,
             PlacedSignature = PlacedSignature(), PlayersSignature = PlayersSignature(), DataSignature = DataSignature(), Data = CaptureData()
         };
@@ -263,7 +284,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
 
     private void Launch()
     {
-        job = Prepare(); LastChunksCopied = job.Copies.Length; LastRounds = rounds;
+        job = Prepare(); LastChunksCopied = job.Copies.Length; LastChunksShared = job.Ready.Length; LastRounds = rounds;
         phase = Phase.Writing; var captured = job;
         task = Task.Run(() => Write(captured));
     }
@@ -271,6 +292,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
     // Runs on the worker: only the immutable job and the blob cache (which nobody else touches while a save runs).
     private static Job Write(Job work)
     {
+        foreach (var item in work.Ready) work.Blobs[item.Index] = item.Blob;
         foreach (var copy in work.Copies) { work.Blobs[copy.Index] = copy.Encode(); copy.Release(); }
         var snapshot = new PNGridWorldSnapshot(work.Descriptor, work.Palette, work.Blobs, work.Placed, work.Players, work.Meta, work.Shapes, work.Data);
         var envelope = PNWorldSaveEnvelope.Create(work.SaveId, work.DefinitionId, work.ContentHash, work.Compatibility, work.Descriptor.ToJson(), new JObject(), snapshot.ToState(work.Time));
@@ -280,14 +302,16 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
 
     private void Finish()
     {
-        var finished = job; var running = task; job = null; task = null; phase = Phase.Idle; copies.Clear(); pending.Clear(); sinceSave = 0f;
+        var finished = job; var running = task; job = null; task = null; phase = Phase.Idle; copies.Clear(); ready.Clear(); pending.Clear(); sinceSave = 0f;
         if (running.IsFaulted || running.IsCanceled)
         {
             var error = running.Exception?.GetBaseException(); LastError = error != null ? error.Message : "The save was cancelled.";
             UnityEngine.Debug.LogWarning("Grid world save failed: " + LastError); return;
         }
         CollectionsDuringSave = GC.CollectionCount(0) - collectionsAtStart;
-        foreach (var copy in finished.Copies) savedVersion[copy.Index] = copy.Version;
+        void Kept(int index, int version) { savedVersion[index] = version; if (Data.ChunkVersionAt(index) == version) dirty.Remove(index); }
+        foreach (var copy in finished.Copies) Kept(copy.Index, copy.Version);
+        foreach (var item in finished.Ready) Kept(item.Index, item.Version);
         savedPlacedSignature = finished.PlacedSignature; savedPlayersSignature = finished.PlayersSignature; savedDataSignature = finished.DataSignature;
         Saves++; LastRevision = finished.Revision; LastBytes = finished.Bytes;
         Saved?.Invoke(this);
@@ -299,7 +323,7 @@ public sealed class PNGridWorldSaveService : MonoBehaviour
         if (disposed && !flushing) return false;
         if (Store == null) return false;
         if (phase == Phase.Writing) { try { task.Wait(); } catch (AggregateException) { } Finish(); }
-        else if (phase == Phase.Capturing) { phase = Phase.Idle; copies.Clear(); pending.Clear(); }
+        else if (phase == Phase.Capturing) { phase = Phase.Idle; copies.Clear(); ready.Clear(); pending.Clear(); }
         if (!IsDirty()) return LastError == null;
         if (!SaveNow()) return false;
         while (phase == Phase.Capturing) Capture(float.MaxValue);

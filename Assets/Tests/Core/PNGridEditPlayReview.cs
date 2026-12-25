@@ -625,16 +625,11 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         for (int i = 0; i < 256; i++) if (placements.TryPlace(wall, 100 + (i % 16) * 100, 100 + (i / 16) * 100, 0, out _, out _)) placed++;
         double submit = batchWatch.Elapsed.TotalMilliseconds;
         regions.Clear(); int taken = editor.Tick(512, regions); double ticked = batchWatch.Elapsed.TotalMilliseconds;
-        // the controller hands the graph at most NavRegionsPerFrame regions a frame; the same slicing here shows what each frame would cost
-        var sliceTimes = new List<double>(); int sliceCount = PNGridWorldController.NavRegionsPerFrame;
-        for (int at = 0; at < regions.Count; at += sliceCount)
-        {
-            var slice = regions.GetRange(at, Math.Min(sliceCount, regions.Count - at)); var watch = System.Diagnostics.Stopwatch.StartNew();
-            lease.ApplyGridChanges(slice); sliceTimes.Add(watch.Elapsed.TotalMilliseconds);
-        }
-        Note($"256 spread placements: submit {submit:F2} ms, cells + clearance {ticked - submit:F2} ms, graph in {sliceTimes.Count} frames of {sliceCount} regions: max {sliceTimes.Max():F2} ms, total {sliceTimes.Sum():F2} ms; {regions.Count} regions, {taken} cells in one tick, {editor.QueuedCells} left");
+        // the controller hands all of them over in the frame they changed
+        var handOver = System.Diagnostics.Stopwatch.StartNew(); lease.ApplyGridChanges(regions); double handed = handOver.Elapsed.TotalMilliseconds;
+        Note($"256 spread placements: submit {submit:F2} ms, cells {ticked - submit:F2} ms, navigation {handed:F2} ms; {regions.Count} regions, {taken} cells in one tick, {editor.QueuedCells} left");
         Check(placed == 256 && taken == 256 && editor.QueuedCells == 0 && regions.Count == 256, "256 spread things are 256 cells in one tick and 256 small regions");
-        Check(sliceTimes.Max() < 1.0, "the navigation side of that burst never costs a frame more than 1 ms when sliced (max " + sliceTimes.Max().ToString("F2") + " ms)");
+        Check(handed < 1.0, "the navigation side of that burst costs its frame under 1 ms (" + handed.ToString("F2") + " ms)");
         Check(!lease.TryProject(new Vector3(50.25f, 0, 50.25f), .1f, out _) && lease.TryProject(new Vector3(51.75f, 0, 51.75f), .1f, out _), "the graph follows them");        // 256 clustered things (a 16 x 16 block of cells): one region
         placed = 0; batchWatch.Restart();
         for (int i = 0; i < 256; i++) if (placements.TryPlace(wall, 1530 + i % 16, 1530 + i / 16, 0, out _, out _)) placed++;

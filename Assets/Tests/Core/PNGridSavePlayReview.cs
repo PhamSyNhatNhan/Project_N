@@ -339,9 +339,9 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
         while (service.Busy && Time.realtimeSinceStartupAsDouble - started < 120) { yield return null; frames++; longestFrame = Mathf.Max(longestFrame, Time.unscaledDeltaTime); }
         Check(!service.Busy && service.LastError == null && service.Saves == 1, "the first full save finishes");
         Note("first save of 1024 chunks: " + ((Time.realtimeSinceStartupAsDouble - started) * 1000).ToString("F0") + " ms over " + frames + " frames, " + service.LastBytes + " bytes, longest copy slice " + service.LongestSliceMilliseconds.ToString("F2") + " ms, longest service frame " + service.LongestUpdateMilliseconds.ToString("F2") + " ms, slowest single chunk copy " + service.LongestChunkCopyMilliseconds.ToString("F3") + " ms, gen-0 collections " + service.CollectionsDuringSave + ", longest frame " + (longestFrame * 1000).ToString("F1") + " ms");
-        Check(service.LastChunksCopied == 1024, "every chunk was copied by the first save");
+        Check(service.LastChunksCopied + service.LastChunksShared == 1024, "every chunk is in the first save (" + service.LastChunksCopied + " copied, " + service.LastChunksShared + " alike)");
         // a second full save with every chunk changed, now that the code is warm: a one-cell change in the middle of each chunk
-        for (int cz = 0; cz < data.ChunksZ; cz++) for (int cx = 0; cx < data.ChunksX; cx++) data.SetSolid(cx * 32 + 15, cz * 32 + 15, true, false);
+        for (int cz = 0; cz < data.ChunksZ; cz++) for (int cx = 0; cx < data.ChunksX; cx++) data.SetSolid(cx * 32 + 15, cz * 32 + 15, true);
         Check(service.SaveNow(), "a save of all-changed chunks starts");
         started = Time.realtimeSinceStartupAsDouble; frames = 0; longestFrame = 0;
         while (service.Busy && Time.realtimeSinceStartupAsDouble - started < 120) { yield return null; frames++; longestFrame = Mathf.Max(longestFrame, Time.unscaledDeltaTime); }

@@ -45,10 +45,17 @@ public sealed class PNGroundRules
     // The first ground cell of a whole world that breaks a material rule (a map or save that is loaded), or null.
     public string CheckWorld(PNGridWorldData data)
     {
-        for (int gz = 0; gz < data.GroundRows; gz++) for (int gx = 0; gx < data.GroundColumns; gx++)
+        int g = data.GroundPerChunk; var fine = new HashSet<object>();
+        for (int chunk = 0; chunk < data.ChunkCount; chunk++)
         {
-            var why = CheckStack(data, data.Stack(gx, gz));
-            if (why != null) return "Ground cell (" + gx + "," + gz + "): " + why;
+            var form = data.PlainGround(chunk); if (form != null && fine.Contains(form)) continue;   // the same ground all over, and a chunk of it was fine
+            int x0 = chunk % data.ChunksX * g, z0 = chunk / data.ChunksX * g;
+            for (int gz = z0; gz < z0 + g; gz++) for (int gx = x0; gx < x0 + g; gx++)
+            {
+                var why = CheckStack(data, data.Stack(gx, gz));
+                if (why != null) return "Ground cell (" + gx + "," + gz + "): " + why;
+            }
+            if (form != null) fine.Add(form);
         }
         return null;
     }

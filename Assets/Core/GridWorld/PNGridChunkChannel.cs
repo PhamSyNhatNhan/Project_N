@@ -23,8 +23,6 @@ public static class PNGridChunkLimits
     public const int InboxBytes = 8 << 20;
     // Chunks (not cells) around a player: the set the client needs before its world counts as ready, and the ring that follows.
     public const int InitialRadius = 3, InterestRadius = 8;
-    // A mobile client refuses a world with more cells than this (512 x 512), with a message.
-    public const long MobileMaxCells = 512L * 512L;
     public const int DescriptorBytes = 1024;
     // A delta this small is sent without even looking at the whole chunk's blob; a larger one is compared with it.
     public const int SmallDeltaBytes = 256;
@@ -69,11 +67,15 @@ public sealed class PNGridChunkSender
 {
     private readonly PNGridWorldData data;
     private readonly int[] sent;
-    private readonly bool[] lost;
+    // Which chunks to look at (Docs/WorldNavigationPlan.md 6.2), so that a client costs the chunks around it and those that changed, not every chunk of the world: the chunks it has that changed since they were sent (`stale`,
+    // filled from the world's log of changes), those it said are wrong (`lost`), the rest of its first set (`initial`), and the ring around it.
+    private readonly HashSet<int> stale = new HashSet<int>(), lost = new HashSet<int>();
+    private readonly List<int> changes = new List<int>();
+    private long cursor = -1;
     private readonly PNGridChunkBlobCache cache;
     private readonly List<int> scratch = new List<int>();
     private readonly int initialRadius, interestRadius;
-    private bool[] initial;
+    private HashSet<int> initial;
     private int initialRemaining;
     private bool finalSent;
     private readonly List<PNGridChunkItem> held = new List<PNGridChunkItem>();
@@ -86,7 +88,7 @@ public sealed class PNGridChunkSender
         this.data = data ?? throw new ArgumentNullException(nameof(data));
         if (initialRadius < 0 || interestRadius < initialRadius) throw new ArgumentOutOfRangeException(nameof(interestRadius));
         this.initialRadius = initialRadius; this.interestRadius = interestRadius;
-        sent = new int[data.ChunkCount]; lost = new bool[sent.Length];
+        sent = new int[data.ChunkCount];
         for (int i = 0; i < sent.Length; i++) sent[i] = -1;
         data.EnableJournal(); cache = PNGridChunkBlobCache.For(data);
     }
@@ -107,7 +109,7 @@ public sealed class PNGridChunkSender
     // True when the client holds this chunk at the version the host has now.
     public bool IsCurrent(int index) => sent[index] == data.ChunkRevisionAt(index);
     // The client said it holds a wrong copy of this chunk (a delta failed its checksum): the whole chunk goes out again, wherever it is.
-    public void MarkLost(int index) { if (index < 0 || index >= sent.Length) throw new ArgumentOutOfRangeException(nameof(index)); sent[index] = -1; lost[index] = true; }
+    public void MarkLost(int index) { if (index < 0 || index >= sent.Length) throw new ArgumentOutOfRangeException(nameof(index)); sent[index] = -1; lost.Add(index); stale.Remove(index); }
 
     // The next packet: up to `maxChunks` chunks and `maxBytes` of blob bytes (the first chunk is always taken), nearest to `focus` first. `focus` holds world positions in metres (x, z); with none the world's
     // middle is used. Nothing counts as sent until `Commit`: a packet the transport did not take is returned again, the same one, by the next call. `deadline` (a Stopwatch tick count, 0 = none) stops the
@@ -128,15 +130,21 @@ public sealed class PNGridChunkSender
         candidates.Clear(); keys.Clear();
         // While a batch of edits is being applied the updates of chunks the client has wait a moment, so a blast arrives as one piece (a bound, not a promise: SettleSeconds later they go out as they are).
         bool holding = data.HoldsUpdates(System.Diagnostics.Stopwatch.GetTimestamp());
-        for (int i = 0; i < sent.Length; i++)
+        void Offer(int i, int distance) { candidates.Add(i); keys.Add(((long)distance << 32) | (uint)i); }
+        // A chunk the client has is kept right wherever it is; one it does not have is sent only inside the ring (or when it is in the first set, or was lost).
+        FindStale();
+        if (!holding) foreach (int i in stale) Offer(i, Distance(i, chunkFocus));
+        foreach (int i in lost) Offer(i, Distance(i, chunkFocus));
+        if (!finalSent) foreach (int i in initial) if (sent[i] < 0 && !lost.Contains(i)) Offer(i, Distance(i, chunkFocus));
+        for (int f = 0; f < chunkFocus.Count; f++)
         {
-            int revision = data.ChunkRevisionAt(i);
-            if (sent[i] == revision) continue;
-            if (holding && sent[i] >= 0) continue;
-            int distance = Distance(i, chunkFocus);
-            // A chunk the client has is kept right wherever it is; one it does not have is sent only inside the ring.
-            if (sent[i] < 0 && !lost[i] && distance > interestRadius && !initial[i]) continue;
-            candidates.Add(i); keys.Add(((long)distance << 32) | (uint)i);
+            var at = chunkFocus[f];
+            for (int z = Math.Max(0, at.Z - interestRadius); z <= Math.Min(data.ChunksZ - 1, at.Z + interestRadius); z++) for (int x = Math.Max(0, at.X - interestRadius); x <= Math.Min(data.ChunksX - 1, at.X + interestRadius); x++)
+            {
+                int i = z * data.ChunksX + x; if (sent[i] >= 0 || lost.Contains(i) || !finalSent && initial.Contains(i)) continue;
+                bool seen = false; for (int e = 0; e < f && !seen; e++) seen = Math.Max(Math.Abs(x - chunkFocus[e].X), Math.Abs(z - chunkFocus[e].Z)) <= interestRadius;   // in the ring of an earlier point
+                if (!seen) Offer(i, Distance(i, chunkFocus));
+            }
         }
         if (candidates.Count == 0) return heldPalette != null;
 
@@ -153,7 +161,7 @@ public sealed class PNGridChunkSender
             if (taken > 0 && bytes + item.Blob.Length > maxBytes) break;
             held.Add(item);
             bytes += item.Blob.Length; taken++;
-            if (!finalSent && initial[index] && sent[index] < 0) remaining--;
+            if (!finalSent && sent[index] < 0 && initial.Contains(index)) remaining--;
         }
         if (held.Count == 0) return heldPalette != null;
         heldFinal = !finalSent && remaining == 0;
@@ -169,8 +177,8 @@ public sealed class PNGridChunkSender
         long bytes = 0;
         foreach (var item in held)
         {
-            if (!finalSent && initial[item.Index] && sent[item.Index] < 0) initialRemaining--;
-            sent[item.Index] = item.Version; lost[item.Index] = false; bytes += item.Blob.Length; ChunksSent++;
+            if (!finalSent && sent[item.Index] < 0 && initial.Contains(item.Index)) initialRemaining--;
+            sent[item.Index] = item.Version; lost.Remove(item.Index); bytes += item.Blob.Length; ChunksSent++;
             if (item.IsDelta) DeltasSent++; else FullsSent++;
         }
         if (heldFinal) finalSent = true;
@@ -214,13 +222,22 @@ public sealed class PNGridChunkSender
 
     private void StartInitial(List<(int X, int Z)> chunkFocus)
     {
-        initial = new bool[sent.Length];
-        for (int z = 0; z < data.ChunksZ; z++) for (int x = 0; x < data.ChunksX; x++)
+        initial = new HashSet<int>();
+        foreach (var f in chunkFocus)
+            for (int z = Math.Max(0, f.Z - initialRadius); z <= Math.Min(data.ChunksZ - 1, f.Z + initialRadius); z++) for (int x = Math.Max(0, f.X - initialRadius); x <= Math.Min(data.ChunksX - 1, f.X + initialRadius); x++)
+                if (initial.Add(z * data.ChunksX + x)) initialRemaining++;
+    }
+
+    // The chunks the client has whose content moved on: those the log names, or all of them when the log does not reach back to the last look. One that is right again (it was sent) leaves the set.
+    private void FindStale()
+    {
+        if (data.HasChanges(cursor))
         {
-            int best = int.MaxValue;
-            foreach (var f in chunkFocus) best = Math.Min(best, Math.Max(Math.Abs(x - f.X), Math.Abs(z - f.Z)));
-            if (best <= initialRadius) { initial[z * data.ChunksX + x] = true; initialRemaining++; }
+            changes.Clear();
+            if (data.TakeChanges(ref cursor, changes)) { foreach (int i in changes) if (sent[i] >= 0) stale.Add(i); }
+            else for (int i = 0; i < sent.Length; i++) if (sent[i] >= 0) stale.Add(i);
         }
+        if (stale.Count > 0) stale.RemoveWhere(i => sent[i] < 0 || sent[i] == data.ChunkRevisionAt(i));
     }
 
     // Chebyshev distance in chunks to the nearest focus point: the ring around a player is a square, like the chunks.

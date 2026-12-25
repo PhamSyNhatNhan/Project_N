@@ -89,7 +89,7 @@ public static class PNGridChunkDelta
             var kind = (PNGridJournalKind)payload[at]; int local = payload[at + 1] | payload[at + 2] << 8; at += 3;
             switch (kind)
             {
-                case PNGridJournalKind.Solid: data.SetSolid(cx * c + local % c, cz * c + local / c, payload[at] != 0, false); at += 1; break;
+                case PNGridJournalKind.Solid: data.SetSolid(cx * c + local % c, cz * c + local / c, payload[at] != 0); at += 1; break;
                 case PNGridJournalKind.Ground: data.ReplicaStack(cx * g + local % g, cz * g + local / g, stacks[local]); at += 1 + payload[at] * PNGridChunkCopy.LayerBytes; break;
                 default: data.SetHeightRaw(cx * c + local % c, cz * c + local / c, (short)(payload[at] | payload[at + 1] << 8)); at += 2; break;
             }
@@ -125,6 +125,7 @@ public sealed class PNGridChunkBlobCache
     public byte[] Blob(int index, out int revision)
     {
         revision = data.ChunkRevisionAt(index);
+        var plain = PNGridPlainBlobs.Of(data, index); if (plain != null) { Hits++; return plain; }   // one ground all over: the blob every such chunk has
         if (entries.TryGetValue(index, out var node))
         {
             if (node.Value.Revision == revision) { order.Remove(node); order.AddFirst(node); Hits++; return node.Value.Blob; }

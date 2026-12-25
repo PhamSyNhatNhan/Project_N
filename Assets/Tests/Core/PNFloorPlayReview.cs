@@ -12,17 +12,19 @@ using UnityEngine.SceneManagement;
 // The worlds of the floor review: 1 km (4096 chunks), and two that hold the same corner, one just small enough to be built whole and one just too large for it. And a bolt that only a wall ends.
 public sealed class PNFloorReviewContent : EveIContentModule
 {
-    public static readonly EveId Big = EveId.Parse("review:floor_big"), Whole = EveId.Parse("review:floor_whole"), Edge = EveId.Parse("review:floor_edge"), Ground = EveId.Parse("review:floor_ground"), Bolt = EveId.Parse("review:floor_bolt");
+    public static readonly EveId Big = EveId.Parse("review:floor_big"), Whole = EveId.Parse("review:floor_whole"), Edge = EveId.Parse("review:floor_edge"), Ground = EveId.Parse("review:floor_ground"), Bolt = EveId.Parse("review:floor_bolt"), Huge = EveId.Parse("review:floor_huge"), Phone = EveId.Parse("review:floor_phone");
     public void RegisterTest(EveRegistryHub hub) { }
     public void Register(EveRegistryHub hub)
     {
         // Grass, sand and lakes with shaped edges: a chunk of a map somebody drew, unlike one of a flat field, has barriers to look for.
         const string lakes = "review:floor_lakes"; hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, lakes, JArray.Parse("[{'step':'project_n:noise_ground','ground':'project_n:grass','threshold':0},{'step':'project_n:noise_ground','ground':'project_n:sand','scale':6,'threshold':0.5},{'step':'project_n:noise_ground','ground':'project_n:water','scale':24,'threshold':0.68}]")));
-        foreach (var (id, cells) in new[] { (Big, 2048), (Whole, 288), (Edge, 320), (Ground, 1024) })
+        // One ground all over (a map of no steps: bedrock, which nobody walks over by itself), so nothing but what a player did lies in the cells. Making 5 km from noise takes minutes: generated maps are for the sizes players choose. The built-in flat map is a board of two grounds: every chunk of it holds cells of its own.
+        const string empty = "review:floor_empty"; hub.GridMaps().Register(PNGridMapDefinition.Generate(hub, empty, new JArray()));
+        foreach (var (id, cells) in new[] { (Big, 2048), (Whole, 288), (Edge, 320), (Ground, 1024), (Huge, PNGridWorldLimits.MaxCells), (Phone, PNGridPhoneLimits.MaxCells) })
         {
-            var descriptor = new PNGridWorldDescriptor(cells, cells, .5f, id == Ground ? lakes : PNGridIds.FlatMap.ToString(), 7);
+            var descriptor = new PNGridWorldDescriptor(cells, cells, .5f, id == Ground ? lakes : id == Huge ? empty : PNGridIds.FlatMap.ToString(), 7);
             hub.GetOrCreate<PNWorldDefinition>().Register(new PNWorldDefinition(id, PNWorldDefinition.HashContent(id.ToString()), typeof(PNGridWorldProvider), () => new PNGridWorldProvider(descriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue, null, null, null, default(EveId), new[] { PNGridIds.GridWorldFeature })));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue, null, null, null, default(EveId), id == Huge ? new[] { PNGridIds.GridWorldFeature, PNGridSaveIds.Feature } : new[] { PNGridIds.GridWorldFeature })));
         }
         hub.Instances().Register(new PNProjectileDefinition(Bolt, typeof(PNFloorReviewBolt), JObject.Parse("{'speed':40,'acceleration':0,'speedMin':0,'speedMax':200,'life':{'mode':'Time','value':1.5},'volume':{'size':[0.4,0.4,0.4]},'environmentMask':['Wall'],'hitLimit':1}"),
             PNDirectionalSettings.ValidateDefinition, PNDirectionalSettings.ValidateInput));
@@ -82,6 +84,7 @@ public sealed class PNFloorPlayReview : MonoBehaviour
     private void Note(string text) { evidence.Add("NOTE " + text); File.WriteAllLines(Path.Combine(output, "progress.txt"), evidence); }
     private void Logged(string message, string stack, LogType type)
     {
+        if (refusing && (message + stack).Contains("Map too large for a mobile device")) return;   // asked for, in Limit
         if (message.Contains("ai.unity.com") || stack.Contains("AiEditorToolsSdk") || stack.Contains("SuperProxy")) return;   // the Editor's assistant, not the game
         if (type == LogType.Warning && message.StartsWith("Grid world:")) { warnings++; Note("warning: " + message); }
         if (type != LogType.Error && type != LogType.Exception) return; errors++; File.AppendAllText(Path.Combine(output, "errors.txt"), message + "\n" + stack + "\n");
@@ -155,8 +158,9 @@ public sealed class PNFloorPlayReview : MonoBehaviour
             var ray = eye.ViewportPointToRay(new Vector3(u / 16f, v / 8f, 0)); if (ray.direction.y > -.01f) continue; var at = ray.origin - ray.direction * ((ray.origin.y - origin.y) / ray.direction.y) - origin; int x = Mathf.FloorToInt(at.x / side), z = Mathf.FloorToInt(at.z / side);
             if (x < 0 || z < 0 || x >= data.ChunksX || z >= data.ChunksZ) continue; int i = data.ChunkIndex(x, z); if (!host.HasPicture(i)) hole = true; else if (ground != null && !ground.HasPicture(i)) plain = true;
         }
-        if (hole) holes++; if (plain) bare++; busiest = Math.Max(busiest, keeper != null ? keeper.LastMilliseconds : 0); times.Add(Time.unscaledDeltaTime);
+        if (hole) holes++; if (plain) bare++; busiest = Math.Max(busiest, keeper != null ? keeper.LastMilliseconds : 0); int collected = GC.CollectionCount(0); if (times.Count == 0 || Time.unscaledDeltaTime > times.Max()) slowest = "frame " + frames + ", " + (collected - collections) + " collections in it, camera at " + (eye.transform.position - origin).ToString("0") + ", " + host.ChunksBuilt + " chunks built so far, a save " + (PNGridWorldSaveService.Find(world)?.Busy == true ? "under way" : "not under way"); collections = collected; times.Add(Time.unscaledDeltaTime);
     }
+    private string slowest = ""; private int collections;
     private void Fresh() { holes = frames = bare = 0; busiest = 0; times.Clear(); if (keeper != null) caughtBefore = keeper.Caught; }
     private int caughtBefore;
     private string Seen() { var sorted = times.OrderBy(x => x).ToList(); return frames + " frames, " + holes + " with a hole on the screen, " + bare + " with ground without its picture, floors and frames of chunks at most " + busiest.ToString("0.0") + " ms a frame, frame time " + (sorted.Count == 0 ? "-" : (sorted[sorted.Count / 2] * 1000).ToString("0.0") + " ms, at most " + (sorted[sorted.Count - 1] * 1000).ToString("0.0")); }
@@ -177,10 +181,84 @@ public sealed class PNFloorPlayReview : MonoBehaviour
     private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
     private Vector3 Of(PNMove move) => move.Body.position - host.transform.position;
 
+    // ---- WN5 (Docs/WorldNavigationPlan.md 6): the size limits ----
+    private bool refusing;
+    private IEnumerator Limit()
+    {
+        PNGridPhoneLimits.Simulated = true; refusing = true;
+        yield return Open(PNFloorReviewContent.Phone); Check(host.Data.Width == PNGridPhoneLimits.MaxCells, "a phone opens a world of " + host.Data.Width * host.Data.CellSize + " m (" + opened.ToString("0") + " ms)"); yield return Shut();
+        world = worlds.Create(PNFloorReviewContent.Big); float deadline = Time.realtimeSinceStartup + 30; while (world.State != EveWorldState.Failed && !world.CanExecute && Time.realtimeSinceStartup < deadline) yield return null;
+        string why = (world.Failure ?? world.FirstFailure)?.ToString() ?? ""; Check(world.State == EveWorldState.Failed && why.Contains("Map too large for a mobile device (2048 x 2048"), "and refuses one of 1 km, with the reason (" + why.Split('\n')[0].Trim() + ")");
+        bool done = false; deadline = Time.realtimeSinceStartup + 20; while (!done && Time.realtimeSinceStartup < deadline) { try { done = worlds.Unload(world); } catch (Exception) { done = true; } if (!done) yield return null; } for (int i = 0; i < 4; i++) yield return null; PNGridPhoneLimits.Simulated = null; refusing = false;
+    }
+
+    // A world of 5 km, the largest there is: made, walked at its far corner while it is saved, closed, opened again from the save, and its ground looked at beside the ground near the corner it is counted from.
+    private const float LongFrame = 50;
+    private void Quick(string what) { float most = times.Count == 0 ? 0 : times.Max() * 1000; if (Application.isEditor) Note(what + ": longest frame " + most.ToString("0") + " ms (in the Editor; judged in a Player; " + slowest + ")"); else Check(most < LongFrame, what + ": no frame over " + LongFrame + " ms (longest " + most.ToString("0") + ", " + times.Count + " frames; " + slowest + ")"); }
+    private IEnumerator Largest()
+    {
+        long before = GC.GetTotalMemory(true); yield return Open(PNFloorReviewContent.Huge); var data = host.Data; int own = data.OwnedChunks; double used = (GC.GetTotalMemory(true) - before) / 1048576.0;
+        Check(data.ChunkCount == 102400 && host.HeldChunks.Count == 49 && own == 0, "a world of 5 km opens with 49 of " + data.ChunkCount + " chunks built and none with cells of its own, in " + opened.ToString("0") + " ms"); Check(used < 60, "everything it keeps in managed memory (cells, floors, looks, saving) is " + used.ToString("0.0") + " MB");
+        var service = PNGridWorldSaveService.Find(world); service.Interval = float.MaxValue; service.Configure(new PNWorldFileStore(Path.Combine(output, "store")), "huge");
+        Wall(5000, 5088, 5030, 5089); Wall(5118, 5110, 5120, 5120); { int grass = data.GroundIndexOf("project_n:grass"); var lawn = new PNGridEditBatch(); for (int z = 5068; z < 5110; z += 2) for (int x = 5000; x < 5042; x += 2) lawn.AddGround(x * 2 + 1, z * 2 + 1, grass); controller.Editor.Submit(lawn); } Pattern(data, 32, 32); Pattern(data, 5040, 4960); for (int i = 0; i < 300 && (controller.Editor.QueuedCells > 0 || i < 5); i++) { controller.Pump(); yield return null; }
+        first = Body("Player one", At(2560, 2560), true); Aim(first.transform.position); yield return Ready(first); first.RelocateToPoint(new Vector2(5100, 5060)); for (int i = 0; i < 90; i++) { Aim(Of(first)); yield return null; }
+        Check(Flat(Of(first), At(5100, 5060)) < .3f && Of(first).y > Fallen, "a player put 3.5 km away at the far corner stands there (" + Of(first).ToString("0.00") + ")"); GC.Collect(); yield return null; Fresh();
+        Check(service.SaveNow(), "the first save starts"); var files = 0; first.MoveToXZ(new Vector2(4900, 5060), 20, 20); yield return Follow(first, () => Flat(Of(first), At(4900, 5060)) < .3f, 13); Check(Flat(Of(first), At(4900, 5060)) < .3f, "200 m run (" + Of(first).ToString("0.0") + ")"); Passed("running 200 m at the far corner while the world is saved"); Quick("that run");
+        for (int i = 0; i < 1200 && service.Busy; i++) yield return null; files = service.LastBytes; Check(!service.Busy && service.LastError == null && service.LastChunksCopied == data.OwnedChunks && service.LastChunksShared < 100 && files < 1 << 20, "the save looks at the chunks that differ from the map: " + service.LastChunksCopied + " copied, " + service.LastChunksShared + " alike, " + files / 1024 + " KB, longest slice " + service.LongestSliceMilliseconds.ToString("0.0") + " ms " + service.LastError);
+        Fresh(); Wall(4890, 5050, 4892, 5052); Check(service.SaveNow(), "a second save starts"); first.MoveToXZ(new Vector2(4960, 5000), 10, 20); yield return Follow(first, () => !service.Busy && Flat(Of(first), At(4960, 5000)) < .3f, 12); Check(Flat(Of(first), At(4960, 5000)) < .3f, "85 m more (" + Of(first).ToString("0.0") + ")"); Check(!service.Busy && service.LastError == null && service.LastChunksCopied == 1 && service.LastChunksShared == 0, "and looks only at what changed: " + service.LastChunksCopied + " chunk"); Quick("one more wall and a save");
+        var walk = (PNEnemyMove)Body("Monster at the far corner", At(5023, 5094), false, true); first.RelocateToPoint(new Vector2(5028, 5103)); yield return Ready(walk); float set = Time.time; var way = walk.GoTo(At(5023, 5082), .3f); yield return Follow(first, () => way.IsTerminal, 30); Check(way.Status == PNEnemyNavigationStatus.Arrived, "a monster finds its way around a wall out there (" + way.Status + ", at " + Of(walk).ToString("0.0") + " after " + (Time.time - set).ToString("0.0") + " s)"); Remove(walk);
+        yield return Compare(); string cells = Cells(data); int owned = data.OwnedChunks, alike = 0; for (int i = 0; i < data.ChunkCount; i++) if (data.PlainForm(i) == null && Uniform(data, i)) alike++; Remove(first); yield return Steps(3); yield return Shut();
+
+        var task = PNGridWorldSaves.ReadAsync(new PNWorldFileStore(Path.Combine(output, "store")), "huge", session.Compatibility); while (!task.IsCompleted) yield return null; if (task.IsFaulted) throw task.Exception.GetBaseException(); double began = Time.realtimeSinceStartupAsDouble; world = PNGridWorldSaves.Restore(worlds, session, task.Result);
+        float until = Time.realtimeSinceStartup + 60; while (world.State != EveWorldState.Ready && world.State != EveWorldState.Failed && Time.realtimeSinceStartup < until) yield return null; Must(world.State == EveWorldState.Ready, "the saved world opens again (" + (world.Failure ?? world.FirstFailure) + ")"); worlds.PublishStaged(world); Bind(began);
+        Check(Cells(host.Data) == cells, "with the same cells, in " + opened.ToString("0") + " ms"); Check(host.Data.OwnedChunks == owned - alike, "and only the chunks that need cells of their own have them: " + host.Data.OwnedChunks + " (" + owned + " before, " + alike + " of them one ground all over)"); first = Body("Player one", At(2560, 2560), true); yield return Ready(first); first.RelocateToPoint(new Vector2(5100, 5060)); for (int i = 0; i < 60; i++) { Aim(Of(first)); yield return null; }
+        Fresh(); first.MoveToXZ(new Vector2(5117.4f, 5115), 20, 10); yield return Follow(first, () => false, 3.5f); Check(Of(first).x < 5118 && Of(first).x > 5117, "the wall in the last cells still stops a run (x " + Of(first).x.ToString("0.00") + ")"); Passed("running in the world opened again"); Quick("running there"); Remove(first); yield return Steps(3); yield return Shut();
+    }
+    // One plain square layer everywhere, flat, open, no decor: read cell by cell, not from the shared forms.
+    private static bool Uniform(PNGridWorldData data, int index)
+    {
+        int cx = index % data.ChunksX, cz = index / data.ChunksX, g = data.GroundPerChunk; if (data.DecorOf(index).Count > 0) return false; PNGroundLayer? one = null;
+        for (int z = 0; z < g; z++) for (int x = 0; x < g; x++) { if (data.LayerCount(cx * g + x, cz * g + z) != 1) return false; var l = data.Layer(cx * g + x, cz * g + z, 0); if (one.HasValue && one.Value != l || l.Shape != 0 || l.InCluster) return false; one = l; }
+        var r = data.ChunkRegion(cx, cz); for (int z = r.Z0; z <= r.Z1; z++) for (int x = r.X0; x <= r.X1; x++) if (data.IsSolid(x, z) || data.HeightRaw(x, z) != 0) return false; return true;
+    }
+    private string Cells(PNGridWorldData data) => PNGridWorldSnapshot.Build(data, new PNGridWorldDescriptor(data.Width, data.Depth, data.CellSize, PNGridIds.FlatMap.ToString(), 7), null, null).ToJson().ToString(Newtonsoft.Json.Formatting.None);
+    // Every ground that is seen, in patches over 64 x 64 m from (x, z), the same patches wherever it is laid.
+    private void Pattern(PNGridWorldData data, float x0, float z0)
+    {
+        var kinds = Enumerable.Range(0, data.Palette.Count).Where(i => i != data.VoidIndex).ToArray(); var batch = new PNGridEditBatch(); var random = new System.Random(12);
+        for (int z = 0; z < 32; z++) for (int x = 0; x < 32; x++) { int kind = kinds[random.Next(kinds.Length)]; if (x < 16) batch.AddGround((int)(x0 * 2) + x * 4 + 1, (int)(z0 * 2) + z * 4 + 1, kind); } controller.Editor.Submit(batch);
+    }
+    // Numbers seen in a picture that go wrong when positions far from the corner are rounded: how much neighbouring points differ along each side (a stripe or a stair changes one of them), and how many colours there are.
+    private static (double Across, double Down, int Colours) Texture(Color32[] shot, int wide)
+    {
+        double across = 0, down = 0; int high = shot.Length / wide; double Light(int i) => shot[i].r * .3 + shot[i].g * .6 + shot[i].b * .1; for (int y = 0; y < high - 1; y++) for (int x = 0; x < wide - 1; x++) { int i = y * wide + x; across += Math.Abs(Light(i + 1) - Light(i)); down += Math.Abs(Light(i + wide) - Light(i)); }
+        return (across / shot.Length, down / shot.Length, shot.Distinct().Count());
+    }
+    private IEnumerator Compare()
+    {
+        var sums = new List<(double Across, double Down, int Colours)>[2]; var places = new[] { new Vector2(12, 12), new Vector2(24, 40), new Vector2(46, 20), new Vector2(52, 50) };
+        for (int side = 0; side < 2; side++)
+        {
+            sums[side] = new List<(double, double, int)>(); var corner = side == 0 ? new Vector2(32, 32) : new Vector2(5040, 4960); first.RelocateToPoint(corner + new Vector2(32, 32));
+            for (int k = 0; k < places.Length; k++)
+            {
+                var at = corner + places[k]; Aim(new Vector3(at.x, 0, at.y)); for (int i = 0; i < 600 && (i < 30 || ground != null && ground.MissingWanted + ground.PendingWanted > 0 || host.PendingChunks > 0); i++) yield return null;
+                yield return new WaitForEndOfFrame(); sums[side].Add(Texture(Shoot((side == 0 ? "ground_near_" : "ground_far_") + k + ".png"), 960));
+            }
+        }
+        string Line(List<(double Across, double Down, int Colours)> of) => string.Join(", ", of.Select(s => s.Across.ToString("0.00") + "/" + s.Down.ToString("0.00") + "/" + s.Colours)); Note("near the corner: " + Line(sums[0])); Note("5 km away: " + Line(sums[1]));
+        bool Near(double a, double b) => Math.Abs(a - b) <= .12 * Math.Max(a, b); double Mean(int s, Func<(double Across, double Down, int Colours), double> f) => sums[s].Average(f);
+        Check(Near(Mean(0, s => s.Across), Mean(1, s => s.Across)) && Near(Mean(0, s => s.Down), Mean(1, s => s.Down)) && Mean(1, s => s.Colours) > 50, "the ground 5 km away is drawn as finely as near the corner");
+    }
+
     private IEnumerator Open(EveId id)
     {
         double began = Time.realtimeSinceStartupAsDouble; world = worlds.Create(id); float deadline = Time.realtimeSinceStartup + 60; while (!world.CanExecute && world.State != EveWorldState.Failed && Time.realtimeSinceStartup < deadline) yield return null;
-        Must(world.CanExecute, id + " is ready"); opened = (Time.realtimeSinceStartupAsDouble - began) * 1000; controller = PNGridWorldController.Find(world); host = controller.Host; keeper = PNGridFloorKeeper.Of(host); ground = host.GetComponentInChildren<PNGroundView>(); Aim(new Vector3(host.Data.Width / 4f, 0, host.Data.Depth / 4f)); local.Select(world);
+        Must(world.CanExecute, id + " is ready"); Bind(began);
+    }
+    private void Bind(double began)
+    {
+        opened = (Time.realtimeSinceStartupAsDouble - began) * 1000; controller = PNGridWorldController.Find(world); host = controller.Host; keeper = PNGridFloorKeeper.Of(host); ground = host.GetComponentInChildren<PNGroundView>(); Aim(new Vector3(host.Data.Width / 4f, 0, host.Data.Depth / 4f)); local.Select(world);
     }
     private double opened;
     private IEnumerator Shut() { local.Clear(); float deadline = Time.realtimeSinceStartup + 20; bool done = false; while (!done && Time.realtimeSinceStartup < deadline) { done = worlds.Unload(world); if (!done) yield return null; } Check(done, "the world is closed"); for (int i = 0; i < 4; i++) yield return null; Check(Meshes(out _) == 0, "and its meshes are gone (" + Meshes(out _) + ")"); }
@@ -196,7 +274,8 @@ public sealed class PNFloorPlayReview : MonoBehaviour
         eyeObject.AddComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>().SetRenderer(1); PNGroundView.CameraOverride = eye;
 
         string only = parts.Length > 1 ? parts[1] : ""; if (only == "sink") { yield return Sink(); yield break; } if (only == "" || only == "ground") yield return Drawn(); if (only == "ground") yield break;
-        // `|run`, `|far`, `|pictures`: a part alone (each about a minute); everything otherwise.
+        if (only == "huge") { yield return Limit(); yield return Largest(); yield break; }
+        // `|run`, `|far`, `|pictures`, `|huge` (WN5): a part alone (each about a minute); everything but the last otherwise.
         if (only != "pictures")
         {
             yield return Enter(); if (only != "far") { yield return Runs(); yield return Thrown(); yield return Away(); } else first.RelocateToPoint(new Vector2(950, 950));

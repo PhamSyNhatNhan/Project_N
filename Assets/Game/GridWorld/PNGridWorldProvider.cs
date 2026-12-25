@@ -30,6 +30,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         if (hub != null && !PNGridTestMaps.Knows(parsed.Map) && PNGridMaps.Find(hub, parsed.Map) == null) throw new FormatException("Unknown grid map: " + parsed.Map);
     }
 
+    private const int RestoreMilliseconds = 8;
+
     public IEnumerator Load(PNWorldBuildContext context)
     {
         // A client's world is a replica (Docs/SandboxPlan.md G8): it never generates or restores the ground. It builds an empty world of the shape the host offered and receives the chunks the host chooses for it.
@@ -53,6 +55,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             if (!context.Features.Has(PNGridSaveIds.Feature)) throw new InvalidOperationException("Only a world with the feature " + PNGridSaveIds.Feature + " is restored from a save.");
         }
         descriptor = descriptor.WithoutRestore();
+        // A client was asked already, before it took the offer (PNNetworkManager.AcceptGridOffer).
+        if (!replica && PNGridPhoneLimits.Refuses(descriptor)) throw new InvalidOperationException(PNGridPhoneLimits.Refusal(descriptor));
         used = descriptor;
 
         var grounds = context.World.Session.Registry.Get<PNGroundDefinition>();
@@ -83,9 +87,9 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         else if (restored == null) PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
         else
         {
-            // A few chunks per frame, so a large world does not stall a frame; the clearance field is computed once at the end.
+            // As many chunks a frame as fit in its share of time, so a large world neither stalls a frame nor takes a frame for every few chunks that are one ground all over.
             restored.CheckAgainst(data);
-            for (int next = 0; next < restored.ChunkCount;) { next = restored.ApplyChunks(data, next, 32); yield return null; }
+            for (int next = 0; next < restored.ChunkCount;) { next = restored.ApplyChunks(data, next, restored.ChunkCount, null, System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * RestoreMilliseconds / 1000); yield return null; }
             restored.Finish(data);
             var broken = groundRules.CheckWorld(data);
             if (broken != null) throw new FormatException("The map or save of " + descriptor.Map + " breaks a ground material rule. " + broken);

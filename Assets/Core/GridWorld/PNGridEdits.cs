@@ -4,7 +4,7 @@ using System.Linq;
 
 // EN: The gateway for changing the cells of a grid world (Docs/SandboxPlan.md, step G3). Every change after the world was built goes through here: a batch of cell edits is validated (inside the world, a known ground
 //     type, a bounded size and extent), queued, and applied on the authority a limited number of cells per tick. The cells that changed are grouped into SMALL regions (clusters of nearby cells, never one bounding box
-//     around everything: a box around two far edits measured 411 ms against 15 ms for the clusters) so the clearance field, the graph and the meshes only look at what changed. Pure C#, no Unity: the smoke suite checks it.
+//     around everything: a box around two far edits measured 411 ms against 15 ms for the clusters) so the navigation, the colliders and the meshes only look at what changed. Pure C#, no Unity: the smoke suite checks it.
 //     Only the authority applies edits; a client sends a command (project_n:grid_place / grid_break) and later receives the result as cells or chunks (step G8).
 // VI: Cổng thay đổi ô của world lưới (G3). Mọi thay đổi sau khi world dựng đều qua đây: lô sửa ô được kiểm, xếp hàng, áp ở authority với ngân sách ô mỗi tick; ô đổi được gom thành các vùng NHỎ (cụm ô gần nhau,
 //     không một hộp bao chung) để trường khoảng thoáng, đồ thị và mesh chỉ nhìn phần đổi.
@@ -273,7 +273,7 @@ public sealed class PNGridEditor
         }
         catch (InvalidOperationException error) { return Reject(error.Message); }
         catch (ArgumentException error) { return Reject(error.Message); }
-        // A split cluster can reach up to three ground cells on each side; the region covers them so meshes and the derived field around are looked at again.
+        // A split cluster can reach up to three ground cells on each side; the region covers them so meshes and the derived ground around are looked at again.
         int reach = before.Any(l => l.InCluster || data.Shapes[l.Shape].IsMultiCell) ? (PNGroundLimits.MaxShapeCells - 1) : 0;
         applied.Add((Math.Max(0, (gx - reach) * data.GroundFactor), Math.Max(0, (gz - reach) * data.GroundFactor)));
         applied.Add((Math.Min(data.Width - 1, (gx + 1 + reach) * data.GroundFactor - 1), Math.Min(data.Depth - 1, (gz + 1 + reach) * data.GroundFactor - 1)));
@@ -288,7 +288,7 @@ public sealed class PNGridEditor
     public event Action<PNGridEdit, bool> Dug;
     private readonly List<(PNGridEdit Edit, bool Done)> digs = new List<(PNGridEdit, bool)>();
 
-    // Applies up to `budget` queued edits (never more than PNGridEditLimits.MaxCellsPerTick) and returns the clusters of cells that changed in `regions`; the clearance field is already recomputed for them.
+    // Applies up to `budget` queued edits (never more than PNGridEditLimits.MaxCellsPerTick) and returns the clusters of cells that changed in `regions`.
     // Returns the number of edits taken from the queue.
     public int Tick(int budget, List<PNGridRegion> regions) => Tick(budget, regions, 0, 0);
 
@@ -299,7 +299,7 @@ public sealed class PNGridEditor
         if (regions == null) throw new ArgumentNullException(nameof(regions));
         budget = Math.Min(budget, deadline != 0 ? PNGridEditLimits.MaxCellsPerTickTimed : PNGridEditLimits.MaxCellsPerTick);
         if (budget <= 0 || queue.Count == 0) { ReleaseSettle(); return 0; }
-        applied.Clear(); digs.Clear(); int taken = 0; bool solidChanged = false;
+        applied.Clear(); digs.Clear(); int taken = 0;
         while (taken < budget && queue.Count > 0)
         {
             var e = queue.Dequeue(); taken++;
@@ -307,7 +307,7 @@ public sealed class PNGridEditor
             {
                 case PNGridEditKind.Solid:
                     if (data.IsSolid(e.X, e.Z) == (e.Value != 0)) continue;
-                    data.SetSolid(e.X, e.Z, e.Value != 0, false); solidChanged = true; break;
+                    data.SetSolid(e.X, e.Z, e.Value != 0); break;
                 case PNGridEditKind.Ground: case PNGridEditKind.GroundStack: case PNGridEditKind.GroundLayer: case PNGridEditKind.GroundShape: case PNGridEditKind.GroundDig:
                     // The whole 2 m ground cell (and a cluster it belongs to) changed, so the region covers all their navigation cells.
                     bool done = ApplyGround(e); if (e.Kind == PNGridEditKind.GroundDig) digs.Add((e, done)); continue;
@@ -320,7 +320,6 @@ public sealed class PNGridEditor
         }
         AppliedCells += taken;
         var found = PNGridClusters.Group(applied);
-        if (solidChanged) foreach (var region in found) data.RecomputeClearance(region);
         regions.AddRange(found);
         ReleaseSettle();
         if (found.Count > 0) Applied?.Invoke(found);

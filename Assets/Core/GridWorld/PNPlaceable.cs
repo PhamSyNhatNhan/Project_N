@@ -415,7 +415,7 @@ public sealed class PNPlacedObject
     public PNGridRegion Region => new PNGridRegion(X, Z, X + CellsX - 1, Z + CellsZ - 1);
 }
 
-// The placed things of one grid world. Every cell it changes goes through the edit gateway, so the clearance field, the graph and the meshes follow.
+// The placed things of one grid world. Every cell it changes goes through the edit gateway, so the navigation, the colliders and the meshes follow.
 // PL1 (Docs/PlaceablePlan.md 3.2, 3.3): one check (Check) for every caller, four independent tiers per cell, and the derived indexes the rules read (who holds each tier, the hang slot of each face, the tags
 // things provide). The indexes follow the list on every machine (place, restore, replica, remove); they are never saved or sent.
 // PL2: small things (CheckSmall, TryPlaceSmall; a fine position) sit on the floor or on a top area, never overlap each other, and are not covered by a standing thing (or a top thing on cells).
