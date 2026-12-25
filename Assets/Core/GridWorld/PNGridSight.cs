@@ -23,13 +23,16 @@ public static class PNGridSight
         float tMaxX = dx == 0 ? float.PositiveInfinity : ((dx > 0 ? x + 1 : x) - px) / dx;
         float tMaxZ = dz == 0 ? float.PositiveInfinity : ((dz > 0 ? z + 1 : z) - pz) / dz;
         float tDeltaX = dx == 0 ? float.PositiveInfinity : stepX / dx, tDeltaZ = dz == 0 ? float.PositiveInfinity : stepZ / dz;
+        // The walk crosses exactly as many borders per axis as lie between the two cells, and no more: a target standing exactly on a border touches the next one at the very end of the ray, and stepping over that one
+        // would miss the end cell and run on to the edge of the world.
+        int leftX = Math.Abs(endX - x), leftZ = Math.Abs(endZ - z);
         for (int step = 0; step < MaxSteps; step++)
         {
-            if (tMaxX < tMaxZ) { x += stepX; tMaxX += tDeltaX; }
-            else if (tMaxZ < tMaxX) { z += stepZ; tMaxZ += tDeltaZ; }
-            else { x += stepX; z += stepZ; tMaxX += tDeltaX; tMaxZ += tDeltaZ; }   // through a corner: both cells change at once
+            bool alongX = leftX > 0 && (leftZ == 0 || tMaxX <= tMaxZ), alongZ = leftZ > 0 && (leftX == 0 || tMaxZ <= tMaxX);   // both: through a corner, both cells change at once
+            if (alongX) { x += stepX; tMaxX += tDeltaX; leftX--; }
+            if (alongZ) { z += stepZ; tMaxZ += tDeltaZ; leftZ--; }
             if (data.IsSolid(x, z)) return false;
-            if (x == endX && z == endZ) return true;
+            if (leftX == 0 && leftZ == 0) return true;
         }
         return false;
     }

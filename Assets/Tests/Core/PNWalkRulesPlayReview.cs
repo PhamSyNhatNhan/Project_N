@@ -248,8 +248,8 @@ public sealed class PNWalkRulesPlayReview : MonoBehaviour
         int water = data.GroundIndexOf("project_n:water"), dry = data.GroundAt(px, pz); if (water < 0) water = data.GroundIndexOf("project_n:void"); Check(water >= 0, "the arena knows a ground nobody walks on (" + string.Join(" ", data.Palette) + ")"); if (water < 0) yield break;
         const int outer = half + 2; Ground(px - outer, pz - outer, px + outer, pz + outer, water); Ground(px - half, pz - half, px + half, pz + half, dry); Check(lease.Source.Blocks(px + half + 1, pz) && !lease.Source.Blocks(px, pz), "the island is laid");
         int x0 = px, x1 = px, z0 = pz, z1 = pz; while (!lease.Source.Blocks(x0 - 1, pz)) x0--; while (!lease.Source.Blocks(x1 + 1, pz)) x1++; while (!lease.Source.Blocks(px, z0 - 1)) z0--; while (!lease.Source.Blocks(px, z1 + 1)) z1++;
-        // a little off the corner of four cells: PNGridSight calls every third open line to a target exactly there blocked (found here, 2026-12-25)
-        var middle = new Vector3((x0 + x1 + 1) * .5f * data.CellSize + .11f, player.transform.position.y, (z0 + z1 + 1) * .5f * data.CellSize + .07f); double full = player.GetCurrent(PNContentIds.Health);
+        // exactly on a corner of four cells, on purpose: there every third open line of sight to a target was called blocked (found here, mended 2026-12-25)
+        var middle = new Vector3((x0 + x1 + 1) / 2 * data.CellSize, player.transform.position.y, (z0 + z1 + 1) / 2 * data.CellSize); double full = player.GetCurrent(PNContentIds.Health);
         void Hold() { player.SetCurrent(PNContentIds.Health, full); if (Flat(player.transform.position, middle) > .05f) { var b = player.GetComponent<Rigidbody>(); if (b != null) { b.position = middle; b.linearVelocity = Vector3.zero; } player.transform.position = middle; } }
         bool Wet(Vector3 p) => lease.Source.Blocks(Mathf.FloorToInt(p.x / data.CellSize), Mathf.FloorToInt(p.z / data.CellSize));
         // They see six metres far and only what no wall hides: a place at the shore from where the player is seen, two metres from the next one.

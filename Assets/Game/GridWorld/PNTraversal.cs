@@ -10,9 +10,9 @@ using UnityEngine;
 //     The locomotion never changes by itself: a body that jumps high is still a walker and is still stopped by a barrier. Only `Push(id)` changes it, for as long as the handle is not `Pop`ped; the one in force is the
 //     pushed locomotion with the highest priority (the latest wins a tie), or the body's own when nothing is pushed. A registered Action (PNLocomotionAction) pushes and pops for a skill.
 //     The fall rule: in a grid world, a body whose position (by the ground's polygons, GS3) is a terrain its locomotion cannot stand on (something carried it over a hole, a push ended over one) is put back on the last cell its OWN locomotion could stand on,
-//     with no damage. Outside the world no locomotion stands: a body that got past the edge walls (a teleport, a hard push) comes back the same way, however far it fell. It reads the cells, never casts a ray, and only the machine that moves the body applies it. A world that is not a grid world has no rule.
+//     with no damage; when that cell is no longer one (the ground changed under a standing body, a wall was built there), on the nearest one that is. Outside the world no locomotion stands: a body that got past the edge walls (a teleport, a hard push) comes back the same way, however far it fell. It reads the cells, never casts a ray, and only the machine that moves the body applies it. A world that is not a grid world has no rule.
 // VI: Thân đứng được trên terrain nào: locomotion gốc cộng các Push chồng lên; giữ vật lý khớp (bỏ qua layer rào của terrain đứng được). Locomotion không tự đổi, chỉ Push mới đổi. Luật rơi: thân đứng trên terrain mà
-//     locomotion không đứng được thì được đưa về ô an toàn cuối (ô mà locomotion GỐC đứng được), không mất máu. Ra ngoài thế giới cũng vậy.
+//     locomotion không đứng được thì được đưa về ô an toàn cuối (ô mà locomotion GỐC đứng được), không mất máu; ô đó không còn đứng được (nền dưới chân vừa đổi) thì về ô đứng được gần nhất. Ra ngoài thế giới cũng vậy.
 public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
 {
     public const int MaxPushes = 16, SearchRings = 16;
@@ -152,8 +152,10 @@ public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
             if (own.CanStandOn(terrain) && own.CanStandOn(host.TerrainAt(cx, cz))) { safePoint = new Vector3((cx + .5f) * data.CellSize, transform.position.y, (cz + .5f) * data.CellSize); hasSafe = true; }
             return;
         }
-        // Over a terrain the body cannot stand on, or outside the world: back to the last safe cell, else the nearest cell of the body's own locomotion.
+        // Over a terrain the body cannot stand on, or outside the world: back to the last safe cell while it still is one (the ground may have changed under a standing body), else the nearest cell of the body's own
+        // locomotion.
         Vector3 target;
+        if (hasSafe && !Standable(host, data, Mathf.FloorToInt(safePoint.x / data.CellSize), Mathf.FloorToInt(safePoint.z / data.CellSize))) hasSafe = false;
         if (hasSafe) target = safePoint;
         else if (!FindStandable(host, data, Mathf.Clamp(cx, 0, data.Width - 1), Mathf.Clamp(cz, 0, data.Depth - 1), out target)) return;
         if (!inside)
@@ -183,6 +185,8 @@ public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
         replicated = next; Refresh();
     }
 
+    private bool Standable(PNGridWorldHost host, PNGridWorldData data, int x, int z) => data.InBounds(x, z) && !data.IsSolid(x, z) && own.CanStandOn(host.TerrainAt(x, z));
+
     // The nearest cell (rings around the start) of a terrain the own locomotion stands on, not solid.
     private bool FindStandable(PNGridWorldHost host, PNGridWorldData data, int cx, int cz, out Vector3 point)
     {
@@ -192,7 +196,7 @@ public sealed class PNTraversal : MonoBehaviour, IPNLocomotionSource
                 {
                     if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != ring) continue;
                     int x = cx + dx, z = cz + dz;
-                    if (!data.InBounds(x, z) || data.IsSolid(x, z) || !own.CanStandOn(host.TerrainAt(x, z))) continue;
+                    if (!Standable(host, data, x, z)) continue;
                     point = new Vector3((x + .5f) * data.CellSize, transform.position.y, (z + .5f) * data.CellSize); return true;
                 }
         point = default; return false;

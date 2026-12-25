@@ -273,6 +273,35 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
             Kill(body);
         }
 
+        // ---- the ground changes under a standing body: its last safe cell is the very one that is gone ----
+        {
+            const int gx = 12, gz = 12; var kept = data.Layer(gx, gz, 0); float side = f * data.CellSize; var at = new Vector3((gx + .5f) * side, .02f, (gz + .5f) * side);
+            IEnumerator Lay(bool wet)
+            {
+                var edit = new PNGridEditBatch(); edit.Add(PNGridEdit.GroundStack(gx * f, gz * f, wet ? new[] { kept, PNGroundLayer.Square((ushort)stone) } : new[] { kept }));
+                Check(controller.Editor.Submit(edit).Accepted, wet ? "stone is laid over one ground cell" : "and taken away again"); controller.Pump(); controller.Pump();
+                yield return Until(() => host.PendingChunks == 0 && controller.Editor.QueuedCells == 0, 5, "the chunk is rebuilt");
+            }
+            bool Dry(Vector3 p) => host.TerrainAtPoint(p.x, p.z) == PNTerrainIds.Land && !data.IsSolid(Mathf.FloorToInt(p.x / data.CellSize), Mathf.FloorToInt(p.z / data.CellSize));
+            var body = Body("ground changes below", at, out var traversal, out var rigidbody);
+            yield return Settle(10); Check(traversal.HasSafePoint && traversal.Falls == 0, "a walker stands on land");
+            yield return Lay(true);
+            yield return Until(() => traversal.Falls > 0, 2, "when the ground under it becomes stone the rule acts"); yield return Settle(20);
+            var back = rigidbody.position; float off = Vector2.Distance(new Vector2(back.x, back.z), new Vector2(at.x, at.z));
+            Check(traversal.Falls == 1 && Dry(back) && off < side, "once: it stands on the nearest land, " + off.ToString("F2") + " m away, not in the stone for ever (falls " + traversal.Falls + ")");
+            Kill(body); yield return Lay(false);
+
+            // A wall is built on the safe cell of a body that is in the air.
+            body = Body("wall on the safe cell", at, out traversal, out rigidbody); yield return Settle(10);
+            var safe = traversal.SafePoint; int sx = Mathf.FloorToInt(safe.x / data.CellSize), sz = Mathf.FloorToInt(safe.z / data.CellSize); int handle = traversal.Push(PNTerrainIds.Air);
+            rigidbody.isKinematic = true; Teleport(rigidbody, new Vector3(16, .02f, 16)); yield return Settle(3);
+            controller.Editor.Submit(new PNGridEditBatch().AddSolid(sx, sz, true)); controller.Pump(); controller.Pump(); Check(data.IsSolid(sx, sz) && traversal.Falls == 0, "a wall stands on the safe cell of a body that flies over the lake");
+            traversal.Pop(handle); yield return Until(() => traversal.Falls > 0, 2, "when its flight ends it is put back"); yield return Settle(5); back = rigidbody.position;
+            Check(traversal.Falls == 1 && Dry(back), "on land beside the lake, not into the wall: (" + back.x.ToString("F2") + ", " + back.z.ToString("F2") + ")");
+            controller.Editor.Submit(new PNGridEditBatch().AddSolid(sx, sz, false)); controller.Pump(); controller.Pump(); Check(!data.IsSolid(sx, sz), "the wall is gone again"); Kill(body);
+            PNWorldNavigation.ForSession(session).FlushChanges();
+        }
+
         // ---- the edge of the world (Docs/ToolWorkPlan.md TW0): this map is land up to its rim ----
         yield return Edge("a walker going west", new Vector3(1, .02f, 20), Vector3.left, 3f, false);
         yield return Edge("a walker going south", new Vector3(20, .02f, 1), Vector3.back, 3f, false);

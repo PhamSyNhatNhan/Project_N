@@ -67,6 +67,14 @@ public static class PNSidusEditorChecks
             Check(b.buffs.Snapshot().Count == 1 && !b.stat.IsSidus && Math.Abs(b.stat.Evaluate(attack) - 10) < 1e-9 && Math.Abs(b.stat.Evaluate(speed) - 1) < 1e-9, "native boss: the Buff is present but inert (no state, no modifier)");
             Check(n.stat.IsSidus && b.buffs.Snapshot().Count == 1, "entities are isolated from each other");
 
+            // The real dummies of the arena have no move speed: the Starherald's package leaves that one bonus out.
+            foreach (var id in new[] { "project_n:dummy", "project_n:dummy_lorica" })
+            {
+                var d = Enemy(id); var life = hub.Stats.ResolveIdentity(EveId.Parse("base:health")); double full = d.stat.GetMax(life);
+                Check(!d.stat.Set.TryGetBase(speed, out _) && Apply(d.stat, d.buffs, "project_n:sidus_star").Status == PNBuffStatus.Applied && d.stat.IsSidus && Math.Abs(d.stat.GetMax(life) - full * 1.2) < 1, "native " + id + " without a move speed takes the Starherald's blessing");
+                d.buffs.Advance(16, 1, 1); Check(d.buffs.Snapshot().Count == 0 && !d.stat.IsSidus && Math.Abs(d.stat.GetMax(life) - full) < 1, "and loses it when the time is up"); d.loader.Unload();
+            }
+
             // The Game clock ignores the entity's own time scale; the same package on the Entity clock follows it.
             n.buffs.Advance(2, .25, .25);
             Check(Math.Abs(n.buffs.Snapshot()[0].Remaining.Value - 8) < 1e-6, "Game clock: 2 s pass at game speed even with the entity slowed to 0.25 (remaining " + n.buffs.Snapshot()[0].Remaining + ")");
