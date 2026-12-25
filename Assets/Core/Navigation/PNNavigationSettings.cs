@@ -2,22 +2,23 @@
 using System;
 using UnityEngine;
 
-// The tuning of how an enemy follows a navigation route (profile, tolerances, repath and stuck handling). Kept when the baked Recast cache was removed (G14): the grid navigation uses it too.
+// The tuning of how an enemy follows a navigation route (tolerances, asking again, stuck handling). How wide the body is comes from its capsule. Kept when the baked Recast cache was removed (G14): the grid navigation uses it too.
 [Serializable]
 public sealed class PNNavigationSettings
 {
-    public string ProfileId = "ground-small";
     public float EndpointTolerance = .5f, RepathInterval = .2f, GoalThreshold = .35f;
     public float CornerTolerance = .12f, ArrivalEpsilon = .04f, CollisionSkin = .03f;
     public float StuckWindow = 1f, MinimumProgress = .05f;
     public int StuckRetries = 2;
+    // Seconds between two searches for a goal that cannot be reached, as long as nothing changed near the body.
+    public float UnreachablePause = 1f;
     public void Validate()
     {
-        if (string.IsNullOrWhiteSpace(ProfileId)) throw new ArgumentException("Navigation profile required.");
         Positive(EndpointTolerance, nameof(EndpointTolerance)); Positive(RepathInterval, nameof(RepathInterval));
         Positive(GoalThreshold, nameof(GoalThreshold)); Positive(CornerTolerance, nameof(CornerTolerance));
         Positive(ArrivalEpsilon, nameof(ArrivalEpsilon)); Positive(CollisionSkin, nameof(CollisionSkin));
         Positive(StuckWindow, nameof(StuckWindow)); Positive(MinimumProgress, nameof(MinimumProgress));
+        Positive(UnreachablePause, nameof(UnreachablePause));
         if (StuckRetries < 0 || StuckRetries > 100) throw new ArgumentOutOfRangeException(nameof(StuckRetries));
     }
     public static void Positive(float value, string name)

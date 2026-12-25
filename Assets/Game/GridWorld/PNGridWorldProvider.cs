@@ -105,7 +105,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         if (!replica)
         {
             var terrainTags = PNTerrainLayers.Tags(context.World.Session.Registry.Get<PNTerrainDefinition>().Snapshot().Values.Select(x => x.Id));
-            context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), PNNavigationProfile.GroundSmall, 0, 0, definitions.Select(x => (byte)terrainTags[x.Terrain]).ToArray(), terrainTags));
+            context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), 0, 0, definitions.Select(x => (byte)terrainTags[x.Terrain]).ToArray(), terrainTags));
         }
 
         var build = host.BuildAll(16);

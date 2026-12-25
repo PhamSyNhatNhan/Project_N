@@ -236,20 +236,21 @@ public sealed partial class PNEnemyMoveSkillPlayReview
         Reposition(move, new Vector3(-4, .02f, -4));
         var options = new PNLocomotionOptions(.2f, 1, 1, true, 4, true, 8, true, 360);
         var route = context.GoTo(new Vector3(-1, 0, -4), options);
-        yield return Until(() => route.Status == PNEnemyNavigationStatus.Following, 4, "EB1 optional locomotion route ready");
-        float maxAcceleration = 0, previousSpeed = 0; bool slowed = false;
+        // Watched from the step it is asked in: over open ground the body sets out at once (WorldNavigationPlan 4.1).
+        float maxAcceleration = 0, previousSpeed = 0; bool slowed = false, followed = false;
         float deadline = Time.realtimeSinceStartup + 8;
         while (!route.IsTerminal && Time.realtimeSinceStartup < deadline)
         {
-            yield return new WaitForFixedUpdate();
+            yield return new WaitForFixedUpdate(); followed |= route.Status == PNEnemyNavigationStatus.Following;
             float speed = move.MoveDirection.magnitude * move.CurrentMoveSpeed;
             maxAcceleration = Mathf.Max(maxAcceleration, (speed - previousSpeed) / Time.fixedDeltaTime);
             if (move.Body.position.x > -1.8f && speed > .02f && speed < move.CurrentMoveSpeed * .8f) slowed = true;
             previousSpeed = speed;
         }
+        Check(followed, "EB1 optional locomotion route ready");
         Check(route.Status == PNEnemyNavigationStatus.Arrived && Mathf.Abs(move.Body.position.x + 1.2f) < .08f,
             "EB1 soft arrival stops at configured range using real body");
-        Check(slowed && maxAcceleration <= 4.3f, "EB1 real movement accelerates within limit and slows near destination");
+        Check(slowed && maxAcceleration <= 4.3f, "EB1 real movement accelerates within limit and slows near destination (" + maxAcceleration.ToString("0.0") + ")");
         var lookTask = context.LookAt(move.Body.position + Vector3.left);
         var lookSkill = context.LookAt(move.Body.position + Vector3.right, PNEnemyLookPriority.Skill);
         yield return new WaitForFixedUpdate(); Check(move.LookDirection.x > .9f, "EB1 skill look has priority over task look");

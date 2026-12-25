@@ -482,34 +482,34 @@ public sealed partial class PNGridMapDoc
         var issues = new List<PNMapIssue>();
         void Add(PNMapIssueLevel level, string code, string message, int x = -1, int z = -1)
         { if (issues.Count < MaxIssues) issues.Add(new PNMapIssue { Level = level, Code = code, Message = message, X = x, Z = z }); }
-        var nav = new PNGridNavigationSource(Data, walkable, PNNavigationProfile.GroundSmall);
+        var nav = new PNGridNavigationSource(Data, walkable);
         ValidateGround(Add);
         var players = Meta.Spawns.Where(s => s.Kind == PNGridMapMeta.PlayerKind).ToList();
         if (players.Count == 0) Add(PNMapIssueLevel.Error, "no-player-spawn", "The map has no player spawn point.");
         if (!Data.IsFlat()) Add(PNMapIssueLevel.Error, "height", "The grid navigation supports a flat floor only; set every height back to 0.");
         foreach (var s in Meta.Spawns)
-            if (!nav.Walkable(s.X, s.Z)) Add(PNMapIssueLevel.Error, "spawn-blocked", "Spawn point " + s.Name + " has no room to stand (wall, ground that cannot be walked on, or too close to a wall).", s.X, s.Z);
+            if (nav.Blocks(s.X, s.Z)) Add(PNMapIssueLevel.Error, "spawn-blocked", "Spawn point " + s.Name + " has no room to stand (wall, ground that cannot be walked on, or too close to a wall).", s.X, s.Z);
         foreach (var g in Meta.Groups)
-            if (!nav.Walkable(g.X, g.Z)) Add(PNMapIssueLevel.Error, "group-blocked", "Group " + g.Name + " stands where a monster cannot.", g.X, g.Z);
+            if (nav.Blocks(g.X, g.Z)) Add(PNMapIssueLevel.Error, "group-blocked", "Group " + g.Name + " stands where a monster cannot.", g.X, g.Z);
         foreach (var g in Meta.Gates)
         {
             bool any = false;
-            for (int z = g.Region.Z0; z <= g.Region.Z1 && !any; z++) for (int x = g.Region.X0; x <= g.Region.X1 && !any; x++) any = nav.Walkable(x, z);
+            for (int z = g.Region.Z0; z <= g.Region.Z1 && !any; z++) for (int x = g.Region.X0; x <= g.Region.X1 && !any; x++) any = !nav.Blocks(x, z);
             if (!any) Add(PNMapIssueLevel.Error, "gate-blocked", "Gate " + g.Name + " has no walkable cell.", g.Region.X0, g.Region.Z0);
         }
         if (entityKnown != null) foreach (var g in Meta.Groups) foreach (var e in g.Entries)
             if (!entityKnown(e.Entity)) Add(PNMapIssueLevel.Error, "group-entity", "Group " + g.Name + " names " + e.Entity + ", which is not registered.", g.X, g.Z);
         // connected to where the players enter (4-neighbour flood fill over the cells a small body can stand on)
-        var first = players.FirstOrDefault(s => nav.Walkable(s.X, s.Z));
+        var first = players.FirstOrDefault(s => !nav.Blocks(s.X, s.Z));
         if (first != null)
         {
             var reach = Flood(nav, first.X, first.Z);
-            foreach (var s in Meta.Spawns) if (nav.Walkable(s.X, s.Z) && !reach[s.Z * Data.Width + s.X]) Add(PNMapIssueLevel.Error, "spawn-cut-off", "Spawn point " + s.Name + " cannot be reached from the first player spawn.", s.X, s.Z);
-            foreach (var g in Meta.Groups) if (nav.Walkable(g.X, g.Z) && !reach[g.Z * Data.Width + g.X]) Add(PNMapIssueLevel.Warning, "group-cut-off", "Group " + g.Name + " cannot be reached from the first player spawn.", g.X, g.Z);
+            foreach (var s in Meta.Spawns) if (!nav.Blocks(s.X, s.Z) && !reach[s.Z * Data.Width + s.X]) Add(PNMapIssueLevel.Error, "spawn-cut-off", "Spawn point " + s.Name + " cannot be reached from the first player spawn.", s.X, s.Z);
+            foreach (var g in Meta.Groups) if (!nav.Blocks(g.X, g.Z) && !reach[g.Z * Data.Width + g.X]) Add(PNMapIssueLevel.Warning, "group-cut-off", "Group " + g.Name + " cannot be reached from the first player spawn.", g.X, g.Z);
             foreach (var g in Meta.Gates)
             {
                 bool reachable = false;
-                for (int z = g.Region.Z0; z <= g.Region.Z1 && !reachable; z++) for (int x = g.Region.X0; x <= g.Region.X1 && !reachable; x++) reachable = nav.Walkable(x, z) && reach[z * Data.Width + x];
+                for (int z = g.Region.Z0; z <= g.Region.Z1 && !reachable; z++) for (int x = g.Region.X0; x <= g.Region.X1 && !reachable; x++) reachable = !nav.Blocks(x, z) && reach[z * Data.Width + x];
                 if (!reachable) Add(PNMapIssueLevel.Error, "gate-cut-off", "Gate " + g.Name + " cannot be reached from the first player spawn.", g.Region.X0, g.Region.Z0);
             }
         }
@@ -536,7 +536,7 @@ public sealed partial class PNGridMapDoc
     public bool[] Flood(IPNNavigationSource nav, int sx, int sz)
     {
         var seen = new bool[Data.Width * Data.Depth];
-        if (!nav.Walkable(sx, sz)) return seen;
+        if (nav.Blocks(sx, sz)) return seen;
         var stack = new Stack<int>(); stack.Push(sz * Data.Width + sx); seen[sz * Data.Width + sx] = true;
         while (stack.Count > 0)
         {
@@ -544,7 +544,7 @@ public sealed partial class PNGridMapDoc
             void Visit(int nx, int nz)
             {
                 if (nx < 0 || nz < 0 || nx >= Data.Width || nz >= Data.Depth) return;
-                int i = nz * Data.Width + nx; if (seen[i] || !nav.Walkable(nx, nz)) return;
+                int i = nz * Data.Width + nx; if (seen[i] || nav.Blocks(nx, nz)) return;
                 seen[i] = true; stack.Push(i);
             }
             Visit(x + 1, z); Visit(x - 1, z); Visit(x, z + 1); Visit(x, z - 1);

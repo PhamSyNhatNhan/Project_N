@@ -57,7 +57,7 @@ public sealed class PNSpawnerService : MonoBehaviour
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, scene);
         var service = root.AddComponent<PNSpawnerService>();
         service.World = world; service.Controller = controller;
-        service.planner = new PNSpawnPlanner(controller.Data, new PNGridNavigationSource(controller.Data, groundWalkable, PNNavigationProfile.GroundSmall));
+        service.planner = new PNSpawnPlanner(controller.Data, new PNGridNavigationSource(controller.Data, groundWalkable));
         service.random = new PNGridRandom(PNGridRandom.Mix(unchecked((ulong)seed) ^ PNGridRandom.Fnv("project_n:spawner")));
         service.despawn = PNDespawnService.Find(world);
         if (service.despawn != null) service.despawn.Expired += service.OnExpired;

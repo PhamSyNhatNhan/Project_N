@@ -8,8 +8,8 @@ using System.Collections.Generic;
 public sealed class PNGridPathTables
 {
     public const int Shift = 5, Size = 1 << Shift, CellsPerTable = Size * Size;
-    // A cell's byte: solid (nothing passes, whatever its locomotion), no room (free, but the profile's body does not fit), and the terrain tag (0 to 31).
-    public const byte Solid = 0x80, NoRoom = 0x40, TagBits = 0x1F;
+    // A cell's byte: solid (nothing passes, whatever its locomotion) and the terrain tag (0 to 31). How wide a body is is the question's business (`Stands`).
+    public const byte Solid = 0x80, TagBits = 0x1F;
     // More tables than this are not kept: everything is dropped and made again as it is needed (a search under way holds its own).
     public const int MaximumKept = 4096;
     private static readonly byte[][] uniform = new byte[256][];
@@ -35,7 +35,14 @@ public sealed class PNGridPathTables
         => x < 0 || z < 0 || x >= Width || z >= Depth ? Solid : Table(x >> Shift, z >> Shift)[((z & Size - 1) << Shift) + (x & Size - 1)];
 
     // Can a body with this terrain mask stand on the cell?
-    public static bool Free(byte cell, uint mask) => (cell & (Solid | NoRoom)) == 0 && (mask >> (cell & TagBits) & 1u) != 0;
+    public static bool Free(byte cell, uint mask) => (cell & Solid) == 0 && (mask >> (cell & TagBits) & 1u) != 0;
+
+    // Can a body that needs `body` x `body` cells stand with its lowest corner on this cell (`PNGridPathPlan.BodyCells`)?
+    public bool Stands(int x, int z, int body, uint mask)
+    {
+        for (int j = z; j < z + body; j++) for (int i = x; i < x + body; i++) if (!Free(Cell(i, j), mask)) return false;
+        return true;
+    }
 
     internal byte[] Table(int cx, int cz)
     {
@@ -54,7 +61,7 @@ public sealed class PNGridPathTables
         {
             byte value;
             if (x >= Width || z >= Depth || source.BlocksFor(x, z, uint.MaxValue)) value = Solid;
-            else value = (byte)(source.Tag(x, z) & TagBits | (source.Passable(x, z) ? 0 : NoRoom));
+            else value = (byte)(source.Tag(x, z) & TagBits);
             table[at] = value; same &= value == table[0];
         }
         if (!same) return table;
@@ -78,24 +85,25 @@ public sealed class PNGridPathTables
         return new PNGridPathWindow(inside, taken, cx0, cz0, cx1 - cx0 + 1, Width, Depth, source.CellSize, source.OriginX, source.OriginZ);
     }
 
-    // The free cell whose middle is nearest to a point (metres), as long as its nearest edge is within `tolerance`; `inside` is the point moved into that cell.
-    public bool Nearest(float px, float pz, float tolerance, uint mask, out int cellX, out int cellZ, out PNGridPoint inside)
+    // The free cell whose middle is nearest to a point (metres), as long as its nearest edge is within `tolerance`; `inside` is the point moved into that cell. A body of more than one cell is named by the lowest cell of its
+    // block and its middle is the middle of the block: moved by half of what it is wider than a cell (`shift`), every question about it is the question about one cell.
+    public bool Nearest(float px, float pz, float tolerance, uint mask, out int cellX, out int cellZ, out PNGridPoint inside, int body = 1)
     {
-        float size = source.CellSize, fx = (px - source.OriginX) / size, fz = (pz - source.OriginZ) / size;
+        float size = source.CellSize, shift = (body - 1) * .5f, fx = (px - source.OriginX) / size - shift, fz = (pz - source.OriginZ) / size - shift;
         int own = Clamp((int)Math.Floor(fx), Width), ownZ = Clamp((int)Math.Floor(fz), Depth);
         cellX = cellZ = -1; inside = default; float best = float.MaxValue;
-        if (Free(Cell(own, ownZ), mask)) { cellX = own; cellZ = ownZ; best = Middle(own, ownZ, fx, fz); }
+        if (Stands(own, ownZ, body, mask)) { cellX = own; cellZ = ownZ; best = Middle(own, ownZ, fx, fz); }
         int reach = (int)Math.Min(Math.Max(Width, Depth), Math.Ceiling(tolerance / size) + 1);
         // the middle of the point's own cell is never more than .71 of a cell away, so nothing beats it by more than the ring around it
         if (cellX >= 0) reach = Math.Min(reach, 1);
         for (int z = Math.Max(0, ownZ - reach); z <= Math.Min(Depth - 1, ownZ + reach); z++) for (int x = Math.Max(0, own - reach); x <= Math.Min(Width - 1, own + reach); x++)
         {
             float d = Middle(x, z, fx, fz);
-            if (d < best && Free(Cell(x, z), mask)) { best = d; cellX = x; cellZ = z; }
+            if (d < best && Stands(x, z, body, mask)) { best = d; cellX = x; cellZ = z; }
         }
         if (cellX < 0) return false;
         float nx = Into(cellX, fx), nz = Into(cellZ, fz);
-        inside = new PNGridPoint(source.OriginX + nx * size, source.OriginZ + nz * size);
+        inside = new PNGridPoint(source.OriginX + (nx + shift) * size, source.OriginZ + (nz + shift) * size);
         return ((nx - fx) * (nx - fx) + (nz - fz) * (nz - fz)) * size * size <= tolerance * tolerance;
     }
     // A coordinate (in cells) moved into a cell; never onto its far edge, which already belongs to the next one.

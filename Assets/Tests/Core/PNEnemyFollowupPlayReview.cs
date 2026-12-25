@@ -81,7 +81,7 @@ public sealed class PNEnemyDisconnectedProvider : IPNWorldProvider
         var data = new PNGridWorldData(new PNGridWorldDescriptor(64, 64, .25f, "review:disconnected_map", 1), new[] { "project_n:room_floor" });
         data.FillSolid(new PNGridRegion(0, 0, 63, 63), true);
         data.FillSolid(new PNGridRegion(12, 8, 27, 55), false); data.FillSolid(new PNGridRegion(36, 8, 51, 55), false);
-        return new PNGridNavigationSource(data, new[] { true }, new PNNavigationProfile("ground-small", .25f, 1.5f), -8f, -8f);
+        return new PNGridNavigationSource(data, new[] { true }, -8f, -8f);
     }
 }
 
@@ -145,7 +145,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview
         yield return Until(() => island.CanExecute, 10, "P05 disconnected baked world ready");
         var npc = Enemy(island, new Vector3(-3, .02f, 0));
         yield return Until(() => npc.ActiveBehaviorId == "probe", 3, "P05 disconnected actor ready");
-        var route = npc.GetComponent<PNEnemyMove>().GoTo(new Vector3(3, 0, 0), .15f);
+        var route = npc.GetComponent<PNEnemyMove>().GoTo(new Vector3(3, 0, 0), new PNLocomotionOptions(.15f, unreachable: PNUnreachableGoal.Fail));
         yield return Until(() => route.IsTerminal, 20, "P05 disconnected route terminates");
         Check(route.Status == PNEnemyNavigationStatus.NoPath && npc.GetComponent<Rigidbody>().position.x < -1,
             "P05 disconnected result status=" + route.Status + " x=" + npc.GetComponent<Rigidbody>().position.x + " diagnostic=" + route.Diagnostic);
@@ -207,7 +207,11 @@ public sealed partial class PNEnemyMoveSkillPlayReview
             yield return Until(() => move.Body.position.y < .12f, 4, "P04 gravity returns to floor " + cancelAt);
         }
         var capsule = move.GetComponent<CapsuleCollider>(); float radius = capsule.radius;
-        try { capsule.radius = .4f; Physics.SyncTransforms(); Reject(() => context.GoTo(new Vector3(-2, 0, -4), .1f), "P06 oversized footprint rejected before route admission"); }
+        try
+        {
+            capsule.radius = 1.2f; Physics.SyncTransforms(); Reject(() => context.GoTo(new Vector3(-2, 0, -4), .1f), "P06 a footprint wider than the search supports (8 cells) is rejected before route admission");
+            capsule.radius = .4f; Physics.SyncTransforms(); var wide = context.GoTo(new Vector3(-2, 0, -4), .1f); Check(wide != null && !wide.IsTerminal, "P06 a wider body than the small one is admitted (WN2)"); context.CancelNavigation(wide);
+        }
         finally { capsule.radius = radius; Physics.SyncTransforms(); }
         foreach (string phase in new[] { "start", "perform", "tick", "dispose", "none" })
         {

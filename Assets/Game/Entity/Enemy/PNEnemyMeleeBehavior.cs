@@ -30,7 +30,7 @@ public class PNEnemyMeleeBehavior : PNEnemyStateMachineBehavior
     {
         ClearStates(); target = null; walk = null; timer = 0;
         AddState("Acquire", () => timer = 0, Acquire);
-        AddState("Chase", null, Chase, CancelWalk);
+        AddState("Chase", () => timer = retryDelay, Chase, CancelWalk);
         AddState("Windup", () => timer = windup, Windup);
         AddState("Execute", null, delta => { if (!Context.Owner.IsExecutingEnemyAction) ChangeState("Recover"); });
         AddState("Recover", () => timer = recovery, delta => { timer -= delta; if (timer <= 0) ChangeState(ValidTarget() ? "Chase" : "Acquire"); });
@@ -80,6 +80,9 @@ public class PNEnemyMeleeBehavior : PNEnemyStateMachineBehavior
         if (!ValidTarget()) { ChangeState("Acquire"); return; }
         if (Distance() <= attackRange && HasSight() && Cooldown.CanConsume()) { ChangeState("Windup"); return; }
         if (walk != null && walk.IsTerminal && walk.Status != PNEnemyNavigationStatus.Arrived) { ChangeState("Backoff"); return; }
+        // It stands as near as it can get: somebody else may be within its reach by now (the same target again costs no search).
+        if (walk != null && walk.Status == PNEnemyNavigationStatus.Waiting) { timer -= delta; if (timer <= 0) { ChangeState("Acquire"); return; } }
+        else timer = retryDelay;
         if (walk == null || walk.IsTerminal && Distance() > resumeDistance)
             walk = Context.GoTo(target.transform.position, stopDistance);
         else if (!walk.IsTerminal) Context.UpdateGoal(walk, target.transform.position);

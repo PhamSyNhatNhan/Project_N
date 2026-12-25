@@ -195,6 +195,8 @@ public sealed class PNMovementTask : IDisposable
         var locomotion = exactPoint ? settings.Locomotion.WithStopDistance(0) : radii > 0 && (settings.Kind == PNMovementTaskKind.Approach || settings.Kind == PNMovementTaskKind.Pursue)
             ? settings.Locomotion.WithStopDistance(settings.Locomotion.StopDistance + radii) : settings.Locomotion;
         if (settings.Kind == PNMovementTaskKind.Orbit) locomotion = locomotion.WithMaximumSpeed(settings.Radius * settings.OrbitAngularSpeed * Mathf.Deg2Rad);
+        // A place this task chose itself is given up when there is no way to it, and the next one is tried; to a target, a home or a leader the body goes as near as it can.
+        if (needsPoint) locomotion = locomotion.WithUnreachable(PNUnreachableGoal.Fail);
         walk = agent.GoTo(goal, locomotion); return Status;
     }
     private static bool NeedsTarget(PNMovementTaskKind kind) => kind == PNMovementTaskKind.Approach || kind == PNMovementTaskKind.MaintainRange ||

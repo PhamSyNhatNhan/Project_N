@@ -2,6 +2,15 @@
 using System;
 using UnityEngine;
 
+// What a walk does about a goal the body cannot get to (a player behind walls or on the water).
+public enum PNUnreachableGoal
+{
+    // Goes to the place nearest to the goal and waits there until a way opens (PNEnemyNavigationStatus.Waiting).
+    GoNearest,
+    // Ends at once with NoPath: for whoever has another place to try.
+    Fail
+}
+
 // Immutable request data. Disabled limits preserve the existing immediate follower.
 public sealed class PNLocomotionOptions
 {
@@ -16,12 +25,16 @@ public sealed class PNLocomotionOptions
     public float TurnRate { get; }
     public bool MaximumSpeedEnabled { get; }
     public float MaximumSpeed { get; }
+    public PNUnreachableGoal Unreachable { get; }
     public bool IsImmediate => SlowDistance == 0 && !AccelerationEnabled && !BrakingEnabled && !TurnLimitEnabled && !MaximumSpeedEnabled && SpeedFraction == 1;
 
     public PNLocomotionOptions(float stopDistance, float slowDistance = 0, float speedFraction = 1,
         bool accelerationEnabled = false, float acceleration = 8, bool brakingEnabled = false,
-        float braking = 12, bool turnLimitEnabled = false, float turnRate = 360, bool maximumSpeedEnabled = false, float maximumSpeed = 1)
+        float braking = 12, bool turnLimitEnabled = false, float turnRate = 360, bool maximumSpeedEnabled = false, float maximumSpeed = 1,
+        PNUnreachableGoal unreachable = PNUnreachableGoal.GoNearest)
     {
+        if (!Enum.IsDefined(typeof(PNUnreachableGoal), unreachable)) throw new ArgumentOutOfRangeException(nameof(unreachable));
+        Unreachable = unreachable;
         PNAgentGeometry.Nonnegative(stopDistance, nameof(stopDistance));
         PNAgentGeometry.Nonnegative(slowDistance, nameof(slowDistance));
         PNAgentGeometry.Nonnegative(speedFraction, nameof(speedFraction));
@@ -36,9 +49,11 @@ public sealed class PNLocomotionOptions
     }
     public static PNLocomotionOptions LegacyImmediate(float stopDistance) => new PNLocomotionOptions(stopDistance);
     public PNLocomotionOptions WithStopDistance(float stopDistance) => new PNLocomotionOptions(stopDistance, SlowDistance, SpeedFraction,
-        AccelerationEnabled, Acceleration, BrakingEnabled, Braking, TurnLimitEnabled, TurnRate, MaximumSpeedEnabled, MaximumSpeed);
+        AccelerationEnabled, Acceleration, BrakingEnabled, Braking, TurnLimitEnabled, TurnRate, MaximumSpeedEnabled, MaximumSpeed, Unreachable);
+    public PNLocomotionOptions WithUnreachable(PNUnreachableGoal unreachable) => new PNLocomotionOptions(StopDistance, SlowDistance, SpeedFraction,
+        AccelerationEnabled, Acceleration, BrakingEnabled, Braking, TurnLimitEnabled, TurnRate, MaximumSpeedEnabled, MaximumSpeed, unreachable);
     public PNLocomotionOptions WithMaximumSpeed(float maximumSpeed) => new PNLocomotionOptions(StopDistance, SlowDistance, SpeedFraction,
-        AccelerationEnabled, Acceleration, BrakingEnabled, Braking, TurnLimitEnabled, TurnRate, true, maximumSpeed);
+        AccelerationEnabled, Acceleration, BrakingEnabled, Braking, TurnLimitEnabled, TurnRate, true, maximumSpeed, Unreachable);
 }
 
 public enum PNDistanceMetric { CenterXZ, FootprintGapXZ }

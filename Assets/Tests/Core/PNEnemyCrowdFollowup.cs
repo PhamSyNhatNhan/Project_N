@@ -110,10 +110,12 @@ public sealed partial class PNEnemyMoveSkillPlayReview
                 var gcCollections = new[] { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) };
                 double start = Time.realtimeSinceStartupAsDouble, previous = start, nextSignal = 0; bool captured = false, paused = false, resumed = false;
                 int phase = 0, peakPending = 0;
+                // Searches begun since the last frame: a clear straight way is not one and is not in the budget (WorldNavigationPlan 4.1).
+                int Searched() => new[] { a, b }.Select(w => w == null ? null : PNWorldNavigation.Find(w)).Where(l => l != null).Sum(l => l.SearchedRoutes); int searchedBefore = Searched();
                 bool dynamic = Environment.GetCommandLineArgs().Contains("--pn-crowd-dynamic"), shifted = false, hidden = false, restored = false, unseen = true;
                 while (Time.realtimeSinceStartupAsDouble - start < 40)
                 {
-                    double now = Time.realtimeSinceStartupAsDouble, elapsed = now - start; int starts = 0;
+                    double now = Time.realtimeSinceStartupAsDouble, elapsed = now - start; int searchedNow = Searched(), starts = searchedNow - searchedBefore; searchedBefore = searchedNow;
                     for (int i = 0; i < count; i++)
                     {
                         var c = crowd[i]; c.Sensor?.Tick(Time.deltaTime);
@@ -122,7 +124,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview
                         if (request != null && !ReferenceEquals(request, c.Observed)) { c.Observed = request; c.Attempts = 0; c.StartedAt = -1; c.IssuedAt = (float)now; c.ReadyRecorded = false; }
                         if (request != null)
                         {
-                            starts += Math.Max(0, request.PathAttempts - c.Attempts); c.Attempts = request.PathAttempts;
+                            c.Attempts = request.PathAttempts;
                             if (request.PathAttempts > 0 && c.StartedAt < 0) { c.StartedAt = (float)now; waits.Add((float)now - c.IssuedAt); }
                             if (!c.ReadyRecorded && request.Status == PNEnemyNavigationStatus.Following) { readyTimes.Add((float)now - c.IssuedAt); c.ReadyRecorded = true; }
                             if (request.Status == PNEnemyNavigationStatus.Arrived && c.TerminalRequest != request.Id)
@@ -207,7 +209,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview
                     "F2 every group actor delivers actual registered damage; target stays alive through sampling");
                 if (workload == 1) Check(crowd.All(c => c.Phases == 2 && c.Arrivals >= 2 && c.Task.Status != PNAgentTaskStatus.Failed), "F2 every task actor progresses through range/orbit phases");
                 if (dynamic) Check(shifted && hidden && restored && unseen && reacquired.Count == count, "F5 moving target occluded during Move hold, then reacquired by every sensor");
-                Check(frames.All(f => f.Starts <= 4), "F2 movement starts never exceed shared budget4");
+                Check(frames.All(f => f.Starts <= 4), "F2 searches never exceed the shared budget of 4 a frame (most " + frames.Max(f => f.Starts) + ")");
                 File.WriteAllLines(Path.Combine(output, "frames.csv"), new[] { "t,frameMs,mainNs,gcBytes,pending,movementStarts,sight,evictions,drops" }.Concat(frames.Select(f => f.ToString())));
                 File.WriteAllLines(Path.Combine(output, "actors.csv"), new[] { "index,arrivals,phases,hits,failures,casts" }.Concat(crowd.Select((c, i) => $"{i},{c.Arrivals},{c.Phases},{c.Hits},{c.Failures},{c.Skill.CastCount}")));
                 File.WriteAllLines(Path.Combine(output, "wait-seconds.csv"), waits.Select(f => f.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));

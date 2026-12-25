@@ -86,13 +86,17 @@ phase policy in Game logic when the destination should select another set.
 GoTo(goal, stopDistance, ownerIsCurrent) returns PNEnemyNavigationRequest. A replacement
 cancels the old handle once with Replaced. UpdateGoal/CancelNavigation reject foreign,
 retired or terminal handles; a late path callback cannot revive them.
-Status: PendingPath, Following, Suspended; terminal Arrived, NoPath, Stuck, Cancelled.
+Status: PendingPath, Following, Suspended, Waiting; terminal Arrived, NoPath, Stuck, Cancelled.
+Waiting: the goal cannot be reached (walled in, on water), the body stands at the nearest place it
+can reach and goes on by itself when a way opens or the goal moves. It is not an end, so a behavior
+need not ask again; it may look for another target meanwhile (PNEnemyMeleeBehavior does).
+PNLocomotionOptions(unreachable: PNUnreachableGoal.Fail) gives NoPath instead.
 Completed is delivered at most once, with Diagnostic/EndReason where applicable.
 
 Movement speed comes from PNMove, with time scale applied once. Each enemy has at
 most one worker request outstanding; goal changes coalesce behind it. Session path
-starts are budgeted (default4/frame). Full paths and endpoints within profile tolerance
-are required; partial paths do not report success. The original goal remains authoritative.
+starts are budgeted (default4/frame). A route that ends short of the goal
+never reports Arrived. The original goal remains authoritative.
 Use stop/resume hysteresis in behavior logic. Reaching stopping range is not permission
 to attack: the behavior must validate target/world/range/LOS separately.
 

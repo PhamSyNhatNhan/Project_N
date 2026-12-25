@@ -26,6 +26,28 @@ public class PNEnemyMove : PNMove
     // How far before the end of a route that ends on the way the next one is asked for.
     private const float StageLead = 4f;
     private bool workerPending;
+    // EN: What the last search said about a goal there is no way to (Docs/WorldNavigationPlan.md 4.2). Kept by the body, not by the request: a behavior that drops its walk for an attack and asks for the same goal again
+    //     must not start the search anew. Forgotten when the body, its locomotion or its world is another.
+    // VI: Lần tìm gần nhất nói gì về một đích không có lối tới. Con quái giữ, không phải yêu cầu: bỏ đi để đánh rồi hỏi lại cùng đích thì không tìm lại từ đầu.
+    private sealed class ClosedGoal
+    {
+        public Vector3 Goal, Place;
+        // A body could stand at the goal, there is only no way to it (behind walls); if not (on the water), it is asked at once when it can.
+        public bool GoalStands;
+        // Something changed near the body or its route: worth asking now. Somewhere else: after the pause.
+        public bool ChangedHere, ChangedElsewhere;
+        // When it was asked, and when it was asked in the widest window (Time.fixedTime).
+        public float Asked, AskedWide, BodyRadius;
+    }
+    private ClosedGoal closed;
+    // Seconds until a goal without a way is looked for in the widest window again (about ten times the work of the near one).
+    private const float WidePause = 10f;
+    // A new walk to a goal farther than this from the one it remembers is about something else (another target): asked at once.
+    private const float OtherGoal = 4f;
+    // Another body stands where this one wants to wait: this near to the place it waits where it is.
+    private const float CrowdReach = 2f;
+    // The width of a body that has no capsule.
+    private const float DefaultRadius = .2f;
     private readonly HashSet<Guid> suspensions = new HashSet<Guid>();
     private RaycastHit[] obstacles = new RaycastHit[32];
     private List<PNEnemyLookIntent> looks;
@@ -46,7 +68,7 @@ public class PNEnemyMove : PNMove
     {
         navigation.Validate(); generation = Guid.NewGuid(); base.Load(context); base.CanJump = false;
         locomotion = GetComponent<IPNLocomotionSource>(); seenLocomotion = locomotion != null ? locomotion.LocomotionRevision : 0;
-        PoseRelocated += Relocated;
+        PoseRelocated += Teleported;
     }
     // The two components the package's search needs on the body; only a world that uses it asks for them (goes with the package, WN3).
     internal Pathfinding.Seeker PackageSeeker()
@@ -67,23 +89,29 @@ public class PNEnemyMove : PNMove
         if (!IsReady || !isActiveAndEnabled || !loadContext.CanExecute || !loadContext.Session.HasAuthority || NetworkRole != PNMoveNetworkRole.Local)
             throw new InvalidOperationException("Navigation requires a Ready authoritative enemy.");
         var world = PNWorldNavigation.Find(GetComponent<EveEntityIdentity>()?.World);
-        if (world == null || world.ProfileId != navigation.ProfileId) throw new InvalidOperationException("Enemy navigation profile is not prepared for this world.");
-        var capsule = GetComponent<CapsuleCollider>();
-        if (capsule != null && (Mathf.Max(capsule.bounds.extents.x, capsule.bounds.extents.z) > world.Radius + .001f || capsule.bounds.size.y > world.Height + .001f))
-            throw new InvalidOperationException("Enemy body exceeds the baked navigation profile.");
+        if (world == null) throw new InvalidOperationException("This world has no navigation.");
+        float width = BodyRadius();
+        if (PNGridPathPlan.BodyCells(width, world.Source.CellSize) > PNGridPathPlan.WidestBody)
+            throw new InvalidOperationException("The enemy's body is wider than the navigation supports (" + PNGridPathPlan.WidestBody * .5f * world.Source.CellSize + " m of radius).");
         if (ownerIsCurrent != null && !ownerIsCurrent()) throw new InvalidOperationException("Stale navigation owner.");
         var previous = current;
-        var request = new PNEnemyNavigationRequest(this, checked(++nextRequest), generation, goal, stopDistance, options, ownerIsCurrent);
+        var request = new PNEnemyNavigationRequest(this, checked(++nextRequest), generation, goal, stopDistance, options, ownerIsCurrent, width);
         request.FollowHeading = LastMoveDirection;
-        current = request; if (!ReferenceEquals(navigationWorld, world)) seenChange = world.ChangeSerial; navigationWorld = world; request.PreviousBody = Body.position; request.RepathElapsed = navigation.RepathInterval;
+        current = request; if (!ReferenceEquals(navigationWorld, world)) { seenChange = world.ChangeSerial; closed = null; } navigationWorld = world; if (closed != null && (closed.BodyRadius != width || PlanarDistance(goal, closed.Goal) > OtherGoal)) closed = null; request.PreviousBody = Body.position; request.RepathElapsed = navigation.RepathInterval;
         previous?.Finish(PNEnemyNavigationStatus.Cancelled, PNEnemyNavigationEndReason.Replaced); return request;
+    }
+    // Half the width of the body as it is now.
+    private float BodyRadius()
+    {
+        var capsule = GetComponent<CapsuleCollider>(); if (capsule == null) return DefaultRadius;
+        return capsule.direction == 1 ? PNAgentGeometry.FootprintRadius(capsule) : Mathf.Max(capsule.bounds.extents.x, capsule.bounds.extents.z);
     }
     public bool UpdateGoal(PNEnemyNavigationRequest request, Vector3 goal)
     {
         PNNavigationSettings.Position(goal); if (!Owns(request)) return false;
         // Compare to the path's sampled goal, not last frame's goal: small continuous
         // target updates must accumulate until they cross the repath threshold.
-        if ((goal - request.SubmittedGoal).sqrMagnitude >= navigation.GoalThreshold * navigation.GoalThreshold) request.NeedsPath = true;
+        if (Moved(goal, request.SubmittedGoal)) request.NeedsPath = true;
         request.Goal = goal; return true;
     }
     public bool CancelNavigation(PNEnemyNavigationRequest request, PNEnemyNavigationEndReason reason = PNEnemyNavigationEndReason.OwnerCancelled)
@@ -149,6 +177,7 @@ public class PNEnemyMove : PNMove
         { if (TryFaceSkill(direction)) LookDirection = direction.normalized; }
         else if (CanFlip) { FaceDirection(direction); LookDirection = direction.normalized; }
     }
+    private void Teleported() { closed = null; Relocated(); }
     private void Relocated()
     {
         if (current == null || current.IsTerminal) return;
@@ -175,32 +204,43 @@ public class PNEnemyMove : PNMove
         if (request.Status == PNEnemyNavigationStatus.Suspended) Relocated();
         float delta = Time.fixedDeltaTime * MovementTimeScale; request.RepathElapsed += Time.fixedDeltaTime;
         // A grid world whose cells changed (something placed or broken): look again when the change is on the route or near the body (a removed wall can give a shorter way).
-        if (navigationWorld.Source != null && navigationWorld.ChangedNear(ref seenChange, Body.position, request.Route, request.Corner, navigationWorld.Radius + navigation.CornerTolerance + .5f, ChangeReach))
-            request.NeedsPath = true;
+        int seen = seenChange;
+        if (navigationWorld.ChangedNear(ref seenChange, Body.position, request.Route, request.Corner, request.BodyRadius + navigation.CornerTolerance + .5f, ChangeReach))
+        { request.NeedsPath = true; if (closed != null) closed.ChangedHere = true; }
+        // Anywhere else it matters only to a body that found no way.
+        else if (closed != null && seen != seenChange) { closed.ChangedElsewhere = true; if (request.Short) request.NeedsPath = true; }
         // G12b: the body now moves another way (a pushed locomotion began or ended): the route it follows was found for the old one.
-        if (locomotion != null && locomotion.LocomotionRevision != seenLocomotion) { seenLocomotion = locomotion.LocomotionRevision; request.NeedsPath = true; }
+        if (locomotion != null && locomotion.LocomotionRevision != seenLocomotion) { seenLocomotion = locomotion.LocomotionRevision; request.NeedsPath = true; closed = null; }
         if (request.NeedsPath && !workerPending && request.RepathElapsed >= navigation.RepathInterval)
         {
-            workerPending = request.Pending = true; request.SubmittedGoal = request.Goal; request.RouteGeneration = Guid.NewGuid();
-            var routeGeneration = request.RouteGeneration; var lease = navigationWorld;
-            bool started = lease.Start(request, Body.position, request.Goal, navigation.EndpointTolerance, (route, staged, error) =>
-            {
-                workerPending = request.Pending = false;
-                if (!Owns(request) || !ReferenceEquals(navigationWorld, lease) || !lease.IsCurrent || request.RouteGeneration != routeGeneration) return;
-                if (error != null) { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.NoPath, diagnostic: error); return; }
-                request.Route = route; request.Staged = staged; request.Corner = 1;
-                request.NeedsPath = (request.Goal - request.SubmittedGoal).sqrMagnitude >= navigation.GoalThreshold * navigation.GoalThreshold;
-                request.Status = PNEnemyNavigationStatus.Following;
-            }, lease.MaskOf(this));
-            if (started) { request.PathAttempts++; request.RepathElapsed = 0; request.NeedsPath = false; } else workerPending = request.Pending = false;
+            if (WorthAsking(request, out bool toPlace)) Ask(request, toPlace);
+            else { request.Queued = false; request.RepathElapsed = 0; }   // looked at again in a moment
         }
         if (request.IsTerminal) return;
         var position = Body.position; var planarGoal = new Vector2(request.Goal.x - position.x, request.Goal.z - position.z);
-        if (request.Route != null && request.Corner == request.Route.Length - 1 && !request.NeedsPath && planarGoal.magnitude <= request.StopDistance + navigation.ArrivalEpsilon)
-        { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.Arrived); return; }
+        bool close = planarGoal.magnitude <= request.StopDistance + navigation.ArrivalEpsilon;
+        if (request.Route != null && request.Corner == request.Route.Length - 1)
+        {
+            float left = PlanarDistance(position, request.Route[request.Corner]);
+            if (request.Short)
+            {
+                // Near enough to a goal it cannot stand at, with nothing between (a player in shallow water): that is what was asked for.
+                if (close && navigationWorld.Open(position, request.Goal)) { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.Arrived); return; }
+                // As near as it gets: it stands and waits, and does not mind being pushed a little.
+                if (close || left <= (request.Status == PNEnemyNavigationStatus.Waiting ? navigation.GoalThreshold : navigation.ArrivalEpsilon))
+                {
+                    SetMoveDirection(Vector2.zero); request.Status = PNEnemyNavigationStatus.Waiting; request.FollowSpeed = 0;
+                    request.PreviousBody = position; request.ProgressElapsed = request.ProgressDistance = request.ExpectedProgress = 0; return;
+                }
+                request.Status = PNEnemyNavigationStatus.Following;
+            }
+            // The end of a whole route is an arrival too when the goal itself is no place for this body (a point in a wall, within the tolerance): it would push against the wall for ever.
+            else if (!request.NeedsPath && (close || !request.Staged && left <= navigation.ArrivalEpsilon && PlanarDistance(request.Route[request.Corner], request.SubmittedGoal) > navigation.ArrivalEpsilon))
+            { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.Arrived); return; }
+        }
         if (request.Route == null) { SetMoveDirection(Vector2.zero); request.Status = PNEnemyNavigationStatus.PendingPath; return; }
         while (request.Corner < request.Route.Length - 1 && PlanarDistance(position, request.Route[request.Corner]) <= navigation.CornerTolerance &&
-            navigationWorld.Turns(position, request.Route[request.Corner], request.Route[request.Corner + 1], this)) request.Corner++;
+            navigationWorld.Turns(position, request.Route[request.Corner], request.Route[request.Corner + 1], request.BodyRadius, this)) request.Corner++;
         var corner = request.Route[request.Corner]; var direction = new Vector2(corner.x - position.x, corner.z - position.z);
         float distance = direction.magnitude;
         // The route only led part of the way (the goal is far away in a big world): look for the next part before this one ends.
@@ -214,7 +254,8 @@ public class PNEnemyMove : PNMove
             float remaining = distance;
             for (int i = request.Corner + 1; i < request.Route.Length; i++) remaining += PlanarDistance(request.Route[i - 1], request.Route[i]);
             if (request.Staged) remaining += PlanarDistance(request.Route[request.Route.Length - 1], request.Goal);
-            remaining = Mathf.Max(0, remaining - request.StopDistance);
+            // a route that ends short of its goal is walked to its end
+            if (!request.Short) remaining = Mathf.Max(0, remaining - request.StopDistance);
             float maximum = CurrentMoveSpeed * options.SpeedFraction; float desired = maximum;
             if (options.MaximumSpeedEnabled) desired = maximum = Mathf.Min(maximum, options.MaximumSpeed);
             if (options.SlowDistance > 0) desired *= Mathf.Clamp01(remaining / options.SlowDistance);
@@ -244,7 +285,7 @@ public class PNEnemyMove : PNMove
             request.FollowSpeed = speed; step = speed * delta;
         }
         if (Blocked(unit, Mathf.Min(step, travel) + navigation.CollisionSkin))
-        { SetMoveDirection(Vector2.zero); request.FollowSpeed = 0; request.NeedsPath = true; }
+        { SetMoveDirection(Vector2.zero); request.FollowSpeed = 0; request.NeedsPath = request.Held = true; }
         else SetMoveDirection(unit * (CurrentMoveSpeed * delta > 0 ? Mathf.Min(step, travel) / (CurrentMoveSpeed * delta) : 0));
         request.ExpectedProgress += Mathf.Min(step, travel);
         if (turning || request.Options?.SpeedFraction == 0) request.ProgressElapsed = request.ProgressDistance = request.ExpectedProgress = 0;
@@ -253,11 +294,52 @@ public class PNEnemyMove : PNMove
         {
             if (request.ProgressDistance < Mathf.Min(navigation.MinimumProgress, request.ExpectedProgress * .25f))
             {
+                if (request.Short && request.Corner == request.Route.Length - 1 && distance <= CrowdReach + 2 * request.BodyRadius)
+                { SetMoveDirection(Vector2.zero); request.Route = new[] { position, position }; request.Corner = 1; request.Status = PNEnemyNavigationStatus.Waiting; request.NeedsPath = request.Held = false; request.Retries = 0; request.PreviousBody = position; }
+                else
                 if (request.Retries++ >= navigation.StuckRetries) { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.Stuck); }
                 else Relocated();
             }
             request.ProgressElapsed = request.ProgressDistance = request.ExpectedProgress = 0;
         }
+    }
+    private bool Moved(Vector3 a, Vector3 b) => (a - b).sqrMagnitude >= navigation.GoalThreshold * navigation.GoalThreshold;
+    // Is there something to ask now? A goal known to have no way is searched for again when something changed near the body, else after a pause and only if it moved or cells changed at all. Until then the body goes to the place
+    // it knows (`toPlace`), or there is nothing to ask: it is on that way, or there.
+    private bool WorthAsking(PNEnemyNavigationRequest request, out bool toPlace)
+    {
+        toPlace = false; if (closed == null || !request.GoesNearest) return true;
+        bool moved = Moved(request.Goal, closed.Goal);
+        if (closed.ChangedHere || (moved || closed.ChangedElsewhere) && Time.fixedTime - closed.Asked >= navigation.UnreachablePause) return true;
+        if (moved && navigationWorld.Opened(Body.position, request.Goal, navigation.EndpointTolerance, closed.GoalStands, request.BodyRadius, navigationWorld.MaskOf(this))) return true;
+        toPlace = true; return request.Route == null || !request.Short || request.Held;
+    }
+    private void Ask(PNEnemyNavigationRequest request, bool toPlace)
+    {
+        workerPending = request.Pending = request.Queued = true; request.RouteGeneration = Guid.NewGuid(); request.SubmittedGoal = toPlace ? closed.Goal : request.Goal;
+        var routeGeneration = request.RouteGeneration; var lease = navigationWorld; var known = closed; float asked = Time.fixedTime; bool nearest = request.GoesNearest && !toPlace;
+        bool started = lease.Start(request, Body.position, toPlace ? closed.Place : request.Goal, navigation.EndpointTolerance, answer =>
+        {
+            workerPending = request.Pending = false;
+            if (!Owns(request) || !ReferenceEquals(navigationWorld, lease) || !lease.IsCurrent || request.RouteGeneration != routeGeneration) return;
+            // The place it knew is out of reach by now (it was carried elsewhere): the goal itself has to be asked for.
+            if (answer.Error != null && toPlace) { closed = null; request.NeedsPath = true; return; }
+            if (answer.Error != null) { SetMoveDirection(Vector2.zero); request.Finish(PNEnemyNavigationStatus.NoPath, diagnostic: answer.Error); return; }
+            if (answer.Short)
+            {
+                int serial = answer.Serial; bool here = lease.ChangedNear(ref serial, Body.position, answer.Route, 0, request.BodyRadius, ChangeReach);
+                closed = new ClosedGoal { Goal = request.SubmittedGoal, Place = answer.Route[answer.Route.Length - 1], GoalStands = answer.GoalStands, BodyRadius = request.BodyRadius, Asked = asked,
+                    AskedWide = answer.Final || known == null ? asked : known.AskedWide, ChangedHere = here, ChangedElsewhere = answer.Serial != lease.ChangeSerial };
+            }
+            else if (!toPlace) closed = null;
+            request.Route = answer.Route; request.Staged = answer.Staged; request.Short = toPlace || answer.Short; request.Corner = 1; request.Held = false;
+            request.NeedsPath = Moved(request.Goal, request.SubmittedGoal) || answer.Short && (closed.ChangedHere || closed.ChangedElsewhere);
+            request.Status = PNEnemyNavigationStatus.Following;
+        }, lease.MaskOf(this), nearest, nearest && known != null && asked - known.AskedWide < WidePause);
+        if (!started) { workerPending = request.Pending = false; return; }
+        request.PathAttempts++; request.RepathElapsed = 0; request.Queued = false;
+        // Answered at once (a straight way, or no place to stand): what the answer said stays. Otherwise nothing more to ask until it comes.
+        if (workerPending) request.NeedsPath = false;
     }
     private bool Blocked(Vector2 direction, float distance)
     {
@@ -279,7 +361,7 @@ public class PNEnemyMove : PNMove
     { CancelCurrent(PNEnemyNavigationEndReason.Disabled); suspensions.Clear(); looks?.Clear(); base.OnDisable(); }
     public override void Unload()
     {
-        CancelCurrent(PNEnemyNavigationEndReason.Unloaded); suspensions.Clear(); PoseRelocated -= Relocated;
+        CancelCurrent(PNEnemyNavigationEndReason.Unloaded); suspensions.Clear(); PoseRelocated -= Teleported; closed = null;
         generation = Guid.NewGuid(); navigationWorld = null; base.Unload();
         looks = null; LookDirection = Vector2.right;
     }

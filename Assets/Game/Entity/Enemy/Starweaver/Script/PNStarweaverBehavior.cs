@@ -10,6 +10,8 @@ public sealed class PNStarweaverBehavior:PNEnemyBehavior
     [SerializeField,Min(.1f)] private float attackRange=1.5f, vision=6f;
     private PNStat target;private PNEnemyNavigationRequest walk;private float rest,scan,retreat;
     private PNEnemyTargeting targeting;
+    // A step back into a wall is given up at once, not waited for.
+    private static readonly PNLocomotionOptions StepBack=new PNLocomotionOptions(.1f,unreachable:PNUnreachableGoal.Fail);
     // The sight range is the character's registered `body.vision`; `vision` is the default of an entity that has no role data.
     public override void Enter(){target=null;walk=null;rest=scan=retreat=0;targeting=new PNEnemyTargeting(Context,vision){Planar=false};}
     public override void Tick(float dt)
@@ -20,7 +22,7 @@ public sealed class PNStarweaverBehavior:PNEnemyBehavior
         if(target==null&&scan<=0){scan=.2f;target=targeting.Acquire();}
         if(target==null){CancelWalk();return;}
         var delta=target.transform.position-Context.Owner.transform.position;delta.y=0;float dist=delta.magnitude;
-        if(dist<.7f&&retreat<=0){CancelWalk();walk=Context.GoTo(Context.Owner.transform.position-delta.normalized*.8f,.1f);retreat=2;return;}
+        if(dist<.7f&&retreat<=0){CancelWalk();walk=Context.GoTo(Context.Owner.transform.position-delta.normalized*.8f,StepBack);retreat=2;return;}
         if(dist>attackRange){if(walk==null||walk.IsTerminal)walk=Context.GoTo(target.transform.position,attackRange*.9f);else Context.UpdateGoal(walk,target.transform.position);return;}
         if(walk!=null&&!walk.IsTerminal&&retreat>.8f)return;
         CancelWalk();if(rest>0)return;

@@ -74,7 +74,7 @@ public sealed class PNGridNavOnlyProvider : IPNWorldProvider
         var data = new PNGridWorldData(descriptor, definitions.Select(x => x.Id.ToString()).ToArray());
         PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
         context.SetGridWorld(data);
-        context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), PNNavigationProfile.GroundSmall));
+        context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray()));
         var root = new GameObject("PN Grid Nav Only"); root.SetActive(false);
         context.Own(() => { if (root != null) UnityEngine.Object.DestroyImmediate(root); });
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, context.PhysicsScene);

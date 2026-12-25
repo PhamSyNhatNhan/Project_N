@@ -12,7 +12,7 @@ Docs/EnemyToolkitFollowupReport.md để biết trạng thái kiểm chứng hi�
 | Thành phần | API và giới hạn |
 | --- | --- |
 | Locomotion | `PNEnemyBehaviorContext.GoTo(goal, PNLocomotionOptions)`; overload float cũ giữ immediate và request.Options=null, không tạo options object |
-| Options | Immutable StopDistance/SlowDistance/SpeedFraction; Acceleration/Braking/TurnLimit enabled flags; MaximumSpeed chỉ là trần dưới Stat speed |
+| Options | Immutable StopDistance/SlowDistance/SpeedFraction; `Unreachable` (GoNearest mặc định: tới chỗ gần nhất rồi `Waiting`, chưa kết thúc; Fail: `NoPath`. Task tự chọn điểm luôn dùng Fail); Acceleration/Braking/TurnLimit enabled flags; MaximumSpeed chỉ là trần dưới Stat speed |
 | Geometry | PNAgentGeometry.CenterDistance/Distance/FootprintRadius; CenterXZ hoặc FootprintGapXZ; capsule Y upright |
 | Facing | `Context.LookAt(point, Task/Skill)` trả exact lease; UpdatePoint/Dispose. PNEnemyMove.LookDirection là heading logic; không xoay sprite/camera |
 | Actor handle | PNActorHandle.Capture(stat), TryResolve, SameActor, Position/FootprintRadius; pin load-context/world/membership, không chỉ EntityId |

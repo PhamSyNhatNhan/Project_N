@@ -195,7 +195,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
 
         // ---- G2: grid navigation ----
         var lease = PNWorldNavigation.Find(world);
-        Check(lease != null && lease.ProfileId == "ground-small" && Mathf.Approximately(lease.Radius, .2f) && Mathf.Approximately(lease.Height, 1.4f) && lease.Source != null, "the world has a grid navigation lease with the ground-small profile");
+        Check(lease != null && lease.Source != null, "the world has a grid navigation lease");
         Check(PNWorldNavigation.ForSession(session).GraphCount == 1, "one navigation owner holds one graph for the world");
         Check(lease.TryProject(new Vector3(5.1f, 0, 5.1f), .3f, out var projected) && Vector3.Distance(projected, new Vector3(5.1f, 0, 5.1f)) < .3f, "a point on open ground projects onto the graph");
         Check(!lease.TryProject(new Vector3(10.25f, 0, 1f), .15f, out _), "a point inside a wall cell does not project");
@@ -306,12 +306,12 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
             var goal = new Vector3(8, 0, 27);
             Time.timeScale = TimeScale;
             var navigation = move.GoTo(goal, .15f); float t0 = Time.time; Vector3[] route = null;
-            while (!navigation.IsTerminal && Time.time - t0 < 90f) { var current = (Vector3[])RouteField.GetValue(navigation); if (current != null) route = (Vector3[])current.Clone(); yield return null; }
+            while (!navigation.IsTerminal && navigation.Status != PNEnemyNavigationStatus.Waiting && Time.time - t0 < 90f) { var current = (Vector3[])RouteField.GetValue(navigation); if (current != null) route = (Vector3[])current.Clone(); yield return null; }
             Time.timeScale = previousTimeScale;
             float length = 0; if (route != null) for (int i = 1; i < route.Length; i++) length += Vector3.Distance(route[i - 1], route[i]);
             float distance = Vector2.Distance(new Vector2(move.Body.position.x, move.Body.position.z), new Vector2(goal.x, goal.z));
             Note((flying ? "air" : "ground") + " body: " + navigation.Status + " " + navigation.EndReason + ", route " + length.ToString("F1") + " m, ends " + distance.ToString("F2") + " m from the goal");
-            if (!flying) { Check(navigation.Status == PNEnemyNavigationStatus.NoPath, "a walker is given no path to a goal on rock"); }
+            if (!flying) { Check(navigation.Status == PNEnemyNavigationStatus.Waiting && !lease.TryProject(goal, .1f, out _) && lease.TryProject(move.Body.position, .1f, out _), "a walker goes as near to a goal on rock as it can and waits there"); }
             else
             {
                 Check(navigation.Status == PNEnemyNavigationStatus.Arrived && distance <= .5f, "a flyer walks over the rock band and reaches the goal on rock");

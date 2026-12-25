@@ -93,7 +93,7 @@ public sealed class PNSpawnPlanner
         int sx = -1, sz = -1;
         for (int d = 0; d <= 2 && sx < 0; d++)
             for (int dz = -d; dz <= d && sx < 0; dz++) for (int dx = -d; dx <= d; dx++)
-                if (Math.Max(Math.Abs(dx), Math.Abs(dz)) == d && Inside(cx + dx, cz + dz) && nav.WalkableFor(cx + dx, cz + dz, this.mask)) { sx = cx + dx; sz = cz + dz; break; }
+                if (Math.Max(Math.Abs(dx), Math.Abs(dz)) == d && Inside(cx + dx, cz + dz) && !nav.BlocksFor(cx + dx, cz + dz, this.mask)) { sx = cx + dx; sz = cz + dz; break; }
         if (sx < 0) return;
         stack.Clear(); stack.Push(sz * data.Width + sx); reach[(sz - windowZ0) * windowW + (sx - windowX0)] = true;
         while (stack.Count > 0)
@@ -107,7 +107,7 @@ public sealed class PNSpawnPlanner
     {
         if (!Inside(x, z)) return;
         int i = (z - windowZ0) * windowW + (x - windowX0);
-        if (reach[i] || !nav.WalkableFor(x, z, mask)) return;
+        if (reach[i] || nav.BlocksFor(x, z, mask)) return;
         reach[i] = true; stack.Push(z * data.Width + x);
     }
     public bool Reachable(int x, int z) => Inside(x, z) && reach[(z - windowZ0) * windowW + (x - windowX0)];

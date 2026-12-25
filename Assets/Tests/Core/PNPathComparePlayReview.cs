@@ -42,15 +42,11 @@ public sealed class PNPathComparePlayReview : MonoBehaviour
     {
         public readonly bool[] Wall; public readonly byte[] Ground;
         public Cells(int width, int depth) { Width = width; Depth = depth; Wall = new bool[width * depth]; Ground = new byte[width * depth]; }
-        public PNNavigationProfile Profile => PNNavigationProfile.GroundSmall;
-        public int Width { get; } public int Depth { get; } public float CellSize => .5f; public float OriginX => 0; public float OriginZ => 0; public bool IsFlat => true; public int Influence => 1; public uint GroundMask => 1u;
+        public int Width { get; } public int Depth { get; } public float CellSize => .5f; public float OriginX => 0; public float OriginZ => 0; public bool IsFlat => true; public uint GroundMask => 1u;
         private bool In(int x, int z) => x >= 0 && z >= 0 && x < Width && z < Depth;
         public int Tag(int x, int z) => In(x, z) ? Ground[z * Width + x] : 0;
-        public bool Passable(int x, int z) => In(x, z) && !Wall[z * Width + x];
         public uint MaskOf(PNLocomotionDefinition locomotion) => 1u;
         public bool BlocksFor(int x, int z, uint mask) => !In(x, z) || Wall[z * Width + x] || (mask >> Ground[z * Width + x] & 1u) == 0;
-        public bool WalkableFor(int x, int z, uint mask) => !BlocksFor(x, z, mask);
-        public bool Walkable(int x, int z) => WalkableFor(x, z, 1u);
         public bool Blocks(int x, int z) => BlocksFor(x, z, 1u);
         public void Block(int x0, int z0, int w, int d) { for (int z = z0; z < z0 + d; z++) for (int x = x0; x < x0 + w; x++) if (In(x, z)) Wall[z * Width + x] = true; }
         public void Paint(int x0, int z0, int w, int d, byte tag) { for (int z = z0; z < z0 + d; z++) for (int x = x0; x < x0 + w; x++) if (In(x, z)) Ground[z * Width + x] = tag; }
@@ -153,7 +149,7 @@ public sealed class PNPathComparePlayReview : MonoBehaviour
         foreach (var q in questions)
         {
             asked++; var a = Package(graph, source, q.from, q.to, q.mask); var b = Own(tables, q.from, q.to, q.mask); var view = new PNNavigationView(source, q.mask);
-            bool Open(Vector3 p) => source.WalkableFor(Mathf.FloorToInt((p.x - source.OriginX) / source.CellSize), Mathf.FloorToInt((p.z - source.OriginZ) / source.CellSize), q.mask);
+            bool Open(Vector3 p) => !source.BlocksFor(Mathf.FloorToInt((p.x - source.OriginX) / source.CellSize), Mathf.FloorToInt((p.z - source.OriginZ) / source.CellSize), q.mask);
             if (!Open(q.from) || !Open(q.to)) { asked--; inWall++; if (a != null && !b.Found) { op++; odd.Add("only package, an end in a wall " + q.from + " -> " + q.to); } else if (a == null && b.Found) wallOwn++; continue; }
             if (a == null != !b.Found) { if (a == null) oo++; else op++; if (odd.Count < 4) odd.Add((a == null ? "only own " : "only package ") + q.from + " -> " + q.to + " mask " + q.mask + (a == null ? " because " + why : "")); continue; }
             if (a == null) continue;
@@ -310,7 +306,7 @@ public sealed class PNPathComparePlayReview : MonoBehaviour
             {
                 var regions = new List<PNGridRegion>();
                 for (int i = 0; i < 12; i++) { int x = random.Next(source.Width - 3), z = random.Next(source.Depth - 3); var region = new PNGridRegion(x, z, x + random.Next(1, 3), z + random.Next(1, 3)); data.FillSolid(region, random.Next(3) != 0); regions.Add(region); }
-                data.RecomputeClearance(new PNGridRegion(0, 0, source.Width - 1, source.Depth - 1)); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges(); foreach (var region in regions) tables.Forget(region.Expand(source.Influence));
+                data.RecomputeClearance(new PNGridRegion(0, 0, source.Width - 1, source.Depth - 1)); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges(); foreach (var region in regions) tables.Forget(region);
                 Compare(id + " changed " + (round + 1), lease.Graphs[0], source, tables, Random(source, 100, 20 + round, source.GroundMask));
             }
             deadline = Time.realtimeSinceStartup + 10; while (!worlds.Unload(world) && Time.realtimeSinceStartup < deadline) yield return null; yield return null;

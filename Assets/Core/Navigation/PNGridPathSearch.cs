@@ -16,6 +16,8 @@ public sealed class PNGridPathQuery
     public bool OnlyReach;
     // The goal is farther away than any window: the route leads part of the way towards it (`PNGridPathPlan`).
     public bool Stage;
+    // A goal the body cannot get to: a route to the nearest place it can (`PNGridPathResult.Short`) instead of none.
+    public bool Nearest;
 }
 
 public sealed class PNGridPathResult
@@ -23,6 +25,8 @@ public sealed class PNGridPathResult
     public bool Found;
     // The route ends on the way, not at the goal (a goal beyond the window).
     public bool Staged;
+    // Not found: the route leads to the place nearest to the goal that the body can get to (a long way round has to be worth it: PNGridPathPlan.DetourWorth).
+    public bool Short;
     // Not found, but the search ran into the edge of its window: a wider one may know a way.
     public bool Cut;
     public PNGridPoint[] Points;
@@ -37,6 +41,14 @@ public static class PNGridPathPlan
     public const int Near = 160, Wide = 320, Border = 8;
     // How far a stage leads, in cells: well inside the near window, whose middle is the body.
     public const int StageCells = Near / 2 - 2 * Border;
+    // The widest body, in cells across (2 m of radius on cells of half a metre).
+    public const int WidestBody = 8;
+    // How much nearer to a goal it cannot reach a place has to be for every metre a body walks to it (a tenth): it does not go round a whole lake to stand half a metre nearer.
+    public const float DetourWorth = .1f;
+    // How many cells across the block is that a body of this radius (metres) stands on. A hair over the cells is no reason for a whole cell more.
+    public static int BodyCells(float radius, float cellSize) => Math.Max(1, (int)Math.Ceiling(2 * radius / cellSize - .01f));
+    // How far (metres) a body may stand from its block: a round body that was pushed in between two corners fits where its block does not, the wider the farther. (A wall is never that thin beside it: the middle is a radius away.)
+    public static float StartTolerance(float tolerance, int body, float cellSize) => body == 1 ? tolerance : tolerance + (.4f + .22f * (body - 1)) * cellSize;
 
     public static PNGridRegion Window(int width, int depth, int startX, int startZ, int goalX, int goalZ, bool wide, out bool stage, out bool isWide)
     {
@@ -58,8 +70,8 @@ public static class PNGridPathPlan
 
 // EN: The path search of a grid world, from cell tables alone: nearest free cells for both ends, A-star over the eight neighbours (no diagonal past a blocked corner), then the cell chain pulled straight as far as the
 //     whole width of the body has a clear way, and the corners moved off the walls beside them. A chain of cell middles is always clear for a body that fits a cell, so a route never needs repairing afterwards (the package's
-//     routes hug the wall corners and go through PNGridPathRefiner; in dense fields that gave up half way). Pure and deterministic: the same tables and the same question give the same route. One instance is used by one thread at a time and keeps its buffers.
-// VI: Bộ tìm đường của world lưới, chỉ đọc bảng ô: tìm ô trống gần nhất cho hai đầu, tìm theo tám hướng (không cắt góc tường), rồi kéo thẳng ở những đoạn cả bề rộng thân đi lọt và đẩy góc ra xa tường. Cùng bảng, cùng câu hỏi thì cùng đường.
+//     routes hug the wall corners and go through PNGridPathRefiner; in dense fields that gave up half way). A body wider than a cell is searched on blocks of cells, so it takes every door it fits. Pure and deterministic: the same tables and the same question give the same route. One instance is used by one thread at a time and keeps its buffers.
+// VI: Bộ tìm đường của world lưới, chỉ đọc bảng ô: tìm ô trống gần nhất cho hai đầu, tìm theo tám hướng (không cắt góc tường), rồi kéo thẳng ở những đoạn cả bề rộng thân đi lọt và đẩy góc ra xa tường. Thân to hơn một ô thì tìm trên khối nhiều ô. Cùng bảng, cùng câu hỏi thì cùng đường.
 public sealed class PNGridPathSearch
 {
     private const int Straight = 1000, Slanted = 1414;
@@ -67,6 +79,9 @@ public sealed class PNGridPathSearch
     private const byte Free = 1, Blocking = 2, Unknown = 4;
     private readonly byte[] meaning = new byte[256];
     private byte[] cells = Array.Empty<byte>();
+    // The same for the body's block, named by its lowest cell (`Grow`); a small body's block is the cell. Everything the search itself asks is asked here, with the body's middle moved by `shift` (as PNGridPathTables.Nearest).
+    private byte[] places = Array.Empty<byte>(), grown = Array.Empty<byte>(); private int[] freeUp = Array.Empty<int>(), openUp = Array.Empty<int>();
+    private int body = 1; private float shift;
     private int[] cost = Array.Empty<int>(), from = Array.Empty<int>(), seen = Array.Empty<int>();
     private long[] heapKeys = new long[1024]; private int[] heapCells = new int[1024]; private int heapCount;
     private int run, stride, rows;
@@ -79,12 +94,14 @@ public sealed class PNGridPathSearch
         var result = new PNGridPathResult(); window = query.Window;
         try
         {
-            Read(query.Mask);
+            body = PNGridPathPlan.BodyCells(query.Radius, window.CellSize); shift = (body - 1) * .5f;
+            if (body > PNGridPathPlan.WidestBody) throw new ArgumentOutOfRangeException(nameof(query), "The body is too wide for the path search (" + body + " cells).");
+            Read(query.Mask); Grow();
             float size = window.CellSize, sx = (query.StartX - window.OriginX) / size, sz = (query.StartZ - window.OriginZ) / size, gx = (query.GoalX - window.OriginX) / size, gz = (query.GoalZ - window.OriginZ) / size;
             float tolerance = query.Tolerance / size;
-            int start = Nearest(sx, sz, tolerance, false, out float startX, out float startZ);
+            int start = Nearest(sx, sz, PNGridPathPlan.StartTolerance(tolerance, body, 1), false, out float startX, out float startZ);
             if (start < 0) return result;
-            int goal; float goalX, goalZ;
+            int goal; float goalX, goalZ; detour = query.Nearest && !query.Stage ? PNGridPathPlan.DetourWorth / Straight : 0;
             if (query.Stage)
             {
                 // a place on the way, straight towards the goal; the way there may still bend
@@ -94,28 +111,33 @@ public sealed class PNGridPathSearch
                 if (!Search(start, goal, wayX, wayZ, gx, gz, out _, result))
                 {
                     // not that place: the reached cell nearest to the goal
-                    goal = closest; goalX = CellX(goal) + .5f; goalZ = CellZ(goal) + .5f;
+                    goal = closest; goalX = CellX(goal) + .5f + shift; goalZ = CellZ(goal) + .5f + shift;
                 }
                 // no nearer than now: walking there would only turn around at the same wall for ever
                 float before = length, after = (float)Math.Sqrt((gx - goalX) * (gx - goalX) + (gz - goalZ) * (gz - goalZ));
-                if (after > before - 2) return result;
-                result.Found = result.Staged = true;
+                if (after <= before - 2) result.Found = result.Staged = true;
+                else if (query.Nearest) goal = Short(gx, gz, result, out goalX, out goalZ);
+                else return result;
             }
             else
             {
                 goal = Nearest(gx, gz, tolerance, false, out goalX, out goalZ);
-                if (goal < 0) return result;
+                if (goal < 0 && !query.Nearest) return result;
                 if (!Search(start, goal, gx, gz, gx, gz, out bool cut, result))
                 {
                     // The nearest free cell cannot be reached. Another one within the tolerance is as good (a goal against the far side of a wall).
                     goal = Nearest(gx, gz, tolerance, true, out goalX, out goalZ);
-                    if (goal < 0) { result.Cut = cut; return result; }
+                    if (goal < 0) { result.Cut = cut; if (!query.Nearest) return result; goal = Short(gx, gz, result, out goalX, out goalZ); }
                 }
-                result.Found = true;
+                result.Found = !result.Short;
             }
             if (query.OnlyReach) return result;
             float radius = query.Radius / size, margin = query.Margin / size;
-            Pull(goal, startX, startZ, goalX, goalZ, radius, startX != sx || startZ != sz);
+            if (!result.Staged) { var end = PNGridWay.Settle(new WindowCells(this), new PNGridPoint(goalX, goalZ), CellX(goal), CellZ(goal), body, radius); goalX = end.X; goalZ = end.Z; }
+            bool aside = startX != sx || startZ != sz;
+            // A wide body stands beside its blocks more often (it turned early, or was pushed), and it need not go back to them: whatever it can walk straight to from where it is comes first.
+            bool loose = aside && body > 1 && !PNGridWay.Touches(new WindowCells(this), new PNGridPoint(sx, sz), radius); if (loose) { startX = sx; startZ = sz; aside = false; }
+            Pull(goal, startX, startZ, goalX, goalZ, radius, aside, loose);
             for (int i = 1; i < pulled.Count - 1; i++) pulled[i] = Away(pulled[i - 1], pulled[i], pulled[i + 1], radius, margin);
             result.Points = new PNGridPoint[pulled.Count];
             for (int i = 0; i < pulled.Count; i++) result.Points[i] = new PNGridPoint(window.OriginX + pulled[i].X * size, window.OriginZ + pulled[i].Z * size);
@@ -145,6 +167,31 @@ public sealed class PNGridPathSearch
         }
     }
 
+    // The place in the reached cell nearest to the goal.
+    private int Short(float gx, float gz, PNGridPathResult result, out float x, out float z)
+    { result.Short = true; x = PNGridPathTables.Into(CellX(closest), gx - shift) + shift; z = PNGridPathTables.Into(CellZ(closest), gz - shift) + shift; return closest; }
+
+    // The blocks a body of more than one cell can stand on: all of their cells free. One that reaches over the window's edge is not known. From the top right on, with how many cells in a row are free (or at least not blocked).
+    private void Grow()
+    {
+        if (body == 1) { places = cells; return; }
+        if (grown.Length < cells.Length) grown = new byte[cells.Length];
+        if (freeUp.Length < stride) { freeUp = new int[stride]; openUp = new int[stride]; }
+        for (int i = 0; i < stride; i++) { freeUp[i] = 0; openUp[i] = (cells[(rows - 1) * stride + i] & Blocking) == 0 ? body : 0; }
+        for (int row = rows - 1; row >= 0; row--)
+        {
+            int line = row * stride, free = 0, open = (cells[line + stride - 1] & Blocking) == 0 ? body : 0;
+            for (int i = stride - 1; i >= 0; i--)
+            {
+                byte cell = cells[line + i];
+                free = (cell & Free) != 0 ? free + 1 : 0; open = (cell & Blocking) == 0 ? open + 1 : 0;
+                freeUp[i] = free >= body ? freeUp[i] + 1 : 0; openUp[i] = open >= body ? openUp[i] + 1 : 0;
+                grown[line + i] = freeUp[i] >= body ? Free : openUp[i] >= body ? Unknown : Blocking;
+            }
+        }
+        places = grown;
+    }
+
     private int CellX(int index) => window.Cells.X0 + index % stride - 1;
     private int CellZ(int index) => window.Cells.Z0 + index / stride - 1;
     private int IndexOf(int x, int z) => (z - window.Cells.Z0 + 1) * stride + x - window.Cells.X0 + 1;
@@ -153,39 +200,42 @@ public sealed class PNGridPathSearch
     // As PNGridPathTables.Nearest, in cells. `reached`: only cells the last search came to.
     private int Nearest(float fx, float fz, float tolerance, bool reached, out float nx, out float nz)
     {
-        nx = nz = 0; var region = window.Cells;
+        nx = nz = 0; fx -= shift; fz -= shift; var region = window.Cells;
         int ownX = Math.Max(region.X0, Math.Min(region.X1, (int)Math.Floor(fx))), ownZ = Math.Max(region.Z0, Math.Min(region.Z1, (int)Math.Floor(fz)));
         int best = -1; float distance = float.MaxValue; int reach = (int)Math.Min(PNGridPathPlan.Wide, Math.Ceiling(tolerance) + 1);
         int own = IndexOf(ownX, ownZ);
-        if ((cells[own] & Free) != 0 && (!reached || seen[own] == run * 2 + 1)) { best = own; distance = Middle(ownX, ownZ, fx, fz); reach = Math.Min(reach, 1); }
+        if ((places[own] & Free) != 0 && (!reached || seen[own] == run * 2 + 1)) { best = own; distance = Middle(ownX, ownZ, fx, fz); reach = Math.Min(reach, 1); }
         for (int z = Math.Max(region.Z0, ownZ - reach); z <= Math.Min(region.Z1, ownZ + reach); z++) for (int x = Math.Max(region.X0, ownX - reach); x <= Math.Min(region.X1, ownX + reach); x++)
         {
             float d = Middle(x, z, fx, fz); if (d >= distance) continue;
-            int index = IndexOf(x, z); if ((cells[index] & Free) == 0 || reached && seen[index] != run * 2 + 1) continue;
+            int index = IndexOf(x, z); if ((places[index] & Free) == 0 || reached && seen[index] != run * 2 + 1) continue;
             distance = d; best = index;
         }
         if (best < 0) return -1;
         int cx = CellX(best), cz = CellZ(best);
         nx = PNGridPathTables.Into(cx, fx); nz = PNGridPathTables.Into(cz, fz);
-        return (nx - fx) * (nx - fx) + (nz - fz) * (nz - fz) <= tolerance * tolerance ? best : -1;
+        bool near = (nx - fx) * (nx - fx) + (nz - fz) * (nz - fz) <= tolerance * tolerance; nx += shift; nz += shift; return near ? best : -1;
     }
     private static float Middle(int x, int z, float fx, float fz) => (x + .5f - fx) * (x + .5f - fx) + (z + .5f - fz) * (z + .5f - fz);
 
-    // The reached cell nearest to where the question really wants to go (the goal itself, also when it is outside the window).
+    // The reached cell nearest to where the question really wants to go (the goal itself, also when it is outside the window); with `detour` the way to it counts too, that much of every cell walked.
     private int closest;
+    private float detour;
     // `goal` -1: there is no such cell, so everything that can be reached is looked at, first of all towards (towardsX, towardsZ).
     private bool Search(int start, int goal, float towardsX, float towardsZ, float wantX, float wantZ, out bool cut, PNGridPathResult result)
     {
-        cut = false; int open = run * 2, closed = open + 1; float nearest = float.MaxValue;
+        cut = false; int open = run * 2, closed = open + 1; float nearest = float.MaxValue; towardsX -= shift; towardsZ -= shift; wantX -= shift; wantZ -= shift;
         int goalColumn = goal >= 0 ? goal % stride : (int)Math.Floor(towardsX) - window.Cells.X0 + 1, goalRow = goal >= 0 ? goal / stride : (int)Math.Floor(towardsZ) - window.Cells.Z0 + 1;
         cost[start] = 0; from[start] = -1; seen[start] = open; Push(Guess(start, goalColumn, goalRow), 0, start);
         while (heapCount > 0)
         {
             int at = Pop(); if (seen[at] == closed) continue;
             seen[at] = closed; result.Visited++;
-            float mx = Middle(CellX(at), CellZ(at), wantX, wantZ); if (mx < nearest) { nearest = mx; closest = at; }
+            float mx = Middle(CellX(at), CellZ(at), wantX, wantZ);
+            if (detour > 0) { float walk = cost[at] * detour; mx = walk < nearest ? walk + (float)Math.Sqrt(mx) : walk; }
+            if (mx < nearest) { nearest = mx; closest = at; }
             if (at == goal) return true;
-            byte e = cells[at + 1], w = cells[at - 1], n = cells[at + stride], s = cells[at - stride];
+            byte e = places[at + 1], w = places[at - 1], n = places[at + stride], s = places[at - stride];
             cut |= ((e | w | n | s) & Unknown) != 0;
             int straight = cost[at] + Straight, slanted = cost[at] + Slanted;
             if ((e & Free) != 0) Offer(at + 1, at, straight, goalColumn, goalRow, open);
@@ -193,14 +243,14 @@ public sealed class PNGridPathSearch
             if ((n & Free) != 0)
             {
                 Offer(at + stride, at, straight, goalColumn, goalRow, open);
-                if ((e & cells[at + stride + 1] & Free) != 0) Offer(at + stride + 1, at, slanted, goalColumn, goalRow, open);
-                if ((w & cells[at + stride - 1] & Free) != 0) Offer(at + stride - 1, at, slanted, goalColumn, goalRow, open);
+                if ((e & places[at + stride + 1] & Free) != 0) Offer(at + stride + 1, at, slanted, goalColumn, goalRow, open);
+                if ((w & places[at + stride - 1] & Free) != 0) Offer(at + stride - 1, at, slanted, goalColumn, goalRow, open);
             }
             if ((s & Free) != 0)
             {
                 Offer(at - stride, at, straight, goalColumn, goalRow, open);
-                if ((e & cells[at - stride + 1] & Free) != 0) Offer(at - stride + 1, at, slanted, goalColumn, goalRow, open);
-                if ((w & cells[at - stride - 1] & Free) != 0) Offer(at - stride - 1, at, slanted, goalColumn, goalRow, open);
+                if ((e & places[at - stride + 1] & Free) != 0) Offer(at - stride + 1, at, slanted, goalColumn, goalRow, open);
+                if ((w & places[at - stride - 1] & Free) != 0) Offer(at - stride - 1, at, slanted, goalColumn, goalRow, open);
             }
         }
         return false;
@@ -240,11 +290,11 @@ public sealed class PNGridPathSearch
     // The chain of cells from the start to `end`, then as few of its points as line of sight allows (in cells). Every step of the chain is clear for the body: from one cell middle to the next, and from a point to the middle of
     // its own cell, which leads away from every wall beside it (a body that asks again while it stands against a corner would otherwise be sent along that corner, and stay there).
     // `aside`: the body does not stand on a free cell (it was pushed off one), so whatever comes first is the middle of the nearest.
-    private void Pull(int end, float startX, float startZ, float goalX, float goalZ, float radius, bool aside)
+    private void Pull(int end, float startX, float startZ, float goalX, float goalZ, float radius, bool aside, bool loose)
     {
         chain.Clear(); pulled.Clear();
         chain.Add(new PNGridPoint(goalX, goalZ));
-        for (int c = end; c >= 0; c = from[c]) chain.Add(new PNGridPoint(CellX(c) + .5f, CellZ(c) + .5f));
+        for (int c = end; c >= 0; c = from[c]) chain.Add(new PNGridPoint(CellX(c) + .5f + shift, CellZ(c) + .5f + shift));
         chain.Add(new PNGridPoint(startX, startZ));
         chain.Reverse();
         pulled.Add(chain[0]); int at = 0, last = chain.Count - 1;
@@ -253,9 +303,9 @@ public sealed class PNGridPathSearch
         {
             // steps that double while the way is clear, then halve: a few looks instead of one per cell
             int far = at + 1, step = 1;
-            while (far + step <= last && Clear(chain[at], chain[far + step], radius)) { far += step; step *= 2; }
-            for (; step > 0; step /= 2) if (far + step <= last && Clear(chain[at], chain[far + step], radius)) far += step;
-            pulled.Add(chain[far]); at = far;
+            while (far + step <= last && Clear(chain[at], chain[far + step], radius, loose)) { far += step; step *= 2; }
+            for (; step > 0; step /= 2) if (far + step <= last && Clear(chain[at], chain[far + step], radius, loose)) far += step;
+            pulled.Add(chain[far]); at = far; loose = false;
         }
     }
 
@@ -279,7 +329,8 @@ public sealed class PNGridPathSearch
         for (int half = 0; half < 3; half++)
         {
             if (moved.X == corner.X && moved.Z == corner.Z) return corner;
-            if (Clear(before, moved, radius) && Clear(moved, after, radius)) return moved;
+            // (a clear way does not say so of its own ends: away from one wall may be up against the next)
+            if (!PNGridWay.Touches(new WindowCells(this), moved, radius) && Clear(before, moved, radius) && Clear(moved, after, radius)) return moved;
             moved = new PNGridPoint((moved.X + corner.X) * .5f, (moved.Z + corner.Z) * .5f);
         }
         return corner;
@@ -293,5 +344,14 @@ public sealed class PNGridPathSearch
         public bool Stands(int x, int z) => search.Inside(x, z) && (search.cells[search.IndexOf(x, z)] & Free) != 0;
         public bool Blocks(int x, int z) => search.Blocked(x, z);
     }
-    private bool Clear(PNGridPoint a, PNGridPoint b, float radius) => PNGridWay.Clear(new WindowCells(this), a, b, radius);
+    private readonly struct WindowBlocks : PNGridWay.ICells
+    {
+        private readonly PNGridPathSearch search;
+        public WindowBlocks(PNGridPathSearch search) { this.search = search; }
+        public bool Stands(int x, int z) => search.Inside(x, z) && (search.places[search.IndexOf(x, z)] & Free) != 0;
+        public bool Blocks(int x, int z) => !Stands(x, z);
+    }
+    // `loose`: the way begins beside the body's blocks.
+    private bool Clear(PNGridPoint a, PNGridPoint b, float radius, bool loose = false)
+        => PNGridWay.Clear(new WindowCells(this), a, b, radius) && (body == 1 || loose || PNGridWay.Blocks(new WindowBlocks(this), a, b, body));
 }

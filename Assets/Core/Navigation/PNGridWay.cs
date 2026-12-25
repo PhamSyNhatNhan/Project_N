@@ -34,6 +34,27 @@ internal static class PNGridWay
         return true;
     }
 
+    // Does a wall come nearer than its radius to a body that stands here?
+    internal static bool Touches<T>(in T cells, PNGridPoint at, float radius) where T : struct, ICells
+    {
+        for (int z = (int)Math.Floor(at.Z - radius); z <= (int)Math.Floor(at.Z + radius); z++) for (int x = (int)Math.Floor(at.X - radius); x <= (int)Math.Floor(at.X + radius); x++)
+        {
+            float dx = at.X - Math.Max(x, Math.Min(x + 1, at.X)), dz = at.Z - Math.Max(z, Math.Min(z + 1, at.Z));
+            if (dx * dx + dz * dz < (radius - 1e-3f) * (radius - 1e-3f) && cells.Blocks(x, z)) return true;
+        }
+        return false;
+    }
+    // Where a body really comes to stand that wants to go to `at`, in the block of `body` x `body` free cells from (x, z) on: there, or as near to it as the walls outside the block leave room.
+    internal static PNGridPoint Settle<T>(in T cells, PNGridPoint at, int x, int z, int body, float radius) where T : struct, ICells
+    {
+        if (radius <= 0 || !Touches(cells, at, radius)) return at;
+        float room = Math.Min(radius, body * .5f), nx = Math.Max(x + room, Math.Min(x + body - room, at.X)), nz = Math.Max(z + room, Math.Min(z + body - room, at.Z));
+        var across = new PNGridPoint(nx, at.Z); var along = new PNGridPoint(at.X, nz); bool first = Math.Abs(nx - at.X) <= Math.Abs(nz - at.Z);
+        if (!Touches(cells, first ? across : along, radius)) return first ? across : along;
+        if (!Touches(cells, first ? along : across, radius)) return first ? along : across;
+        return new PNGridPoint(nx, nz);
+    }
+
     // Every cell the segment touches is free (a segment through a corner touches the cells on both sides of it).
     private static bool Line<T>(in T cells, PNGridPoint a, PNGridPoint b) where T : struct, ICells
     {
@@ -56,12 +77,40 @@ internal static class PNGridWay
         return true;
     }
 
+    // The same line for a body of more than one cell: every block it stands on along the way is free. Without it a wide body would be led through a gap between two corners that its block does not fit, and find no way on when it
+    // asks again in the middle of it. `a`, `b`: middles of the body, in cells.
+    internal static bool Blocks<T>(in T blocks, PNGridPoint a, PNGridPoint b, int body) where T : struct, ICells
+    { float shift = (body - 1) * .5f; return Line(blocks, new PNGridPoint(a.X - shift, a.Z - shift), new PNGridPoint(b.X - shift, b.Z - shift)); }
+
+    private readonly struct TableBlocks : ICells
+    {
+        private readonly PNGridPathTables tables; private readonly uint mask; private readonly int body;
+        public TableBlocks(PNGridPathTables tables, uint mask, int body) { this.tables = tables; this.mask = mask; this.body = body; }
+        public bool Stands(int x, int z) => tables.Stands(x, z, body, mask);
+        public bool Blocks(int x, int z) => !tables.Stands(x, z, body, mask);
+    }
     private readonly struct TableCells : ICells
     {
         private readonly PNGridPathTables tables; private readonly uint mask;
         public TableCells(PNGridPathTables tables, uint mask) { this.tables = tables; this.mask = mask; }
         public bool Stands(int x, int z) => PNGridPathTables.Free(tables.Cell(x, z), mask);
         public bool Blocks(int x, int z) { byte cell = tables.Cell(x, z); return (cell & PNGridPathTables.Solid) != 0 || (mask >> (cell & PNGridPathTables.TagBits) & 1u) == 0; }
+    }
+
+    // Is the way from the body to its goal one straight line, clear for its whole width (metres; Docs/WorldNavigationPlan.md 4.1)? The search answers the same question with the same two points, only later.
+    internal static bool Straight(PNGridPathTables tables, PNGridPoint from, PNGridPoint to, float radius, int body, uint mask)
+    {
+        var source = tables.Source; float size = source.CellSize, shift = (body - 1) * .5f; var cells = new TableCells(tables, mask);
+        var a = new PNGridPoint((from.X - source.OriginX) / size, (from.Z - source.OriginZ) / size); var b = new PNGridPoint((to.X - source.OriginX) / size, (to.Z - source.OriginZ) / size);
+        if (Math.Abs(a.X - b.X) > PNGridPathPlan.Near || Math.Abs(a.Z - b.Z) > PNGridPathPlan.Near) return false;
+        return tables.Stands((int)Math.Floor(a.X - shift), (int)Math.Floor(a.Z - shift), body, mask) && tables.Stands((int)Math.Floor(b.X - shift), (int)Math.Floor(b.Z - shift), body, mask) &&
+            !Touches(cells, b, radius / size) && Clear(cells, a, b, radius / size) && (body == 1 || Blocks(new TableBlocks(tables, mask, body), a, b, body));
+    }
+    // Is there no wall between two points (metres), whatever the ground is?
+    internal static bool Open(PNGridPathTables tables, PNGridPoint from, PNGridPoint to)
+    {
+        var source = tables.Source; float size = source.CellSize;
+        return Line(new TableCells(tables, uint.MaxValue), new PNGridPoint((from.X - source.OriginX) / size, (from.Z - source.OriginZ) / size), new PNGridPoint((to.X - source.OriginX) / size, (to.Z - source.OriginZ) / size));
     }
 
     // How near a body goes to a corner before it turns in any case: what is left of its width beside a way that is exactly clear (its look ahead for walls is a twentieth narrower than the body).

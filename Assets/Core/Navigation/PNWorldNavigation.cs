@@ -101,26 +101,26 @@ public sealed class PNWorldNavigation : IDisposable
             if (graph.width != source.Width || graph.depth != source.Depth) throw new InvalidOperationException("The grid graph came out " + graph.width + "x" + graph.depth + " for a " + source.Width + "x" + source.Depth + " source (size limit?).");
             Astar.AddWorkItem(ctx =>
             {
-                for (int z = 0; z < source.Depth; z++) for (int x = 0; x < source.Width; x++) { var node = graph.GetNode(x, z); node.Tag = (uint)source.Tag(x, z); if (!source.Passable(x, z)) node.Walkable = false; }
+                for (int z = 0; z < source.Depth; z++) for (int x = 0; x < source.Width; x++) { var node = graph.GetNode(x, z); node.Tag = (uint)source.Tag(x, z); if (source.BlocksFor(x, z, uint.MaxValue)) node.Walkable = false; }
                 graph.RecalculateAllConnections();
             });
             Astar.FlushWorkItems();
             // One cell looked at again, with nothing changed: the first real change of a cell then takes no longer than the next ones (it took 14 ms of a frame; Docs/PlaceablePagesPlan.md 17).
-            var corner = new PNGridRegion(0, 0, 0, 0).Expand(source.Influence).Clip(source.Width, source.Depth);
-            if (corner.IsValid) { Astar.AddWorkItem(ctx => PNWorldNavigationLease.Refresh(graph, source, corner)); Astar.FlushWorkItems(); }
+            Astar.AddWorkItem(ctx => PNWorldNavigationLease.Refresh(graph, source, PNGridRegion.Cell(0, 0))); Astar.FlushWorkItems();
             lease.Publish(); return lease;
         }
         catch { lease.Retire(); throw; }
     }
     private static bool IsWaiting(PNEnemyNavigationRequest request)
-        => request != null && !request.IsTerminal && request.NeedsPath && request.Owner != null &&
+        => request != null && !request.IsTerminal && request.NeedsPath && request.Queued && request.Owner != null &&
             ReferenceEquals(request.Owner.NavigationRequest, request) && request.Owner.isActiveAndEnabled && request.Owner.IsReady &&
             request.Owner.CanMove && request.Owner.CanWriteMotion && !request.Owner.HasActiveMotion && request.Owner.NavigationSuspensions == 0 &&
             request.Owner.MovementTimeScale > 0 && PNWorldGameplay.CanExecute(request.Owner) &&
             (request.OwnerIsCurrent == null || request.OwnerIsCurrent());
+    internal bool MayStart(PNEnemyNavigationRequest request) => !disposed && session.IsActive && IsWaiting(request);
     internal bool TakeStartBudget(PNEnemyNavigationRequest request)
     {
-        if (disposed || !session.IsActive || !IsWaiting(request)) return false;
+        if (!MayStart(request)) return false;
         if (PathStartsPerFrame <= 0) throw new InvalidOperationException("Path start budget must be positive.");
         if (startsFrame != Time.frameCount) { startsFrame = Time.frameCount; starts = 0; }
         movementWaiters ??= new List<PNEnemyNavigationRequest>();
@@ -172,12 +172,26 @@ internal sealed class PNNavigationTicket : PNGridPathJob
 {
     public PNWorldNavigationLease Lease;
     public Vector3 Start, Goal;
-    public float Tolerance, Margin;
+    public float Tolerance, Radius, Margin;
     public uint Mask;
-    public bool OnlyReach, Wide;
+    public bool OnlyReach, Nearest, StayNear, Wide;
     public int Serial, Again;
-    // The route (null when only asked whether the goal can be reached), whether it ends on the way, or why there is none.
-    public Action<Vector3[], bool, string> Done;
+    public Action<PNNavigationAnswer> Done;
+}
+
+// What came of a path question.
+internal struct PNNavigationAnswer
+{
+    // Why there is no answer at all (null: there is one).
+    public string Error;
+    // Null when only asked whether the goal can be reached.
+    public Vector3[] Route;
+    // The route only leads part of the way (a goal beyond every window): the body asks again near its end.
+    public bool Staged;
+    // The goal cannot be reached: the route leads to the place nearest to it that can. `GoalStands`: a body could stand at the goal, there is only no way. `Final`: no wider look is left to take.
+    public bool Short, GoalStands, Final;
+    // The world's change number the answer belongs to.
+    public int Serial;
 }
 
 public sealed class PNWorldNavigationLease : IDisposable
@@ -192,14 +206,11 @@ public sealed class PNWorldNavigationLease : IDisposable
     private HashSet<EveEntityLoadContext> probeActors;
     public EveWorldContext World { get; }
     public Guid Generation { get; } = Guid.NewGuid();
-    public string ProfileId { get; }
-    public float Radius { get; }
-    public float Height { get; }
     public bool IsCurrent => published && !retiring && !disposed && World.Session.IsActive &&
         (World.State == EveWorldState.Loading || World.State == EveWorldState.Ready || World.State == EveWorldState.Paused);
     // A lease over a grid built from a navigation source; its paths are refined (corner margin) before the enemy follows them.
     internal PNWorldNavigationLease(PNWorldNavigation owner, EveWorldContext world, IPNNavigationSource source)
-    { this.owner = owner; World = world; Source = source; ProfileId = source.Profile.Id; Radius = source.Profile.Radius; Height = source.Profile.Height; }
+    { this.owner = owner; World = world; Source = source; }
     public IPNNavigationSource Source { get; }
 
     // ---- the game's own search (Docs/WorldNavigationPlan.md 3) ----
@@ -210,7 +221,8 @@ public sealed class PNWorldNavigationLease : IDisposable
         bool whole = Source.Width <= PNGridPathPlan.Near && Source.Depth <= PNGridPathPlan.Near;
         var window = tables.Take(whole ? new PNGridRegion(0, 0, Source.Width - 1, Source.Depth - 1) : new PNGridRegion(0, 0, PNGridPathTables.Size - 1, PNGridPathTables.Size - 1));
         float x = Source.OriginX, z = Source.OriginZ, far = Source.CellSize * (PNGridPathTables.Size - 2);
-        PNGridWay.Turns(tables, new PNGridPoint(x, z), new PNGridPoint(x + Source.CellSize, z), new PNGridPoint(x + far, z + far), Radius, Source.GroundMask);
+        PNGridWay.Turns(tables, new PNGridPoint(x, z), new PNGridPoint(x + Source.CellSize, z), new PNGridPoint(x + far, z + far), .2f, Source.GroundMask);
+        PNGridWay.Straight(tables, new PNGridPoint(x + .5f * Source.CellSize, z + .5f * Source.CellSize), new PNGridPoint(x + far, z + far), .2f, 1, Source.GroundMask);
         owner.Search(new PNGridPathJob { Query = new PNGridPathQuery { Window = window, StartX = x, StartZ = z, GoalX = x + far, GoalZ = z + far, Tolerance = far, Mask = uint.MaxValue } });
     }
     private int CellX(float x) => Mathf.Clamp(Mathf.FloorToInt((x - Source.OriginX) / Source.CellSize), 0, Source.Width - 1);
@@ -223,39 +235,56 @@ public sealed class PNWorldNavigationLease : IDisposable
     private void Send(PNNavigationTicket ticket)
     {
         var region = PNGridPathPlan.Window(Source.Width, Source.Depth, CellX(ticket.Start.x), CellZ(ticket.Start.z), CellX(ticket.Goal.x), CellZ(ticket.Goal.z), ticket.Wide, out bool stage, out ticket.Wide);
-        ticket.Serial = ChangeSerial; ticket.Result = null; ticket.Error = null;
+        ticket.Serial = ChangeSerial; ticket.Result = null; ticket.Error = null; if (!ticket.OnlyReach) SearchedRoutes++;
         ticket.Query = new PNGridPathQuery
         {
             Window = tables.Take(region), StartX = ticket.Start.x, StartZ = ticket.Start.z, GoalX = ticket.Goal.x, GoalZ = ticket.Goal.z, Mask = ticket.Mask, Tolerance = ticket.Tolerance,
-            Radius = Radius, Margin = ticket.Margin, OnlyReach = ticket.OnlyReach, Stage = stage
+            Radius = ticket.Radius, Margin = ticket.Margin, OnlyReach = ticket.OnlyReach, Nearest = ticket.Nearest, Stage = stage
         };
         owner.Search(ticket);
     }
     internal void Deliver(PNNavigationTicket ticket)
     {
-        if (!IsCurrent) { Finish(ticket, null, false, "World navigation retired."); return; }
-        if (ticket.Error != null) { Debug.LogException(ticket.Error); Finish(ticket, null, false, "The path search failed: " + ticket.Error.Message); return; }
+        if (!IsCurrent) { Finish(ticket, "World navigation retired."); return; }
+        if (ticket.Error != null) { Debug.LogException(ticket.Error); Finish(ticket, "The path search failed: " + ticket.Error.Message); return; }
         var result = ticket.Result; Vector3[] route = null;
         if (result.Points != null) { route = new Vector3[result.Points.Length]; for (int i = 0; i < route.Length; i++) route[i] = new Vector3(result.Points[i].X, 0, result.Points[i].Z); }
         // Cells changed while it was searched: an answer they concern is asked again, but not for ever (a world that is being dug all the time still gets routes; the body looks again anyway).
         int serial = ticket.Serial;
-        if (serial != ChangeSerial && ticket.Again < 3 && (route == null || ChangedNear(ref serial, ticket.Start, route, 0, Radius + ticket.Margin, 0))) { ticket.Again++; Send(ticket); return; }
-        if (!result.Found && result.Cut && !ticket.Wide) { ticket.Wide = true; Send(ticket); return; }
-        Finish(ticket, route, result.Staged, result.Found ? null : "No complete path reaching the requested endpoints in this world.");
+        if (serial != ChangeSerial && ticket.Again < 3 && (route == null || ChangedNear(ref serial, ticket.Start, route, 0, ticket.Radius + ticket.Margin, 0))) { ticket.Again++; Send(ticket); return; }
+        bool wider = !result.Found && result.Cut && !ticket.Wide;
+        if (wider && !ticket.StayNear) { ticket.Wide = true; Send(ticket); return; }
+        if (!result.Found && !result.Short) { Finish(ticket, "No complete path reaching the requested endpoints in this world."); return; }
+        Finish(ticket, null, new PNNavigationAnswer { Route = route, Staged = result.Staged, Short = result.Short, Final = !wider, Serial = ticket.Serial,
+            GoalStands = result.Short && TryProject(ticket.Goal, ticket.Tolerance, out _, ticket.Mask, ticket.Radius) });
     }
-    private void Finish(PNNavigationTicket ticket, Vector3[] route, bool staged, string error)
-    { tickets.Remove(ticket); ticket.Dropped = true; try { ticket.Done(route, staged, error); } finally { Pending--; } }
+    private void Finish(PNNavigationTicket ticket, string error, PNNavigationAnswer answer = default)
+    { tickets.Remove(ticket); ticket.Dropped = true; answer.Error = error; try { ticket.Done(answer); } finally { Pending--; } }
 
     // A body within its tolerance of `corner`: may it turn towards `next` now, or does it have to go nearer first (a narrow gap)?
-    internal bool Turns(Vector3 body, Vector3 corner, Vector3 next, Component mover)
+    internal bool Turns(Vector3 body, Vector3 corner, Vector3 next, float radius, Component mover)
     {
         if (tables == null) return true;
         using (PNWorldNavigation.Cost.Auto())
-            return PNGridWay.Turns(tables, new PNGridPoint(body.x, body.z), new PNGridPoint(corner.x, corner.z), new PNGridPoint(next.x, next.z), Radius, MaskOf(mover) ?? Source.GroundMask);
+            return PNGridWay.Turns(tables, new PNGridPoint(body.x, body.z), new PNGridPoint(corner.x, corner.z), new PNGridPoint(next.x, next.z), radius, MaskOf(mover) ?? Source.GroundMask);
     }
+    // Can a body here go straight to a place that is not near a wall? Then nothing has to be searched.
+    private bool Straight(Vector3 start, Vector3 goal, float radius, uint mask)
+        => PNGridWay.Straight(tables, new PNGridPoint(start.x, start.z), new PNGridPoint(goal.x, goal.z), radius, PNGridPathPlan.BodyCells(radius, Source.CellSize), mask);
+    // A goal that could not be reached moved: is it plain to see that it can be now? (It lies in the open, or it left the water.) Cheap; anything else has to be searched.
+    internal bool Opened(Vector3 body, Vector3 goal, float tolerance, bool stood, float radius, uint? mask)
+    {
+        if (tables == null) return false; uint on = mask ?? Source.GroundMask;
+        using (PNWorldNavigation.Cost.Auto()) return !stood && TryProject(goal, tolerance, out _, on, radius) || Straight(body, goal, radius, on);
+    }
+    // Is there no wall between two places (water is none)?
+    internal bool Open(Vector3 a, Vector3 b) => tables != null && PNGridWay.Open(tables, new PNGridPoint(a.x, a.z), new PNGridPoint(b.x, b.z));
+    // Routes that needed no search, and routes that were searched for (a wider second look counts again): for checks.
+    internal int StraightRoutes { get; private set; }
+    internal int SearchedRoutes { get; private set; }
 
     // ---- cell changes (step G3) ----
-    // A grid lease follows its world's cells: after the edit gateway changed some, the world calls ApplyGridChanges with the regions that changed. The tables of those cells (and of the `Influence` ring around them) are
+    // A grid lease follows its world's cells: after the edit gateway changed some, the world calls ApplyGridChanges with the regions that changed. The tables of those cells are
     // dropped, so the next search reads them again and one that is running keeps what it was given. The lease keeps the most recent
     // regions with a serial number: a body that follows a route asks `ChangedNear` whether something changed since the serial it last looked at (routes cross a changed region, or the body is
     // near enough that a removed wall could now give a shorter way).
@@ -272,7 +301,7 @@ public sealed class PNWorldNavigationLease : IDisposable
         var source = Source; var copy = new List<PNGridRegion>(regions.Count);
         foreach (var region in regions)
         {
-            var grown = region.Expand(source.Influence).Clip(source.Width, source.Depth);
+            var grown = region.Clip(source.Width, source.Depth);
             if (!grown.IsValid) continue;
             copy.Add(grown); changeRegions[++ChangeSerial % ChangeHistory] = grown;
         }
@@ -290,7 +319,7 @@ public sealed class PNWorldNavigationLease : IDisposable
     internal static void Refresh(GridGraph graph, IPNNavigationSource source, PNGridRegion grown)
     {
         for (int z = grown.Z0; z <= grown.Z1; z++) for (int x = grown.X0; x <= grown.X1; x++)
-        { var node = graph.GetNode(x, z); bool walkable = source.Passable(x, z); node.Tag = (uint)source.Tag(x, z); node.WalkableErosion = walkable; node.Walkable = walkable; }
+        { var node = graph.GetNode(x, z); bool walkable = !source.BlocksFor(x, z, uint.MaxValue); node.Tag = (uint)source.Tag(x, z); node.WalkableErosion = walkable; node.Walkable = walkable; }
         graph.RecalculateConnectionsInRegion(new Pathfinding.IntRect(grown.X0, grown.Z0, grown.X1, grown.Z1).Expand(1));
     }
     // True when a region changed after `serial` that a body at `position` (metres) following `route` from `corner` on should care about: the route passes within `margin` metres of it, or the
@@ -337,7 +366,7 @@ public sealed class PNWorldNavigationLease : IDisposable
         float tolerance = movement?.Owner != null ? movement.Owner.CornerToleranceValue : .12f;
         var points = new List<PNGridPoint>(raw.Count);
         foreach (var v in raw) points.Add(new PNGridPoint(v.x, v.z));
-        var refined = PNGridPathRefiner.Refine(points, mask.HasValue ? new PNNavigationView(Source, mask.Value) : Source, Radius, Radius + tolerance + .02f);
+        var refined = PNGridPathRefiner.Refine(points, mask.HasValue ? new PNNavigationView(Source, mask.Value) : Source, movement.BodyRadius, movement.BodyRadius + tolerance + .02f);
         var result = new Vector3[refined.Count];
         for (int i = 0; i < result.Length; i++)
             result[i] = i == 0 ? raw[0] : i == result.Length - 1 ? raw[raw.Count - 1] : new Vector3(refined[i].X, raw[0].y, refined[i].Z);
@@ -347,13 +376,14 @@ public sealed class PNWorldNavigationLease : IDisposable
     internal void Retire() { retiring = true; published = false; }
     // The tag mask of the locomotion a body moves with (its PNTraversal, G12b); null when the body has none or the lease is not a grid (a baked mesh has no tags), which means the default walker.
     public uint? MaskOf(Component body) => Source != null && body != null && body.GetComponent<IPNLocomotionSource>() is IPNLocomotionSource source && source.Locomotion != null ? Source.MaskOf(source.Locomotion) : (uint?)null;
-    public bool TryProject(Vector3 point, float tolerance, out Vector3 projected, uint? mask = null)
+    // The nearest place a body can stand at. `radius` (metres): how wide the body is; without it, a body that fits a cell.
+    public bool TryProject(Vector3 point, float tolerance, out Vector3 projected, uint? mask = null, float radius = 0)
     {
         PNNavigationSettings.Position(point); PNAgentGeometry.Nonnegative(tolerance, nameof(tolerance)); projected = default;
         if (!IsCurrent || !World.CanExecute) return false;
         if (tables != null)
         {
-            if (!tables.Nearest(point.x, point.z, tolerance, mask ?? Source.GroundMask, out _, out _, out var inside)) return false;
+            if (!tables.Nearest(point.x, point.z, tolerance, mask ?? Source.GroundMask, out _, out _, out var inside, PNGridPathPlan.BodyCells(radius, Source.CellSize))) return false;
             var found = new Vector3(inside.X, 0, inside.Z); if (Vector3.Distance(found, point) > tolerance) return false;
             projected = found; return true;
         }
@@ -364,11 +394,11 @@ public sealed class PNWorldNavigationLease : IDisposable
         projected = nearest.position; return true;
     }
     // Can a body get from `start` to `goal`? Strictly: a place beside the goal is not an answer, and a goal beyond the widest window (about 150 m) counts as out of reach.
-    internal bool StartProbe(EveEntityLoadContext actor, Vector3 start, Vector3 goal, float tolerance, Action<bool> completed, uint? mask = null)
+    internal bool StartProbe(EveEntityLoadContext actor, Vector3 start, Vector3 goal, float tolerance, Action<bool> completed, uint? mask = null, float radius = 0)
     {
         using var cost = PNWorldNavigation.Cost.Auto();
         if (!IsCurrent || !World.CanExecute || probeActors?.Contains(actor) == true || !owner.TakeProbeBudget(actor)) return false;
-        if (!TryProject(start, tolerance, out _, mask) || !TryProject(goal, tolerance, out _, mask)) { completed(false); return true; }
+        if (!TryProject(start, StartTolerance(tolerance, radius), out _, mask, radius) || !TryProject(goal, tolerance, out _, mask, radius)) { completed(false); return true; }
         if (tables != null)
         {
             PNGridPathPlan.Window(Source.Width, Source.Depth, CellX(start.x), CellZ(start.z), CellX(goal.x), CellZ(goal.z), false, out bool beyond, out _);
@@ -376,8 +406,8 @@ public sealed class PNWorldNavigationLease : IDisposable
             (probeActors ??= new HashSet<EveEntityLoadContext>()).Add(actor);
             try
             {
-                Ask(new PNNavigationTicket { Start = start, Goal = goal, Tolerance = tolerance, Mask = mask ?? Source.GroundMask, OnlyReach = true,
-                    Done = (route, staged, error) => { try { completed(error == null); } finally { probeActors.Remove(actor); } } });
+                Ask(new PNNavigationTicket { Start = start, Goal = goal, Tolerance = tolerance, Mask = mask ?? Source.GroundMask, Radius = radius, OnlyReach = true,
+                    Done = answer => { try { completed(answer.Error == null); } finally { probeActors.Remove(actor); } } });
                 return true;
             }
             catch { probeActors.Remove(actor); throw; }
@@ -392,22 +422,29 @@ public sealed class PNWorldNavigationLease : IDisposable
         request.nnConstraint.graphMask = GraphMask.FromGraph(Graphs[0]); if (Source != null) request.enabledTags = (int)(mask ?? Source.GroundMask); Pending++;
         try { AstarPath.StartPath(request); return true; } catch { Pending--; probeActors.Remove(actor); throw; }
     }
-    // `completed`: the route, whether it only leads part of the way (the body asks again near its end), or why there is none.
-    internal bool Start(PNEnemyNavigationRequest movement, Vector3 start, Vector3 goal, float tolerance, Action<Vector3[], bool, string> completed, uint? mask = null)
+    private float StartTolerance(float tolerance, float radius) => PNGridPathPlan.StartTolerance(tolerance, PNGridPathPlan.BodyCells(radius, Source.CellSize), Source.CellSize);
+    // `nearest`: a goal that cannot be reached is answered with the way to the place nearest to it, not with an error. `stayNear`: without a second, wider look (a goal that was looked for there a moment ago).
+    internal bool Start(PNEnemyNavigationRequest movement, Vector3 start, Vector3 goal, float tolerance, Action<PNNavigationAnswer> completed, uint? mask = null, bool nearest = false, bool stayNear = false)
     {
         using var cost = PNWorldNavigation.Cost.Auto();
-        if (!IsCurrent || !World.CanExecute || !owner.TakeStartBudget(movement)) return false;
+        if (!IsCurrent || !World.CanExecute || !owner.MayStart(movement)) return false;
+        float radius = movement.BodyRadius; uint on = mask ?? Source.GroundMask;
+        // A clear straight way is answered here and now; it does not wait for one of the frame's searches.
+        if (tables != null && Straight(start, goal, radius, on))
+        { StraightRoutes++; completed(new PNNavigationAnswer { Route = new[] { new Vector3(start.x, 0, start.z), new Vector3(goal.x, 0, goal.z) }, Final = true, Serial = ChangeSerial }); return true; }
+        if (!owner.TakeStartBudget(movement)) return false;
         if (tables != null)
         {
-            if (!TryProject(start, tolerance, out _, mask) || !TryProject(goal, tolerance, out _, mask)) { completed(null, false, "Start or goal is outside the navigation profile."); return true; }
-            Ask(new PNNavigationTicket { Start = start, Goal = goal, Tolerance = tolerance, Mask = mask ?? Source.GroundMask, Margin = Radius + movement.Owner.CornerToleranceValue + .02f, Done = completed });
+            if (!TryProject(start, StartTolerance(tolerance, radius), out _, mask, radius) || !nearest && !TryProject(goal, tolerance, out _, mask, radius))
+            { completed(new PNNavigationAnswer { Error = "Start or goal is not a place this body can stand at." }); return true; }
+            Ask(new PNNavigationTicket { Start = start, Goal = goal, Tolerance = tolerance, Mask = on, Radius = radius, Margin = radius + movement.Owner.CornerToleranceValue + .02f, Nearest = nearest, StayNear = stayNear, Done = completed });
             return true;
         }
         var seeker = movement.Owner.PackageSeeker(); var constraint = NNConstraint.Walkable; constraint.graphMask = GraphMask.FromGraph(Graphs[0]);
         if (Source != null) { constraint.tags = (int)(mask ?? Source.GroundMask); seeker.traversableTags = constraint.tags; }
         var a = owner.Astar.GetNearest(start, constraint); var b = owner.Astar.GetNearest(goal, constraint);
         if (a.node == null || b.node == null || Vector3.Distance(a.position, start) > tolerance || Vector3.Distance(b.position, goal) > tolerance)
-        { completed(null, false, "Start or goal is outside the navigation profile."); return true; }
+        { completed(new PNNavigationAnswer { Error = "Start or goal is not a place this body can stand at." }); return true; }
         Pending++;
         var request = ABPath.Construct(start, goal, null);
         try
@@ -420,13 +457,13 @@ public sealed class PNWorldNavigationLease : IDisposable
                 using var answered = PNWorldNavigation.Cost.Auto();
                 try
                 {
-                    if (!IsCurrent) { completed(null, false, "World navigation retired."); return; }
+                    if (!IsCurrent) { completed(new PNNavigationAnswer { Error = "World navigation retired." }); return; }
                     if (path.error || path.CompleteState != PathCompleteState.Complete || path.path == null ||
                         path.path.Any(n => n.GraphIndex != Graphs[0].graphIndex) || path.vectorPath == null || path.vectorPath.Count < 2 ||
                         !ReachesEndpoints(path, start, goal, tolerance))
-                    { completed(null, false, string.IsNullOrEmpty(path.errorLog) ? "No complete path reaching the requested endpoints in this world." : path.errorLog); return; }
+                    { completed(new PNNavigationAnswer { Error = string.IsNullOrEmpty(path.errorLog) ? "No complete path reaching the requested endpoints in this world." : path.errorLog }); return; }
                     // Copy before the Seeker releases its pooled Path, never retain vectorPath.
-                    completed(Refined(path, movement, mask), false, null);
+                    completed(new PNNavigationAnswer { Route = Refined(path, movement, mask), Final = true, Serial = ChangeSerial });
                 }
                 finally { Pending--; }
             };
@@ -445,7 +482,7 @@ public sealed class PNWorldNavigationLease : IDisposable
     {
         if (disposed) return; Retire();
         // Nobody has to wait for the worker: it only reads its own tables. Whoever asked is told now that there is no answer.
-        foreach (var ticket in tickets.ToArray()) try { Finish(ticket, null, false, "World navigation retired."); } catch (Exception e) { Debug.LogException(e); }
+        foreach (var ticket in tickets.ToArray()) try { Finish(ticket, "World navigation retired."); } catch (Exception e) { Debug.LogException(e); }
         if (Pending != 0) throw new EveWorldCleanupPendingException("Navigation is waiting for path callbacks.");
         foreach (var graph in Graphs.ToArray()) { if (owner.Astar != null) owner.Astar.data.RemoveGraph(graph); Graphs.Remove(graph); }
         disposed = true; tables = null; owner.Removed(this);

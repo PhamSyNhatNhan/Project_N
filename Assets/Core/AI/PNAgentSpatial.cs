@@ -80,13 +80,12 @@ public sealed class PNAgentPointQuery : IDisposable
             float angle = Mathf.Atan2(settings.PreferredDirection.y, settings.PreferredDirection.x) + index * 2.399963f;
             float radius = Mathf.Lerp(settings.MinimumRadius, settings.MaximumRadius, settings.Candidates == 1 ? .5f : (float)index / (settings.Candidates - 1));
             var raw = settings.Center + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
-            var mask = lease.MaskOf(actor);
-            if (!lease.TryProject(raw, settings.ProjectionTolerance, out var point, mask)) { candidate++; Diagnostic = "OutsideProfile"; continue; }
-            float projectedRadius = PNAgentGeometry.CenterDistance(settings.Center, point);
-            if (projectedRadius < settings.MinimumRadius - .001f || projectedRadius > settings.MaximumRadius + .001f) { candidate++; continue; }
-            var body = actor.GetComponent<CapsuleCollider>();
+            var mask = lease.MaskOf(actor); var body = actor.GetComponent<CapsuleCollider>();
             if (body == null) throw new InvalidOperationException("Point clearance requires an upright body capsule.");
             float r = PNAgentGeometry.FootprintRadius(body); float height = body.bounds.size.y;
+            if (!lease.TryProject(raw, settings.ProjectionTolerance, out var point, mask, r)) { candidate++; Diagnostic = "OutsideProfile"; continue; }
+            float projectedRadius = PNAgentGeometry.CenterDistance(settings.Center, point);
+            if (projectedRadius < settings.MinimumRadius - .001f || projectedRadius > settings.MaximumRadius + .001f) { candidate++; continue; }
             var center = point + (body.bounds.center - PNActorHandle.Pose(actor));
             float half = Mathf.Max(0, height * .5f - r - .03f);
             int count = PNAgentPhysicsQuery.OverlapCapsule(actor.gameObject.scene.GetPhysicsScene(), center + Vector3.up * half, center - Vector3.up * half, r, ref clearance, ~(1 << 13));
@@ -117,7 +116,7 @@ public sealed class PNAgentPointQuery : IDisposable
                 if (!agent.IsCurrent || !lease.IsCurrent) { Dispose(); return; }
                 if (valid) { Point = point; Status = PNPointQueryStatus.Success; Diagnostic = null; }
                 else Diagnostic = "NoFullPath";
-            }, lease.MaskOf(actor));
+            }, lease.MaskOf(actor), PNAgentGeometry.FootprintRadius(actor.GetComponent<CapsuleCollider>()));
             if (!started) { pending = false; return; }
             probeIndex++; return;
         }

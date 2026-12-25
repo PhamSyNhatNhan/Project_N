@@ -360,7 +360,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview : MonoBehaviour
         yield return Until(() => stuck.IsTerminal, 10, "E2 blocked cached route finishes within bounded retry policy");
         Check(stuck.Status == PNEnemyNavigationStatus.Stuck, "E2 no progress becomes Stuck rather than infinite repath"); Destroy(blocker); yield return null;
         Reposition(move, new Vector3(-4, .02f, 0));
-        var outside = move.GoTo(new Vector3(100, 0, 0), 0);
+        var outside = move.GoTo(new Vector3(100, 0, 0), new PNLocomotionOptions(0, unreachable: PNUnreachableGoal.Fail));
         yield return Until(() => outside.IsTerminal, 4, "E2 unreachable goal finishes"); Check(outside.Status == PNEnemyNavigationStatus.NoPath, "E2 endpoint projection does not fake arrival");
         if (stage == "e2") yield break;
 
@@ -542,7 +542,7 @@ public sealed partial class PNEnemyMoveSkillPlayReview : MonoBehaviour
             data.FillSolid(new PNGridRegion(0, 0, 63, 63), true); data.FillSolid(new PNGridRegion(8, 8, 55, 55), false);
             if (!Environment.GetCommandLineArgs().Contains("--pn-followup-open")) data.FillSolid(upper ? new PNGridRegion(30, 8, 33, 43) : new PNGridRegion(30, 20, 33, 55), true);
             if (broken) data.SetHeightRaw(20, 20, 5);
-            return new PNGridNavigationSource(data, new[] { true }, new PNNavigationProfile("ground-small", .25f, 1.5f), -8f, -8f);
+            return new PNGridNavigationSource(data, new[] { true }, -8f, -8f);
         }
         public IEnumerator Load(PNWorldBuildContext build)
         {

@@ -7,7 +7,7 @@ namespace EveEngine
     {void ValidateRegistrationReferences(string owner,System.Collections.Generic.IReadOnlyCollection<string> dependencies);}
     public static class EveModApi
     {
-        public const string Version = "14";
+        public const string Version = "15";
     }
 
     // EN: Constructors must be resource-free; registration/session cleanup must tolerate partial failure.
