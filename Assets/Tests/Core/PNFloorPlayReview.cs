@@ -187,8 +187,8 @@ public sealed class PNFloorPlayReview : MonoBehaviour
     {
         PNGridPhoneLimits.Simulated = true; refusing = true;
         yield return Open(PNFloorReviewContent.Phone); Check(host.Data.Width == PNGridPhoneLimits.MaxCells, "a phone opens a world of " + host.Data.Width * host.Data.CellSize + " m (" + opened.ToString("0") + " ms)"); yield return Shut();
-        world = worlds.Create(PNFloorReviewContent.Big); float deadline = Time.realtimeSinceStartup + 30; while (world.State != EveWorldState.Failed && !world.CanExecute && Time.realtimeSinceStartup < deadline) yield return null;
-        string why = (world.Failure ?? world.FirstFailure)?.ToString() ?? ""; Check(world.State == EveWorldState.Failed && why.Contains("Map too large for a mobile device (2048 x 2048"), "and refuses one of 1 km, with the reason (" + why.Split('\n')[0].Trim() + ")");
+        world = worlds.Create(PNFloorReviewContent.Huge); float deadline = Time.realtimeSinceStartup + 30; while (world.State != EveWorldState.Failed && !world.CanExecute && Time.realtimeSinceStartup < deadline) yield return null;
+        string why = (world.Failure ?? world.FirstFailure)?.ToString() ?? ""; Check(world.State == EveWorldState.Failed && why.Contains("Map too large for a mobile device (" + PNGridWorldLimits.MaxCells + " x " + PNGridWorldLimits.MaxCells), "and refuses one of 5 km, with the reason (" + why.Split('\n')[0].Trim() + ")");
         bool done = false; deadline = Time.realtimeSinceStartup + 20; while (!done && Time.realtimeSinceStartup < deadline) { try { done = worlds.Unload(world); } catch (Exception) { done = true; } if (!done) yield return null; } for (int i = 0; i < 4; i++) yield return null; PNGridPhoneLimits.Simulated = null; refusing = false;
     }
 

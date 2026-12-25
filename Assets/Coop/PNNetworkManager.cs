@@ -130,6 +130,8 @@ namespace ProjectN.Coop
         // The localization key of LastFailure, only while LastFailure is still the very text set with it.
         public string FailureKey=>ReferenceEquals(LastFailure,failureKeyText)?failureKey:null;
         private void SetKeyedFailure(string key,string text){LastFailure=text;failureKey=key;failureKeyText=text;}
+        // The two reasons a room closes for in ordinary play; the notice shows them in the player's language, LastFailure keeps the exact cause for the log.
+        public const string HostAwayKey="project_n:error.room_host_away",ConnectionLostKey="project_n:error.room_connection_lost";
         public double AdmittedAt;
         public int PublishedCount=>bindings.Values.Count(x=>x.Candidate.Loader!=null&&x.Candidate.Loader.IsReady);
         private readonly Dictionary<uint,Binding> bindings=new Dictionary<uint,Binding>();
@@ -369,7 +371,7 @@ namespace ProjectN.Coop
             RetireBinding(old);EnrollHost(request,connection);
         }
         public override void OnClientDisconnect()
-        { LastFailure=LastFailure??"Host connection ended.";EndPlay(); }
+        { if(LastFailure==null)SetKeyedFailure(ConnectionLostKey,"Host connection ended.");EndPlay(); }
         public override void OnStopServer()=>EndPlay();
         private void EndPlay()
         {
@@ -475,7 +477,7 @@ namespace ProjectN.Coop
                 {
                     // Without guests an actor that was still being built when the game was left goes on being built, as in ordinary play.
                     if(HostGraceExpired(now)||!EveRegistrySession.IsReady||!EveRegistrySession.Context.IsActive||hostInterruptedGuests&&(!AdaptersSettled()||bindings.Values.Any(x=>x.Candidate.Loader==null||!x.Candidate.Loader.IsReady)))
-                    {LastFailure="Host cannot safely continue after interruption.";StopHost();return;}
+                    {SetKeyedFailure(HostAwayKey,"Host cannot safely continue after interruption.");StopHost();return;}
                     hostInterrupted=-1;foreach(var binding in bindings.Values.Where(x=>x.Metadata.Owner==0))SetInput(binding,true);
                 }
             }
@@ -559,7 +561,7 @@ namespace ProjectN.Coop
                 if(clientInterrupted<0){clientInterrupted=Time.realtimeSinceStartupAsDouble;clientResumeFloor=value.Sequence;}
                 clientInputReady=false;foreach(var binding in bindings.Values)SetInput(binding,false);
             }
-            if(clientInterrupted>=0&&Time.realtimeSinceStartupAsDouble-clientInterrupted>=GraceLimit){LastFailure="Catch-up exceeded interruption grace.";StopClient();return;}
+            if(clientInterrupted>=0&&Time.realtimeSinceStartupAsDouble-clientInterrupted>=GraceLimit){SetKeyedFailure(ConnectionLostKey,"Catch-up exceeded interruption grace.");StopClient();return;}
             // Required state must be settled before acknowledgement. P1 owns lifecycle/bindings; later adapters add state barriers.
             if(!AdaptersSettled() || bindings.Values.Where(x=>RoomCatchupBinding(x)).Any(x=>x.Candidate==null||x.Candidate.Loader==null||!x.Candidate.Loader.IsReady))return;
             if(value.BindingDigest!=BindingDigest())return;
@@ -596,7 +598,7 @@ namespace ProjectN.Coop
             if(!NetworkServer.active&&NetworkClient.active&&(NetworkClient.connection==null||!NetworkClient.connection.isAuthenticated)&&now-clientStartedAt>=Profile.AdmissionSeconds){LastFailure="Admission timeout.";StopClient();return;}
             if(NetworkServer.active)
             {
-                if(hostInterrupted>=0&&HostGraceExpired(now)){LastFailure="Host interruption grace expired.";StopHost();return;}
+                if(hostInterrupted>=0&&HostGraceExpired(now)){SetKeyedFailure(HostAwayKey,"Host interruption grace expired.");StopHost();return;}
                 foreach(var conn in NetworkServer.connections.Values.ToArray())
                 {
                     if(!(conn.authenticationData is PNPeer peer)||peer.Owner==0)continue;
@@ -608,14 +610,14 @@ namespace ProjectN.Coop
             else if(NetworkClient.isConnected)
             {
                 if(lastHostTraffic==0)lastHostTraffic=now;
-                if(!IsPlaying&&now-lastHostTraffic>=GraceLimit){LastFailure="Room heartbeat expired.";StopClient();return;}
+                if(!IsPlaying&&now-lastHostTraffic>=GraceLimit){SetKeyedFailure(ConnectionLostKey,"Room heartbeat expired.");StopClient();return;}
                 if(IsPlaying&&(paused||now-lastHostTraffic>1.5))
                 {
                     if(clientInterrupted<0){clientInterrupted=now;clientResumeFloor=heartbeatSequence+1;}
                     clientInputReady=false;foreach(var binding in bindings.Values)SetInput(binding,false);
                 }
                 if(now-lastHeartbeat>.25)SendHeartbeat();
-                if(clientInterrupted>=0&&now-clientInterrupted>=GraceLimit){LastFailure="Host interruption grace expired.";StopClient();}
+                if(clientInterrupted>=0&&now-clientInterrupted>=GraceLimit){SetKeyedFailure(ConnectionLostKey,"Host interruption grace expired.");StopClient();}
             }
         }
     }

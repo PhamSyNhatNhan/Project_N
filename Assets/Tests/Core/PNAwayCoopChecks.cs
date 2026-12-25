@@ -94,7 +94,7 @@ public sealed class PNAwayCoopChecks : PNHandCoopScript
         PNWorldTransferReceipt receipt = null; yield return Bring(grid, 0, "main", PNGridWorldProvider.PlayerSpawnEntry, r => receipt = r); Verdict("the host is in the sandbox", Body(grid, 0) != null, receipt?.State + " " + receipt?.Error); yield return Seconds(1f);
         yield return Away("with a guest, a short absence", 5); yield return Wait("the guest plays on", () => Has("c1-back"), 20); Verdict("  the guest plays on", Has("c1-back"));
         Mark("host-long"); yield return Seconds(.5f); Leave(17); yield return Wait("the hall", InHall, 60);
-        Verdict("with a guest, away 17 s: the room is closed", InHall() && (PNGameFlow.Message ?? "").Contains("Host cannot safely continue after interruption."), Where + ", notice: " + PNGameFlow.Message);
+        Verdict("with a guest, away 17 s: the room is closed", InHall() && (PNGameFlow.Message ?? "").Contains(PNLocalization.Text(PNNetworkManager.HostAwayKey)) && !PNGameFlow.Message.Contains("project_n:"), Where + ", notice: " + PNGameFlow.Message);
     }
 
     // ---- on a device ----

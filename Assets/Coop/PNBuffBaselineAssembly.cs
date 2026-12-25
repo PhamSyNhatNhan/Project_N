@@ -18,7 +18,10 @@ namespace ProjectN.Coop
         {
             PNBuffWire.ValidatePacket(first);if(first.Index!=0)throw new FormatException("Buff transfer must begin at fragment zero.");
             Header=first;Started=now;this.reserveStructure=reserveStructure;
-            reservation=reserve(checked(first.Total*3+(first.Kind==0?4096*64:256*64)));
+            // EN: The bytes three times (fragments, whole body, what is read out of it) plus 64 for every entry the body can hold. Its size says how many that is at most, so
+            // a crowd of small states costs what it weighs. The largest possible count was charged before, 256 KB for a state of 60 bytes: 32 bodies filled the budget and the guest was dropped.
+            // VI: Giữ chỗ theo cỡ thật của bản trạng thái, không theo số mục tối đa.
+            reservation=reserve(checked(first.Total*3+PNBuffWire.EntriesAtMost(first.Total,first.Kind==0?4096:256)*64));
             try{bytes=new byte[first.Total];Add(first);}catch{reservation.Dispose();reservation=null;throw;}
         }
         public void Add(PNBuffPacket p)

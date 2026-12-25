@@ -15,11 +15,11 @@ public static class PNGridWorldLimits
     public const float MinCellSize = .25f, MaxCellSize = 1f, GroundMeters = 2f, HeightStep = .25f, WallHeight = 2f;
 }
 
-// The one place that says which grid worlds a phone plays (Docs/WorldNavigationPlan.md 6.4), for opening one (PNGridWorldProvider) and for joining one (PNNetworkManager.AcceptGridOffer) alike: up to 1536 cells a side, 768 m of
-// half metre cells.
+// The one place that says which grid worlds a phone plays (Docs/WorldNavigationPlan.md 6.4), for opening one (PNGridWorldProvider) and for joining one (PNNetworkManager.AcceptGridOffer) alike: up to 2048 cells a side, 1 km of
+// half metre cells, the largest a player may choose. The text for players (RefusedKey) names it too.
 public static class PNGridPhoneLimits
 {
-    public const int MaxCells = 1536;
+    public const int MaxCells = 2048;
     public const string RefusedKey = "project_n:error.map_too_large_mobile";
     public static bool Fits(PNGridWorldDescriptor world) => world.Width <= MaxCells && world.Depth <= MaxCells;
     public static string Refusal(PNGridWorldDescriptor world) => "Map too large for a mobile device (" + world.Width + " x " + world.Depth + " cells, at most " + MaxCells + " x " + MaxCells + ").";

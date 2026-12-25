@@ -76,7 +76,7 @@ public static class PNGridMapGen
     // step that actually runs (after `base:` aliases and overrides), so an override draws its own numbers.
     // How many runs the last Run took (1 unless a `require` fell short). For checks and the map tool's status line.
     [ThreadStatic] public static int LastRuns;
-    public static void Run(PNGridMapDoc doc, JArray chain, long seed, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps = null, bool decorOnly = false)
+    public static void Run(PNGridMapDoc doc, JArray chain, long seed, Func<string, PNMapStepDefinition> steps, Func<string, PNGridStamp> stamps = null, bool decorOnly = false, System.Threading.CancellationToken stop = default)
     {
         if (doc == null) throw new ArgumentNullException(nameof(doc));
         Validate(chain, steps);
@@ -91,6 +91,7 @@ public static class PNGridMapGen
                 {
                     for (int i = 0; i < chain.Count; i++)
                     {
+                        stop.ThrowIfCancellationRequested();   // nobody waits for this map any more
                         var step = resolved[i];
                         ulong stepSeed = PNGridRandom.Mix(unchecked((ulong)runSeed) ^ PNGridRandom.Fnv(step.Id.ToString()) ^ PNGridRandom.Mix((ulong)(i + 1) * 0xD6E8FEB86659FD93UL));
                         step.Step.Run(new PNGridGenContext(doc, new PNGridRandom(stepSeed), stepSeed, stamps) { DecorOnly = decorOnly }, new PNMapStepArgs(step, (JObject)chain[i]));

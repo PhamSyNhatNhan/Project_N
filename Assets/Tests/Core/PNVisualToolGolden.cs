@@ -22,7 +22,7 @@ public static partial class PNVisualEditorChecks
         var documents = Directory.GetFiles(Path.Combine(baseDirectory, "visual"), "*.json").OrderBy(f => Path.GetFileNameWithoutExtension(f), StringComparer.Ordinal)
             .Select(f => new EveContentDocument(Path.GetFileNameWithoutExtension(f), File.ReadAllText(f), "project_n")).ToList();
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
-        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+        var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents, null, EveGameRuntime.TestContentOn);
         Stage stage = null; var output = new JObject(); int frames = 0, scenarios = 0;
         try
         {

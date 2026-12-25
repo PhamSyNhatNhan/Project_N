@@ -21,18 +21,11 @@ public static class PNHealEditorChecks
         Func<double, double, bool> near = (a, b) => Math.Abs(a - b) < .00001d;
         try
         {
-            var hub = new EveRegistryHub(); new EveBuiltInContentModule().Register(hub); new PNContentModule().Register(hub);
-            var gameplay = new PNGameplayContentModule(); gameplay.Register(hub);
             var hero = EveId.Parse("test:native_heal_hero"); var skillId = EveId.Parse("test:native_multi_value");
             var data = JObject.Parse("{\"action\":{\"id\":\"base:damage_action\",\"perform\":{\"value\":[{\"amount\":500,\"statId\":\"base:attack_power\"},{\"amount\":50,\"statId\":\"base:defense\"},{\"amount\":100}],\"tags\":[\"base:true\"]}}}");
-            hub.Skills.Register(new EveSkillDefinition(skillId, data));
-            hub.GetOrCreate<EveCharacterDefinition>().Register(new EveCharacterDefinition(hero, new[] {
-                new EveInitialStat(PNContentIds.Health, 2000d, 2000d), new EveInitialStat(PNContentIds.AttackPower, 100d),
-                new EveInitialStat(PNContentIds.Defense, 500d)
-            }, new[] { skillId }));
             var docs = new PNGameContentSource(System.IO.Path.Combine(Application.streamingAssetsPath,"BaseContent"),System.IO.Path.Combine(Application.persistentDataPath,"Mods"),Array.Empty<string>()).ReadDocuments().ToArray();
-            new EveJsonContentLoader().Register(docs,hub,null,null,new EveIContentExtension[]{gameplay}); gameplay.FinalizeContent(hub);
-            hub.Seal(); gameplay.ValidateContent(hub); check(true, "Composite registered content validation with real built-in Skill references");
+            var hub = new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule(), new Fixture(hero, skillId, data) }, docs);
+            check(true, "Composite registered content validation with real built-in Skill references");
             EveRegistrySession.Begin(); started = true;
             EveRegistrySession.Start(hub, EveSessionRole.Offline,
                 EveContentCompatibility.Create(hub, Array.Empty<EveContentDocument>(), "test:native_heal"));
@@ -93,6 +86,22 @@ public static class PNHealEditorChecks
         }
         check(active.isDirty == dirty, "Authored scene state changed");
         return "PASS native value/heal " + checks + ": components500/250/100 -> heal850 -> Scale1120 -> received560/1120; HP cap, dead target, iframe, unload, registered damage850; dirty=" + active.isDirty;
+    }
+
+    // The hero and the skill of this check, registered beside the game's own content the way a pack does it.
+    private sealed class Fixture : EveIContentModule
+    {
+        private readonly EveId hero, skill; private readonly JObject data;
+        public Fixture(EveId hero, EveId skill, JObject data) { this.hero = hero; this.skill = skill; this.data = data; }
+        public void Register(EveRegistryHub hub)
+        {
+            hub.Skills.Register(new EveSkillDefinition(skill, data));
+            hub.GetOrCreate<EveCharacterDefinition>().Register(new EveCharacterDefinition(hero, new[] {
+                new EveInitialStat(PNContentIds.Health, 2000d, 2000d), new EveInitialStat(PNContentIds.AttackPower, 100d),
+                new EveInitialStat(PNContentIds.Defense, 500d)
+            }, new[] { skill }));
+        }
+        public void RegisterTest(EveRegistryHub hub) { }
     }
 
     private static PNStat Make(Scene scene, EveRegistryHub hub, EveId hero, long id)

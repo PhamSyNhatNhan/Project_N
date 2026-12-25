@@ -61,6 +61,12 @@ namespace ProjectN.Coop.Tests
                 Check(assembly.Complete&&assembly.Body().SequenceEqual(large),"multi-chunk atomic assembly exact bytes");
             }
             Check(reserved==0,"assembly disposal releases quota");
+            // A crowd: every body's whole state at once (the host sends them so after a break) must fit beside each other in the guest's budget.
+            var crowd=new List<PNBuffBaselineAssembly>();
+            for(int i=0;i<512;i++)crowd.Add(new PNBuffBaselineAssembly(packet,0,size=>{reserved+=size;return new PNBuffRelease(()=>reserved-=size);}));
+            Check(reserved<new PNNetworkProfile().PendingBytes/4&&reserved>=512*body.Length*3,"512 small states at once take what they weigh ("+reserved+" bytes for "+512*body.Length+")");
+            foreach(var one in crowd)one.Dispose();Check(reserved==0,"the crowd gives everything back");
+            var forged=(byte[])body.Clone();forged[1]=0;forged[2]=16;Reject(()=>PNBuffWire.DecodeFrame(forged,packet),"more states than the body can hold are refused before room is made for them");
             Reject(()=>new PNBuffBaselineAssembly(Part(1),0,_=>throw new Exception("must validate first")),"first fragment must be zero");
             var invalid=Part(0);invalid.Total=int.MaxValue;Reject(()=>PNBuffWire.ValidatePacket(invalid),"declared size bound before reserve");
             var inbox=new EveBindingInbox{MaximumTotalBytes=100};inbox.Reserve(1,1,2);var lease=inbox.ReserveBytes(1,1,98);

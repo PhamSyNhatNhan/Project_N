@@ -3,6 +3,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -31,6 +33,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
     }
 
     private const int RestoreMilliseconds = 8;
+    private static long Share => System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * RestoreMilliseconds / 1000;
 
     public IEnumerator Load(PNWorldBuildContext context)
     {
@@ -72,12 +75,15 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var mapEntry = PNGridMaps.Find(registry, descriptor.Map);
         if (mapEntry == null && !PNGridTestMaps.Knows(descriptor.Map)) throw new FormatException("Unknown grid map: " + descriptor.Map);
         var mapContent = mapEntry == null ? null : PNGridMapContent.From(registry);
+        // A map is made beside the frames: it is plain data (cells, things, registered steps), and a large one takes seconds. The loading screen keeps moving and a room's connections stay alive meanwhile.
+        var walkable = definitions.Select(x => x.Walkable).ToArray(); var known = registry.Instances(); var stop = new CancellationTokenSource();
+        context.Own(stop.Cancel);
+        Task<PNGridWorldSnapshot> Make() => Task.Run(() => mapEntry.Build(descriptor, data.Palette, walkable, id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent, stop.Token));
         if (!replica && restored == null && mapEntry != null)
         {
             mapEntry.Meta?.CheckSteps(PNMapSteps.Of(registry));   // PL9: the steps after the build name registered steps with their fields (checked before anything is built)
-            var known = context.World.Session.Registry.Instances();
-            restored = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(),
-                id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent);
+            var made = Make(); while (!made.IsCompleted) yield return null;
+            restored = made.GetAwaiter().GetResult();
         }
         var meta = replica ? mapEntry?.Meta : restored?.Meta ?? mapEntry?.Meta;
         // GS2: the map's surface weights name registered materials and their surfaces (Docs/GroundSurfacePlan.md 4.6).
@@ -89,9 +95,10 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         {
             // As many chunks a frame as fit in its share of time, so a large world neither stalls a frame nor takes a frame for every few chunks that are one ground all over.
             restored.CheckAgainst(data);
-            for (int next = 0; next < restored.ChunkCount;) { next = restored.ApplyChunks(data, next, restored.ChunkCount, null, System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * RestoreMilliseconds / 1000); yield return null; }
-            restored.Finish(data);
-            var broken = groundRules.CheckWorld(data);
+            for (int next = 0; next < restored.ChunkCount;) { next = restored.ApplyChunks(data, next, restored.ChunkCount, null, Share); yield return null; }
+            // Nothing else reads or writes the cells yet, so the two walks over all of them run beside the frames too.
+            var filled = restored; var checking = Task.Run(() => { filled.Finish(data); return groundRules.CheckWorld(data); }); while (!checking.IsCompleted) yield return null;
+            var broken = checking.GetAwaiter().GetResult();
             if (broken != null) throw new FormatException("The map or save of " + descriptor.Map + " breaks a ground material rule. " + broken);
             // PL7: every decor of the map or save names a registered decor placeable (by id, like the grounds)
             var decorKinds = context.World.Session.Registry.Instances();
@@ -137,19 +144,21 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         {
             // A client builds the interactables of a generated map by itself: the map makes the same things with the same keys on every machine (G10a), so the world objects the host addresses are there. Only things
             // that keep the way open are taken, because the client's cells arrive later from the host.
-            var known = context.World.Session.Registry.Instances();
-            var copy = mapEntry.Build(descriptor, data.Palette, definitions.Select(x => x.Walkable).ToArray(), id => EveId.TryParse(id, out var parsedId) ? known.GetEffectiveKind<PNPlaceableDefinition>(parsedId) : null, mapContent);
-            foreach (var item in copy.Placed)
+            var made = Make(); while (!made.IsCompleted) yield return null;
+            long until = Share;
+            foreach (var item in made.GetAwaiter().GetResult().Placed)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) { yield return null; until = Share; }
                 var definition = known.GetEffectiveKind<PNPlaceableDefinition>(EveId.Parse(item.Definition));
                 if (definition != null && definition.Settings.Interactable != null && !definition.Settings.BlocksPath) controller.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key, item.Fine, item.Style);
             }
         }
         if (restored != null)
         {
-            var placeables = context.World.Session.Registry.Instances();
+            var placeables = context.World.Session.Registry.Instances(); long until = Share;
             foreach (var item in restored.Placed)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() >= until) { yield return null; until = Share; }
                 var definition = placeables.GetEffectiveKind<PNPlaceableDefinition>(EveId.Parse(item.Definition)) ?? throw new FormatException("The save places " + item.Definition + ", which this game does not register.");
                 controller.Placements.Restore(definition, item.Id, item.X, item.Z, item.Direction, item.Health, item.Key, item.Fine, item.Style);
             }

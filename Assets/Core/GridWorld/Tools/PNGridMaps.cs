@@ -29,17 +29,18 @@ public sealed class PNGridMapEntry
 
     // The cells of the map for a world of this shape. A generated map is made now (same seed, same cells).
     // PL9: the map block's `steps` run after the build (a file map: after it is read) with the world's seed; they need the session's steps (`content.Steps`).
-    public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null)
+    // A world being opened runs this beside the main thread (PNGridWorldProvider), so a registered step, shape rule or placement rule works on the document it is given and touches no Unity object.
+    public PNGridWorldSnapshot Build(PNGridWorldDescriptor descriptor, IReadOnlyList<string> palette, bool[] walkable, Func<string, PNPlaceableDefinition> resolve, PNGridMapContent content = null, System.Threading.CancellationToken stop = default)
     {
         if (snapshot != null)
         {
             if (Meta == null || Meta.Steps.Count == 0) return snapshot;
             var after = PNGridMapDoc.FromSnapshot(snapshot, walkable, resolve, content, descriptor);   // the world's descriptor: its seed and scatter factors
-            RunAfter(after, descriptor.Seed, content);
+            RunAfter(after, descriptor.Seed, content, stop);
             return after.ToSnapshot();
         }
         var doc = new PNGridMapDoc(descriptor, palette, walkable, resolve) { Content = content };
-        PNGridMapGen.Run(doc, chain, descriptor.Seed, steps, stamps);
+        PNGridMapGen.Run(doc, chain, descriptor.Seed, steps, stamps, stop: stop);
         if (Meta != null)
         {
             foreach (var s in Meta.Spawns) doc.SetSpawn(s.Name, s.Kind, s.X, s.Z);
@@ -47,7 +48,7 @@ public sealed class PNGridMapEntry
             foreach (var z in Meta.Zones) doc.SetZone(z.Name, z.Region, z.SpawnBlock, z.RateScale);
             foreach (var g in Meta.Groups) doc.SetGroup(g.Name, g.X, g.Z, g.Entries.Select(e => (e.Entity, e.Count)), g.Radius);
             foreach (var a in Meta.Ambience) doc.Meta.Ambience.Add(a);   // PL11: the world takes its meta from this snapshot, so the ambience zones go with it (they are read-only data)
-            RunAfter(doc, descriptor.Seed, content);
+            RunAfter(doc, descriptor.Seed, content, stop);
         }
         return doc.ToSnapshot();
     }
@@ -55,12 +56,12 @@ public sealed class PNGridMapEntry
     // The seed the steps after the build run with, from the world's seed (the map tool's preview uses the same).
     public static long AfterSeed(long worldSeed) => unchecked((long)PNGridRandom.Mix(unchecked((ulong)worldSeed) ^ PNGridRandom.Fnv("after")));
 
-    private void RunAfter(PNGridMapDoc doc, long seed, PNGridMapContent content)
+    private void RunAfter(PNGridMapDoc doc, long seed, PNGridMapContent content, System.Threading.CancellationToken stop)
     {
         if (Meta == null || Meta.Steps.Count == 0) return;
         var registered = content?.Steps ?? steps ?? throw new InvalidOperationException("Map " + Id + " runs steps after it is built; that needs the session's steps.");
         // the after-steps draw from their own streams: the world's seed mixed with "after"
-        PNGridMapGen.Run(doc, Meta.Steps, AfterSeed(seed), registered, null, decorOnly: true);
+        PNGridMapGen.Run(doc, Meta.Steps, AfterSeed(seed), registered, null, decorOnly: true, stop: stop);
     }
 }
 

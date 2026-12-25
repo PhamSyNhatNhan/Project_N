@@ -24,6 +24,9 @@ namespace ProjectN.Coop
     public static class PNBuffWire
     {
         public const int BaselineBytes=1048576,RecordBytes=65536,ChunkBytes=16384;
+        // The smallest entry of any list in these bodies: a group, an id of three characters with its length and one long. States and cues are larger.
+        public const int MinimumEntryBytes=12;
+        public static int EntriesAtMost(int bytes,int limit)=>Math.Min(limit,bytes/MinimumEntryBytes+1);
         private static readonly Encoding Utf8=new UTF8Encoding(false,true);
         public static void WriteBuffPacket(this NetworkWriter w,PNBuffPacket p)
         {
@@ -83,7 +86,7 @@ namespace ProjectN.Coop
             private readonly NetworkReader reader;private readonly PNBuffPacket packet;private readonly PNBuffWireState[] states;private int index;private readonly Action<int> reserveNodes;
             public PNBuffFrame Result {get;private set;}
             public FrameDecoder(byte[] bytes,PNBuffPacket packet,Action<int> reserveNodes=null)
-            {reader=new NetworkReader(bytes);this.packet=packet;this.reserveNodes=reserveNodes;if(reader.ReadByte()!=1)throw new FormatException("Buff frame schema.");int n=reader.ReadInt();if(n<0||n>4096)throw new FormatException("Buff instances.");states=new PNBuffWireState[n];}
+            {reader=new NetworkReader(bytes);this.packet=packet;this.reserveNodes=reserveNodes;if(reader.ReadByte()!=1)throw new FormatException("Buff frame schema.");int n=reader.ReadInt();if(n<0||n>4096||n>EntriesAtMost(reader.Remaining,4096))throw new FormatException("Buff instances.");states=new PNBuffWireState[n];}
             public bool Advance()
             {
                 if(Result!=null)return true;

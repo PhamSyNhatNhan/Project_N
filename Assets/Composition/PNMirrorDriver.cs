@@ -13,7 +13,7 @@ namespace ProjectN.Composition
         private PNNetworkManager manager;
         private bool releaseScheduled;
         private PNLanDiscovery discovery;
-        private string lastFailure;
+        private string lastFailure,lastFailureKey;
         public bool IsRunning=>IsRoomOpen;
         public bool IsRoomOpen=>manager!=null&&!manager.HasEnded;
         public bool IsPlaying=>manager!=null&&manager.IsPlaying;
@@ -29,7 +29,7 @@ namespace ProjectN.Composition
         public void OpenRoom(EveGameRuntime runtime,PNPlayConfig config)
         {
             if(manager!=null||runtime.IsReady)throw new InvalidOperationException("Close the previous room/play first.");
-            lastFailure=null;
+            lastFailure=lastFailureKey=null;
             var profile=config.Network.Snapshot();runtime.EnsureContentLoaded();
             var root=new GameObject("Project N Mirror Room");root.SetActive(false);
             manager=root.AddComponent<PNNetworkManager>();
@@ -78,7 +78,7 @@ namespace ProjectN.Composition
         {
             if(manager==null)return;
             if(releaseScheduled)return;
-            lastFailure=manager.LastFailure??lastFailure;discovery?.EndAdvertising();
+            if(manager.LastFailure!=null){lastFailure=manager.LastFailure;lastFailureKey=manager.FailureKey;}discovery?.EndAdvertising();
             var closing=manager;closing.StopSession();
             if(closing.IsTeardownComplete)Release(closing);
             else{releaseScheduled=true;closing.TeardownCompleted+=()=>Release(closing);}
@@ -86,7 +86,8 @@ namespace ProjectN.Composition
         // IPNLobbyDriver: lobby state, admission lock and LAN discovery for the roguelite flow.
         public bool IsIdle=>manager==null&&!releaseScheduled;
         public string LastFailure=>manager?.LastFailure??lastFailure;
-        public string LastFailureKey=>manager?.FailureKey;
+        // The key of whichever text LastFailure gives: the room's own, or the last one of a room that is gone.
+        public string LastFailureKey=>manager?.LastFailure!=null?manager.FailureKey:lastFailureKey;
         public string RunId=>manager?.RunId;
         // IPNPlayerDirectory: who is who in the room (host side; a client knows only itself).
         public string PlayerIdOf(long owner)=>manager?.PlayerIdOf(owner);

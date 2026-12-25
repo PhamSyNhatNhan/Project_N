@@ -8,9 +8,9 @@ using ProjectN.Coop;
 using UnityEngine;
 
 // EN: Which grid worlds a phone joins (Docs/WorldNavigationPlan.md 6.4, step WN5), between two real Player processes: `--pn-phone-map=<folder> --pn-phone-role=<host|c1> --pn-auto-start=hall` in a Development build (runner
-//     `.utmp/WN5/RunPhoneMap.ps1`). c1 says it is a phone (PNGridPhoneLimits.Simulated); the host offers it worlds of 512 m, 768 m and 1 km: the first two arrive, the last is refused with the text for players and the
-//     connection stays. Then c1 is a PC again and gets a world of 5 km, the largest there is, and an edit in it. The flag also registers those worlds.
-// VI: Điện thoại giả lập vào thế giới 512 m, 768 m; từ chối 1 km với lý do rõ; sau đó là PC và nhận thế giới 5 km.
+//     `.utmp/WN5/RunPhoneMap.ps1`). c1 says it is a phone (PNGridPhoneLimits.Simulated); the host offers it worlds of 512 m, 768 m, 1 km and 5 km: the first three arrive, the last is refused with the text for players and
+//     the connection stays. Then c1 is a PC again and gets that world of 5 km, the largest there is, and an edit in it. The flag also registers those worlds.
+// VI: Điện thoại giả lập vào thế giới 512 m, 768 m, 1 km; từ chối 5 km với lý do rõ; sau đó là PC và nhận thế giới 5 km.
 public sealed class PNPhoneMapCoopChecks : PNHandCoopScript
 {
     protected override string FolderArg => "--pn-phone-map=";
@@ -21,7 +21,7 @@ public sealed class PNPhoneMapCoopChecks : PNHandCoopScript
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install() { if (Arg("--pn-phone-map=") != null) Make<PNPhoneMapCoopChecks>(); }
 
-    private static readonly (string Id, int Cells, bool Phone, bool Refused)[] Offers = { ("check_large_grid", 1024, true, false), ("check_large_grid_768", 1536, true, false), ("check_large_grid_1km", 2048, true, true), ("check_large_grid_5km", PNGridWorldLimits.MaxCells, false, false) };
+    private static readonly (string Id, int Cells, bool Phone, bool Refused)[] Offers = { ("check_large_grid", 1024, true, false), ("check_large_grid_768", 1536, true, false), ("check_large_grid_1km", 2048, true, false), ("check_large_grid_5km", PNGridWorldLimits.MaxCells, true, true), ("check_large_grid_5km", PNGridWorldLimits.MaxCells, false, false) };
 
     private IEnumerator Host()
     {
@@ -50,7 +50,7 @@ public sealed class PNPhoneMapCoopChecks : PNHandCoopScript
         for (int i = 0; i < Offers.Length; i++)
         {
             var offer = Offers[i]; PNGridPhoneLimits.Simulated = offer.Phone; int at = i; yield return Wait("offer " + i, () => Has("grid-" + at), 200); if (!Has("grid-" + i)) yield break; gridId = Guid.Parse(Read("grid-" + i)); double began = Time.realtimeSinceStartupAsDouble;
-            yield return Wait("the copy or a refusal", () => Manager.ClientWorldReady(gridId) || Manager.FailureKey == PNGridPhoneLimits.RefusedKey && Manager.LastFailure.Contains(offer.Cells + " x " + offer.Cells), 60);   // the reason of an earlier refusal stays on the manager
+            yield return Wait("the copy or a refusal", () => Manager.ClientWorldReady(gridId) || offer.Phone && Manager.FailureKey == PNGridPhoneLimits.RefusedKey && Manager.LastFailure.Contains(offer.Cells + " x " + offer.Cells), 60);   // the reason of an earlier refusal stays on the manager
             if (Manager.ClientWorldReady(gridId))
             {
                 var copy = PNGridWorldController.Find(Copy()).Data; Say("the copy of " + copy.Width + " cells came in " + ((Time.realtimeSinceStartupAsDouble - began) * 1000).ToString("0") + " ms, " + copy.OwnedChunks + " of " + copy.ChunkCount + " chunks have cells of their own"); Verdict("the copy of " + offer.Cells + " cells is there", copy.Width == offer.Cells && !offer.Refused);
@@ -59,7 +59,7 @@ public sealed class PNPhoneMapCoopChecks : PNHandCoopScript
             else
             {
                 string text = PNLocalization.Text(PNGridPhoneLimits.RefusedKey); Say("refused: " + Manager.LastFailure + " / " + text); yield return Seconds(2);
-                Verdict("the world of " + offer.Cells + " cells is refused, and the player is told why", offer.Refused && Copy() == null && text.Contains("768") && Manager.LastFailure.Contains("2048 x 2048"), text); Mark("c1-answer-" + i, "refused " + (Manager.FailureKey ?? "nothing"));
+                Verdict("the world of " + offer.Cells + " cells is refused, and the player is told why", offer.Refused && Copy() == null && text.Contains("1 km") && Manager.LastFailure.Contains(offer.Cells + " x " + offer.Cells), text); Mark("c1-answer-" + i, "refused " + (Manager.FailureKey ?? "nothing"));
             }
         }
         PNGridPhoneLimits.Simulated = null; yield return Wait("the end", () => Has("end"), 60);
