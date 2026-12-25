@@ -50,7 +50,17 @@ public partial class PNMove : EveMove3D, EveIEntityLoadPreparation
     }
 
     protected virtual void ConfigureTimeScale(EveTimeScale timeScale) { }
-    protected override float ResolveTimeScale() => loadContext?.CanUse==true&&!loadContext.CanExecute?0:IsPredictedOwner ? NetworkScale : clock != null && clock.isActiveAndEnabled ? clock.Scale : 1f;
+    // The world keeps this body still: it is one of too many that are far from every player, and has no floor (PNGridFloorKeeper). Set by the world, never by a skill.
+    public bool WaitsForFloor { get; set; }
+#if UNITY_5_3_OR_NEWER
+    // However a body is put somewhere (a teleport, a relocation), the floor there is built first.
+    protected override Vector2 PlanarPosition
+    {
+        get => base.PlanarPosition;
+        set { if (body != null) PNWorldFloor.Around(gameObject.scene, new Vector3(value.x, body.position.y, value.y)); base.PlanarPosition = value; }
+    }
+#endif
+    protected override float ResolveTimeScale() => loadContext?.CanUse==true&&!loadContext.CanExecute||WaitsForFloor?0:IsPredictedOwner ? NetworkScale : clock != null && clock.isActiveAndEnabled ? clock.Scale : 1f;
     protected override float ResolveMoveSpeed() => IsPredictedOwner ? NetworkMoveSpeed : base.ResolveMoveSpeed();
     protected override float ResolveJumpSpeed() => (IsPredictedOwner ? NetworkJumpSpeed : base.ResolveJumpSpeed()) * MovementTimeScale;
 

@@ -167,6 +167,7 @@ public sealed class PNEntityFactory : IPNWorldEntityFactory
         var role=Role(request);var spawn=IsPlayer(role)?Spawn(request):null;var root=loader.gameObject;
         if(spawn!=null&&request.SceneKey!=spawn.SceneKey)throw new InvalidOperationException("Player factory content/scene mismatch.");
         SceneManager.MoveGameObjectToScene(root,worlds.Get(request.World).PhysicsScene);
+        if(session.HasAuthority||session.LocalOwnerId==request.Owner&&IsPlayer(role))PNWorldFloor.Around(request.World.PhysicsOwner,request.Position);   // what a client only shows needs no floor
         root.transform.position=request.Position;
         Recipe(role).Configure(loader,request,spawn);
         var body=PNBodySettings.Parse(session.Registry.Characters.Get(EveId.Parse(request.Character)).Data);

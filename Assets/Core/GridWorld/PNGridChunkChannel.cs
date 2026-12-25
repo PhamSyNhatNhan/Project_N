@@ -259,6 +259,14 @@ public sealed class PNGridChunkInbox
     public long DeltasApplied { get; private set; }
     public long ResyncsRequested { get; private set; }
 
+    // The middle of the chunks that arrived so far, in chunks (WN4): a client learns from the first set where its player is. False before any did.
+    public bool TryMiddle(out float x, out float z)
+    {
+        x = z = 0; if (holding == null || Shape == null) return false; int wide = Shape.Width / PNGridWorldLimits.ChunkCells, n = 0; double sx = 0, sz = 0;
+        for (int i = 0; i < holding.Length; i++) if (holding[i] >= 0) { sx += i % wide + .5; sz += i / wide + .5; n++; }
+        if (n == 0) return false; x = (float)(sx / n); z = (float)(sz / n); return true;
+    }
+
     public void Declare(string descriptor, ulong subscription)
     {
         if (string.IsNullOrEmpty(descriptor) || descriptor.Length > PNGridChunkLimits.DescriptorBytes) throw new FormatException("A grid descriptor is 1 to " + PNGridChunkLimits.DescriptorBytes + " characters.");

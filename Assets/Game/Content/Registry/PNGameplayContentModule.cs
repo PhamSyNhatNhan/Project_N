@@ -290,15 +290,15 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(worldId+"/v1/"+gridDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(gridDescriptor),
                 new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature,PNCarryIds.Feature,PNHeldItemIds.SandboxControls,PNToolIds.Feature,PNRunFeatures.SkillSync})));
         }
-        // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>`, so ordinary content and the RulesVersion stay as they are.
-        if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)))
+        // Check-only world (Docs/SandboxPlan.md "Đóng nền chung"): 1024 x 1024 cells of noise, registered only when the Player is started with `--pn-grid-large=<folder>` or `--pn-floor-coop=<folder>`, so ordinary content and the RulesVersion stay as they are.
+        if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-grid-large=",StringComparison.Ordinal)||a.StartsWith("--pn-floor-coop=",StringComparison.Ordinal)))
         {
             const string largeMap="check:large_noise";
             hub.GridMaps().Register(PNGridMapDefinition.Generate(hub,largeMap,JArray.Parse("[{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5}]")));
             var largeDescriptor=new PNGridWorldDescriptor(1024,1024,.5f,largeMap,7);
             var largeId=EveId.Parse("project_n:check_large_grid");
             worlds.Register(new PNWorldDefinition(largeId,PNWorldDefinition.HashContent("project_n:check_large_grid/v1"),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(largeDescriptor),
-                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature})));
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-floor-coop=",StringComparison.Ordinal))?new[]{PNGridIds.GridWorldFeature,PNRunFeatures.SkillSync}:new[]{PNGridIds.GridWorldFeature})));   // the floor check throws the players about, which travels with the skill sync
         }
         // Gives items, opens chests and sends stacks for the checks (PNContainerService.RunTest).
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));

@@ -83,6 +83,7 @@ public sealed class PNBodyMotion : IDisposable
         overflow = false;
         var bounds = capsule.bounds;
         float radius = PNAgentGeometry.FootprintRadius(capsule) * .95f;
+        PNWorldFloor.Along(scene, bounds.center, bounds.center + direction * distance, radius + .5f);   // a large world has its walls and its floor only where somebody is: ask before looking
         float half = Mathf.Max(0, bounds.extents.y - radius - skin);
         int count = PNAgentPhysicsQuery.CapsuleCast(scene.GetPhysicsScene(), bounds.center + Vector3.up * half, bounds.center - Vector3.up * half,
             radius, direction, ref hits, distance + .03f, ~0);

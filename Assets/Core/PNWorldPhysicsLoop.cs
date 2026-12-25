@@ -29,7 +29,9 @@ public sealed class PNWorldPhysicsLoop : MonoBehaviour
                 // Hold also covers bodies without an enabled PNMove. Snapshot around
                 // this step preserves each existing owner (including P4's own hold).
                 if(world.CanExecute)
-                foreach(var loader in Session.Entities.Snapshot(world))
+                {
+                var members=Session.Entities.Snapshot(world);PNWorldFloor.Find(world.PhysicsOwner)?.BeforeStep(members,Time.fixedDeltaTime);
+                foreach(var loader in members)
                 {
                     var identity=loader.LoadContext.Identity;if(!identity.IsGameplayHeld)continue;
                     foreach(var body in loader.GetComponentsInChildren<Rigidbody>())
@@ -38,6 +40,7 @@ public sealed class PNWorldPhysicsLoop : MonoBehaviour
                         heldBodies.Add(new HeldBody{Body=body,Constraints=body.constraints,Velocity=body.linearVelocity,Angular=body.angularVelocity,Gravity=body.useGravity});
                         body.constraints=RigidbodyConstraints.FreezeAll;body.useGravity=false;body.linearVelocity=body.angularVelocity=Vector3.zero;
                     }
+                }
                 }
                 world.SimulatePhysics(boundary,Time.fixedDeltaTime);
             }

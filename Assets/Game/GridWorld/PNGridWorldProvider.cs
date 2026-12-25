@@ -13,6 +13,7 @@ using UnityEngine;
 // VI: Provider của world lưới: dựng ô từ descriptor, tạo các đối tượng mảnh, đưa ô và nguồn điều hướng cho build context, thêm một slot `main`. Portable: descriptor là thứ một bản lưu sẽ giữ.
 public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProvider
 {
+    public static int WholeWorldChunks = PNFloorHolds.WholeWorldChunks;   // a check sets it to measure a large world built whole against one built around its players
     private readonly PNGridWorldDescriptor defaultDescriptor;
     private PNGridWorldDescriptor used;
 
@@ -108,8 +109,10 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), 0, 0, definitions.Select(x => (byte)terrainTags[x.Terrain]).ToArray(), terrainTags));
         }
 
-        var build = host.BuildAll(16);
-        while (build.MoveNext()) yield return null;
+        // A small world is built whole. A larger one gets floor and pictures only around its players (PNGridFloorKeeper, WN4); what the first of them needs is built below, once the cells and the things on them are there.
+        var focus = GroundFocus(data, meta);
+        var keeper = data.ChunkCount > WholeWorldChunks ? PNGridFloorKeeper.Create(context.World, host, focus) : null;
+        if (keeper == null) { var build = host.BuildAll(16); while (build.MoveNext()) yield return null; }
         // PL4: the pictures of every placeable look of the session (PNPlaceableLooks), under the loading cover (shared by every grid world of the session; nothing is sent).
         while (!PNPlaceableLooks.Prepare(context.World.Session.Registry, 8)) yield return null;
         // PL4c: the 3D models of every model look of the session (glTF from packs, Unity bundles of the session), the same way.
@@ -153,6 +156,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             var receiver = PNGridChunkReceiver.Create(host.gameObject, context.World, data, inbox);
             context.Own(() => PNGridChunkInboxes.Remove(context.World.Session, context.World.InstanceId));
             while (!inbox.Ready) { receiver.Pump(); yield return null; }
+            if (keeper != null && inbox.TryMiddle(out float middleX, out float middleZ)) { focus = new Vector3(middleX, 0, middleZ) * (PNGridWorldLimits.ChunkCells * data.CellSize); keeper.LookAt(focus); }
             while (host.RebuildDirty(8) > 0) yield return null;
         }
         else
@@ -196,6 +200,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             carry.Enable(context.World);
             var carryWorld = context.World; context.Own(() => carry.Disable(carryWorld));
         }
+        if (keeper != null) while (!keeper.Work(8)) yield return null;
         // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")
@@ -209,7 +214,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             float warmWait = Time.realtimeSinceStartup - warmStart;
             var view = PNGroundView.Create(host, PNGroundLooks.Get, density, meta?.SurfaceWeights);
             float bakeStart = Time.realtimeSinceStartup;
-            var prepare = view.Prepare(GroundFocus(data, meta));
+            var prepare = view.Prepare(focus);
             while (prepare.MoveNext()) yield return null;
             Debug.Log("Ground bake " + descriptor.Map + ": " + view.Bakes + " of " + data.ChunkCount + " chunks under the cover in " + ((Time.realtimeSinceStartup - bakeStart) * 1000).ToString("F0") + " ms (CPU submit max " +
                 view.MaxBakeMs.ToString("F1") + " ms), " + view.PixelsPerMetre + " px/m, " + view.Resident + " pictures " + (view.Resident * view.BytesPerChunk >> 20) +  " MB; looks " + PNGroundLooks.Count + " in " + PNGroundLooks.LoadMilliseconds.ToString("F0") + " ms; waited " + (warmWait * 1000).ToString("F0") + " ms for the shader warm-up (done=" + PNShaderWarmup.IsDone + ")");

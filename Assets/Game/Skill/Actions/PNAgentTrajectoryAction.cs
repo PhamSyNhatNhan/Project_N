@@ -124,7 +124,7 @@ public class PNAgentTrajectoryAction : PNSkillAction, IPNSkillMotionAction, IPNS
         motor = new PNBodyMotion(move, settings.Permission, settings.ActorCollision, settings.Kind == PNTrajectoryKind.Hop, cancelOwner);
         for (int i = 0; i <= 16; i++)
         {
-            var point = Sample(i / 16f); point.y = origin.y;
+            var point = Sample(i / 16f); point.y = origin.y; PNWorldFloor.Along(value.Skill.gameObject.scene, point, point, 1);
             if (!value.Skill.gameObject.scene.GetPhysicsScene().Raycast(point + Vector3.up * .3f, Vector3.down, out RaycastHit ground, .5f, 1 << 13, QueryTriggerInteraction.Ignore))
             { Outcome = PNMotionOutcome.InvalidLanding; break; }
         }

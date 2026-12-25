@@ -289,6 +289,7 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
         {
             using (EveHotPathMetrics.Measure("projectile.env-cast"))
             {
+                PNWorldFloor.Along(World.PhysicsOwner, from, to, HalfExtents.magnitude);   // far from every player a large world has no walls until somebody asks
                 PNProjectileGeometry.Frame(heading, out right, out up, out forward); framed = true;
                 if (physics.BoxCast(from, HalfExtents, segment / length, out var hit, Quaternion.LookRotation(forward, up), length, environment, QueryTriggerInteraction.Ignore))
                 { contacts.HasEnvironment = true; contacts.Environment = new PNProjectileContact(null, hit.point, hit.normal, Mathf.Clamp01(hit.distance / length)); }

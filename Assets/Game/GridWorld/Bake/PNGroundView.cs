@@ -103,7 +103,7 @@ public sealed class PNGroundView : MonoBehaviour
         view.BuildBaker(pixelsPerMetre);
         view.MemoryBudget = PNSettingsService.PictureBudget.GroundBytes;
         view.block = new MaterialPropertyBlock();
-        live.Add(view);
+        live.Add(view); host.PictureShown += view.Show;
         return view;
     }
 
@@ -220,7 +220,7 @@ public sealed class PNGroundView : MonoBehaviour
     }
 
     // Where the view camera's forward ray meets the floor (y = 0 plane); the camera position when it looks up or sideways.
-    private static Vector3 Focus(Camera camera)
+    public static Vector3 Focus(Camera camera)
     {
         var t = camera.transform; var forward = t.forward;
         if (forward.y < -.05f) { float d = -t.position.y / forward.y; if (d > 0 && d < 500) return t.position + forward * d; }
@@ -336,12 +336,17 @@ public sealed class PNGroundView : MonoBehaviour
         if (work.Due == 0)
         {
             var picture = work.Making; picture.GenerateMips(); cost += (long)PicturePixels * PicturePixels / 4; works.Remove(index); if (work.Later != 0) works[index] = new Work { Due = work.Later, Since = frame }; resident[index] = picture; if (shown != null) Spare(shown);
-            var renderer = Host.ChunkRenderer(index);
-            if (renderer != null) { renderer.GetPropertyBlock(block); block.SetTexture(BakedId, picture); block.SetFloat(BakedOnId, 1); block.SetVector(BakedPartId, new Vector4((float)ChunkPixels / PicturePixels, (float)PictureBorder / PicturePixels, 0, 0)); renderer.SetPropertyBlock(block); }
-            Bakes++;
+            Show(index); Bakes++;
         }
         double took = clock.Elapsed.TotalMilliseconds; work.Milliseconds += took; TotalBakeMs += took; if (work.Due == 0) { LastBakeMs = work.Milliseconds; if (LastBakeMs > MaxBakeMs) MaxBakeMs = LastBakeMs; }
         return cost;
+    }
+
+    // Hands a chunk's picture to its renderer: when it is finished, and when a chunk of a large world is drawn again while its picture is still in memory (PNGridWorldHost.PictureShown).
+    private void Show(int index)
+    {
+        var renderer = Host.ChunkRenderer(index); if (renderer == null || !resident.TryGetValue(index, out var picture)) return;
+        renderer.GetPropertyBlock(block); block.SetTexture(BakedId, picture); block.SetFloat(BakedOnId, 1); block.SetVector(BakedPartId, new Vector4((float)ChunkPixels / PicturePixels, (float)PictureBorder / PicturePixels, 0, 0)); renderer.SetPropertyBlock(block);
     }
 
     // Draws a chunk's whole picture at once (tools).
@@ -406,7 +411,7 @@ public sealed class PNGroundView : MonoBehaviour
     public void Dispose()
     {
         if (disposed) return; disposed = true;
-        live.Remove(this);
+        live.Remove(this); if (Host != null) Host.PictureShown -= Show;
         DropTextures();
         baker?.Dispose(); baker = null;
     }

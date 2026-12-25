@@ -154,6 +154,9 @@ public partial class PNMove
     }
     private void ApplyPose(MovementState state)
     {
+#if UNITY_5_3_OR_NEWER
+        if(NetworkRole!=PNMoveNetworkRole.Observer)PNWorldFloor.Around(gameObject.scene,Unity(state.Position));   // a body that moves by physics here; an observer's is only shown
+#endif
         body.position=Unity(state.Position); transform.position=body.position; RestoreFacing(state.Facing);
         RefreshFacingVisual();
         RestoreLocomotionView(state.Grounded,state.VerticalView,false);
