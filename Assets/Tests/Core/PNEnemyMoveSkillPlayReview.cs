@@ -482,13 +482,13 @@ public sealed partial class PNEnemyMoveSkillPlayReview : MonoBehaviour
         { actor.GetComponent<EveEntityLoader>()?.Unload(); actor.GetComponent<EveEntityIdentity>()?.ResetIdentity(); Destroy(actor); }
         actors.Clear(); reviewRuntime.EndSession();
         yield return Until(() => { EveRegistrySession.PumpCleanup(); return EveRegistrySession.State == EveSessionState.Stopped; }, 10, "E5 authoritative play stops and drains all world resources");
-        Check(oldNavigation.GraphCount == 0 && oldNavigation.PendingRequests == 0 && global::AstarPath.active == null, "E5 no graph/request/singleton survives play stop");
+        Check(oldNavigation.GraphCount == 0 && oldNavigation.PendingRequests == 0, "E5 no world, request or search survives play stop");
         reviewRuntime.BeginSession(EveSessionRole.Client); session = EveRegistrySession.Context;
         scheduler = new EveEntityPreparationScheduler(session, PNGameBootstrap.Config.Preparation); worlds = new PNWorldRuntime(session, scheduler); GetComponent<PNWorldPhysicsLoop>().Bind(session);
         var replicaWorld = worlds.CreateReplica(EveId.Parse("project_n:enemy_review_a"), Guid.NewGuid(), 1, 1, false);
-        yield return Until(() => replicaWorld.CanExecute, 8, "E5 client replica world loads its content without creating Astar");
+        yield return Until(() => replicaWorld.CanExecute, 8, "E5 client replica world loads its content without navigation");
         var clientEnemy = Enemy(replicaWorld, new Vector3(-4, .02f, 0)); yield return new WaitForSeconds(.2f);
-        Check(clientEnemy.ActiveBehaviorId == null && clientEnemy.CastCount == 0 && global::AstarPath.active == null, "E5 client actor does not tick AI, execute damage or create navigation worker");
+        Check(clientEnemy.ActiveBehaviorId == null && clientEnemy.CastCount == 0, "E5 client actor does not tick AI, execute damage or create navigation worker");
         Reject(() => clientEnemy.GetComponent<PNEnemyMove>().GoTo(Vector3.zero, 0), "E5 client cannot request authoritative navigation");
         clientEnemy.GetComponent<EveEntityLoader>().Unload(); clientEnemy.GetComponent<EveEntityIdentity>().ResetIdentity(); Destroy(clientEnemy.gameObject); actors.Clear(); reviewRuntime.EndSession();
         yield return Until(() => { EveRegistrySession.PumpCleanup(); return EveRegistrySession.State == EveSessionState.Stopped; }, 10, "E5 client fixture stops cleanly (authority gate only, no network claim)");

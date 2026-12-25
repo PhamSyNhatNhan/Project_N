@@ -11,7 +11,7 @@ using UnityEngine;
 // Fixture for Docs/SandboxPlan.md step G3 (Play Mode in the main Editor from an EMPTY scene, nothing saved): placing and breaking things in a grid world, with a real enemy body on the grid navigation.
 //   small pass (`Begin(dir)`): the maze test world; the place/break rules, the markers, a wall placed in front of a walking enemy (it goes around), the same wall broken while it walks (the way is straight again),
 //   a ground painted unwalkable, the sync path (the command is dropped without a player), timings of 1, 16 and 256 placements, and cleanup.
-//   large pass (`Begin(dir, large: true)`): a navigation-only 2048 x 2048 world (no chunk objects: 4096 of them would measure the mesh host, not the graph) to time the graph update of one placement and of 256.
+//   large pass (`Begin(dir, large: true)`): a navigation-only 2048 x 2048 world (no chunk objects: 4096 of them would measure the mesh host, not the navigation) to time what one placement and 256 cost the navigation.
 // Read `results.txt`.
 public sealed class PNGridEditReviewRuntime : EveRuntime
 {
@@ -211,7 +211,7 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
     private double PumpAndFlush()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         return clock.Elapsed.TotalMilliseconds;
     }
 
@@ -589,14 +589,14 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         long memoryBefore = GC.GetTotalMemory(true);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         yield return CreateWorld(PNGridEditReviewWorlds.Big, 300);
-        Note("2048 x 2048 world ready after " + clock.ElapsedMilliseconds + " ms (data, one GridGraph scan and connections)");
+        Note("2048 x 2048 world ready after " + clock.ElapsedMilliseconds + " ms (its data and the first cells of the navigation)");
         Note("managed memory +" + ((GC.GetTotalMemory(false) - memoryBefore) / (1024 * 1024)) + " MB; Unity allocated " + (UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024)) + " MB");
         var build = worlds.Get(world); var data = build.GridWorld; var lease = PNWorldNavigation.Find(world);
         Check(data.Width == 2048 && data.Depth == 2048 && lease != null && lease.Source != null, "the 2048 x 2048 world has its cells and a grid lease");
         var editor = new PNGridEditor(data); var placements = new PNGridPlacements(data, editor, i => true);
         var wall = Def(PNPlaceableIds.Vanish);
         var regions = new List<PNGridRegion>();
-        // one placement at nine spots: the cell side (place + edit + clearance) and the graph side (lease update + A* work item) are timed apart; the plan's limit is for the navigation side
+        // one placement at nine spots: the cell side (place + edit + clearance) and the navigation side (the lease drops the tables of those cells; the next search reads them again) are timed apart; the plan's limit is for the navigation side
         var cellSamples = new List<double>(); var graphSamples = new List<double>();
         for (int i = 0; i < 12; i++)
         {
@@ -604,19 +604,19 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
             placements.TryPlace(wall, 400 + i * 40, 900, 0, out _, out _);
             regions.Clear(); editor.Tick(512, regions);
             double cells = watch.Elapsed.TotalMilliseconds; watch.Restart();
-            lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges();
+            lease.ApplyGridChanges(regions);
             double graph = watch.Elapsed.TotalMilliseconds;
             if (i >= 3) { cellSamples.Add(cells); graphSamples.Add(graph); }   // the first three warm up the code paths
         }
         cellSamples.Sort(); graphSamples.Sort(); double cellMedian = cellSamples[cellSamples.Count / 2], graphMedian = graphSamples[graphSamples.Count / 2];
         Note("one placement, cell side (ms): " + string.Join(" ", cellSamples.Select(x => x.ToString("F2"))));
-        Note("one placement, graph side (ms): " + string.Join(" ", graphSamples.Select(x => x.ToString("F2"))));
-        Check(graphMedian < 4.0, "the navigation side of placing one thing is under 4 ms on a 2048 x 2048 world, a constant cost of the A* update not of the size (the plan asked for 1 ms: see the note) (median " + graphMedian.ToString("F2") + " ms; cell side median " + cellMedian.ToString("F2") + " ms)");
+        Note("one placement, navigation side (ms): " + string.Join(" ", graphSamples.Select(x => x.ToString("F3"))));
+        Check(graphMedian < 1.0, "the navigation side of placing one thing is under 1 ms on a 2048 x 2048 world (median " + graphMedian.ToString("F3") + " ms; cell side median " + cellMedian.ToString("F2") + " ms)");
         var removeSamples = new List<double>();
         foreach (var piece in placements.All.ToArray())
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            placements.Remove(piece.Id); regions.Clear(); editor.Tick(512, regions); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges();
+            placements.Remove(piece.Id); regions.Clear(); editor.Tick(512, regions); lease.ApplyGridChanges(regions);
             removeSamples.Add(watch.Elapsed.TotalMilliseconds);
         }
         removeSamples.Sort();
@@ -630,15 +630,15 @@ public sealed class PNGridEditPlayReview : MonoBehaviour
         for (int at = 0; at < regions.Count; at += sliceCount)
         {
             var slice = regions.GetRange(at, Math.Min(sliceCount, regions.Count - at)); var watch = System.Diagnostics.Stopwatch.StartNew();
-            lease.ApplyGridChanges(slice); PNWorldNavigation.ForSession(session).FlushChanges(); sliceTimes.Add(watch.Elapsed.TotalMilliseconds);
+            lease.ApplyGridChanges(slice); sliceTimes.Add(watch.Elapsed.TotalMilliseconds);
         }
         Note($"256 spread placements: submit {submit:F2} ms, cells + clearance {ticked - submit:F2} ms, graph in {sliceTimes.Count} frames of {sliceCount} regions: max {sliceTimes.Max():F2} ms, total {sliceTimes.Sum():F2} ms; {regions.Count} regions, {taken} cells in one tick, {editor.QueuedCells} left");
         Check(placed == 256 && taken == 256 && editor.QueuedCells == 0 && regions.Count == 256, "256 spread things are 256 cells in one tick and 256 small regions");
-        Check(sliceTimes.Max() < 8.0, "the graph side of that burst never costs a frame more than 8 ms when sliced (max " + sliceTimes.Max().ToString("F2") + " ms)");
+        Check(sliceTimes.Max() < 1.0, "the navigation side of that burst never costs a frame more than 1 ms when sliced (max " + sliceTimes.Max().ToString("F2") + " ms)");
         Check(!lease.TryProject(new Vector3(50.25f, 0, 50.25f), .1f, out _) && lease.TryProject(new Vector3(51.75f, 0, 51.75f), .1f, out _), "the graph follows them");        // 256 clustered things (a 16 x 16 block of cells): one region
         placed = 0; batchWatch.Restart();
         for (int i = 0; i < 256; i++) if (placements.TryPlace(wall, 1530 + i % 16, 1530 + i / 16, 0, out _, out _)) placed++;
-        regions.Clear(); taken = editor.Tick(512, regions); lease.ApplyGridChanges(regions); PNWorldNavigation.ForSession(session).FlushChanges(); double total = batchWatch.Elapsed.TotalMilliseconds;
+        regions.Clear(); taken = editor.Tick(512, regions); lease.ApplyGridChanges(regions); double total = batchWatch.Elapsed.TotalMilliseconds;
         Note($"256 clustered placements: {total:F2} ms, {regions.Count} region(s)");
         Check(placed == 256 && regions.Count == 1 && taken == 256 && !lease.TryProject(new Vector3(769.25f, 0, 769.25f), .1f, out _) && lease.TryProject(new Vector3(763.25f, 0, 769.25f), .1f, out _), "256 clustered things are one region");
         // a route across the world still works with all of it in place

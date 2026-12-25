@@ -69,8 +69,8 @@ public static class PNGridPathPlan
 }
 
 // EN: The path search of a grid world, from cell tables alone: nearest free cells for both ends, A-star over the eight neighbours (no diagonal past a blocked corner), then the cell chain pulled straight as far as the
-//     whole width of the body has a clear way, and the corners moved off the walls beside them. A chain of cell middles is always clear for a body that fits a cell, so a route never needs repairing afterwards (the package's
-//     routes hug the wall corners and go through PNGridPathRefiner; in dense fields that gave up half way). A body wider than a cell is searched on blocks of cells, so it takes every door it fits. Pure and deterministic: the same tables and the same question give the same route. One instance is used by one thread at a time and keeps its buffers.
+//     whole width of the body has a clear way, and the corners moved off the walls beside them. A chain of cell middles is always clear for a body that fits a cell, so a route never needs repairing afterwards.
+//     A body wider than a cell is searched on blocks of cells, so it takes every door it fits. Pure and deterministic: the same tables and the same question give the same route. One instance is used by one thread at a time and keeps its buffers.
 // VI: Bộ tìm đường của world lưới, chỉ đọc bảng ô: tìm ô trống gần nhất cho hai đầu, tìm theo tám hướng (không cắt góc tường), rồi kéo thẳng ở những đoạn cả bề rộng thân đi lọt và đẩy góc ra xa tường. Thân to hơn một ô thì tìm trên khối nhiều ô. Cùng bảng, cùng câu hỏi thì cùng đường.
 public sealed class PNGridPathSearch
 {

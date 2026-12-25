@@ -13,7 +13,6 @@ public class PNEnemyMove : PNMove
 {
 #if UNITY_5_3_OR_NEWER
     [SerializeField] private PNNavigationSettings navigation = new PNNavigationSettings();
-    private Pathfinding.Seeker seeker;
     private IPNLocomotionSource locomotion;
     private int seenLocomotion;
     private Guid generation;
@@ -69,14 +68,6 @@ public class PNEnemyMove : PNMove
         navigation.Validate(); generation = Guid.NewGuid(); base.Load(context); base.CanJump = false;
         locomotion = GetComponent<IPNLocomotionSource>(); seenLocomotion = locomotion != null ? locomotion.LocomotionRevision : 0;
         PoseRelocated += Teleported;
-    }
-    // The two components the package's search needs on the body; only a world that uses it asks for them (goes with the package, WN3).
-    internal Pathfinding.Seeker PackageSeeker()
-    {
-        if (seeker != null) return seeker;
-        seeker = GetComponent<Pathfinding.Seeker>(); if (seeker == null) seeker = gameObject.AddComponent<Pathfinding.Seeker>();
-        if (GetComponent<Pathfinding.FunnelModifier>() == null) gameObject.AddComponent<Pathfinding.FunnelModifier>();
-        return seeker;
     }
     public PNEnemyNavigationRequest GoTo(Vector3 goal, float stopDistance, Func<bool> ownerIsCurrent = null)
         => GoToCore(goal, stopDistance, null, ownerIsCurrent);

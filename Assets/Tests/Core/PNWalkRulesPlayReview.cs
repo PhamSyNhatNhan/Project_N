@@ -114,7 +114,7 @@ public sealed class PNWalkRulesPlayReview : MonoBehaviour
     { foreach (var batch in PNGridEditBatch.SolidRegionBatches(new PNGridRegion(x0, z0, x1, z1), value)) controller.Editor.Submit(batch); Flush(); }
     private void Ground(int x0, int z0, int x1, int z1, int index)
     { var batch = new PNGridEditBatch(); for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) batch.AddGround(x, z, index); if (!controller.Editor.Submit(batch).Accepted) Check(false, "the ground is painted"); Flush(); }
-    private void Flush() { for (int i = 0; i < 60; i++) { controller.Pump(); if (controller.Editor.QueuedCells == 0) break; } PNWorldNavigation.ForSession(session).FlushChanges(); Physics.SyncTransforms(); }
+    private void Flush() { for (int i = 0; i < 60; i++) { controller.Pump(); if (controller.Editor.QueuedCells == 0) break; } Physics.SyncTransforms(); }
 
     private IEnumerator Run()
     {

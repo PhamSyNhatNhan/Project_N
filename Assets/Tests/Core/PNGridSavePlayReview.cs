@@ -217,7 +217,7 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
         var wall = Def(PNPlaceableIds.Vanish); var marker = Def(PNPlaceableIds.Marker);
         var first = Put(controller, wall, 12, 12); var second = Put(controller, wall, 20, 14, 1); var third = Put(controller, marker, 30, 20);
         Check(first != null && second != null && third != null, "three things are placed");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         controller.Placements.Damage(first.Id, PNGridCommands.HitDamage);
         Check(controller.Placements.Get(first.Id) != null && first.Health < wall.Settings.Health, "one of them is damaged but stands");
         long fingerprint = Fingerprint(data); int placed = controller.Placements.Count; int firstHealth = first.Health;
@@ -241,9 +241,9 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
         yield return WaitSaved(service, 30, "the second save finishes");
         Check(service.Saves == 2 && service.LastRevision > firstRevision, "the second save is a newer revision");
         Check(controller.Placements.Remove(third.Id), "a third thing is removed");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         Check(Put(controller, wall, 40, 30) != null, "a wall is put on another cell");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         Check(service.SaveNow(), "a save starts after the edit");
         yield return WaitSaved(service, 30, "the third save finishes");
         Check(service.LastChunksCopied > 0 && service.LastChunksCopied < data.ChunkCount, "a small edit copies only the chunks that changed (" + service.LastChunksCopied + " of " + data.ChunkCount + ")");
@@ -252,7 +252,7 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
         // ---- autosave ----
         service.Interval = .4f;
         Check(Put(controller, wall, 50, 40) != null, "one more wall is placed");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         int savesBefore = service.Saves;
         yield return Until(() => service.Saves > savesBefore, 10, "the autosave writes the change without being asked");
         yield return WaitSaved(service, 10, "the autosave is done");
@@ -275,7 +275,7 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
         // a new edit in the restored world writes only what changed since the restore
         var wall2 = Def(PNPlaceableIds.Vanish);
         Check(Put(controller2, wall2, 60, 50) != null, "an edit in the restored world");
-        controller2.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller2.Pump();
         service2.Configure(store, "review-restored");
         Check(service2.IsDirty(), "the restored world is dirty once edited, and unconfigured so far");
         Check(service2.SaveNow(), "the restored world saves under its own key");
@@ -303,7 +303,7 @@ public sealed class PNGridSavePlayReview : MonoBehaviour
 
         // ---- a final save when the world goes away ----
         Check(Put(controller, wall, 70, 40) != null, "a last wall is placed");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         long beforeUnload = service.LastRevision; Check(service.IsDirty(), "an edit is waiting");
         foreach (var left in actors.ToArray())
         {

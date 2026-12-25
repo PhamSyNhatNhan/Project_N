@@ -83,7 +83,7 @@ public static class PNTerrainLayers
         return result;
     }
 
-    // Navigation tag of every terrain (G12b): land is tag 0 and the other terrains follow in the same id order as their barrier layers, so every machine tags the same. The tags of a world fit in an A* tag (0..31).
+    // Navigation tag of every terrain (G12b): land is tag 0 and the other terrains follow in the same id order as their barrier layers, so every machine tags the same. The tags of a world fit in a mask of 32 bits (0..31).
     public static Dictionary<EveId, int> Tags(IEnumerable<EveId> terrains)
     {
         var result = new Dictionary<EveId, int> { [PNTerrainIds.Land] = 0 };

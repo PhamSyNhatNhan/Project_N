@@ -27,7 +27,7 @@ internal static class PNGridWay
             for (int x = first; x <= last; x++)
             {
                 if (!cells.Blocks(x, z)) continue;
-                float d = PNGridPathRefiner.SegmentRect(a, b, new PNGridPathRefiner.Rect { X0 = x, Z0 = z, X1 = x + 1, Z1 = z + 1 }, out _, out _, out float t);
+                float d = PNGridGeometry.SegmentRect(a, b, new PNGridGeometry.Rect { X0 = x, Z0 = z, X1 = x + 1, Z1 = z + 1 }, out _, out _, out float t);
                 if (d < radius - 1e-3f && t > 1e-4f && t < 1 - 1e-4f) return false;
             }
         }

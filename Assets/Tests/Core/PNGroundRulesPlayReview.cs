@@ -198,7 +198,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         Check(controller.Editor.Submit(stacks).Accepted, "the river and the lake's stone are accepted by the gateway");
         controller.Pump(); controller.Pump();
         Check(controller.Editor.Submit(shapes).Accepted, "the four 2 x 2 arcs of the lake are accepted");
-        controller.Pump(); controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump(); controller.Pump();
         yield return Until(() => host.PendingChunks == 0 && controller.Editor.QueuedCells == 0, 5, "the edited chunks are rebuilt");
         Check(controller.Editor.RejectedEdits == 0, "no edit was rejected");
         Note("barriers: " + host.BarrierBoxCount + " boxes, " + host.BarrierPrismCount + " slanted prisms over 4 chunks; building them took " + (host.BarrierMilliseconds - barrierBefore).ToString("F2") + " ms in the rebuild");
@@ -299,7 +299,6 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
             traversal.Pop(handle); yield return Until(() => traversal.Falls > 0, 2, "when its flight ends it is put back"); yield return Settle(5); back = rigidbody.position;
             Check(traversal.Falls == 1 && Dry(back), "on land beside the lake, not into the wall: (" + back.x.ToString("F2") + ", " + back.z.ToString("F2") + ")");
             controller.Editor.Submit(new PNGridEditBatch().AddSolid(sx, sz, false)); controller.Pump(); controller.Pump(); Check(!data.IsSolid(sx, sz), "the wall is gone again"); Kill(body);
-            PNWorldNavigation.ForSession(session).FlushChanges();
         }
 
         // ---- the edge of the world (Docs/ToolWorkPlan.md TW0): this map is land up to its rim ----
@@ -476,7 +475,7 @@ public sealed class PNGroundRulesPlayReview : MonoBehaviour
         return root;
     }
 
-    // A real enemy (production stat, Move, Seeker and its base-content character) goes to a goal; it must arrive and never stand on a stone point. `longer` > 0: the route must be at least that long (a detour).
+    // A real enemy (production stat, Move and its base-content character) goes to a goal; it must arrive and never stand on a stone point. `longer` > 0: the route must be at least that long (a detour).
     private IEnumerator Walk(Vector3 from, Vector3 to, string name, float longer)
     {
         var root = Enemy(from, out var move, out var traversal, out var loader);

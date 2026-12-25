@@ -8,7 +8,7 @@ using EveEngine;
 using UnityEngine;
 
 // Fixture for Docs/SandboxPlan.md steps G1 and G2 (Play Mode in the main Editor, no scene file touched, nothing saved): the production content with the grid test world `project_n:sandbox_test_maze`, real enemies
-// (Sentinel, Starkeeper, Starweaver through the production role, factory, scheduler, Move and Seeker) walking twelve routes on the grid navigation, plus the chunk objects and their cleanup.
+// (Sentinel, Starkeeper, Starweaver through the production role, factory, scheduler, Move and path search) walking twelve routes on the grid navigation, plus the chunk objects and their cleanup.
 // Start it with `PNGridNavPlayReview.Begin(outputDirectory)` while the Editor is in Play Mode; read `results.txt`. The routes are the twelve of the navigation experiments (Docs/Sandbox.md 5b point 10).
 public sealed class PNGridReviewRuntime : EveRuntime
 {
@@ -257,7 +257,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
                 lines.Add($"  STALLED at ({at.x:F2},{at.z:F2}) corner {lastCorner} of route " + (lastRoute == null ? "none" : string.Join(" ", lastRoute.Select(v => "(" + v.x.ToString("F2") + "," + v.z.ToString("F2") + ")"))));
                 lines.Add("  trail every second: " + string.Join(" ", trail.Select(v => "(" + v.x.ToString("F1") + "," + v.z.ToString("F1") + ")")));
                 if (lastRoute != null && lastCorner < lastRoute.Length)
-                    lines.Add($"  clearance of the body to a blocked cell {PNGridPathRefiner.Clearance(new PNGridPoint(at.x, at.z), nav, 1f):F3} m; the next corner ({lastRoute[lastCorner].x:F2},{lastRoute[lastCorner].z:F2}) has {PNGridPathRefiner.Clearance(new PNGridPoint(lastRoute[lastCorner].x, lastRoute[lastCorner].z), nav, 1f):F3} m");
+                    lines.Add($"  clearance of the body to a blocked cell {PNGridGeometry.Clearance(new PNGridPoint(at.x, at.z), nav, 1f):F3} m; the next corner ({lastRoute[lastCorner].x:F2},{lastRoute[lastCorner].z:F2}) has {PNGridGeometry.Clearance(new PNGridPoint(lastRoute[lastCorner].x, lastRoute[lastCorner].z), nav, 1f):F3} m");
             }
             lines.Add($"ROUTE {character} q{i + 1} {route.name,-32} {(ok ? "ARRIVED" : navigation.Status.ToString().ToUpperInvariant() + " " + navigation.EndReason),-22} took {took,6:F1} s (limit {limit:F0}), attempts {navigation.PathAttempts}, {distance:F2} m from the goal {navigation.Diagnostic}");
             if (move.NavigationRequest != null) move.CancelNavigation(move.NavigationRequest);
@@ -285,7 +285,7 @@ public sealed class PNGridNavPlayReview : MonoBehaviour
         for (int x = 0; x <= 20; x++) batch.AddGround(x, 28, rock);   // a band of rock across the open field (z 14 m, x 0..10.5 m)
         for (int x = 15; x <= 17; x++) for (int z = 53; z <= 55; z++) batch.AddGround(x, z, rock);   // a block of rock around the goal (8, 27) = cell (16, 54)
         Check(controller.Editor.Submit(batch).Accepted, "painting rock over the field and the goal is accepted");
-        controller.Pump(); PNWorldNavigation.ForSession(session).FlushChanges();
+        controller.Pump();
         Check(lease.GridUpdates > updates && !lease.TryProject(new Vector3(8.25f, 0, 27.25f), .1f, out _) && lease.TryProject(new Vector3(8.25f, 0, 27.25f), .1f, out _, airMask), "the graph tags the rock: a walker cannot be put on it, a flyer can");
         foreach (var flying in new[] { false, true })
         {
