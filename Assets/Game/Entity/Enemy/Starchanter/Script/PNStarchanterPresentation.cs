@@ -6,8 +6,12 @@ using UnityEngine.Rendering;
 
 // Private Starchanter presentation. Gameplay supplies its registered times/radius and real heal recipients.
 // The fork is geometry, not a sprite: an open gold U, stem and pendant; no star between the tines.
+// EN: Laid out ONCE a frame, in this LateUpdate: at order 250 the camera (Cinemachine's Brain, order 100) and the puppet already have the pose of the frame. It is therefore
+//     not a target of PNCameraFacingSystem, and Heal / Boost only take their values: a second layout costs as much as the first (about 1 ms) and nobody sees it.
+//     A part that shows nothing is switched off and not worked out. It is worked out once at zero before that, so it stays unseen if somebody switches its renderer on again.
+// VI: Hình chỉ xếp MỘT lần mỗi khung, trong LateUpdate (thứ tự 250, sau máy quay và con rối). Phần nào không hiện thì tắt và không tính.
 [DefaultExecutionOrder(250), DisallowMultipleComponent]
-public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, IDisposable
+public sealed class PNStarchanterPresentation : MonoBehaviour, IDisposable
 {
     public static readonly Color HealingDust = new Color(.28f, 1f, .42f, 1);
     public const float WeaponScale = .6f;
@@ -43,6 +47,7 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
     private float clock, castAge, outTime, inTime, interval, radius, tail, dustTimer, channelDuration, finalFlash=-100;
     private int cursor, rayCursor, cast; // 0 idle, 1 heal, 2 boost
     private bool channel, released, fadingPuppet;
+    private bool hazeOn, weaponOn, gatherOn, membranesOn, puppetOn, wavesLive, raysLive;
     public bool HasWeapon => fork != null;
     public bool Casting => cast != 0;
     public int LivingDust => dust != null ? dust.particleCount : 0;
@@ -56,11 +61,11 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
         interval = tick; radius = zone; tail = 0; channelDuration=duration;
         bool now = age >= vanish + appear;
         healingZone.Channel(now, zone);
-        channel = now; Align();
+        channel = now;
     }
     public void TeleportArrived(Vector3? at = null) {teleport?.Arrive(at ?? transform.position);}
     public void Boost(float age, float windup, float zone)
-    { Ensure(); cast = 2; castAge = age; outTime = windup; radius = zone; tail = 0; boostVisual.Prepare(age,windup,zone); Align(); }
+    { Ensure(); cast = 2; castAge = age; outTime = windup; radius = zone; tail = 0; boostVisual.Prepare(age,windup,zone); }
     public void HealRecipient(Vector3 position, bool final)
     {
         Ensure(); Emit(dust, position + Vector3.up * .025f, final ? 24 : 12, HealingDust, .20f);
@@ -184,7 +189,7 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
                 r.shadowCastingMode=ShadowCastingMode.Off;r.receiveShadows=false;rayBirths[i]=-100;}
             dust = Particles("Green healing dust", Make(5, "Glow", Color.white, true), 240);
             sparks = Particles("Gold and violet resonance motes", Make(1, null, Color.white, true), 160);
-            if (Application.isPlaying) PNCameraFacingSystem.Register(this);
+            hazeOn = weaponOn = gatherOn = membranesOn = puppetOn = true; wavesLive = raysLive = false;
         }
         catch { Release(); throw; }
     }
@@ -213,12 +218,14 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
         }
     }
     private void AddWave(Vector3 origin, float extent, Color color)
-    { int k = cursor++ % waves.Length; births[k] = clock; origins[k] = origin; spans[k] = extent; waveColors[k] = color; }
+    { int k = cursor++ % waves.Length; births[k] = clock; origins[k] = origin; spans[k] = extent; waveColors[k] = color; wavesLive = true; }
     private void AddRecipientRay(Vector3 origin,bool boost)
     {
+        raysLive=true;
         for(int j=0;j<3;j++)
         { int k=((rayCursor++%8)*2)+(boost?1:0);rayOrigins[k]=origin+new Vector3((j-1)*.06f,.025f,j*.015f);rayBirths[k]=clock-j*.045f;rayBoost[k]=boost; }
     }
+    private static void Show(Component part, ref bool on, bool show) { if (on == show) return; on = show; part.GetComponent<Renderer>().enabled = show; }
     public bool Align()
     {
         if (root == null || fork == null) return false;
@@ -243,15 +250,16 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
         strikeVisual.Draw(fork);
         gold.SetFloat("_Opacity", vanish);
         float charge=cast==1?Mathf.Clamp01(castAge/Mathf.Max(.1f,outTime+inTime)):cast==2?Mathf.Clamp01(castAge/Mathf.Max(.1f,outTime)):strikeVisual.Charging?1:0;
-        weaponMaterial.SetFloat("_Opacity",(.08f+activity*.35f)*charge*vanish);
+        float weaponLit=(.08f+activity*.35f)*charge*vanish;
+        weaponMaterial.SetFloat("_Opacity",weaponLit);Show(weaponLight,ref weaponOn,weaponLit>0);
         weaponMaterial.SetFloat("_Reveal",charge);
         weaponMaterial.SetColor("_Tint",cast==2?new Color(1.5f,1.1f,.4f):new Color(1.2f,.62f,.20f));
         var rot = Quaternion.LookRotation(camera.transform.forward,camera.transform.up);
         aura.SetPositionAndRotation(fork.TransformPoint(new Vector3(0,.078f,-.025f)),rot);
         aura.localScale = new Vector3(.12f,.17f,1) * vanish;
-        glow.SetFloat("_Opacity", (.025f+activity*.85f)*vanish);
         haze.SetPositionAndRotation(frame.TransformPoint(new Vector3(0,.19f,.04f)),rot);haze.localScale=new Vector3(.40f,.43f,1);
-        hazeMaterial.SetFloat("_Opacity",cast==0?tail*.20f:activity*.26f*vanish);
+        float hazy=cast==0?tail*.20f:activity*.26f*vanish;
+        hazeMaterial.SetFloat("_Opacity",hazy);Show(haze,ref hazeOn,hazy>0);
         if(actor!=null&&puppetLight==null)
         {
             // Borrow the live puppet mesh/atlas; own only the overlay material and child object.
@@ -259,8 +267,9 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
             puppetLight=Draw("Final healing light around puppet",actor.Mesh,puppetLightMaterial);
             puppetLight.GetComponent<MeshRenderer>().sortingOrder=-1;
         }
-        if(puppetLight!=null&&actor!=null)
+        if(puppetLight!=null&&actor!=null&&(puppetOn||finalGlow>0))
         {
+            Show(puppetLight,ref puppetOn,finalGlow>0);
             puppetLight.GetComponent<MeshFilter>().sharedMesh=actor.Mesh;
             puppetLightMaterial.SetTexture("_MainTex",actor.Renderer.sharedMaterial.GetTexture("_MainTex"));
             puppetLightMaterial.SetFloat("_Opacity",finalGlow*.65f);
@@ -269,13 +278,16 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
         }
         glow.SetColor("_Tint",cast==2?new Color(1.3f,.95f,.4f):new Color(.65f,.32f,1.25f));
         glow.SetFloat("_Opacity",(.025f+activity*.85f+finalGlow*.75f)*vanish);
+        float gathering=cast!=0||strikeVisual.Charging?vanish*.85f:0;
         gatherMaterial.SetFloat("_Mode",cast==2?15:1);
-        gatherMaterial.SetFloat("_Opacity",cast!=0||strikeVisual.Charging?vanish*.85f:0);
-        for(int i=0;i<gather.Length;i++)
+        gatherMaterial.SetFloat("_Opacity",gathering);
+        if(gatherOn!=gathering>0){gatherOn=!gatherOn;foreach(var mote in gather)mote.GetComponent<Renderer>().enabled=gatherOn;}
+        if(gatherOn)for(int i=0;i<gather.Length;i++)
         {float p=Mathf.Repeat(clock*1.15f+i/12f,1),a=i*2.39996f;var end=fork.TransformPoint(new Vector3(0,.09f,0));
             gather[i].SetPositionAndRotation(end+(camera.transform.right*Mathf.Cos(a)+camera.transform.up*Mathf.Sin(a))*(.21f*(1-p)),rot);
             gather[i].localScale=Vector3.one*(.010f+(i%3)*.006f)*Mathf.Sin(p*Mathf.PI);}
-        for (int i = 0; i < membranes.Length; i++)
+        bool sounding = activity*vanish > 0;
+        if (membranesOn || sounding) for (int i = 0; i < membranes.Length; i++)
         {
             float p = Mathf.Repeat(clock*1.2f+i/3f,1);
             var tint = cast==2?new Color(1.3f,1,.4f,activity*Mathf.Sin(p*Mathf.PI)*.7f*vanish):new Color(.85f,.55f,1.5f, activity*Mathf.Sin(p*Mathf.PI)*.9f*vanish);
@@ -286,10 +298,13 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
                 membranePath[j] = fork.TransformPoint(new Vector3(Mathf.Lerp(-.051f,.051f,u),.025f+p*.12f+Mathf.Sin(u*Mathf.PI)*.035f*Mathf.Sin(clock*7+i),-.018f));
             }
             membranes[i].SetPositions(membranePath);
+            if (membranesOn != sounding) membranes[i].enabled = sounding;
         }
-        for (int i = 0; i < waves.Length; i++)
+        membranesOn = sounding;
+        bool live = wavesLive; wavesLive = false;
+        if (live) for (int i = 0; i < waves.Length; i++)
         {
-            float t = clock-births[i]; bool active = t >= 0 && t < 1.1f;
+            float t = clock-births[i]; bool active = t >= 0 && t < 1.1f; wavesLive |= active;
             waves[i].enabled = waveCores[i].enabled = active; if (!active) continue;
             float p = t/1.1f, reach = spans[i]*(.12f+.88f*Mathf.SmoothStep(0,1,p));
             var color = waveColors[i]; color.a *= Mathf.Sin(p*Mathf.PI); waves[i].startColor = waves[i].endColor = color;
@@ -302,9 +317,10 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
             waves[i].SetPositions(line);
             waveCores[i].SetPositions(line);
         }
-        for(int i=0;i<recipientRays.Length;i++)
+        live=raysLive;raysLive=false;
+        if(live)for(int i=0;i<recipientRays.Length;i++)
         {
-            float t=(clock-rayBirths[i])/.7f;bool on=t>=0&&t<1;recipientRays[i].enabled=on;if(!on)continue;
+            float t=(clock-rayBirths[i])/.7f;bool on=t>=0&&t<1;raysLive|=on;recipientRays[i].enabled=on;if(!on)continue;
             recipientRays[i].widthMultiplier=rayBoost[i]?.065f:.025f;
             var color=new Color(1,1,1,Mathf.Sin(t*Mathf.PI)*(rayBoost[i]?.9f:.5f));recipientRays[i].startColor=recipientRays[i].endColor=color;
             var origin=rayOrigins[i];var dir=rayBoost[i]?-camera.transform.right*side:Vector3.up;
@@ -355,7 +371,6 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IPNCameraFacing, 
     {if(!fadingPuppet)return;if(actor!=null){actor.SetFade(1);actor.Tick(0);}fadingPuppet=false;}
     private void Release()
     {
-        PNCameraFacingSystem.Unregister(this);
         RestorePuppetFade();
         healingZone?.Dispose();healingZone=null;
         teleport?.Dispose();teleport=null;

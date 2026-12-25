@@ -17,7 +17,8 @@ public sealed class PNStarchanterSpeedVisual : IDisposable
     private readonly Color[] starColors=new Color[StarCount*4];
     private readonly Material starMaterial;
     private readonly Material curtainMaterial,floorMaterial;
-    private float time,birth=-100,age,windup,radius;private bool preparing;
+    private float time,birth=-100,age,windup,radius;private bool preparing,volumeOn=true,starsOn=true;
+    private readonly MeshRenderer curtain,floor,starCloud;
     public bool Visible=>birth>=0&&time-birth<HaloFade;
     public float Lift=>preparing&&birth<0?Mathf.SmoothStep(0,1,age/Mathf.Max(.01f,windup)):Visible?1-Mathf.SmoothStep(0,1,(time-birth)/.38f):0;
     public PNStarchanterSpeedVisual(Transform parent)
@@ -27,13 +28,13 @@ public sealed class PNStarchanterSpeedVisual : IDisposable
         {
             curtainMaterial=Make(5,"StarchanterVfx/SmokeBody",new Color(1.3f,1.05f,.5f));
             floorMaterial=Make(5,"StarweaverVfx/Glow",new Color(1.15f,.86f,.3f));
-            Draw("Soft gold downlight volume",Curtain(),curtainMaterial);
-            Draw("Brief buff footprint",Floor(),floorMaterial);
+            curtain=Draw("Soft gold downlight volume",Curtain(),curtainMaterial);
+            floor=Draw("Brief buff footprint",Floor(),floorMaterial);
             starMaterial=Make(15,null,new Color(1.5f,1.15f,.5f));
             stars=new Mesh{name="Blessing star cloud",hideFlags=HideFlags.HideAndDontSave};meshes.Add(stars);
             var uv=new Vector2[StarCount*4];var triangles=new int[StarCount*6];
             for(int i=0;i<StarCount;i++){int v=i*4,t=i*6;uv[v]=Vector2.zero;uv[v+1]=Vector2.right;uv[v+2]=Vector2.one;uv[v+3]=Vector2.up;triangles[t]=v;triangles[t+1]=v+1;triangles[t+2]=v+2;triangles[t+3]=v;triangles[t+4]=v+2;triangles[t+5]=v+3;}
-            stars.vertices=starVertices;stars.uv=uv;stars.colors=starColors;stars.triangles=triangles;Draw("Lingering gold blessing stars",stars,starMaterial);
+            stars.vertices=starVertices;stars.uv=uv;stars.colors=starColors;stars.triangles=triangles;starCloud=Draw("Lingering gold blessing stars",stars,starMaterial);
             DrawFrame(Vector3.zero);
         }
         catch{Dispose();throw;}
@@ -44,9 +45,9 @@ public sealed class PNStarchanterSpeedVisual : IDisposable
         m.SetFloat("_Mode",mode);m.SetFloat("_DstBlend",1);m.SetColor("_Tint",tint);m.SetTexture("_NoiseTex",Resources.Load<Texture2D>("StarweaverVfx/Noise"));
         if(texture!=null)m.SetTexture("_MainTex",Resources.Load<Texture2D>(texture));return m;
     }
-    private void Draw(string name,Mesh mesh,Material material)
+    private MeshRenderer Draw(string name,Mesh mesh,Material material)
     {
-        var go=new GameObject(name);go.layer=root.layer;go.transform.SetParent(root.transform,false);go.AddComponent<MeshFilter>().sharedMesh=mesh;var r=go.AddComponent<MeshRenderer>();r.sharedMaterial=material;r.shadowCastingMode=ShadowCastingMode.Off;r.receiveShadows=false;
+        var go=new GameObject(name);go.layer=root.layer;go.transform.SetParent(root.transform,false);go.AddComponent<MeshFilter>().sharedMesh=mesh;var r=go.AddComponent<MeshRenderer>();r.sharedMaterial=material;r.shadowCastingMode=ShadowCastingMode.Off;r.receiveShadows=false;return r;
     }
     private Mesh Curtain()
     {
@@ -78,6 +79,8 @@ public sealed class PNStarchanterSpeedVisual : IDisposable
         curtainMaterial.SetFloat("_Opacity",fade*.85f);floorMaterial.SetFloat("_Opacity",fade*.20f);
         float elapsed=time-birth,starFade=birth>=0?1-Mathf.SmoothStep(0,1,(elapsed-StarFadeStart)/StarFadeDuration):0;
         starMaterial.SetFloat("_Opacity",starFade);
+        if(volumeOn!=fade>0){volumeOn=!volumeOn;curtain.enabled=floor.enabled=volumeOn;}
+        if(starsOn!=starFade>0){starsOn=!starsOn;starCloud.enabled=starsOn;}
         if(camera!=null&&starFade>0)
         {
             for(int i=0;i<StarCount;i++)

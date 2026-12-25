@@ -8,6 +8,49 @@ using UnityEngine.SceneManagement;
 
 public static partial class PNVisualEditorChecks
 {
+    // What the picture costs in each state, in milliseconds a call (Editor, Edit Mode; compare two versions on the same idle PC, never quote it as a frame time).
+    public static string RunStarchanterCost(string file)
+    {
+        if (Application.isPlaying) throw new InvalidOperationException("Stop Play Mode before the measurement.");
+        Stage stage = null; GameObject source = null; var report = new System.Text.StringBuilder();
+        string contentRoot = Application.streamingAssetsPath + "/BaseContent"; PNVisualPacks.Set("project_n", contentRoot);
+        var documents = new PNGameContentSource(contentRoot, "unused", Array.Empty<string>()).ReadDocuments().ToArray();
+        var hub = new EveEngine.EveContentBootstrap().Build(new EveEngine.EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, documents);
+        try
+        {
+            stage = new Stage(); stage.Camera.transform.position = new Vector3(0, 4, -5); stage.Camera.transform.LookAt(Vector3.zero);
+            source = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Game/Entity/Enemy/Starchanter/Prefab/Starchanter.prefab"));
+            source.SetActive(false); SceneManager.MoveGameObjectToScene(source, stage.Scene);
+            foreach (var b in source.GetComponents<MonoBehaviour>()) b.enabled = false;
+            source.SetActive(true);
+            var body = source.GetComponent<PNVisualBody>(); body.Begin(hub.Characters.Get(EveEngine.EveId.Parse("project_n:starchanter")), hub);
+            var fx = source.GetComponent<PNStarchanterPresentation>(); fx.Preview(body.Actor, stage.Camera); fx.Advance(.1f);
+            void Time(string state, Action<float> cast)
+            {
+                double castMs = 0, alignMs = 0, advanceMs = 0; const int frames = 240; var watch = new System.Diagnostics.Stopwatch();
+                for (int i = 0; i < frames; i++)
+                {
+                    watch.Restart(); cast?.Invoke(i / 60f); castMs += watch.Elapsed.TotalMilliseconds;
+                    watch.Restart(); fx.Align(); alignMs += watch.Elapsed.TotalMilliseconds;
+                    watch.Restart(); fx.Advance(1f / 60); advanceMs += watch.Elapsed.TotalMilliseconds;
+                }
+                int on = source.GetComponentsInChildren<Renderer>().Count(x => x.enabled);
+                report.AppendLine(state + ": cast " + (castMs / frames).ToString("0.000") + ", align " + (alignMs / frames).ToString("0.000") + ", advance " + (advanceMs / frames).ToString("0.000") + " ms; renderers on " + on);
+            }
+            Time("warm up", null); Time("idle", null);
+            Time("heal", t => { fx.Heal(1.4f + t, .6f, .7f, 5, 1.5f, 2); if (t % 1.5f < 1f / 120) { fx.PulseReady(); fx.HealRecipient(Vector3.zero, false); } });
+            fx.EndCast(true); fx.Advance(3); Time("idle after a heal", null);
+            Time("boost", t => fx.Boost(t % .3f, .3f, 2)); fx.EndCast(false); fx.Advance(3);
+            Time("idle after a boost", null);
+        }
+        finally
+        {
+            if (source != null) { source.GetComponent<PNStarchanterPresentation>()?.Dispose(); source.GetComponent<PNVisualBody>()?.Clear(); UnityEngine.Object.DestroyImmediate(source); }
+            stage?.Dispose(); PNVisualRuntime.Release(); PNVisualPacks.Clear();
+        }
+        File.WriteAllText(file, report.ToString()); return report.ToString();
+    }
+
     // Private mob-art review: actual prefab/rig/materials in a disposable preview scene.
     public static string RunStarchanterVfx(string output)
     {
@@ -33,7 +76,11 @@ public static partial class PNVisualEditorChecks
             var actor = body.Actor; actor.HideStrings();actor.Play("idle",true);actor.Tick(.6f);
             var facing = actor.GetComponent<PNCameraFacingTarget>();facing.ViewCamera=stage.Camera;facing.Align();
             var fx = source.GetComponent<PNStarchanterPresentation>(); fx.Preview(actor,stage.Camera);fx.Advance(.3f);
-            Require(fx.HasWeapon,"idle weapon exists");checks++;stage.Capture(output+"/01_idle.png");
+            Require(fx.HasWeapon,"idle weapon exists");checks++;
+            // Hidden parts are off (they cost 1 ms a layout and were drawn at zero opacity): idle shows the fork, its glow and the two mote systems, nothing else.
+            string Drawn()=>string.Join(", ",source.transform.Find("Starchanter tuning fork and resonance").GetComponentsInChildren<Renderer>().Where(x=>x.enabled).Select(x=>x.name).OrderBy(x=>x,StringComparer.Ordinal));
+            const string idleParts="Gold and violet resonance motes, Green healing dust, Open gold tuning fork, Violet resonance between tines";
+            Require(Drawn()==idleParts,"idle draws only the fork, its glow and the motes: "+Drawn());checks++;stage.Capture(output+"/01_idle.png");
             var focus=source.transform.Find("Starchanter tuning fork and resonance/Open gold tuning fork");
             Require(Mathf.Abs(focus.localScale.x-.6f)<.0001f,"focus is 60 percent of previous size");checks++;
             Require(actor.HasStrings&&actor.Strings.Count==2&&actor.TryGetSocketWorld("chant_crown",out _)&&actor.TryGetSocketWorld("chant_hood_tip",out _),"two puppet strings with resolved hood anchors");checks++;
@@ -49,9 +96,12 @@ public static partial class PNVisualEditorChecks
             source.transform.position=Vector3.zero;fx.EndCast(false);
             Require(actor.Mesh.uv2.All(x=>Mathf.Abs(x.y-1)<.0001f),"cancel restores whole-puppet opacity");checks++;
             actor.Play("heal_channel",true);actor.Tick(.4f);
-            fx.Heal(2.4f,.6f,.7f,5,1.5f,2);
+            var drawnBefore=Drawn();fx.Heal(2.4f,.6f,.7f,5,1.5f,2);
             fx.PulseReady();fx.HealRecipient(source.transform.position,false);
+            Require(Drawn()==drawnBefore,"casting only takes its values: the picture is laid out once a frame, by Advance");checks++;
             fx.Advance(.2f);stage.Capture(output+"/02_heal_close.png");
+            var grains=source.GetComponentsInChildren<MeshRenderer>().Single(x=>x.name=="Fine suspended stardust");
+            Require(grains.enabled&&grains.GetComponent<MeshFilter>().sharedMesh.colors.Any(x=>x.a>0),"the healing field is on while it heals");checks++;
             var cloudSystem=source.GetComponentsInChildren<ParticleSystem>().Single(x=>x.name=="Soft cloud particles");
             var cloudSample=new ParticleSystem.Particle[128];int cloudCount=cloudSystem.GetParticles(cloudSample);
             Require(cloudCount>0&&cloudSample.Take(cloudCount).Any(x=>x.position.y>.10f),"prewarmed smoke particles occupy a layer above ground");checks++;
@@ -83,6 +133,8 @@ public static partial class PNVisualEditorChecks
             Require(smokeMaterial.GetFloat("_Opacity")<.0001f&&!source.GetComponentsInChildren<MeshRenderer>().Any(x=>x.name=="Outward healing energy front"&&x.enabled),"interrupted smoke and wave gone within 0.45 seconds");checks++;
             fx.Heal(2,.6f,.7f,5,1.5f,2);fx.Advance(.5f);fx.EndCast(true);fx.Advance(.5f);
             Require(smokeMaterial.GetFloat("_Opacity")>.5f,"normal completion keeps the longer healing tail");checks++;
+            fx.Advance(1.2f);
+            Require(!grains.enabled&&grains.GetComponent<MeshFilter>().sharedMesh.colors.All(x=>x.a<=0),"the field ends at zero and is switched off");checks++;
             fx.BeginStrike(.25f,Vector3.right*.45f);fx.Advance(.20f);var pulled=fx.ForkPosition;
             fx.ReleaseStrike(Vector3.right*.45f);fx.Advance(.08f);
             Require(fx.ForkPosition.x>pulled.x+.04f,"whole fork reaches forward from its backswing toward contact");checks++;
@@ -115,6 +167,7 @@ public static partial class PNVisualEditorChecks
             stage.Capture(output+"/10b_downlight_linger.png");fx.Advance(.30f);
             Require(volume.Find("Soft gold downlight volume").GetComponent<MeshRenderer>().sharedMaterial.GetFloat("_Opacity")==0&&starRenderer.sharedMaterial.GetFloat("_Opacity")>0,"stars remain briefly after the 0.70 second halo fades");checks++;
             fx.Advance(.3f);Require(starRenderer.sharedMaterial.GetFloat("_Opacity")==0,"stars expire by 0.98 seconds without a sustained buff effect");checks++;
+            Require(Drawn()==idleParts,"after a heal, a strike and a boost only the idle parts are drawn: "+Drawn());checks++;
             source.transform.position=Vector3.right*.2f;fx.Advance(1);
             Require(!source.GetComponentsInChildren<LineRenderer>().Any(x=>x.name=="Broken gold foot wake"),"moving after blessing creates no ongoing foot effect");checks++;
             fx.Boost(0,.3f,2);fx.EndCast(false);fx.Advance(.1f);

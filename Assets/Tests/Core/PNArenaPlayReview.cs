@@ -133,6 +133,7 @@ public sealed class PNArenaPlayReview : MonoBehaviour
         Check(shattered, "expiry draws the shatter in Play");
         lines.Add("NOTE bar of Starchanter (expired, frames slowed by screenshots): " + string.Join(" ", heights.Select(h => h.ToString("0"))));
 
+        yield return null; yield return null;   // the frame after the last screenshot is as long as writing it: the bar would come down within it
         var keeperBuffs = keeper.GetComponent<PNBuffManager>().Buffs; before = Bar(keeper); heights.Clear(); shattered = false;
         keeperBuffs.RemoveMatching(x => x.Id == sidusId, PNBuffEndReason.Dispelled);
         yield return null;

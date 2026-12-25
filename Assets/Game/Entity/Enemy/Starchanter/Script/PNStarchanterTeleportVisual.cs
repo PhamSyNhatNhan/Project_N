@@ -18,7 +18,7 @@ public sealed class PNStarchanterTeleportVisual : IDisposable
     private readonly Vector3[] path=new Vector3[25];
     private Vector3 departure,arrival;
     private float age,outSeconds,inSeconds;
-    private bool begun,arrived,disposed;
+    private bool begun,arrived,disposed,shown=true;
     public bool HasArrival=>arrived;
     public Vector3 Departure=>departure;
     public PNStarchanterTeleportVisual(Transform parent)
@@ -46,9 +46,11 @@ public sealed class PNStarchanterTeleportVisual : IDisposable
     public void Draw(Camera camera)
     {
         if(disposed||camera==null)return;
+        bool visible=begun&&outSeconds>0&&inSeconds>0&&age<outSeconds+inSeconds+.35f;
+        if(!visible&&!shown)return;
+        shown=visible;
         // Fixed-world geometry: moving the owner cannot drag the departure burst along with it.
         root.transform.SetPositionAndRotation(Vector3.zero,Quaternion.identity);
-        bool visible=begun&&outSeconds>0&&inSeconds>0&&age<outSeconds+inSeconds+.35f;
         root.GetComponent<MeshRenderer>().enabled=visible;
         if(!visible)
         {

@@ -34,7 +34,8 @@ public sealed class PNStarchanterHealingZone : IDisposable
     private int waveCursor;
     private float time,stop=-100,radius=2,entrance,fadeSeconds=1.55f;
     private bool interrupted;
-    private bool active,disposed;
+    private bool active,disposed,shown=true;
+    private readonly List<Renderer> parts=new List<Renderer>();   // everything of the field but the fronts, which switch themselves
     public bool Active=>active;
     public float Radius=>radius;
     public PNStarchanterHealingZone(Transform parent)
@@ -56,6 +57,7 @@ public sealed class PNStarchanterHealingZone : IDisposable
             borderGlow=Boundary("Soft healing radius halo",StarMaterial("Ribbon",Color.white,5),.035f);
             var waveMat=CloudMaterial(2,true);
             var uv=new Vector2[(Segments+1)*WaveBands];for(int i=0;i<=Segments;i++)for(int j=0;j<WaveBands;j++)uv[i*WaveBands+j]=new Vector2(i/(float)Segments,j/(float)(WaveBands-1));
+            foreach(var r in root.GetComponentsInChildren<Renderer>())parts.Add(r);
             foreach(var w in waves) {w.Mesh=Create("Outward healing energy front",w.V.Length,StripTriangles(1,Segments,WaveBands),uv,waveMat,out var r);w.Renderer=r;r.enabled=false;}
             for(int i=0;i<Grains;i++)seeds[i]=new Grain{Along=Hash(i+7),Side=Hash(i+17)-.5f,Height=Hash(i+29),Size=.002f+Hash(i+67)*.004f,Speed=.018f+Hash(i+79)*.025f};
         }
@@ -148,6 +150,9 @@ public sealed class PNStarchanterHealingZone : IDisposable
         if(disposed||camera==null)return;
         float fade=active?Mathf.SmoothStep(0,1,(time-entrance)/.45f):stop>-99?1-Mathf.SmoothStep(0,1,(time-stop)/fadeSeconds):0;
         float marks=interrupted&&!active?1-Mathf.SmoothStep(0,1,(time-stop)/.2f):fade;
+        // Nothing to see: the 1,800 grains are not worked out. The frame in which it ends still draws everything at zero, then switches it off.
+        bool show=fade>0||marks>0;if(!show&&!shown)return;
+        if(shown!=show){shown=show;foreach(var part in parts)part.enabled=show;}
         for(int i=0;i<boundary.Length;i++){float a=i/(float)Segments*Mathf.PI*2;boundary[i]=new Vector3(Mathf.Cos(a)*radius,.022f,Mathf.Sin(a)*radius);}
         border.SetPositions(boundary);borderGlow.SetPositions(boundary);
         border.startColor=border.endColor=new Color(.40f,1,.62f,marks*.58f);
