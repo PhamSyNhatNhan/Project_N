@@ -310,6 +310,18 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             }
             // the floor check throws the players about, which travels with the skill sync
         }
+        // Check-only world of `--pn-map-measure=<folder>` (PNMapMeasureCoopChecks, Docs/WorldNavigationPlan.md WN6): noise ground, lakes and `--pn-map-things=` things on `--pn-map-cells=` cells a side, with what a sandbox world can do. Every machine of a room is given the same numbers.
+        if(Environment.GetCommandLineArgs().Any(a=>a.StartsWith("--pn-map-measure=",StringComparison.Ordinal)))
+        {
+            int Of(string flag,int otherwise)=>int.TryParse(Environment.GetCommandLineArgs().FirstOrDefault(a=>a.StartsWith(flag,StringComparison.Ordinal))?.Substring(flag.Length),out int n)?n:otherwise;
+            int cells=Of("--pn-map-cells=",1024),things=Of("--pn-map-things=",6000);const string map="check:measure";double area=cells*.5*cells*.5;
+            var steps=JArray.Parse("[{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:grass\",\"threshold\":0},{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:sand\",\"scale\":6,\"threshold\":0.5},{\"step\":\"project_n:noise_ground\",\"ground\":\"project_n:water\",\"scale\":24,\"threshold\":0.68}]");
+            steps.Add(new JObject{["step"]="project_n:scatter",["things"]=new JArray(new[]{"pebble_pick","twig","chair","frame","candle","berry_bush","bare_bush"}.Select(x=>"project_n:placeable_test_"+x)),["weights"]=new JArray(3,3,1,1,1,1,1),["density"]=Math.Min(100,things*1.6*100/area)});
+            hub.GridMaps().Register(PNGridMapDefinition.Generate(hub,map,steps));
+            var descriptor=new PNGridWorldDescriptor(cells,cells,.5f,map,7);var id=EveId.Parse("project_n:check_measure_grid");
+            worlds.Register(new PNWorldDefinition(id,PNWorldDefinition.HashContent(id+"/v1/"+cells+"/"+things),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(descriptor),
+                new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNDespawnIds.Feature,PNGridSaveIds.Feature,PNSpawnerIds.Feature,PNRunFeatures.Loot,PNDropIds.Feature,PNDropIds.SavedFeature,PNItemUseIds.Feature,PNItemUseIds.BuildFeature,PNCarryIds.Feature,PNHeldItemIds.SandboxControls,PNToolIds.Feature,PNRunFeatures.SkillSync})));
+        }
         // Gives items, opens chests and sends stacks for the checks (PNContainerService.RunTest).
         hub.SyncCommands().Register(new PNSyncCommandDefinition(PNContainerService.TestCommand,typeof(PNContainerTestCommandHandler),()=>new PNContainerTestCommandHandler(),PNContainerService.TestCommandBytes,PNSyncTargets.Session));
 #endif

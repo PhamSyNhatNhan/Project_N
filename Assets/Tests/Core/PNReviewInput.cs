@@ -15,7 +15,8 @@ internal static class PNReviewInput
 #if UNITY_EDITOR
         UnityEditor.SessionState.SetBool(Key, true);
 #endif
-        foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad).ToList()) if (device.enabled) InputSystem.DisableDevice(device);
+        // The stick and buttons on a phone's screen play through a gamepad that is no real one: it stays on.
+        foreach (var device in InputSystem.devices.Where(x => x is Mouse || x is Keyboard || x is Gamepad && x.native).ToList()) if (device.enabled) InputSystem.DisableDevice(device);
     }
 
     public static void Restore()

@@ -38,6 +38,8 @@ public abstract class PNHandCoopScript : MonoBehaviour
     // The folder the processes share, and which of them this one is.
     protected abstract string FolderArg { get; }
     protected abstract string RoleArg { get; }
+    // Where a client looks for the host.
+    protected virtual string Address => "127.0.0.1";
     protected abstract IEnumerator Script(string role);
     private IEnumerator Start()
     {
@@ -94,6 +96,19 @@ public abstract class PNHandCoopScript : MonoBehaviour
         var state = new MouseState { position = pointer }; if (left) state = state.WithButton(MouseButton.Left); if (right) state = state.WithButton(MouseButton.Right); InputSystem.QueueStateEvent(mouse, state);
     }
     protected void Keys(params Key[] keys) { if (!Finger) InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys)); }
+    // Walks that way until told otherwise (zero = stands): W A S D, or a second finger in the move zone.
+    private bool walking; private Vector2 walkFrom, walkTo;
+    protected void Walk(Vector2 way)
+    {
+        if (!Finger) { var keys = new List<Key>(); if (way.x > .3f) keys.Add(Key.D); if (way.x < -.3f) keys.Add(Key.A); if (way.y > .3f) keys.Add(Key.W); if (way.y < -.3f) keys.Add(Key.S); Keys(keys.ToArray()); return; }
+        void Second(Vector2 at, UnityEngine.InputSystem.TouchPhase phase) => InputSystem.QueueStateEvent(screen, new TouchState { touchId = 8, phase = phase, position = at });
+        float unit = Screen.width / ui.HudRoot.resolvedStyle.width;
+        if (way == Vector2.zero) { if (walking) Second(walkFrom, UnityEngine.InputSystem.TouchPhase.Ended); walking = false; return; }
+        // The stick takes the place it is first touched at as its middle: the finger comes down in one frame and moves in a later one.
+        if (!walking) { walkFrom = On("mobile-move-zone"); Second(walkFrom, UnityEngine.InputSystem.TouchPhase.Began); walking = true; walkTo = walkFrom + way.normalized * 60 * unit; StartCoroutine(Later()); return; }
+        walkTo = walkFrom + way.normalized * 60 * unit; Second(walkTo, UnityEngine.InputSystem.TouchPhase.Moved);
+        IEnumerator Later() { yield return Frames(3); if (walking) Second(walkTo, UnityEngine.InputSystem.TouchPhase.Moved); }
+    }
     // One press of hand button `hand` (1 to 5): left, right, E, Q, V.
     protected IEnumerator Press(int hand, float held = .05f)
     {
@@ -137,7 +152,7 @@ public abstract class PNHandCoopScript : MonoBehaviour
     protected IEnumerator Join()
     {
         yield return Wait("hall", () => PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy && EveRegistrySession.IsReady, 120);
-        yield return Wait("the turn to join", () => Has(role == "late" ? "c1-lobby" : "host-lobby"), 240); PNGameFlow.StartRoguelite(PNFlowMode.Join, "127.0.0.1");
+        yield return Wait("the turn to join", () => Has(role == "late" ? "c1-lobby" : "host-lobby"), 240); PNGameFlow.StartRoguelite(PNFlowMode.Join, Address);
         bool In() => PNGameFlow.Phase == PNFlowPhase.Lobby && !PNGameFlow.Busy && EveRegistrySession.IsReady && Manager != null && Manager.ClientInputReady;
         yield return Wait("lobby", In, 120); Verdict("in the lobby", In()); EveEntityLoader mine = null; yield return Wait("own body in the lobby", () => (mine = Body(null, EveRegistrySession.Context.LocalOwnerId ?? -1)) != null, 30); RememberAbilities(mine); Mark(role + "-lobby", PNPlayerProfileService.PlayerId);
         yield return Wait("grid", () => Has("grid"), 120); gridId = Guid.Parse(Read("grid")); yield return Wait("the world's copy", () => Manager.ClientWorldReady(gridId), 300); Verdict("the world's copy is ready", Manager.ClientWorldReady(gridId)); Mark(role + "-ready");
