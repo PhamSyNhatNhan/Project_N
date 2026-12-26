@@ -584,7 +584,16 @@ public sealed partial class PNBuffReplica : PNIBuffPresentationSource, IDisposab
         lastRequest = requestedAt = now;
         foreach (Action f in SnapshotRequested?.GetInvocationList() ?? Array.Empty<Delegate>()) Observer(f);
     }
-    public void Advance(double now) => Dispatch(() => AdvanceCore(now));
+    public void Advance(double now)
+    {
+        // Most bodies have nothing timed in most frames.
+        if (!dispatching && Status == PNBuffReplicaStatus.Live && gapAt < 0 && presenters.Count == 0 && overflowingCountdowns.Count == 0 && (shown.Count == 0 || now < earliestCountdownChange - 1e-9))
+        { PNBuffCollection.Seconds(now, true); return; }
+        AdvanceQueued(now);
+    }
+    private void AdvanceQueued(double now) => Dispatch(() => AdvanceCore(now));
+    // Whether a Buff of this id is on the target now, without building the presentation list.
+    public bool Shows(EveId buffId) { foreach (var pair in states) if (pair.Value.BuffId == buffId) return true; return false; }
     private void AdvanceCore(double now)
     {
         using (EveEngine.EveHotPathMetrics.Measure("buff.replica"))

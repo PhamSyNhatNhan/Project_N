@@ -19,7 +19,7 @@ public sealed class PNStarforgerBehavior : PNEnemyBehavior
     private PNEnemyTargeting targeting;
     // The sight range is the character's registered `body.vision`; `vision` is the default of an entity that has no role data.
     public override void Enter() { target = null; walk = null; rest = scan = 0; targeting = new PNEnemyTargeting(Context, vision); }
-    private JToken Perform(EveId id) => Context.Owner.GetData(id).Action.Perform;
+    private JToken Perform(EveId id) => Context.Perform(id);
     public override void Tick(float dt)
     {
         rest -= dt; scan -= dt;
@@ -35,7 +35,7 @@ public sealed class PNStarforgerBehavior : PNEnemyBehavior
         else { CancelWalk(); Face(delta); }
     }
     private float Flat(Vector3 point) { var d = point - Context.Owner.transform.position; d.y = 0; return d.magnitude; }
-    private PNAbilityCooldown Cooldown(EveId id) => Context.Abilities.GetCooldown(EveId.Parse(id + "_ready"));
+    private PNAbilityCooldown Cooldown(EveId id) => Context.Ready(id);
     private float Range(EveId id) => Perform(id)["range"].Value<float>();
 
     private bool TryCasts(Vector3 delta, float distance)

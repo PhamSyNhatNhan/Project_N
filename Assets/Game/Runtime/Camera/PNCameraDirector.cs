@@ -152,9 +152,17 @@ public sealed partial class PNCameraDirector : MonoBehaviour, IPNViewCameraServi
         busy = true;
         try
         {
-            SuppressLegacyDrivers(root);
-            foreach (var camera in root.GetComponentsInChildren<Camera>(true)) TryClaim(camera);
-            if (viewed != null && local?.World == viewed) Refresh(false);
+            bool concerns = false;
+            using (UnityEngine.Pool.ListPool<Behaviour>.Get(out var found))
+            {
+                root.GetComponentsInChildren(true, found);
+                foreach (var behaviour in found) if (behaviour is MonoBehaviour driver) SuppressLegacyDriver(driver);
+                foreach (var behaviour in found)
+                    if (behaviour is Camera camera) { concerns = true; TryClaim(camera); }
+                    else if (behaviour is CinemachineVirtualCameraBase) concerns = true;
+            }
+            // Binding again reads every virtual camera of every world, and every projectile, area and damage number comes through here: only what brings a camera, or a new thing to follow on the actor, asks for it.
+            if (viewed != null && local?.World == viewed && (concerns || fallback == null || fallback != lockWorldRig && local.Actor != null && fallback.Follow != PNPhysicsPose.FollowOf(local.Actor.transform))) Refresh(false);
         }
         catch (Exception error) { Debug.LogException(error); }
         finally { busy = false; }
@@ -194,12 +202,13 @@ public sealed partial class PNCameraDirector : MonoBehaviour, IPNViewCameraServi
         brain.DefaultBlend = source.DefaultBlend; brain.WorldUpOverride = source.WorldUpOverride;
     }
 
-    private void SuppressLegacyDrivers(GameObject root)
+    // The pre-director CameraManager follows and shakes through its own virtual-camera search; with a director it would be a second writer. Reading a type's name makes text, so each type is asked once.
+    private static readonly Dictionary<Type, bool> legacyDrivers = new Dictionary<Type, bool>();
+    private void SuppressLegacyDriver(MonoBehaviour behaviour)
     {
-        // The pre-director CameraManager follows and shakes through its own virtual-camera search; with a director it would be a second writer.
-        foreach (var behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
-            if (behaviour != null && behaviour.enabled && behaviour.GetType().Name == "CameraManager" && !suppressed.ContainsKey(behaviour))
-            { suppressed.Add(behaviour, behaviour.enabled); behaviour.enabled = false; }
+        if (behaviour == null) return;
+        var type = behaviour.GetType(); if (!legacyDrivers.TryGetValue(type, out bool legacy)) legacyDrivers.Add(type, legacy = type.Name == "CameraManager");
+        if (legacy && behaviour.enabled && !suppressed.ContainsKey(behaviour)) { suppressed.Add(behaviour, behaviour.enabled); behaviour.enabled = false; }
     }
 
     private void OnWorldUnloading(EveWorldContext world)
@@ -262,10 +271,13 @@ public sealed partial class PNCameraDirector : MonoBehaviour, IPNViewCameraServi
 
     private void Rebind() => Refresh(true);
 
+    // How many times the camera was bound again (checks and measurements read it).
+    public int Rebinds { get; private set; }
+
     private void Refresh(bool fromViewChange)
     {
         if (released || output == null) return;
-        var target = local.World;
+        Rebinds++; var target = local.World;
         bool cut = !ReferenceEquals(viewed, target);
         if (cut && viewed != null) { ForgetWorldZoom(viewed.InstanceId); ForgetWorldExtras(viewed.InstanceId); lockOns.Clear(PNCameraHandleEnd.WorldChanged); StopLockOn(); cinematics.Clear(PNCameraHandleEnd.WorldChanged); StopCinematic(true); }
         if (cut || !ReferenceEquals(lastActor, local.Actor)) CancelAllShakes(PNCameraHandleEnd.WorldChanged);

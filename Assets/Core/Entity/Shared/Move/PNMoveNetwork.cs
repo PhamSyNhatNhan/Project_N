@@ -110,6 +110,10 @@ public partial class PNMove
     {
         if(managedMovement && NetworkRole==PNMoveNetworkRole.Observer){try{ApplyInitialObserverBoundary();}catch(Exception error){ReportMovementFailure(error);}return;}
         if(!IsPredictedOwner || loadContext==null || !loadContext.CanUse || !isActiveAndEnabled || body==null)return;
+        OwnerFixedBoundary();
+    }
+    private void OwnerFixedBoundary()
+    {
         var selected=OwnerMovement;
         try { selected.ApplyBoundary((correction,mirror)=>
         {

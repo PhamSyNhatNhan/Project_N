@@ -76,6 +76,8 @@ public sealed class PNControlState : IDisposable
     private long nextId;
     public bool IsDisposed { get; private set; }
     public event Action Changed;
+    // Another number after every change of what is allowed or leased: a reader that kept its answers asks again only then.
+    public int Version { get; private set; }
     public event Action<Exception> ObserverFailed;
     public PNControlState(EveRegistryHub registry, Func<bool> canMutate = null)
     {
@@ -92,11 +94,14 @@ public sealed class PNControlState : IDisposable
     public bool GetBaseAllowed(EveId permission)
     { permission = Permission(permission); return !bases.TryGetValue(permission, out var value) || value; }
     public bool IsAllowed(EveId permission)
-    { permission = Permission(permission); return GetBaseAllowed(permission) && !leases.Values.Any(x => x.Permissions.Contains(permission)); }
+    {
+        permission = Permission(permission); if (bases.TryGetValue(permission, out bool allowed) && !allowed) return false;
+        foreach (var pair in leases) if (pair.Value.Permissions.Contains(permission)) return false; return true;
+    }
     public void SetBaseAllowed(EveId permission, bool allowed)
     {
         if (!canMutate()) throw new InvalidOperationException("Control mutation requires active session authority.");
-        permission = Permission(permission); bool before = IsAllowed(permission); bases[permission] = allowed;
+        permission = Permission(permission); bool before = IsAllowed(permission); bases[permission] = allowed; Version++;
         if (before != IsAllowed(permission)) Notify();
     }
     public PNControlLease Acquire(string owner, IEnumerable<EveId> permissions = null, IEnumerable<EveId> skillIds = null)
@@ -108,7 +113,7 @@ public sealed class PNControlState : IDisposable
         var skills = (skillIds ?? Array.Empty<EveId>()).Select(Skill).Distinct().ToArray();
         if (rights.Length + skills.Length == 0) throw new ArgumentException("Empty control lease.");
         bool changed = rights.Any(IsAllowed) || skills.Any(id => !leases.Values.Any(x => x.SkillIds.Contains(id)));
-        var lease = new PNControlLease(this, checked(++nextId), owner, rights, skills); leases.Add(lease.Id, lease);
+        var lease = new PNControlLease(this, checked(++nextId), owner, rights, skills); leases.Add(lease.Id, lease); Version++;
         if (changed) Notify(); return lease;
     }
     public PNControlDecision CheckSkill(EveId category, EveId skillId)
@@ -126,7 +131,7 @@ public sealed class PNControlState : IDisposable
     internal void Release(long id)
     {
         if (!leases.TryGetValue(id, out var lease)) return;
-        leases.Remove(id);
+        leases.Remove(id); Version++;
         if (!IsDisposed && (lease.Permissions.Any(IsAllowed) || lease.SkillIds.Any(skill => !leases.Values.Any(x => x.SkillIds.Contains(skill))))) Notify();
     }
     private void Notify()
@@ -134,5 +139,5 @@ public sealed class PNControlState : IDisposable
         foreach (Action callback in Changed?.GetInvocationList() ?? Array.Empty<Delegate>())
             try { callback(); } catch (Exception error) { try { ObserverFailed?.Invoke(error); } catch { } }
     }
-    public void Dispose() { if (IsDisposed) return; IsDisposed = true; leases.Clear(); bases.Clear(); Changed = null; ObserverFailed = null; }
+    public void Dispose() { if (IsDisposed) return; IsDisposed = true; Version++; leases.Clear(); bases.Clear(); Changed = null; ObserverFailed = null; }
 }

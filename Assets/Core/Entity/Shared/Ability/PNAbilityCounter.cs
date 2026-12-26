@@ -101,7 +101,8 @@ public sealed partial class PNAbilityCounter : PNAbility
     internal override void Advance(double delta, PNAbilityHoldParts held)
     {
         if (delta == 0 || (held & PNAbilityHoldParts.Expiry) != 0) return;
-        var expiring = grants.Where(g => g.Remaining.HasValue && g.Remaining.Value <= delta)
+        bool ends = false; foreach (var grant in grants) if (grant.Remaining.HasValue && grant.Remaining.Value <= delta) { ends = true; break; }
+        var expiring = !ends ? Array.Empty<Grant>() : grants.Where(g => g.Remaining.HasValue && g.Remaining.Value <= delta)
             .OrderBy(g => g.Remaining).ThenBy(g => g.Id).ToArray();
         foreach (var grant in grants)
             if (grant.Remaining.HasValue) grant.Remaining = Math.Max(0, grant.Remaining.Value - delta);

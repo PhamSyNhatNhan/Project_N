@@ -135,8 +135,12 @@ public sealed class PNUiRuntime : MonoBehaviour
         uiCamera.farClipPlane=camera.farClipPlane; uiCamera.rect=camera.rect;
         uiCamera.projectionMatrix=camera.projectionMatrix;
         MatchRenderer();
-        foreach(var view in worlds.Values) view.Place(camera);
+        syncedFrame=Time.frameCount;
+        foreach(var view in worlds.Values) view.Sync(camera);
     }
+    // The last frame in which the views were placed after the camera moved (SyncCamera). While that goes on every frame, a view is placed only there.
+    private int syncedFrame=-10;
+    private readonly HashSet<EveEntityId> present=new HashSet<EveEntityId>(); private readonly List<EveEntityId> departed=new List<EveEntityId>();
     // The single rendering camera changes its renderer when a view preset is applied (G14 finding: Renderer2D vs UniversalRenderer, "Only cameras with compatible renderer types can be stacked ... Will skip rendering"
     // hid every overhead bar), so the overlay camera follows it each frame instead of copying the renderer once at connect time.
     private void MatchRenderer()
@@ -268,8 +272,10 @@ public sealed class PNUiRuntime : MonoBehaviour
             if(!worlds.TryGetValue(stat.EntityId,out var view))
             { view=new WorldView(this,stat); worlds.Add(stat.EntityId,view); }
         }
-        foreach(var id in worlds.Keys.Where(id=>!entities.Any(s=>s.EntityId==id)).ToArray())
-        { worlds[id].Dispose(); worlds.Remove(id); }
+        present.Clear(); foreach(var stat in entities) present.Add(stat.EntityId);
+        foreach(var id in worlds.Keys) if(!present.Contains(id)) departed.Add(id);
+        foreach(var id in departed) { worlds[id].Dispose(); worlds.Remove(id); }
+        departed.Clear();
         HudPlayer=entities.FirstOrDefault(s=>PNEntityRoles.IsPlayer(s) && s.isActiveAndEnabled &&
             s.gameObject.activeInHierarchy && s.GetComponent<EveEntityIdentity>().OwnerId==LocalOwnerId &&
             (!LocalPlayerId.IsValid || s.EntityId==LocalPlayerId));
@@ -454,8 +460,10 @@ public sealed class PNUiRuntime : MonoBehaviour
         private readonly PNStat stat;
         private readonly GameObject obj;
         private readonly UIDocument document;
-        private readonly VisualElement root, grid;
+        private readonly VisualElement root, grid, frame;
         private readonly ProgressBar health;
+        private readonly bool player;   // the role is part of how the entity was built
+        private BoxCollider collider; private PNBuffManager buffManager; private float buffHeight=float.NaN; private bool shown;
         private SpriteRenderer characterSprite; private PNVisualActor rigActor;
         private readonly PNBuffView buffs;
         // Enemies draw their Buff row in a second document above the health ring, so a Buff appearing or disappearing never changes the document that holds the bar.
@@ -472,9 +480,9 @@ public sealed class PNUiRuntime : MonoBehaviour
             document.worldSpaceSizeMode=WorldSpaceSizeMode.Fixed; document.worldSpaceSize=new Vector2(260,175);
             document.pivot=Pivot.BottomCenter; document.visualTreeAsset=owner.worldTemplate;
             root=document.rootVisualElement; root.styleSheets.Add(owner.styles); root.pickingMode=PickingMode.Ignore;
-            IgnorePicking(root);
+            IgnorePicking(root); frame=root.Q("world-root"); player=PNEntityRoles.IsPlayer(stat);
             // UIDocument creates an interaction collider; combat labels never participate in physics/input.
-            var collider=obj.GetComponent<BoxCollider>(); if(collider!=null) { collider.isTrigger=true; collider.enabled=false; }
+            collider=obj.GetComponent<BoxCollider>(); if(collider!=null) { collider.isTrigger=true; collider.enabled=false; }
             characterSprite=BodySprite(stat);
             if(stat is PNEnemyStat && stat.GetComponent<PNLoricaPresentation>()==null)PNLoricaPresentation.Ensure(stat.gameObject);
             if(PNEntityRoles.IsPlayer(stat))
@@ -503,6 +511,12 @@ public sealed class PNUiRuntime : MonoBehaviour
                 buffs=new PNBuffView(owner,buffRoot.Q("enemy-buffs"),true);
             }
             else if(PNEntityRoles.IsPlayer(stat) && !owner.IsLocalPlayer(stat))buffs=new PNBuffView(owner,root.Q("enemy-buffs"),true);
+            // Both widths are constant; the heights follow the Buff row (Refresh). Ring document: constant size. Buff document: sits right above the ring (the row keeps its 4 px gap through the container margin).
+            if(buffs!=null)
+            {
+                frame.style.width=PNBuffView.Width;
+                if(buffDocument!=null){ document.worldSpaceSize=new Vector2(PNBuffView.Width,14+2*RingGlowMargin); buffRoot.Q("world-root").style.width=PNBuffView.Width; }
+            }
             if(stat is PNEnemyStat)
             {
                 lorica=new PNLoricaOverlay();health.hierarchy.Add(lorica);
@@ -529,19 +543,19 @@ public sealed class PNUiRuntime : MonoBehaviour
         // before Brain used last frame's pose while the overlay camera is synced after Brain, so a bar drifted off its entity by the camera's one-frame motion/zoom. Returns whether the view is shown.
         public bool Place(Camera camera)
         {
-            var interactionCollider=obj.GetComponent<BoxCollider>();
-            if(interactionCollider!=null) { interactionCollider.isTrigger=true; interactionCollider.enabled=false; }
+            if(collider==null) collider=obj.GetComponent<BoxCollider>();
+            if(collider!=null && collider.enabled) { collider.isTrigger=true; collider.enabled=false; }
             // Rebuilt Toolkit documents have no resolved layout until a panel update.
             // Hide for that frame rather than project a NaN anchor or invent a scale.
             float referenceHeight=owner.HudRoot.resolvedStyle.height;
             if(float.IsNaN(referenceHeight) || float.IsInfinity(referenceHeight) || referenceHeight<=0)
-            { root.style.display=DisplayStyle.None; if(buffRoot!=null)buffRoot.style.display=DisplayStyle.None; return false; }
+            { root.style.display=DisplayStyle.None; if(buffRoot!=null)buffRoot.style.display=DisplayStyle.None; return shown=false; }
             bool visible=!owner.MenuOpen && camera!=null && stat.IsReady && !stat.Absent && stat.isActiveAndEnabled && stat.gameObject.activeInHierarchy && stat.HealthBar!=PNHealthBarMode.Hidden && PNVitals.TryRead(stat,PNContentIds.Health,out _,out _,out var dead) && !dead;
             // The root only moves on physics steps while the camera and the puppet are drawn between them (PNPhysicsPose), so the bars anchor to the drawn place too. Zero for a body without it.
             var smoothing=PNPhysicsPose.OffsetOf(stat.transform);
             var drawn=stat.transform.position+smoothing;
             float lift=float.IsNaN(overhead)?0:overhead;
-            var position=drawn+(PNEntityRoles.IsPlayer(stat)?owner.playerOffset:owner.enemyOffset)+Vector3.up*lift;
+            var position=drawn+(player?owner.playerOffset:owner.enemyOffset)+Vector3.up*lift;
             if(camera!=null && characterSprite!=null && characterSprite.enabled && characterSprite.sprite!=null)
             {
                 var anchor=camera.WorldToScreenPoint(drawn);
@@ -576,7 +590,7 @@ public sealed class PNUiRuntime : MonoBehaviour
                 visible=screen.z>0 && screen.x>=0 && screen.x<=1 && screen.y>=0 && screen.y<=1;
             }
             root.style.display=visible?DisplayStyle.Flex:DisplayStyle.None; if(buffRoot!=null)buffRoot.style.display=visible?DisplayStyle.Flex:DisplayStyle.None;
-            if(!visible) return false;
+            shown=visible; if(!visible) return false;
             obj.transform.SetPositionAndRotation(position,camera.transform.rotation);
             float depth=camera.WorldToViewportPoint(position).z;
             float visibleHeight=camera.orthographic?2*camera.orthographicSize:2*depth*Mathf.Tan(camera.fieldOfView*Mathf.Deg2Rad*.5f);
@@ -593,18 +607,22 @@ public sealed class PNUiRuntime : MonoBehaviour
             if(characterSprite==null && rigActor==null) rigActor=RigActor(stat);
             if(buffs!=null)
             {
-                buffs.Bind(stat.GetComponent<PNBuffManager>());buffs.Animate();root.Q("world-root").style.width=PNBuffView.Width;
-                if(buffDocument!=null)
-                {
-                    // Ring document: constant size. Buff document: sits right above the ring (the row keeps its 4 px gap through the container margin).
-                    document.worldSpaceSize=new Vector2(PNBuffView.Width,14+2*RingGlowMargin);
-                    buffRoot.Q("world-root").style.width=PNBuffView.Width; buffDocument.worldSpaceSize=new Vector2(PNBuffView.Width,Math.Max(14,buffs.Height+4));
-                }
-                else document.worldSpaceSize=new Vector2(PNBuffView.Width,Math.Max(14,buffs.Height+18));
+                if(buffManager==null) buffManager=stat.GetComponent<PNBuffManager>();
+                buffs.Bind(buffManager);buffs.Animate();
+                float height=Math.Max(14,buffs.Height+(buffDocument!=null?4:18));
+                if(height!=buffHeight){ buffHeight=height; (buffDocument!=null?buffDocument:document).worldSpaceSize=new Vector2(PNBuffView.Width,height); }
             }
             overhead=PNOverheadSpace.Approach(overhead,PNOverheadSpace.HeightOf(stat.gameObject),Time.unscaledDeltaTime);
-            if(!Place(camera)) return;
-            if(!owner.IsLocalPlayer(stat)) Health(health,stat,false);
+            // While the views are placed after the camera each frame, placing them here too would only be done over again.
+            bool later=camera!=null && camera==owner.attachedCamera && owner.syncedFrame==Time.frameCount-1 && PNViewCamera.Service!=null;
+            if(!(later?shown:Place(camera))) return;
+            Content(camera);
+        }
+        // Placing after the camera moved. A view that comes into sight gets this frame's values with it.
+        public void Sync(Camera camera){ bool was=shown; if(Place(camera) && !was) Content(camera); }
+        private void Content(Camera camera)
+        {
+            if(!player || !owner.IsLocalPlayer(stat)) Health(health,stat,false);
             if(lorica!=null) PresentLorica((PNEnemyStat)stat,camera);
             else
             {

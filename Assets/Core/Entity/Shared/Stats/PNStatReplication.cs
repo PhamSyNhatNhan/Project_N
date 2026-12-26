@@ -28,8 +28,15 @@ public sealed class PNStatReplication : MonoBehaviour, EveIEntityLoadStep, EveIE
     public int LoadOrder => 11;
     public IEnumerable<Type> Dependencies => new[] { typeof(PNStat) };
     public bool IsReady => context != null && context.CanUse;
-    public bool CanCaptureReplication => IsReady && context.Session.HasAuthority &&
-        (GetComponent<PNBuffManager>() == null || GetComponent<PNBuffManager>().CanCaptureState);
+    public bool CanCaptureReplication
+    {
+        get
+        {
+            if (!IsReady || !context.Session.HasAuthority) return false;
+            var buffs = GetComponent<PNBuffManager>();
+            return buffs == null || buffs.CanCaptureState;
+        }
+    }
     public PNStatFrame View => IsReady && !context.Session.HasAuthority ? view : null;
     public PNStatFrame AuthoritativeState => IsReady && context.Session.HasAuthority ? hostFrame : null;
     public void Load(EveEntityLoadContext value)
@@ -51,9 +58,10 @@ public sealed class PNStatReplication : MonoBehaviour, EveIEntityLoadStep, EveIE
     }
     public void CommitEntity(EveEntityLoadContext value) { if (context.Session.HasAuthority) { Refresh(); publishedFrame = hostFrame; } }
     public void EntityPublished(EveEntityLoadContext value) { }
+    private readonly Dictionary<EveId, PNResourceValue> reading = new Dictionary<EveId, PNResourceValue>();
     private PNStatFrame ReadHost()
     {
-        var values = new Dictionary<EveId, PNResourceValue>();
+        var values = reading; values.Clear();   // Capture copies it when something changed
         foreach (var id in replicatedIds)
             values.Add(id, new PNResourceValue(stat.GetCurrent(id), stat.GetMax(id)));
         return projection.Capture(values, stat.IsDead);
@@ -63,6 +71,12 @@ public sealed class PNStatReplication : MonoBehaviour, EveIEntityLoadStep, EveIE
     {
         if(!CanCaptureReplication) throw new InvalidOperationException("Stat capture requires a drained, committed host.");
         Refresh(); return hostFrame;
+    }
+    // The life of the body without reading its resources: false when the last capture is from another life, and then a real capture decides.
+    internal bool TryReadLife(out long revision, out bool dead)
+    {
+        var held = hostFrame; revision = held?.LifeRevision ?? 0; dead = held?.Dead ?? false;
+        return held != null && stat != null && stat.IsDead == dead;
     }
     private void Publish() => publishedFrame = hostFrame;
     private void OnDied(PNDamageResult result)

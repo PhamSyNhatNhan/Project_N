@@ -69,7 +69,7 @@ internal sealed class PNBuffView : IDisposable
         private readonly PNHudGlow halo;
         private readonly Label[] labels=new Label[4];
         private PNBuffNumbers numbers;
-        private bool hasNumbers,placed;
+        private bool hasNumbers,placed,resting;   // resting: every animation has ended and its last value is set
         private float appearAt=-10,hideAt=-1,moveAt=-10;
         private Vector2 target,from;
         public bool Retired=>hideAt>=0 && Time.unscaledTime-hideAt>=.1f;
@@ -91,7 +91,7 @@ internal sealed class PNBuffView : IDisposable
                 var texture=owner.Glow(path);glow.style.backgroundImage=texture==null?StyleKeyword.None:new StyleBackground(Background.FromTexture2D(texture));
             }
             if(State==null || State.Glow!=state.Glow)glow.style.unityBackgroundImageTintColor=PNBuffGlowArt.Tint(state.Glow);
-            State=state;hideAt=-1;image.style.opacity=state.Suspended?.45f:1;glow.style.opacity=state.Suspended?.45f:1;
+            State=state;hideAt=-1;resting=false;image.style.opacity=state.Suspended?.45f:1;glow.style.opacity=state.Suspended?.45f:1;
             if(!hasNumbers || !numbers.Equals(state.Numbers))
             {
                 numbers=state.Numbers;hasNumbers=true;
@@ -99,16 +99,18 @@ internal sealed class PNBuffView : IDisposable
                 for(int i=0;i<4;i++){string text=values[i]?.ToString(CultureInfo.InvariantCulture)??"";if(labels[i].text!=text)labels[i].text=text;labels[i].parent.style.display=values[i].HasValue?DisplayStyle.Flex:DisplayStyle.None;}
             }
         }
-        public void Hide(){if(hideAt<0)hideAt=Time.unscaledTime;}
+        public void Hide(){if(hideAt<0){hideAt=Time.unscaledTime;resting=false;}}
         private Vector2 Offset()=>Vector2.Lerp(from,Vector2.zero,Mathf.SmoothStep(0,1,Mathf.Clamp01((Time.unscaledTime-moveAt)/.2f)));
-        public void Place(Vector2 next,float origin){if(placed && next!=target){from=Offset()+target-next;moveAt=Time.unscaledTime;}placed=true;target=next;Root.style.left=next.x;Root.style.top=next.y+origin;}
+        public void Place(Vector2 next,float origin){if(placed && next!=target){from=Offset()+target-next;moveAt=Time.unscaledTime;}placed=true;resting=false;target=next;Root.style.left=next.x;Root.style.top=next.y+origin;}
         public void Animate()
         {
+            if(resting)return;
             float age=Time.unscaledTime-appearAt;
             float wave=age<0 || age>=.2f?0:age<.04f?Mathf.SmoothStep(0,1,age/.04f):1-Mathf.SmoothStep(0,1,(age-.04f)/.16f);
             image.style.scale=new Scale(Vector3.one*(1+3f/35*wave));halo.style.opacity=wave;
             Root.style.opacity=hideAt>=0?1-Mathf.SmoothStep(0,1,Mathf.Clamp01((Time.unscaledTime-hideAt)/.1f)):Mathf.SmoothStep(0,1,Mathf.Clamp01(age/.12f));
             var offset=Offset();Root.style.translate=new Translate(offset.x,offset.y);
+            resting=hideAt<0 && age>=.2f && Time.unscaledTime-moveAt>=.2f;
         }
     }
 }

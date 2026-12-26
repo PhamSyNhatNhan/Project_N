@@ -121,7 +121,8 @@ namespace EveEngine
 
         // EN: Read the current movement value so stat modifiers take effect on the next physics step.
         // VI: Đọc tốc độ hiện tại để modifier có hiệu lực ở bước vật lý tiếp theo.
-        protected virtual float ResolveMoveSpeed() => PhysicsSpeed(stat.Evaluate(EveBuiltInContentModule.MoveSpeed));
+        protected virtual float ResolveMoveSpeed() => PhysicsSpeed(stat.Evaluate(moveSpeedIds));
+        private static readonly EveId[] moveSpeedIds={EveBuiltInContentModule.MoveSpeed};
         protected static float PhysicsSpeed(double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value) || value > float.MaxValue || value < -float.MaxValue)

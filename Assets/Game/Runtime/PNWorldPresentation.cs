@@ -5,10 +5,15 @@ using System.Linq;
 using EveEngine;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 using Unity.Cinemachine;
 using UnityEngine.UIElements;
 
 // Render/audio gates never disable actor roots, physics or gameplay behaviours.
+// EN: Every object under a registered root carries a watcher. What is added to a world costs what was added, not the world: a watcher whose children changed is looked at once in the same frame and only its new children
+//     are taken; a registered root that changed scene is taken again; a component added to a known object is found by a sweep that passes every watcher within about a second, and always before the view changes world.
+// VI: Mỗi vật dưới một gốc đã đăng ký có một bộ canh. Thêm gì chỉ tốn công của phần vừa thêm, không quét lại cả thế giới: con mới được nhận ngay trong khung đó, gốc đổi scene được nhận lại, component gắn thêm vào vật cũ
+//     được một lượt đi vòng tìm ra trong khoảng một giây và luôn trước khi đổi thế giới đang xem.
 [DefaultExecutionOrder(31990)]
 public sealed class PNWorldPresentation : MonoBehaviour
 {
@@ -29,12 +34,18 @@ public sealed class PNWorldPresentation : MonoBehaviour
     private PNWorldRuntime worlds;
     private PNLocalWorldContext local;
     private readonly Dictionary<Component,Action> restore=new Dictionary<Component,Action>();
-    private readonly HashSet<PNWorldPresentationRoot> roots=new HashSet<PNWorldPresentationRoot>();
+    private readonly List<PNWorldPresentationRoot> roots=new List<PNWorldPresentationRoot>(), watched=new List<PNWorldPresentationRoot>(), changed=new List<PNWorldPresentationRoot>();
+    private const int SweepAtLeast=64, SweepFrames=60, PruneAtLeast=1024;
+    private int sweep, pruneAt=PruneAtLeast;
+    private bool environmentDue;
+    // How many components were looked at since the service was bound, and how many are gated now (checks and measurements read them).
+    public long Examined { get; private set; }
+    public int Gated=>restore.Count;
     private PNWorldEnvironment initialEnvironment;
     private EveEventSubscription registration;
     public void Bind(EveSessionContext value,PNWorldRuntime runtime,PNLocalWorldContext context)
     {
-        Release();session=value;services.Add(value,this);worlds=runtime;local=context;initialEnvironment=PNWorldEnvironment.Capture(UnityEngine.SceneManagement.SceneManager.GetActiveScene());context.Changed+=Refresh;runtime.WorldReady+=RegisterWorld;runtime.WorldUnloading+=Unloading;
+        Release();session=value;services.Add(value,this);worlds=runtime;local=context;initialEnvironment=PNWorldEnvironment.Capture(UnityEngine.SceneManagement.SceneManager.GetActiveScene());context.Changed+=ViewChanged;runtime.WorldReady+=RegisterWorld;runtime.WorldUnloading+=Unloading;
         registration=EveEventManager.Global.Subscribe<PNWorldPresentationAdded>(PNWorldPresentationAdded.Event,(_,notice)=>{if(ReferenceEquals(notice.World.Session,session))Register(notice.Root);});value.RegisterCleanup(Release);
     }
     public void RegisterWorld(EveWorldContext world)
@@ -44,7 +55,7 @@ public sealed class PNWorldPresentation : MonoBehaviour
     }
     public void Register(GameObject root)
     {
-        if(root==null)return;var watcher=root.GetComponent<PNWorldPresentationRoot>()??root.AddComponent<PNWorldPresentationRoot>();watcher.Owner=this;roots.Add(watcher);watcher.Scan();
+        if(root==null)return;var watcher=root.GetComponent<PNWorldPresentationRoot>()??root.AddComponent<PNWorldPresentationRoot>();watcher.Owner=this;if(watcher.RootOf!=this){watcher.RootOf=this;roots.Add(watcher);}Take(root.transform);
     }
     // Components handed to another owner (the camera director). Presentation neither gates nor restores them until released.
     private readonly Dictionary<Component,PNPresentationClaim> claimed=new Dictionary<Component,PNPresentationClaim>();
@@ -93,38 +104,125 @@ public sealed class PNWorldPresentation : MonoBehaviour
             catch(Exception error){Debug.LogException(error);}
         }
     }
-    internal void Scan(PNWorldPresentationRoot root)
+    // The world of a scene for a run of components: nearly all of them are in the same scene, so the list of worlds is read once.
+    private struct SceneWorlds
     {
-        foreach(var item in root.GetComponentsInChildren<Component>(true))
+        private readonly EveSessionContext session;
+        private IReadOnlyList<EveWorldContext> all;
+        private Scene last;
+        private EveWorldContext world;
+        public SceneWorlds(EveSessionContext session){this.session=session;all=null;last=default;world=null;}
+        public EveWorldContext Of(Scene scene)
         {
-            if(item==null||restore.ContainsKey(item)||claimed.ContainsKey(item))continue;
-            if(item is IPNWorldPresentationPart part){bool value=part.PresentationVisible;restore.Add(item,()=>part.PresentationVisible=value);}
-            else if(item is Renderer r){bool value=r.forceRenderingOff;restore.Add(r,()=>r.forceRenderingOff=value);}
-            else if(item is AudioSource audio){bool value=audio.mute;restore.Add(audio,()=>audio.mute=value);}
-            else if(item is Volume volume){float value=volume.weight;restore.Add(volume,()=>volume.weight=value);}
-            else if(item is UIDocument document){var value=document.rootVisualElement.style.display;restore.Add(document,()=>document.rootVisualElement.style.display=value);}
-            else if(item is CinemachineVirtualCameraBase||item is Light||item is Camera||item is AudioListener||item is ReflectionProbe||item is Canvas){var behaviour=(Behaviour)item;bool value=behaviour.enabled;restore.Add(item,()=>behaviour.enabled=value);}
+            if(all!=null&&scene==last)return world;
+            all??=session.Worlds.Snapshot();last=scene;world=null;
+            for(int i=0;i<all.Count;i++)if(all[i].PhysicsOwner==scene){world=all[i];break;}
+            return world;
         }
+    }
+    // Remembers how a component was before any gating. True when it is new. A document that never was enabled has no element to read yet: its watcher stays `Again`, so the sweep comes back to it.
+    private bool Keep(Component item)
+    {
+        if(item is Transform||restore.ContainsKey(item)||claimed.ContainsKey(item)||item is UIDocument document&&document.rootVisualElement==null)return false;
+        if(item is IPNWorldPresentationPart||item is Renderer||item is AudioSource||item is Volume||item is UIDocument||item is CinemachineVirtualCameraBase||item is Light||item is Camera||item is AudioListener||item is ReflectionProbe||item is Canvas)
+        { restore.Add(item,Capture(item));return true; }
+        return false;
+    }
+    // Everything on `top` and below it: remembered, gated by the world it is in, watched.
+    internal void Take(Transform top)
+    {
+        if(top==null)return;
+        using(UnityEngine.Pool.ListPool<Component>.Get(out var components))
+        {
+            top.GetComponentsInChildren(true,components);Collect(components);
+            if(session?.IsActive==true){var scenes=new SceneWorlds(session);foreach(var item in components)if(item!=null&&restore.ContainsKey(item))Gate(item,ref scenes);environmentDue=true;}
+            Told(top.gameObject);
+            foreach(var item in components)if(item is Transform part&&part!=null)Watch(part);
+        }
+    }
+    private bool Collect(List<Component> components)
+    {
+        bool added=false;Examined+=components.Count;
+        foreach(var item in components)if(item!=null&&Keep(item))added=true;
+        return added;
+    }
+    private void Told(GameObject root)
+    {
+        foreach(Action<GameObject> observer in RootScanned?.GetInvocationList()??Array.Empty<Delegate>())try{observer(root);}catch(Exception error){Debug.LogException(error);}
+    }
+    private void Watch(Transform part)
+    {
+        if(!part.TryGetComponent<PNWorldPresentationRoot>(out var watcher))watcher=part.gameObject.AddComponent<PNWorldPresentationRoot>();
+        watcher.Owner=this;watcher.Remember();
+        if(watcher.WatchedBy!=this){watcher.WatchedBy=this;watched.Add(watcher);}
+    }
+    internal void ChildrenChanged(PNWorldPresentationRoot watcher){if(watcher.Dirty)return;watcher.Dirty=true;changed.Add(watcher);}
+    // Only the children that are new here: without a watcher of this service, or known under another parent.
+    private void TakeNewChildren(PNWorldPresentationRoot watcher)
+    {
+        var parent=watcher.transform;
+        for(int i=0;i<parent.childCount;i++)
+        {
+            var child=parent.GetChild(i);
+            if(child.TryGetComponent<PNWorldPresentationRoot>(out var known)&&known.Owner==this&&ReferenceEquals(known.Parent,parent))continue;
+            Take(child);
+        }
+        watcher.Children=parent.childCount;
+    }
+    private void Sweep()
+    {
+        for(int left=Math.Min(watched.Count,Math.Max(SweepAtLeast,watched.Count/SweepFrames+1));left>0&&watched.Count>0;left--)
+        {
+            if(sweep>=watched.Count)sweep=0;
+            var watcher=watched[sweep];
+            if(watcher==null){int end=watched.Count-1;watched[sweep]=watched[end];watched.RemoveAt(end);continue;}
+            sweep++;
+            if(watcher.transform.childCount!=watcher.Children)ChildrenChanged(watcher);
+            if(!watcher.Again&&watcher.gameObject.GetComponentCount()==watcher.Components&&watcher.gameObject.scene==watcher.Scene)continue;
+            using(UnityEngine.Pool.ListPool<Component>.Get(out var components))
+            {
+                watcher.GetComponents(components);bool added=Collect(components);var scenes=new SceneWorlds(session);
+                foreach(var item in components)if(item!=null&&restore.ContainsKey(item))Gate(item,ref scenes);
+                watcher.Remember();if(added)Told(watcher.gameObject);
+            }
+        }
+    }
+    // The view goes to another world: nothing on a known object may be missed now, whatever was added to it since.
+    private void ViewChanged()
+    {
+        if(session?.IsActive==true)
+            using(UnityEngine.Pool.ListPool<Component>.Get(out var components))
+                foreach(var root in roots.ToArray())if(root!=null){components.Clear();root.GetComponentsInChildren(true,components);if(Collect(components))Take(root.transform);}
         Refresh();
-        foreach(Action<GameObject> observer in RootScanned?.GetInvocationList()??Array.Empty<Delegate>())try{observer(root.gameObject);}catch(Exception error){Debug.LogException(error);}
     }
     private void Unloading(EveWorldContext world){if(local.World==world)local.Select(null);}
     public void Refresh()
     {
         if(session?.IsActive!=true)return;
-        foreach(var pair in restore.ToArray())
+        Prune();var scenes=new SceneWorlds(session);
+        foreach(var component in restore.Keys.ToArray())if(component!=null&&restore.ContainsKey(component))Gate(component,ref scenes);
+        ApplyEnvironment();
+    }
+    private void ApplyEnvironment(){environmentDue=false;if(local.World!=null)worlds.Get(local.World).Environment?.Apply();}
+    private void Prune()
+    {
+        using(UnityEngine.Pool.ListPool<Component>.Get(out var gone))
         {
-            var component=pair.Key;if(component==null){restore.Remove(component);hidden.Remove(component);staging.Remove(component);continue;}
-            var world=PNWorldGameplay.ForScene(session,component.gameObject.scene);
-            if(world==null)staging.TryGetValue(component,out world);else staging.Remove(component);
-            bool visible=world==null||local.World==world;
-            // Restore only on a view boundary/registration, not every frame: gameplay
-            // may change enabled/mute while visible without being reset by this service.
-            if(visible){if(hidden.Remove(component))pair.Value();continue;}
-            if(hidden.Add(component))restore[component]=Capture(component);
-            Hide(component);
+            foreach(var component in restore.Keys)if(component==null)gone.Add(component);
+            foreach(var component in gone){restore.Remove(component);hidden.Remove(component);staging.Remove(component);}
         }
-        if(local.World!=null)worlds.Get(local.World).Environment?.Apply();
+        pruneAt=Math.Max(PruneAtLeast,restore.Count*2);
+    }
+    private void Gate(Component component,ref SceneWorlds scenes)
+    {
+        var world=scenes.Of(component.gameObject.scene);
+        if(world==null)staging.TryGetValue(component,out world);else staging.Remove(component);
+        bool visible=world==null||local.World==world;
+        // Restore only on a view boundary/registration, not every frame: gameplay
+        // may change enabled/mute while visible without being reset by this service.
+        if(visible){if(hidden.Remove(component))restore[component]();return;}
+        if(hidden.Add(component))restore[component]=Capture(component);
+        Hide(component);
     }
     private static Action Capture(Component component)
     {
@@ -149,18 +247,32 @@ public sealed class PNWorldPresentation : MonoBehaviour
         // After Release (session ended) the component stays on the runtime object but has nothing to gate; HEAD threw a NullReferenceException every frame here.
         if(session==null)return;
         if(local?.Actor!=null&&!local.Actor.IsReady)local.Select(null);
-        foreach(var world in session.Worlds.Snapshot().Where(x=>x.State==EveWorldState.Loading&&x.PhysicsOwner.IsValid()))
-            foreach(var root in world.PhysicsOwner.GetRootGameObjects())if(root.GetComponent<PNWorldPresentationRoot>()?.Owner!=this)Register(root);
-        foreach(var component in hidden.ToArray())if(component!=null)Hide(component);else{hidden.Remove(component);restore.Remove(component);}
-        foreach(var root in roots.ToArray())if(root==null)roots.Remove(root);else if(root.Dirty){root.Dirty=false;root.Scan();}
+        foreach(var world in session.Worlds.Snapshot())
+            if(world.State==EveWorldState.Loading&&world.PhysicsOwner.IsValid())foreach(var root in world.PhysicsOwner.GetRootGameObjects())if(root.GetComponent<PNWorldPresentationRoot>()?.Owner!=this)Register(root);
+        if(hidden.Count>0)
+            using(UnityEngine.Pool.ListPool<Component>.Get(out var gated))
+            {
+                gated.AddRange(hidden);
+                foreach(var component in gated)if(component!=null)Hide(component);else{hidden.Remove(component);restore.Remove(component);}
+            }
+        for(int i=roots.Count-1;i>=0;i--)
+        {
+            var root=roots[i];
+            if(root==null){int end=roots.Count-1;roots[i]=roots[end];roots.RemoveAt(end);}
+            else if(root.gameObject.scene!=root.Scene)Take(root.transform);
+        }
+        for(int i=0;i<changed.Count;i++){var watcher=changed[i];if(watcher==null)continue;watcher.Dirty=false;if(watcher.Owner==this)TakeNewChildren(watcher);}
+        changed.Clear();Sweep();
+        if(restore.Count>pruneAt)Prune();
+        if(environmentDue&&session?.IsActive==true)ApplyEnvironment();
     }
     public void Release()
     {
-        if(local!=null)local.Changed-=Refresh;if(worlds!=null){worlds.WorldReady-=RegisterWorld;worlds.WorldUnloading-=Unloading;}
+        if(local!=null)local.Changed-=ViewChanged;if(worlds!=null){worlds.WorldReady-=RegisterWorld;worlds.WorldUnloading-=Unloading;}
         registration?.Dispose();registration=null;
         // The camera director releases before presentation; anything still claimed gets its original state back so no camera stays disabled.
         foreach(var claim in claimed.Values.Distinct().ToArray())claim.Abandon();claimed.Clear();RootScanned=null;
-        foreach(var pair in restore)if(pair.Key!=null&&hidden.Contains(pair.Key))pair.Value();restore.Clear();hidden.Clear();staging.Clear();foreach(var root in roots)if(root!=null)root.Owner=null;roots.Clear();initialEnvironment?.Apply();initialEnvironment=null;if(session!=null)services.Remove(session);session=null;worlds=null;local=null;
+        foreach(var pair in restore)if(pair.Key!=null&&hidden.Contains(pair.Key))pair.Value();restore.Clear();hidden.Clear();staging.Clear();foreach(var watcher in watched)if(watcher!=null){watcher.Owner=null;watcher.WatchedBy=watcher.RootOf=null;watcher.Dirty=false;}foreach(var root in roots)if(root!=null)root.Owner=root.RootOf=null;watched.Clear();roots.Clear();changed.Clear();sweep=0;pruneAt=PruneAtLeast;environmentDue=false;initialEnvironment?.Apply();initialEnvironment=null;if(session!=null)services.Remove(session);session=null;worlds=null;local=null;
     }
     private void OnDestroy()=>Release();
 }
@@ -192,10 +304,14 @@ public sealed class PNPresentationClaim : IPNPresentationClaim
 }
 public sealed class PNWorldPresentationRoot : MonoBehaviour
 {
-    internal PNWorldPresentation Owner;
-    internal bool Dirty;
-    public void RefreshRegistration()=>Scan();
-    internal void Scan(){Owner?.Scan(this);foreach(var child in GetComponentsInChildren<Transform>(true)){if(child==transform)continue;var watcher=child.GetComponent<PNWorldPresentationRoot>()??child.gameObject.AddComponent<PNWorldPresentationRoot>();watcher.Owner=Owner;}}
-    private void OnTransformChildrenChanged(){Dirty=true;var root=transform.root.GetComponent<PNWorldPresentationRoot>();if(root!=null)root.Dirty=true;}
+    internal PNWorldPresentation Owner, RootOf, WatchedBy;
+    internal bool Dirty, Again;
+    // How the object was when it was last taken: what differs is looked at again.
+    internal Transform Parent;
+    internal Scene Scene;
+    internal int Children, Components;
+    internal void Remember(){var self=transform;Parent=self.parent;Children=self.childCount;Scene=gameObject.scene;Components=gameObject.GetComponentCount();Again=TryGetComponent<UIDocument>(out var document)&&document.rootVisualElement==null;}
+    public void RefreshRegistration(){if(Owner!=null)Owner.Take(transform);}
+    private void OnTransformChildrenChanged(){if(Owner!=null)Owner.ChildrenChanged(this);}
 }
 #endif

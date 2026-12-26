@@ -20,9 +20,20 @@ namespace EveEngine
         // Includes preparing/retiring presences whose cleanup still owns the ID.
         public bool IsReserved(EveEntityId id)=>current.ContainsKey(id);
         // Read-only, deterministic snapshot of ready entities owned by this session.
+        // The same list is handed out until an entity is added, removed, moved to another world or stops being ready; it is never written after it was given.
         public virtual IReadOnlyList<EveEntityLoader> Snapshot()
-            => Array.AsReadOnly(entities.OrderBy(pair => pair.Key.Item1.Value).Where(pair => current.TryGetValue(pair.Key.Item1, out var gen) && gen == pair.Key.Item2 && pair.Value.IsReady)
-                .Select(pair => pair.Value).ToArray());
+        {
+            if(sorted==null||sortedAt!=Revision||sortedCount!=entities.Count)
+            {
+                sorted=entities.OrderBy(pair=>pair.Key.Item1.Value).Where(pair=>current.TryGetValue(pair.Key.Item1,out var generation)&&generation==pair.Key.Item2).Select(pair=>pair.Value).ToArray();
+                sortedAt=Revision;sortedCount=entities.Count;sortedList=Array.AsReadOnly(sorted);
+            }
+            foreach(var loader in sorted)if(!loader.IsReady)return Array.AsReadOnly(sorted.Where(x=>x.IsReady).ToArray());
+            return sortedList;
+        }
+        private EveEntityLoader[] sorted;private IReadOnlyList<EveEntityLoader> sortedList;private ulong sortedAt;private int sortedCount;
+        private sealed class WorldList { public ulong At; public EveEntityLoader[] Sorted; public IReadOnlyList<EveEntityLoader> List; }
+        private readonly Dictionary<EveWorldContext,WorldList> worldLists=new Dictionary<EveWorldContext,WorldList>();
         internal EveEntityDirectory(EveSessionContext session) { this.session = session; }
         public EveEntityId AllocateOfflineId()
         {if(!session.IsActive||session.Role!=EveSessionRole.Offline)throw new InvalidOperationException("Offline play required.");EveEntityId id;do{id=EveEntityId.NewLocal();}while(IsReserved(id));return id;}
@@ -30,12 +41,24 @@ namespace EveEngine
         {
             if(world==null||!ReferenceEquals(world.Session,session))throw new ArgumentException("World belongs to another play.");
             if(!worldEntities.TryGetValue(world,out var members))return Array.Empty<EveEntityLoader>();
-            return members.Where(x=>x!=null&&x.IsReady&&ReferenceEquals(x.LoadContext.Identity.World,world)&&current.TryGetValue(x.LoadContext.Identity.Id,out var generation)&&generation==x.LoadContext.Generation).OrderBy(x=>x.LoadContext.Identity.Id.Value).ToArray();
+            if(!worldLists.TryGetValue(world,out var held)||held.At!=Revision)
+            {
+                var all=entities.Where(pair=>members.Contains(pair.Value)).OrderBy(pair=>pair.Key.Item1.Value).Select(pair=>pair.Value).Distinct().ToArray();
+                worldLists[world]=held=new WorldList{At=Revision,Sorted=all,List=Array.AsReadOnly(all)};
+            }
+            foreach(var loader in held.Sorted)if(!Listed(loader,world))return Array.AsReadOnly(held.Sorted.Where(x=>Listed(x,world)).ToArray());
+            return held.List;
+        }
+        private bool Listed(EveEntityLoader x,EveWorldContext world)
+        {
+            if(x==null||!x.IsReady)return false;
+            var identity=x.LoadContext.Identity;
+            return ReferenceEquals(identity.World,world)&&current.TryGetValue(identity.Id,out var generation)&&generation==x.LoadContext.Generation;
         }
         internal void ReindexWorld(EveEntityLoader loader,EveWorldContext previous,EveWorldContext next)
         {
             Revision++;
-            if(previous!=null&&worldEntities.TryGetValue(previous,out var old)){old.Remove(loader);if(old.Count==0)worldEntities.Remove(previous);}
+            if(previous!=null&&worldEntities.TryGetValue(previous,out var old)){old.Remove(loader);if(old.Count==0){worldEntities.Remove(previous);worldLists.Remove(previous);}}
             if(next!=null){if(!worldEntities.TryGetValue(next,out var members))worldEntities.Add(next,members=new HashSet<EveEntityLoader>());members.Add(loader);}
         }
         public virtual EveEntityId AllocateHostId()
@@ -64,7 +87,7 @@ namespace EveEngine
             Revision++;
             var removed = entities.Where(x => ReferenceEquals(x.Value, loader)).Select(x => x.Key).ToArray();
             foreach (var key in removed) entities.Remove(key);
-            foreach(var pair in worldEntities.ToArray()){pair.Value.Remove(loader);if(pair.Value.Count==0)worldEntities.Remove(pair.Key);}
+            foreach(var pair in worldEntities.ToArray()){pair.Value.Remove(loader);if(pair.Value.Count==0){worldEntities.Remove(pair.Key);worldLists.Remove(pair.Key);}}
             foreach (var id in removed.Select(x => x.Item1).Distinct()) if (!entities.Keys.Any(x => x.Item1 == id)) current.Remove(id);
         }
         public virtual bool TryGet(EveEntityId id, out EveEntityLoader loader)

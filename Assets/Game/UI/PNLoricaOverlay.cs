@@ -79,9 +79,7 @@ internal static class PNLoricaView
         }
         else if (!PNVitals.TryRead(stat, PNContentIds.Lorica, out current, out max, out _) || max <= 0d) return false;
         ratio = (float)Math.Max(0d, Math.Min(1d, current / max));
-        var presentation = stat.GetComponent<PNBuffManager>()?.Presentation;
-        if (presentation != null)
-            foreach (var state in presentation.PresentationSnapshot()) if (state.Id == PNContentIds.LoricaRecovery) { recovery = true; break; }
+        recovery = stat.TryGetComponent<PNBuffManager>(out var buffs) && buffs.IsReady && buffs.Replica?.Shows(PNContentIds.LoricaRecovery) == true;
         return true;
     }
 }

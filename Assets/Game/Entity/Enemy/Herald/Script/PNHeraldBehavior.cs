@@ -21,7 +21,7 @@ public sealed class PNHeraldBehavior : PNEnemyBehavior
     private readonly List<PNStat> everyone = new List<PNStat>();
     private readonly List<PNHeraldCandidate> candidates = new List<PNHeraldCandidate>();
     public override void Enter() { walk = null; scan = 0; }
-    private JToken Payload => Context.Owner.GetData(SkillId).Action.Perform;
+    private JToken Payload => Context.Perform(SkillId);
     public override void Tick(float dt)
     {
         scan -= dt;
@@ -33,7 +33,7 @@ public sealed class PNHeraldBehavior : PNEnemyBehavior
         everyone.Clear(); PNWorldEntityIndex.For(world).All(everyone);
         float radius = Payload["radius"].Value<float>(), approach = Payload["approach"].Value<float>(), castRange = Payload["castRange"].Value<float>(), seek = Payload["seek"].Value<float>(), follow = Payload["follow"].Value<float>();
         int max = Payload["targets"].Value<int>();
-        var skill = Context.Abilities.GetCooldown(EveId.Parse(skillId + "_ready"));
+        var skill = Context.Ready(SkillId);
         var near = PNHeraldSelection.Candidates(self, everyone, radius, candidates);
         bool close = false; foreach (var c in candidates) if (c.Distance <= castRange + 1e-4f) { close = true; break; }
         if (close && skill.CanConsume())

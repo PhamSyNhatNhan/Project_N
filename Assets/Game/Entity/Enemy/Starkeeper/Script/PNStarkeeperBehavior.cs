@@ -23,8 +23,8 @@ public sealed class PNStarkeeperBehavior : PNEnemyBehavior
         if (target == null && scan <= 0) { scan = .2f; target = targeting.Acquire(); }
         if (target == null) { CancelWalk(); return; }
         var delta = target.transform.position - Context.Owner.transform.position; delta.y = 0; float dist = delta.magnitude;
-        var sweep = Context.Abilities.GetCooldown(EveId.Parse(PNStarkeeperCombatContent.StarSweep + "_ready"));
-        var point = Context.Abilities.GetCooldown(EveId.Parse(PNStarkeeperCombatContent.StarPoint + "_ready"));
+        var sweep = Context.Ready(PNStarkeeperCombatContent.StarSweep);
+        var point = Context.Ready(PNStarkeeperCombatContent.StarPoint);
         bool sweepReady = sweep.CanConsume(), pointReady = point.CanConsume();
         // the same skill is not repeated while the other one is ready and in its range
         if (dist <= sweepRange && sweepReady && !(last == 1 && pointReady && dist >= pointMin)) { Cast(PNStarkeeperCombatContent.StarSweep, delta, sweep, 1, null); return; }
@@ -35,7 +35,7 @@ public sealed class PNStarkeeperBehavior : PNEnemyBehavior
     // The star is placed at the target's feet, no further than the registered maxRange along the line to it.
     private Vector3 MarkedPoint(Vector3 delta)
     {
-        float range = Context.Owner.GetData(PNStarkeeperCombatContent.StarPoint).Action.Perform["maxRange"].Value<float>();
+        float range = Context.Perform(PNStarkeeperCombatContent.StarPoint)["maxRange"].Value<float>();
         var origin = Context.Owner.transform.position; var flat = delta.magnitude > range ? delta.normalized * range : delta;
         return new Vector3(origin.x + flat.x, origin.y, origin.z + flat.z);
     }

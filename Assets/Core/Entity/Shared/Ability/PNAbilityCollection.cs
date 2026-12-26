@@ -57,7 +57,8 @@ public sealed partial class PNAbilityCollection : IDisposable
         RequireMutable(); PNAbilityDefinition.CalculateCooldown(0, 0, percent);
         CooldownReduction = percent;
         bool stale = false;
-        foreach (var ability in instances.Values.Concat(putAway.Values)) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) { stale = true; break; }
+        foreach (var pair in instances) if (pair.Value.Definition.ApplyCooldownReduction && pair.Value.ReductionPercent != percent) { stale = true; break; }
+        if (!stale) foreach (var pair in putAway) if (pair.Value.Definition.ApplyCooldownReduction && pair.Value.ReductionPercent != percent) { stale = true; break; }
         if (stale) Batch(() => { foreach (var ability in Everything()) if (ability.Definition.ApplyCooldownReduction && ability.ReductionPercent != percent) ability.FollowReduction(percent); });
     }
     internal double ReductionFor(PNAbilityDefinition definition) => definition.ApplyCooldownReduction ? CooldownReduction : 0;
@@ -112,7 +113,8 @@ public sealed partial class PNAbilityCollection : IDisposable
         return instances.Values.Where(a => a.Id == id).OrderBy(a => a.Handle.Instance).ToList().AsReadOnly();
     }
     // Whether this entity has the state now; false too when it does not know the Ability at all.
-    public bool IsActive(EveId state) => definitions.ContainsKey(state) && instances.Values.Any(a => a.Id == state && a.IsActive);
+    public bool IsActive(EveId state) => definitions.ContainsKey(state) && Active(state);
+    private bool Active(EveId state) { foreach (var pair in instances) if (pair.Value.Id == state && pair.Value.IsActive) return true; return false; }
     public bool Defines(EveId id) => definitions.ContainsKey(id);
     public bool TryGet(PNAbilityHandle handle, out PNAbility ability)
     { ability = null; return !disposed && (instances.TryGetValue(handle, out ability) || putAway.TryGetValue(handle, out ability)); }
@@ -125,8 +127,11 @@ public sealed partial class PNAbilityCollection : IDisposable
     public PNAbilityCounter GetCounter(EveId id) => GetUnique<PNAbilityCounter>(id);
     private T GetUnique<T>(EveId id) where T : PNAbility
     {
-        var matches = Find(id);
-        if (matches.Count != 1 || !(matches[0] is T typed)) throw new InvalidOperationException("Ability ID does not identify exactly one " + typeof(T).Name);
+        if (disposed) throw new ObjectDisposedException(nameof(PNAbilityCollection));
+        if (!definitions.ContainsKey(id)) throw new KeyNotFoundException("Unknown ability: " + id);
+        PNAbility only = null; int count = 0;
+        foreach (var pair in instances) if (pair.Value.Id == id) { only = pair.Value; count++; }
+        if (count != 1 || !(only is T typed)) throw new InvalidOperationException("Ability ID does not identify exactly one " + typeof(T).Name);
         return typed;
     }
     public IReadOnlyList<PNAbilityState> GetStates(EveId id)
@@ -249,35 +254,42 @@ public sealed partial class PNAbilityCollection : IDisposable
         if (!IsReplica) throw new InvalidOperationException("Replica advancement requires no gameplay authority.");
         AdvanceCore(gameDeltaTime, entityScale, rawScale, authorityDelta);
     }
+    // One step's instances (in the order of Everything()), their share of time and what is held of them: every body asks for this in every frame, so the lists are kept.
+    private readonly List<PNAbility> steps = new List<PNAbility>();
+    private readonly List<double> stepDeltas = new List<double>();
+    private readonly List<PNAbilityHoldParts> stepHeld = new List<PNAbilityHoldParts>();
+    private static readonly Comparer<PNAbility> ByInstance = Comparer<PNAbility>.Create((a, b) => a.Handle.Instance.CompareTo(b.Handle.Instance));
+    private void ReadSteps(in PNAbilityClockValues delta)
+    {
+        steps.Clear(); stepDeltas.Clear(); stepHeld.Clear();
+        foreach (var pair in instances) steps.Add(pair.Value); steps.Sort(ByInstance); int inUse = steps.Count;
+        if (putAway.Count != 0) { foreach (var pair in putAway) steps.Add(pair.Value); steps.Sort(inUse, steps.Count - inUse, ByInstance); }
+        foreach (var ability in steps) { stepDeltas.Add(delta.Read(ability.Definition.Clock)); stepHeld.Add(HeldParts(ability)); }
+        foreach (double seconds in stepDeltas) PNAbilityDefinition.RequireSeconds(seconds, true);
+    }
     private void AdvanceCore(double gameDeltaTime, double entityScale, double rawScale, PNAbilityClockValues? authorityDelta = null)
     {
         PNAbilityDefinition.RequireSeconds(gameDeltaTime, true);
         PNAbilityDefinition.RequireSeconds(entityScale, true);
         if (double.IsNaN(rawScale) || double.IsInfinity(rawScale)) throw new ArgumentOutOfRangeException(nameof(rawScale));
         if (advancing || dispatching) throw new InvalidOperationException("Ability clock cannot advance recursively or inside a change notification.");
-        var work = Everything();
         var localDelta = new PNAbilityClockValues(gameDeltaTime, gameDeltaTime * entityScale, gameDeltaTime * Math.Max(0, rawScale));
         var truthDelta = authorityDelta ?? localDelta;
-        var deltas = work.Select(a => truthDelta.Read(a.Definition.Clock)).ToArray();
-        var held = work.Select(HeldParts).ToArray();
-        foreach (double delta in deltas) PNAbilityDefinition.RequireSeconds(delta, true);
+        ReadSteps(truthDelta);
         prediction?.ClearPending();
         ClockValues = new PNAbilityClockValues(ClockValues.Game + gameDeltaTime, ClockValues.Entity + gameDeltaTime * entityScale,
             ClockValues.Raw + gameDeltaTime * Math.Max(0, rawScale));
         ReplicaTruthClocks = new PNAbilityClockValues(ReplicaTruthClocks.Game + truthDelta.Game, ReplicaTruthClocks.Entity + truthDelta.Entity, ReplicaTruthClocks.Raw + truthDelta.Raw);
         if (IsReplica && predictionLayers.Count > 0) { RecomposePrediction(); return; }
-        Batch(() =>
+        batching++; advancing = true;
+        try
         {
-            advancing = true;
-            try
-            {
-                for (int i = 0; i < work.Count; i++) work[i].Advance(deltas[i], held[i]);
-                foreach (var state in work.OfType<PNAbilityState>())
-                    if (state.Transient && !state.IsActive && state.CooldownRemaining == 0 && !IsReplica) Remove(state.Handle);
-                if (putAway.Count != 0) DropPutAway(IsFull);
-            }
-            finally { advancing = false; }
-        });
+            for (int i = 0; i < steps.Count; i++) steps[i].Advance(stepDeltas[i], stepHeld[i]);
+            for (int i = 0; i < steps.Count; i++)
+                if (steps[i] is PNAbilityState state && state.Transient && !state.IsActive && state.CooldownRemaining == 0 && !IsReplica) Remove(state.Handle);
+            if (putAway.Count != 0) DropPutAway(IsFull);
+        }
+        finally { advancing = false; steps.Clear(); batching--; Flush(); }
     }
     private void Batch(Action action)
     {

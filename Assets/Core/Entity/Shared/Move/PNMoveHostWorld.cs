@@ -16,7 +16,22 @@ public sealed class PNMoveHostWorld : IDisposable
         internal bool Remote;
         internal Action Relocation;
         internal Exception Failure;
+        // The components a reading asks, and what the last whole reading was made from (`Read`): while none of it changed the mirror stands and nothing is built.
+        internal PNStatReplication Life;
+        internal PNControlManager Controls;
+        internal EveTimeScale Clock;
+        internal EveStat Stats;
+        internal IPNLocomotionSource Ground;
+        internal MoveMirror Read;
+        internal PNControlState Control;
+        internal int ControlVersion;
+        internal EveId Locomotion;
+        internal bool BaseMove, BaseJump, BaseFlip;
     }
+    private static readonly EveId[] MoveSpeed={EveBuiltInContentModule.MoveSpeed}, JumpSpeed={EveBuiltInContentModule.JumpSpeed};
+    private readonly List<KeyValuePair<MoveIdentity,Actor>> walk=new List<KeyValuePair<MoveIdentity,Actor>>();
+    // Every control permission once, by its selected identity: a sealed registry never gets another.
+    private EveId[] permissionIds;
     private sealed class Constraints : IMoveConstraints
     {
         private readonly PNMove move;
@@ -51,6 +66,7 @@ public sealed class PNMoveHostWorld : IDisposable
         var identity=move.NetworkIdentity(session.SessionId);var entity=move.GetComponent<EveEntityIdentity>();
         if(Actors.ContainsKey(identity) || Actors.Count>=capacity || remoteOwned && (entity.OwnerId<=0 || !session.Admission.IsPeerAdmitted(entity.OwnerId)))throw new InvalidOperationException("Move enrollment/owner/capacity.");
         var actor=new Actor{Move=move,Remote=remoteOwned};
+        actor.Life=move.GetComponent<PNStatReplication>();actor.Controls=move.GetComponent<PNControlManager>();actor.Clock=move.GetComponent<EveTimeScale>();actor.Stats=move.GetComponent<EveStat>();actor.Ground=move.GetComponent<IPNLocomotionSource>();
         var mirror=ReadMirror(actor,1);
         actor.Model=new MoveHostModel(identity,entity.OwnerId,mirror,move.ReadMovementState(),move.ReadMovementRecovery(),new Constraints(move)){Ready=true};
         Actors.Add(identity,actor);
@@ -72,25 +88,38 @@ public sealed class PNMoveHostWorld : IDisposable
     }
     private MoveMirror ReadMirror(Actor actor,uint revision)
     {
-        var move=actor.Move;var stat=move.GetComponent<PNStatReplication>();
+        var move=actor.Move;var stat=actor.Life;
         if(stat==null || !stat.CanCaptureReplication)throw new InvalidOperationException("Move needs committed shared Stat life.");
         // The shared typed Stat source owns lifeRevision; no legacy encoding is needed to refresh it.
         var life=stat.CaptureState();
-        var control=move.GetComponent<PNControlManager>(); var clock=move.GetComponent<EveTimeScale>();
-        var stats=move.GetComponent<EveStat>();var registry=session.Registry;
+        var control=actor.Controls.State;var stats=actor.Stats;int version=control.Version;
         MoveRights rights=MoveRights.None;
-        if(move.BaseCanMove && control.State.IsAllowed(PNControlIds.Move))rights|=MoveRights.Walk;
-        if(move.BaseCanJump && control.State.IsAllowed(PNControlIds.Jump))rights|=MoveRights.Jump;
-        if(move.BaseCanFlip && control.State.IsAllowed(PNControlIds.FaceControl))rights|=MoveRights.FaceControl;
-        if(move.BaseCanFlip && control.State.IsAllowed(PNControlIds.FaceSkill))rights|=MoveRights.FaceSkill;
+        if(move.BaseCanMove && control.IsAllowed(PNControlIds.Move))rights|=MoveRights.Walk;
+        if(move.BaseCanJump && control.IsAllowed(PNControlIds.Jump))rights|=MoveRights.Jump;
+        if(move.BaseCanFlip && control.IsAllowed(PNControlIds.FaceControl))rights|=MoveRights.FaceControl;
+        if(move.BaseCanFlip && control.IsAllowed(PNControlIds.FaceSkill))rights|=MoveRights.FaceSkill;
         // Carry effective permission IDs, not a closed enum of movement algorithms.
-        var permissions=registry.ControlPermissions().Snapshot().Keys.Select(registry.ControlPermissions().ResolveIdentity).Distinct()
-            .Where(control.State.IsAllowed).Select(id=>id.ToString());
-        float scale=PNWorldGameplay.CanExecute(move)?(clock!=null && clock.isActiveAndEnabled?clock.Scale:1):0;
-        float raw=clock!=null && clock.isActiveAndEnabled?clock.RawScale:1;
-        return new MoveMirror(move.NetworkIdentity(session.SessionId),revision,life.LifeRevision,life.Dead,rights,
-            (float)stats.Evaluate(EveBuiltInContentModule.MoveSpeed),(float)stats.Evaluate(EveBuiltInContentModule.JumpSpeed),scale,raw,permissions,
-            move.GetComponent<IPNLocomotionSource>()?.Locomotion?.Id.ToString());
+        if(permissionIds==null){var all=session.Registry.ControlPermissions();permissionIds=all.Snapshot().Keys.Select(all.ResolveIdentity).Distinct().ToArray();}
+        var permissions=permissionIds.Where(control.IsAllowed).Select(id=>id.ToString());
+        ReadClock(actor,out float scale,out float raw);var locomotion=actor.Ground?.Locomotion;
+        var mirror=new MoveMirror(move.NetworkIdentity(session.SessionId),revision,life.LifeRevision,life.Dead,rights,
+            (float)stats.Evaluate(MoveSpeed),(float)stats.Evaluate(JumpSpeed),scale,raw,permissions,locomotion?.Id.ToString());
+        actor.Control=control;actor.ControlVersion=version;actor.Locomotion=locomotion?.Id ?? default;actor.BaseMove=move.BaseCanMove;actor.BaseJump=move.BaseCanJump;actor.BaseFlip=move.BaseCanFlip;
+        return mirror;
+    }
+    private static void ReadClock(Actor actor,out float scale,out float raw)
+    {
+        var clock=actor.Clock;bool runs=clock!=null && clock.isActiveAndEnabled;
+        scale=PNWorldGameplay.CanExecute(actor.Move)?(runs?clock.Scale:1):0;raw=runs?clock.RawScale:1;
+    }
+    // Asked for every body in every frame. Whether a whole reading would give the mirror the model already holds, from the same sources, without building one (it lists every permission as text and reads every resource).
+    private bool Unchanged(Actor actor)
+    {
+        var held=actor.Model.Mirror;var move=actor.Move;if(!ReferenceEquals(held,actor.Read) || !ReferenceEquals(actor.Controls.State,actor.Control) || actor.Control.Version!=actor.ControlVersion)return false;
+        if(!actor.Life.CanCaptureReplication || !actor.Life.TryReadLife(out long life,out bool dead) || life!=held.LifeRevision || dead!=held.Dead)return false;
+        if(move.BaseCanMove!=actor.BaseMove || move.BaseCanJump!=actor.BaseJump || move.BaseCanFlip!=actor.BaseFlip || (actor.Ground?.Locomotion?.Id ?? default)!=actor.Locomotion)return false;
+        ReadClock(actor,out float scale,out float raw);
+        return scale==held.Scale && raw==held.RawScale && (float)actor.Stats.Evaluate(MoveSpeed)==held.MoveSpeed && (float)actor.Stats.Evaluate(JumpSpeed)==held.JumpSpeed && move.NetworkIdentity(session.SessionId).Equals(held.Identity);
     }
     public void Untrack(MoveIdentity id)
     {
@@ -103,7 +132,7 @@ public sealed class PNMoveHostWorld : IDisposable
         if(!(message is MovePoseReport) && !(message is MoveBaselineRequest))return MoveReportResult.Malformed;
         if(!Actors.TryGetValue(message.Identity,out var actor) || !actor.Remote)return MoveReportResult.WrongIdentity;
         if(!actor.Move.NetworkUsable || actor.Move.HostMovement!=actor.Model)return MoveReportResult.NotReady;
-        if(actor.Move.GetComponent<PNStatReplication>()?.CanCaptureReplication!=true)return MoveReportResult.NotReady;
+        if(actor.Life==null || !actor.Life.CanCaptureReplication)return MoveReportResult.NotReady;
         try { Refresh(actor);actor.Failure=null; }
         catch(Exception error) { actor.Failure=error;return MoveReportResult.NotReady; }
         if(message is MoveBaselineRequest request)return actor.Model.RequestBaseline(request,authenticatedSender)?MoveReportResult.Accepted:MoveReportResult.Stale;
@@ -115,8 +144,9 @@ public sealed class PNMoveHostWorld : IDisposable
     }
     private void Refresh(Actor actor)
     {
+        if(Unchanged(actor))return;
         var old=actor.Model.Mirror;var next=ReadMirror(actor,MoveOrder.Next(old.Revision));
-        if(!actor.Model.SetMirror(next))return;
+        bool changed=actor.Model.SetMirror(next);actor.Read=actor.Model.Mirror;if(!changed)return;
         if(!actor.Remote)return;
         bool life=next.LifeRevision!=old.LifeRevision;
         bool hold=next.Dead || next.Scale==0;
@@ -138,8 +168,10 @@ public sealed class PNMoveHostWorld : IDisposable
     {
         if(!IsActive)return false;
         if(double.IsNaN(hostTime) || double.IsInfinity(hostTime) || hostTime<0 || hostTime<lastSample)throw new ArgumentOutOfRangeException(nameof(hostTime));
-        foreach(var pair in Actors.ToArray())
+        walk.Clear();foreach(var pair in Actors)walk.Add(pair);
+        for(int i=0;i<walk.Count;i++)
         {
+            var pair=walk[i];
             var actor=pair.Value;
             if(!actor.Move.NetworkLifetimeActive) { Untrack(pair.Key);continue; }
             if(!actor.Move.NetworkUsable) { actor.Model.Ready=false;continue; }
@@ -148,7 +180,7 @@ public sealed class PNMoveHostWorld : IDisposable
             if(actor.Remote && actor.Move.HostMovement!=actor.Model)actor.Move.BindRemoteOwnerHost(actor.Model);
             if(!actor.Remote && !actor.Model.Ready)
             { actor.Model.Ready=true;actor.Model.Correct(actor.Move.ReadMovementState(),actor.Move.ReadMovementRecovery(),MoveCorrectionReason.Baseline); }
-            if(actor.Move.GetComponent<PNStatReplication>()?.CanCaptureReplication!=true)continue;
+            if(actor.Life==null || !actor.Life.CanCaptureReplication)continue;
             try
             {
                 Refresh(actor);
@@ -162,7 +194,7 @@ public sealed class PNMoveHostWorld : IDisposable
             }
             catch(Exception error) { actor.Failure=error; }
         }
-        if(lastSample>=0 && hostTime-lastSample<.05)return false;lastSample=hostTime;
+        walk.Clear();if(lastSample>=0 && hostTime-lastSample<.05)return false;lastSample=hostTime;
         return true;
     }
     public MoveCorrection Relocate(MoveIdentity id,MovementState state,MoveRecovery recovery)

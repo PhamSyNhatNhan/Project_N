@@ -36,7 +36,8 @@ public sealed class PNStatProjection
     public bool IsCoherent {get;private set;}
     public PNStatFrame Capture(IDictionary<EveId,PNResourceValue> resources,bool dead)
     {
-        bool changed=State==null||!IsCoherent||State.Dead!=dead||State.Resources.Count!=resources.Count||resources.Any(x=>!State.Resources.TryGetValue(x.Key,out var old)||old.Current!=x.Value.Current||old.Max!=x.Value.Max);
+        bool changed=State==null||!IsCoherent||State.Dead!=dead||State.Resources.Count!=resources.Count;
+        if(!changed)foreach(var x in resources)if(!State.Resources.TryGetValue(x.Key,out var old)||old.Current!=x.Value.Current||old.Max!=x.Value.Max){changed=true;break;}
         if(!changed)return State;
         var next=new PNStatFrame(State==null?1:checked(State.Revision+1),State==null?1:State.Dead!=dead?checked(State.LifeRevision+1):State.LifeRevision,dead,resources);
         State=next;IsCoherent=true;return next;

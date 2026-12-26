@@ -17,6 +17,8 @@ using UnityEngine.Profiling;
 //     --pn-content-test` in a Development build, on a PC or a phone. The host makes a world of noise ground, water and that many placed things (PNGameplayContentModule registers it for this flag, with the same numbers on every machine), goes there alone or, with `--pn-map-guests=1`,
 //     with c1 (`--pn-map-address=<ip>`, otherwise this machine). Everybody stands, runs, then fights 24 real monsters for `--pn-map-fight=<seconds>` (40). Written per part: frame times, the slowest frames and what happened in them, the
 //     work of the main thread, the card, the path search, memory, chunks and pictures. At the end the world is saved while the fight goes on, read again, and 300 path questions are timed one by one.
+//     `--pn-map-quick` leaves out the run, the save and the path questions; `--pn-map-bullets=<n>` keeps that many real enemy projectiles flying at the players during the fight; `--pn-map-profile` records five seconds of it, with
+//     `--pn-map-stacks` also where every piece of garbage is made.
 //     Numbers, not verdicts: only errors, a fall, missing monsters or a failed save fail the check. `--pn-map-no-limit` lifts the size limit of phones for this check.
 // VI: Đo một map lớn khi chơi thật: đứng, chạy, đánh 24 quái, lưu và đọc lại; ghi thời gian khung, khung chậm nhất, tìm đường, bộ nhớ, số khu. Chạy một mình hoặc hai máy, trên PC hay điện thoại.
 public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
@@ -36,6 +38,8 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
     private static int Number(string flag, int otherwise) => int.TryParse(Arg(flag), out int n) ? n : otherwise;
     private static string N(double v, string form = "0.0") => v.ToString(form, CultureInfo.InvariantCulture);
     private static bool Pair => Arg("--pn-map-guests=") == "1";
+    private static bool Flag(string name) => Environment.GetCommandLineArgs().Contains(name);
+    private static int Bullets => Number("--pn-map-bullets=", 0);
 
     private EveWorldContext world; private PNGridWorldController controller; private PNGridWorldHost host; private PNGroundView ground; private EveEntityLoader mine; private float lowest; private string lowestWho = "nobody"; private bool fighting; private int died, spawned;
 
@@ -43,7 +47,7 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
     private sealed class Part
     {
         public string Name; public float Began; public readonly List<double> Frame = new List<double>(), Main = new List<double>(), Card = new List<double>(), Navigation = new List<double>(), Keeper = new List<double>(); public readonly List<(double Ms, string What)> Slow = new List<(double, string)>();
-        public int Garbage, Chunks, Pictures, Tiles, Blank, Blurry, Bare; public long Managed, Used; public int Held, Bodies;
+        public int Garbage, Chunks, Pictures, Tiles, Blank, Blurry, Bare; public long Managed, Used, Flying; public int Held, Bodies, Looks, MostFlying;
     }
     private Part part; private ProfilerRecorder navigation, used, collected; private readonly FrameTiming[] timing = new FrameTiming[1]; private int garbage, chunks, pictures, tiles; private double navigationBefore, keeperBefore; private bool resting;
     private void Begin(string name) { part = new Part { Name = name, Began = Time.realtimeSinceStartup }; garbage = GC.CollectionCount(0); chunks = host.ChunksBuilt; pictures = ground != null ? ground.Bakes : 0; tiles = PNPlaceableLooks.BakedTiles; resting = true; }
@@ -56,7 +60,7 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
         double n = navigation.Valid ? navigation.LastValue / 1e6 : 0; part.Navigation.Add(n); var keeper = PNGridFloorKeeper.Of(host); double k = keeper != null ? keeper.LastMilliseconds : 0; part.Keeper.Add(k);
         if (ms > 33.4 && part.Slow.Count < 4000) part.Slow.Add((ms, N(ms) + " ms at " + N(Time.realtimeSinceStartup - part.Began) + " s (path " + N(n, "0.00") + ", floors " + N(k) + (g > 0 ? ", " + g + " collections" : "") + (c > 0 ? ", " + c + " chunks" : "") + (p > 0 ? ", " + p + " ground pictures" : "") + (t > 0 ? ", " + t + " tiles" : "") + ")"));
         PNPlaceableLooks.CountView(out _, out int blurry, out int blank); if (blank > 0) part.Blank++; if (blurry > 0) part.Blurry++; if (host.MissingChunks > 0) part.Bare++;
-        if (Time.frameCount % 30 == 0) { part.Managed = Math.Max(part.Managed, GC.GetTotalMemory(false)); part.Used = Math.Max(part.Used, used.Valid ? used.LastValue : 0); part.Held = Math.Max(part.Held, host.HeldChunks.Count); part.Bodies = Math.Max(part.Bodies, Beasts().Count()); }
+        if (Time.frameCount % 30 == 0) { part.Managed = Math.Max(part.Managed, GC.GetTotalMemory(false)); part.Used = Math.Max(part.Used, used.Valid ? used.LastValue : 0); part.Held = Math.Max(part.Held, host.HeldChunks.Count); part.Bodies = Math.Max(part.Bodies, Beasts().Count()); if (Bullets > 0) { int flying = PNProjectileManager.Resolve(EveRegistrySession.Context, world.PhysicsOwner)?.ActiveCount ?? 0; part.Flying += flying; part.Looks++; part.MostFlying = Math.Max(part.MostFlying, flying); } }
     }
     // What waits on a guest before it is applied (the room closes when it passes PNNetworkProfile.PendingBytes): the most, and every tenth of a second over 2 MB in <role>-queue.log.
     private long queued; private float queueSaid; private static readonly System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
@@ -79,6 +83,7 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
         Say("== " + p.Name + ": " + N(seconds, "0") + " s, " + N(count / seconds) + " frames a second; frame ms " + Spread(p.Frame) + "; over 33 ms " + over33 + ", over 50 " + over50 + ", over 100 " + over100 + " of " + count);
         Say("   main thread ms " + Spread(p.Main) + "; card ms " + Spread(p.Card) + "; path search ms a frame average " + N(p.Navigation.DefaultIfEmpty().Average(), "0.000") + ", " + Spread(p.Navigation, "0.00") + "; floors ms " + Spread(p.Keeper));
         Say("   " + p.Chunks + " chunks built, at most " + p.Held + " held, " + p.Pictures + " ground pictures, " + p.Tiles + " thing tiles, " + p.Garbage + " collections; frames with a missing chunk " + p.Bare + ", with a blurry thing " + p.Blurry + ", with a blank one " + p.Blank + "; at most " + p.Bodies + " monsters; memory: scripts " + Mb(p.Managed) + ", the whole game " + Mb(p.Used));
+        if (p.MostFlying > 0) Say("   projectiles flying: " + N(p.Flying / (double)Math.Max(1, p.Looks), "0") + " on average, " + p.MostFlying + " at most");
         if (role != "host") { Say("   waiting before it is applied: at most " + Mb(queued)); queued = 0; }
         if (p.Slow.Count > 0) Say("   slowest: " + string.Join("; ", p.Slow.OrderByDescending(x => x.Ms).Take(6).Select(x => x.What)));
         File.AppendAllText(Path.Combine(folder, role + "-parts.log"), string.Join("\n", log) + "\n\n");   // what is known so far, should the run be cut short
@@ -141,13 +146,13 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
     }
     // `--pn-map-profile`: five seconds of the first fight in Unity's profiler, for the Editor to read (fight.raw), and of the last one after a long fight (late.raw), with a count of what lives then.
     private bool recorded;
-    private IEnumerator Record5(string file) { yield return Seconds(4); Profiler.logFile = Path.Combine(folder, file); Profiler.enableBinaryLog = true; Profiler.enabled = true; yield return Seconds(5); Profiler.enabled = false; Profiler.enableBinaryLog = false; Profiler.logFile = ""; Say("   (recorded with the profiler meanwhile)"); }
+    private IEnumerator Record5(string file) { yield return Seconds(4); Profiler.enableAllocationCallstacks = Flag("--pn-map-stacks"); Profiler.logFile = Path.Combine(folder, role == "host" ? file : role + "-" + file); Profiler.enableBinaryLog = true; Profiler.enabled = true; yield return Seconds(5); Profiler.enabled = false; Profiler.enableBinaryLog = false; Profiler.logFile = ""; Say("   (recorded with the profiler meanwhile)"); }
     // Everything that lives, by type, the most common first: two of these tell what grows during a fight (census-early.txt, census-late.txt).
     private void Census(string when)
     {
         var counts = Resources.FindObjectsOfTypeAll<UnityEngine.Object>().GroupBy(x => x.GetType().Name).ToDictionary(x => x.Key, x => x.Count());
         foreach (var g in Resources.FindObjectsOfTypeAll<GameObject>().GroupBy(x => "object '" + System.Text.RegularExpressions.Regex.Replace(x.name, "[0-9]+", "#") + "'" + (x.activeInHierarchy ? "" : " (off)"))) if (g.Count() > 3) counts[g.Key] = g.Count();
-        File.WriteAllLines(Path.Combine(folder, "census-" + when + ".txt"), counts.OrderByDescending(x => x.Value).Select(x => x.Value + "\t" + x.Key));
+        File.WriteAllLines(Path.Combine(folder, (role == "host" ? "" : role + "-") + "census-" + when + ".txt"), counts.OrderByDescending(x => x.Value).Select(x => x.Value + "\t" + x.Key));
     }
     private IEnumerator Keep(List<EveEntityLoader> players)
     {
@@ -168,6 +173,23 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
                 }
             }
             yield return Seconds(.1f);
+        }
+    }
+    // Keeps `--pn-map-bullets` real enemy projectiles in the air: two in ten follow a player, all start 4 to 9 m from one and fly at them, and a hit is a real hit.
+    private static readonly EveId[] Shots = { Id("starforger_bolt"), Id("starweaver_bolt"), Id("starforger_bolt"), PNProjectileGameplayContent.Homing, Id("starweaver_bolt") };
+    private IEnumerator Storm(List<EveEntityLoader> players)
+    {
+        var session = EveRegistrySession.Context; var manager = PNProjectileManager.Resolve(session, world.PhysicsOwner); var random = new System.Random(57); var magic = EveId.Parse("base:magic"); int shot = 0; PNCombatSource source = null; PNPreparedDamage damage = null; float next = 0;
+        while (fighting && world.CanExecute)
+        {
+            if (Time.time >= next) { next = Time.time + 1; var shooter = Beasts().FirstOrDefault(); source = shooter == null ? null : PNCombatSource.Capture(shooter.GetComponent<PNStat>()); damage = source?.Snapshot.PrepareDamage(1d, false, null, magic); }
+            if (source != null && players.Count > 0)
+                for (int left = Math.Min(24, Bullets - manager.ActiveCount); left > 0; left--)
+                {
+                    var target = players[shot % players.Count]; if (target == null) break; double a = random.NextDouble() * Math.PI * 2, r = 4 + random.NextDouble() * 5, aside = (random.NextDouble() - .5) * .9; var at = target.transform.position + new Vector3((float)(Math.Cos(a) * r), .35f, (float)(Math.Sin(a) * r));
+                    manager.Create(new PNProjectileLaunch(Shots[shot % Shots.Length], null, source, PNTargetLayers.Of(PNLayers.Player), damage), new PNProjectileSpawn(world.PhysicsOwner, at, new Vector3(-(float)Math.Cos(a + aside), 0, -(float)Math.Sin(a + aside)))); shot++;
+                }
+            yield return null;
         }
     }
     private IEnumerator Clear()
@@ -220,11 +242,12 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
         for (int i = 0; i < players.Count; i++) if (lease.TryProject(host.transform.position + new Vector3(middle + i * 4, 0, middle), 12, out var spot)) players[i].GetComponent<PNMove>().RelocateToPoint(new Vector2(spot.x, spot.z));
         Hands(); yield return Seconds(6); Mark("stand");
 
-        Begin("standing"); yield return Seconds(8); End(); Mark("run"); Begin("running"); yield return Run(20); End();
-        Say("before the fight: " + Memory()); fighting = true; StartCoroutine(Keep(players)); yield return Wait("the monsters", () => Beasts().Count() >= Monsters - 2, 40); int came = Beasts().Count(); Verdict("24 monsters are there", came >= Monsters - 4, came.ToString()); Mark("fight");
+        bool quick = Flag("--pn-map-quick"); Begin("standing"); yield return Seconds(quick ? 2 : 8); End(); Mark("run"); Begin("running"); yield return Run(quick ? 2 : 20); End();
+        Say("before the fight: " + Memory()); fighting = true; StartCoroutine(Keep(players)); if (Bullets > 0) StartCoroutine(Storm(players)); yield return Wait("the monsters", () => Beasts().Count() >= Monsters - 2, 40); int came = Beasts().Count(); Verdict("24 monsters are there", came >= Monsters - 4, came.ToString()); Mark("fight");
         float fight = Number("--pn-map-fight=", 40); for (float left = fight; left > 0; left -= 120) { Begin("fighting " + came + " monsters" + (fight > 120 ? ", from " + N((fight - left) / 60, "0") + " min" : "")); yield return Fight(Math.Min(left, 120)); End(); }
         if (Environment.GetCommandLineArgs().Contains("--pn-map-profile") && fight > 100) { Census("late"); StartCoroutine(Record5("late.raw")); yield return Fight(10); }
         Say("after the fight: " + Memory());
+        if (quick) { yield return Clear(); Mark("calm"); Totals(); Mark("end"); if (Pair) yield return Wait("c1 is done", () => Has("c1.txt"), 60); yield break; }
 
         // the whole world is written while the fight goes on, then read again and made a second time from what was written
         var saves = PNGridWorldSaveService.Find(grid); var store = new PNWorldFileStore(Path.Combine(folder, "store")); saves.Interval = float.MaxValue; saves.Configure(store, "measure"); began = Time.realtimeSinceStartupAsDouble; Begin("fighting while the world is saved"); bool asked = saves.SaveNow(); yield return Fight(4); yield return Wait("the save", () => !saves.Busy, 120); took = Time.realtimeSinceStartupAsDouble - began; End();
@@ -238,7 +261,7 @@ public sealed class PNMapMeasureCoopChecks : PNHandCoopScript
     private IEnumerator Client()
     {
         Record(); yield return Join(); if (Copy() == null) yield break; Say("with the world's copy: " + Memory()); yield return Wait("own body", () => (mine = Body(Copy(), EveRegistrySession.Context.LocalOwnerId ?? -1)) != null, 120); Verdict("c1 stands in the world", mine != null); if (mine == null) yield break;
-        Look(Copy()); Hands(); yield return Wait("the start", () => Has("stand"), 60); Begin("standing"); yield return Wait("the run", () => Has("run"), 30); End(); Begin("running"); yield return Run(20); End();
+        Look(Copy()); Hands(); yield return Wait("the start", () => Has("stand"), 60); Begin("standing"); yield return Wait("the run", () => Has("run"), 30); End(); Begin("running"); yield return Run(Flag("--pn-map-quick") ? 2 : 20); End();
         yield return Wait("the fight", () => Has("fight"), 90); int came = Beasts().Count(); Verdict("c1 sees the monsters", came > 0, came.ToString()); float fight = Number("--pn-map-fight=", 40);
         for (float left = fight; left > 0; left -= 120) { Begin("fighting beside the host" + (fight > 120 ? ", from " + N((fight - left) / 60, "0") + " min" : "")); yield return Fight(Math.Min(left, 120)); End(); }
         Say("after the fight: " + Memory()); yield return Wait("the end", () => Has("end"), 120); Totals();

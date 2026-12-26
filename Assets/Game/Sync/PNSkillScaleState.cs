@@ -22,6 +22,7 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
     private EveId[] tags;
     private double[] factors;
     private double nextSample;
+    private PNCombatSourceSnapshot sampled;
     private (Guid World, ulong Incarnation, ulong Membership) scope;
     private ulong appliedRevision;
 
@@ -79,6 +80,7 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
         factors = null;
         scope = default;
         nextSample = 0;
+        sampled = null;
         appliedRevision = 0;
     }
 
@@ -98,6 +100,9 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
         bool runnable = loader?.LoadContext?.CanSimulate == true;
         if (!runnable && !changed) return;
         var snapshot = runnable && stat != null && stat.IsReady && !stat.IsDead ? stat.CaptureCombatSource() : null;
+        // The capture is the same object until a stat changes, and the factors come from it alone.
+        if (!changed && sampled != null && ReferenceEquals(sampled, snapshot)) return;
+        sampled = snapshot;
         for (int i = 0; i < tags.Length; i++)
         {
             double factor = snapshot?.Calculate(1d, tags[i]) ?? 1;

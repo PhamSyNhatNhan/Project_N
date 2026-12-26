@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using EveEngine;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 public enum PNEnemyBehaviorExit { Switch, Disabled, Death, WorldChanged, Unload, Fault }
@@ -40,6 +41,21 @@ public sealed class PNEnemyBehaviorContext
     public PNEnemyMove Move => Owner.GetComponent<PNEnemyMove>();
     public PNStat Stat => Owner.GetComponent<PNStat>();
     public PNAbilityCollection Abilities => Owner.Abilities;
+    // The registered `perform` payload of a skill, for reading only: one copy is kept while this behavior is selected (PNSkillActionData.Perform makes a new one at every call).
+    public JToken Perform(EveId skillId)
+    {
+        var data = Owner.GetData(skillId);
+        if (!performs.TryGetValue(skillId, out var held) || !ReferenceEquals(held.Data, data)) performs[skillId] = held = (data, data.Action.Perform);
+        return held.Perform;
+    }
+    // The cooldown Ability of a skill, by the shared naming `<skill id>_ready`.
+    public PNAbilityCooldown Ready(EveId skillId)
+    {
+        if (!readyIds.TryGetValue(skillId, out var id)) readyIds.Add(skillId, id = EveId.Parse(skillId + "_ready"));
+        return Abilities.GetCooldown(id);
+    }
+    private readonly Dictionary<EveId, (PNSkillData Data, JToken Perform)> performs = new Dictionary<EveId, (PNSkillData, JToken)>();
+    private readonly Dictionary<EveId, EveId> readyIds = new Dictionary<EveId, EveId>();
     internal readonly Guid Selection;
     internal bool Retired;
     internal readonly PNEnemyResourceScope Resources = new PNEnemyResourceScope();

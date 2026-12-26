@@ -28,15 +28,15 @@ public sealed class PNStarchanterBehavior : PNEnemyBehavior
         everyone.Clear(); PNWorldEntityIndex.For(world).All(everyone);
         return everyone;
     }
-    private JToken Perform(EveId id) => Context.Owner.GetData(id).Action.Perform;
+    private JToken Perform(EveId id) => Context.Perform(id);
     public override void Tick(float dt)
     {
         scan -= dt;
         if (Context.Owner.IsExecutingEnemyAction) { CancelWalk(); if(windupLeft>0)Context.Owner.GetComponent<PNStarchanterPresentation>()?.CancelStrike(); windupLeft = 0; return; }
         var self = Context.Stat; if (self == null || !self.IsReady || self.IsDead) { CancelWalk(); return; }
-        var heal = Context.Abilities.GetCooldown(EveId.Parse(PNStarchanterCombatContent.Heal + "_ready"));
-        var boost = Context.Abilities.GetCooldown(EveId.Parse(PNStarchanterCombatContent.Boost + "_ready"));
-        var strike = Context.Abilities.GetCooldown(EveId.Parse(PNStarchanterCombatContent.Strike + "_ready"));
+        var heal = Context.Ready(PNStarchanterCombatContent.Heal);
+        var boost = Context.Ready(PNStarchanterCombatContent.Boost);
+        var strike = Context.Ready(PNStarchanterCombatContent.Strike);
         if (approaching) { ContinueApproach(dt); return; }
         if (windupLeft > 0) { WindUp(dt, strike); return; }
         if (scan > 0) return;

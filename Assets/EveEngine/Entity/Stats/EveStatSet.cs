@@ -243,8 +243,11 @@ namespace EveEngine
         public virtual double GetMax(EveId resourceId)
         {
             GetResource(resourceId);
-            return Math.Max(0d, Evaluate(resourceId));
+            if (!maxima.TryGetValue(resourceId, out var ids)) maxima.Add(resourceId, ids = new[] { resourceId });
+            return Math.Max(0d, Evaluate(ids));
         }
+        // The one-id list of each resource whose maximum was asked: it is asked every frame.
+        private readonly Dictionary<EveId, EveId[]> maxima = new Dictionary<EveId, EveId[]>();
 
         public virtual double GetCurrent(EveId resourceId) => GetResource(resourceId).Current;
 

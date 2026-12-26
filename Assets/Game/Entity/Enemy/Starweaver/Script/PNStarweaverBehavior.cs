@@ -26,7 +26,7 @@ public sealed class PNStarweaverBehavior:PNEnemyBehavior
         if(dist>attackRange){if(walk==null||walk.IsTerminal)walk=Context.GoTo(target.transform.position,attackRange*.9f);else Context.UpdateGoal(walk,target.transform.position);return;}
         if(walk!=null&&!walk.IsTerminal&&retreat>.8f)return;
         CancelWalk();if(rest>0)return;
-        var triangle=Context.Abilities.GetCooldown(EveId.Parse(PNStarweaverCombatContent.Triangle+"_ready"));var weave=Context.Abilities.GetCooldown(EveId.Parse(PNStarweaverCombatContent.Weave+"_ready"));
+        var triangle=Context.Ready(PNStarweaverCombatContent.Triangle);var weave=Context.Ready(PNStarweaverCombatContent.Weave);
         bool useTriangle=triangle.CanConsume()&&dist<=attackRange;var cd=useTriangle?triangle:weave;if(!cd.CanConsume())return;
         var id=useTriangle?PNStarweaverCombatContent.Triangle:PNStarweaverCombatContent.Weave;
         Context.Move.TryFaceSkill(new Vector2(delta.x,delta.z));

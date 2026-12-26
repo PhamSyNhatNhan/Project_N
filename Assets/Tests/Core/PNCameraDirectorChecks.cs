@@ -88,6 +88,12 @@ public static class PNCameraDirectorChecks
             Check(director.ReservedChannel != oldReserved && Rig().OutputChannel == director.ReservedChannel && director.Brain.ChannelMask == director.ReservedChannel && late.OutputChannel == oldReserved, "collision with the reserved bit moves the rig to a new channel in the same step");
             Check(Rig().Name == "PN Camera Rig", "colliding mod vcam still never selected");
 
+            // projectiles, areas and damage numbers register one by one: none of them makes the director read every camera of every world again, an object with a camera of any kind does
+            int bound = director.Rebinds; var plain = new GameObject("Shot"); plain.AddComponent<MeshRenderer>(); plain.transform.SetParent(ar.transform); view.Register(plain); view.Register(plain);
+            int afterPlain = director.Rebinds; var carrier = new GameObject("Later mod vcam"); carrier.transform.SetParent(ar.transform); carrier.AddComponent<CinemachineCamera>(); view.Register(carrier);
+            Check(afterPlain == bound && director.Rebinds > afterPlain, "an object without a camera leaves the binding alone (" + (afterPlain - bound) + "), one with a virtual camera binds again (" + (director.Rebinds - afterPlain) + ")");
+            UnityEngine.Object.DestroyImmediate(plain); UnityEngine.Object.DestroyImmediate(carrier);
+
             // view B: a camera-only world is read as a data source too: orthographic, the camera's size; no ExternalCamera is added
             local.Select(b); Tick(); Tick();
             Check(Rig().Name == "PN Camera Rig" && director.ViewCamera.orthographic && director.View.Projection == PNCameraProjection.Orthographic && Mathf.Approximately(director.ViewCamera.orthographicSize, 2), "a camera-only orthographic world is shown orthographic through the same rig");

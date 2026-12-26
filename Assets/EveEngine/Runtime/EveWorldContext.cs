@@ -129,7 +129,9 @@ namespace EveEngine
         public int MaximumResidents { get; } = 8;
         public int MaximumHistory { get; } = 4096;
         internal EveWorldDirectory(EveSessionContext session) { this.session=session; }
-        public IReadOnlyList<EveWorldContext> Snapshot()=>worlds.Values.OrderBy(x=>x.InstanceId).ToArray();
+        // One list until a world is added or removed; it is never written after it was given.
+        public IReadOnlyList<EveWorldContext> Snapshot()=>listed??=Array.AsReadOnly(worlds.Values.OrderBy(x=>x.InstanceId).ToArray());
+        private IReadOnlyList<EveWorldContext> listed;
         public EveWorldContext Create(EveId definition,string hash) => Create(Guid.NewGuid(),1,definition,hash);
         public EveWorldContext Create(Guid id,ulong incarnation,EveId definition,string hash)
             => CreateCore(id,incarnation,definition,hash,false);
@@ -149,7 +151,7 @@ namespace EveEngine
                 if(UnityEngine.Application.isPlaying)EveEntityCleanupPump.Attach();
 #endif
             }
-            worlds.Add(id,world); return world;
+            worlds.Add(id,world); listed=null; return world;
         }
         public bool TryGet(Guid id,ulong incarnation,out EveWorldContext world)
         { if(worlds.TryGetValue(id,out world)&&world.Incarnation==incarnation)return true; world=null; return false; }
@@ -157,7 +159,7 @@ namespace EveEngine
         {
             if(world!=null&&world.State==EveWorldState.Disposed&&!worlds.ContainsKey(world.InstanceId))return;
             if(world==null||!worlds.TryGetValue(world.InstanceId,out var current)||!ReferenceEquals(current,world))throw new InvalidOperationException("Foreign world.");
-            world.Dispose(); retired[world.InstanceId]=world.Incarnation; worlds.Remove(world.InstanceId);
+            world.Dispose(); retired[world.InstanceId]=world.Incarnation; worlds.Remove(world.InstanceId); listed=null;
         }
         internal void Dispose()
         {
