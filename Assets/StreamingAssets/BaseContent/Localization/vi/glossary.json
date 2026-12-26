@@ -47,6 +47,7 @@
   "project_n:stat.attack_speed.name": "Tốc đánh",
   "project_n:stat.move_speed.name": "Tốc chạy",
   "project_n:stat.melee_scale.name": "Kích thước cận chiến",
+  "project_n:stat.body_scale.name": "Kích thước thân",
   "project_n:keyword.stat_tier.name": "bậc",
   "project_n:keyword.stat_tier.text": "Mức của một lượt tăng chỉ số. Các lượt tăng cùng bậc cộng với nhau, khác bậc thì nhân với nhau: +30% và +20% cùng bậc là +50%, khác bậc là ×1.3 × 1.2 = ×1.56. Lượt tăng ghi \"gốc\" cộng vào chỉ số gốc trước khi nhân.",
   "project_n:skill_page.tier": " ({tier} {group})",

@@ -27,6 +27,17 @@ skill decides it**, there is no summon_lifetime modifier), `group` (1..64 chars)
 needs `limit`), `offset` ([x,y,z] meters from the caster, world space). A limit belongs to the skill, not to summons in general: none declared = unlimited.
 Status of a cast (`PNSummonStatus`): `Spawning`, `Rejected` (group full and `reject`), `QueueFull`, `NoAuthority` (a client).
 
+## The size of a body: `summon_scale` and `body_scale` (RulesVersion279)
+
+- `summon_scale` is how big a summon is **made**: read once from the owner, it multiplies the object's transform (`PNSummon`, `PNScaleView` on a client).
+- `project_n:body_scale` (alias `base:body_scale`, base 1, Scale route like the other size tags) is the **live** size of any body: player, monster, summon. Any modifier may change it at any moment (a Buff, an item, a mod);
+  nothing else has to be written. `Assets/Game/Runtime/PNBodyScale.cs` (put on every body by the factory) sizes the capsule and the picture together about the feet: up over 0.45 s with a small overshoot, down over 0.35 s;
+  the first value a machine learns is taken at once; a dead body keeps its size; bounds 0.25 to 4, a factor of 0 or less is refused (own size).
+- The object's own transform is **not** scaled, so warnings, zones and slashes that hang under a body keep the size of their hit; the size of attacks has its own tags (`melee_scale`, `area_scale`, `blast_scale`, `projectile_scale`).
+  A weapon drawn beside the puppet takes `actor.transform.localScale`. `PNBodyScale.Of(component)` answers 1 for anything without the component.
+- The two multiply. `PNSummonInherit` copies the owner's tags, `body_scale` among them: the shadow of a blessed Starreaper is as big as the Starreaper.
+- The authority reads the stat; other machines read the factor in the entity state `project_n:skill_scales` (`PNSkillScaleState.TryReadScale`), so worlds without the feature `project_n:skill_sync` do not send it.
+
 ## Modifiers of the owner
 
 `summon_damage` and `summon_scale` are ordinary tags read from the owner's source snapshot (Scale route over 1, like `projectile_*`). `summon_scale` is applied by `PNSummon.Begin`;

@@ -134,6 +134,7 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
         point = hit.point; normal = hit.normal; return true;
     }
 
+    private PNBodyScale bodySize; private bool sizeLooked;   // a body that grows (body_scale) casts a wider shadow
     private void UpdateShadow()
     {
         if (shadowRenderer == null) return;
@@ -147,7 +148,8 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
 
         float bottom = capsule != null ? capsule.bounds.min.y : target.position.y - footOffset;
         float height = Mathf.Max(0f, bottom - point.y);
-        float size = 1f / (1f + height * 0.4f) * scaleMultiplier;
+        if (!sizeLooked) { sizeLooked = true; bodySize = target.GetComponent<PNBodyScale>(); }
+        float size = 1f / (1f + height * 0.4f) * scaleMultiplier * (bodySize != null ? bodySize.Shown : 1f);
         float opacity = 1f / (1f + height * 0.8f) * opacityMultiplier;
         var flat = Quaternion.FromToRotation(Vector3.forward, normal);
         // While a cinematic with AllowYaw is live, turn the ellipse about the ground normal so its long axis stays across the camera view.

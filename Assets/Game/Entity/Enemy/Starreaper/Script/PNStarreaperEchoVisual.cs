@@ -49,6 +49,8 @@ public sealed class PNStarreaperEchoVisual : IDisposable
         foreach(var r in bowRenderers)if(r!=actor.Renderer&&r!=renderer&&r.transform.parent!=null&&(r.name.Contains("armour")||r.name=="Starreaper violet bow"))r.sharedMaterial=weapon;
         PNViewCamera.Updated+=OnView;Advance(0,0);
     }
+    // As big as the shadow's body (body_scale, which it inherits from the Starreaper it is a copy of).
+    public void SetSize(float size){if(!disposed&&root!=null)root.transform.localScale=Vector3.one*size;}
     public void Shot(Vector3 heading)
     {
         aim=heading;var camera=PNViewCamera.Current;

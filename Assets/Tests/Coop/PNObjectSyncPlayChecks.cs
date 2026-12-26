@@ -1466,21 +1466,59 @@ namespace ProjectN.Coop.Tests
             MeshRenderer[] Crowns() => UnityEngine.Object.FindObjectsByType<MeshRenderer>().Where(r => r != null && r.name == "Sidus crown" && r.enabled).ToArray();
             PNEnemyStat[] Roomed() => UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Where(x => PNOverheadSpace.HeightOf(x.gameObject) > 0).ToArray();
             int Endings() => UnityEngine.Object.FindObjectsByType<MeshRenderer>().Count(r => r != null && r.name == "Sidus crown ending" && r.enabled);
-            yield return Wait(() => Crowns().Length >= 2, "two crowns", 40, () => "crowns=" + Crowns().Length + " roomed=" + Roomed().Length);
-            yield return new WaitForSeconds(.6f);
+            // The size of the blessed (body_scale +20%): every machine glides its own copy, capsule and picture; the sizes seen on the way are kept to show that it did not jump.
+            var seenSizes = new System.Collections.Generic.HashSet<int>(); float tallest = 1f;
+            void WatchSizes() { foreach (var x in UnityEngine.Object.FindObjectsByType<PNEnemyStat>()) { float s = PNBodyScale.Of(x); tallest = Mathf.Max(tallest, s); if (s > 1.01f && s < 1.19f) seenSizes.Add(Mathf.RoundToInt(s * 1000)); } }
+            // With --pn-content-test the entry world is the test arena, which has a Starherald and blessed monsters of its own: with latency a guest still holds them when the run already plays. Wait until they are gone.
+            yield return Wait(() =>
+            {
+                var here = e1.GetComponent<EveEntityIdentity>().World; var all = UnityEngine.Object.FindObjectsByType<PNEnemyStat>();
+                return all.Length == characters.Length && all.All(x => x.GetComponent<EveEntityIdentity>().World == here);
+            }, "only the three monsters of this scenario", 20, () => UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Length + " monsters");
+            yield return Wait(() => { WatchSizes(); return Crowns().Length >= 2; }, "two crowns", 40, () => "crowns=" + Crowns().Length + " roomed=" + Roomed().Length);
+            for (double grown = Time.realtimeSinceStartupAsDouble + 1; Time.realtimeSinceStartupAsDouble < grown;) { WatchSizes(); yield return null; }
             var roomed = Roomed(); int crowns = Crowns().Length;
             log.Append(name + " crowns=" + crowns + " roomed=" + string.Join("/", roomed.Select(x => x.CharacterDefinitionId.ToString().Replace("project_n:", "") + "@" + PNOverheadSpace.HeightOf(x.gameObject).ToString("0.00"))) + " gpu=" + SystemInfo.graphicsDeviceType + "; ");
             if (crowns != roomed.Length || roomed.Any(x => Math.Abs(PNOverheadSpace.HeightOf(x.gameObject) - PNSidusCrownTimeline.Reserve) > 1e-4f)) throw new Exception("each crown reserves its room " + log);
             if (roomed.Any(x => x.CharacterDefinitionId.ToString() == "project_n:starherald")) throw new Exception("the Starherald wears a crown " + log);
+            string Sizes(System.Collections.Generic.IEnumerable<PNEnemyStat> of) => string.Join("/", of.Where(x => x != null).Select(x => x.CharacterDefinitionId.ToString().Replace("project_n:", "") + ":" + PNBodyScale.Of(x).ToString("0.000")));
+            // A body at `size`: the shown factor, the puppet about its feet and the capsule against the build's own.
+            bool Sized(Component x, float size)
+            {
+                var actor = x.GetComponent<PNVisualBody>()?.Actor; var capsule = x.GetComponent<CapsuleCollider>();
+                return Mathf.Abs(PNBodyScale.Of(x) - size) < 2e-3f && x.transform.localScale == Vector3.one && (actor == null || Mathf.Abs(actor.transform.localScale.x - size) < 2e-3f && Mathf.Abs(capsule.height - Mathf.Max(actor.CapsuleHeight, actor.CapsuleRadius * 2f) * size) < 2e-3f);
+            }
+            log.Append("sizes " + Sizes(UnityEngine.Object.FindObjectsByType<PNEnemyStat>()) + " on the way " + seenSizes.Count + " tallest " + tallest.ToString("0.000") + "; ");
+            if (roomed.Any(x => !Sized(x, 1.2f)) || UnityEngine.Object.FindObjectsByType<PNEnemyStat>().Any(x => x.CharacterDefinitionId.ToString() == "project_n:starherald" && !Sized(x, 1f))) throw new Exception("the blessed are 1.2 times their size and the Starherald is not " + log);
+            if (seenSizes.Count < 3 || tallest > 1.25f) throw new Exception("they grow into it " + log);
             var shots = Path.Combine(folder, "shots"); Directory.CreateDirectory(shots);
             Texture2D texture = null;
             try { texture = ShotFrame(roomed[0].transform, e1.transform); File.WriteAllBytes(Path.Combine(shots, name + "_crown.png"), texture.EncodeToPNG()); }
             catch (Exception e) { log.Append("shot failed " + e.Message + "; "); }
             finally { if (texture != null) UnityEngine.Object.Destroy(texture); }
             Mark(folder, name + "-crown");
+            // ---- a player and a summon take the same tag (nothing in the game gives it to them yet): the host puts it on client1's body and on a body in the summon role ----
+            var size = EveId.Parse("test:body_size"); PNStat Summoned() => UnityEngine.Object.FindObjectsByType<PNStat>().FirstOrDefault(x => x.GetComponent<PNEntityRole>()?.Entity == "project_n:summon");
+            PNPlayerStat Mine() => e1.GetComponent<PNPlayerStat>(); PNStat summoned = null;
             if (host)
             {
                 yield return Wait(() => Has("client1-crown") && Has("client2-crown"), "every machine drew the crowns");
+                var world = PNLocalWorldContext.Current.World;
+                var asked = new PNEntityRequest { Entity = "project_n:summon", Template = "project_n:summon", Character = "project_n:starkeeper", World = world, WorldIncarnation = world.Incarnation, ContentSlot = PNGridWorldController.SlotId, SceneKey = "objectsync:sized", EntityKey = "", Position = e1.transform.position + new Vector3(-4f, 0, 2f) };
+                if (PNEntityHosts.For(EveRegistrySession.Context).TrySpawn(asked, null, null, error => Debug.LogException(error)) == null) throw new Exception("the host refused the summon");
+                yield return Wait(() => Summoned() != null && Summoned().IsReady, "the summon", 20); summoned = Summoned();
+                Mine().SetSource(size, new[] { new EveStatModifier(PNContentIds.BodyScale, .3, 1) }); summoned.SetSource(size, new[] { new EveStatModifier(PNContentIds.BodyScale, .5, 1) });
+            }
+            yield return Wait(() => (summoned = Summoned()) != null && Sized(summoned, 1.5f) && Sized(e1, 1.3f), "client1 at 1.3 and the summon at 1.5", 30, () => "client1=" + PNBodyScale.Of(e1).ToString("0.000") + " summon=" + (summoned != null ? PNBodyScale.Of(summoned).ToString("0.000") : "none"));
+            float feet = e1.GetComponent<CapsuleCollider>().bounds.min.y; Mark(folder, name + "-sized");
+            if (host) { yield return Wait(() => Has("client1-sized") && Has("client2-sized"), "every machine sized them"); Mine().RemoveSource(size); summoned.RemoveSource(size); }
+            yield return Wait(() => Sized(e1, 1f) && Sized(summoned, 1f), "both back to their own size", 30);
+            float back = e1.GetComponent<CapsuleCollider>().bounds.min.y; log.Append("client1 1.3 and summon 1.5 and back, feet moved " + (back - feet).ToString("0.0000") + "; ");
+            if (Mathf.Abs(back - feet) > .02f) throw new Exception("a player that grows keeps its feet on the ground " + log);
+            Mark(folder, name + "-unsized");
+            if (host)
+            {
+                yield return Wait(() => Has("client1-unsized") && Has("client2-unsized"), "every machine gave the sizes back");
                 foreach (var stat in UnityEngine.Object.FindObjectsByType<PNEnemyStat>()) stat.GetComponent<PNBuffManager>()?.Buffs.RemoveMatching(x => x.Id == sidusId, PNBuffEndReason.Dispelled);
                 Mark(folder, "host-dispel");
             }
@@ -1497,6 +1535,8 @@ namespace ProjectN.Coop.Tests
             log.Append(name + " after dispel: endings=" + mostEndings + " roomLeft=" + watched.Count(x => x != null && PNOverheadSpace.HeightOf(x.gameObject) > 0) + "; ");
             if (watched.Any(x => x != null && PNOverheadSpace.HeightOf(x.gameObject) > 0)) throw new Exception("the room is returned after the dispel " + log);
             if (gpu && mostEndings == 0) throw new Exception("the dispel draws the shatter " + log);
+            yield return Wait(() => watched.All(x => x == null || Sized(x, 1f)), "the dispelled are back to their own size", 5, () => Sizes(watched));
+            log.Append("sizes after the dispel " + Sizes(watched) + "; ");
             Mark(folder, name + "-done");
             yield return Wait(() => Has("host-done") && Has("client1-done") && Has("client2-done"), "all done");
         }

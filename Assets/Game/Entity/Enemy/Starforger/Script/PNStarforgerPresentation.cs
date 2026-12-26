@@ -85,7 +85,7 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
             var rest=position;float restAngle=angle;
             var contactRotation=actor.transform.rotation*Quaternion.Euler(0,0,-side*90);
             var face=new Vector3(side*PNStarforgerHammerGeometry.StrikeFaceX,PNStarforgerHammerGeometry.HeadY,0);
-            var grip=ForgePosition-contactRotation*face;
+            var grip=ForgePosition-contactRotation*(face*actor.transform.localScale.x);
             position=Vector3.Lerp(rest,grip,raise);angle=Mathf.Lerp(restAngle,side*32,raise);
             angle=Mathf.Lerp(angle,-side*90,strike);
             float hold=Mathf.Min(.05f,recovery*.25f);
@@ -100,7 +100,7 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
             flight.Advance(actor,age,swing>0?landPoseAt:-1);
         }
         else flight?.Clear();
-        hammer.position = position; hammer.rotation = actor.transform.rotation * Quaternion.Euler(0, 0, angle);
+        hammer.position = position; hammer.rotation = actor.transform.rotation * Quaternion.Euler(0, 0, angle); hammer.localScale = actor.transform.localScale;   // as big as the body (body_scale)
     }
 
     public void RenderFlight(Camera camera){flight?.Render(camera);forge?.Render(camera);}

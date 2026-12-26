@@ -114,7 +114,7 @@ public sealed class PNStarreaperPresentation : MonoBehaviour, IDisposable
             angle+=side*2.5f*Mathf.Sin(idleClock*1.90f)*idleWeight;
         }
         bow.position = position; bow.rotation = actor.transform.rotation * Quaternion.Euler(0, side*-16, angle);
-        bow.localScale=new Vector3(side,1,1);
+        float bodySize=actor.transform.localScale.x;bow.localScale=new Vector3(side*bodySize,bodySize,bodySize);   // as big as the body (body_scale)
         var top=TopAnchor;var bottom=BottomAnchor;float back=Mathf.Lerp(bottom.x,top.x,-bottom.y/(top.y-bottom.y))-.09f*pull;
         stringPoints[0]=bow.TransformPoint(top);stringPoints[1]=bow.TransformPoint(new Vector3(back,0,0));stringPoints[2]=bow.TransformPoint(bottom);
         bowString.SetPositions(stringPoints); bowString.enabled = true;

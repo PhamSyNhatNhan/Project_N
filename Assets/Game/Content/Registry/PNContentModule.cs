@@ -93,7 +93,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         foreach (var id in new[] { PNContentIds.AttackTag, PNContentIds.SkillTag, PNContentIds.UltimateTag, PNContentIds.DashTag, PNContentIds.BurstTag })
             tags.Register(new PNTagDefinition(id));
         foreach (var id in new[] { PNContentIds.ProjectileSpeed, PNContentIds.ProjectileScale, PNContentIds.ProjectileLifetime,
-            PNContentIds.SummonScale, PNContentIds.AreaScale, PNContentIds.MeleeScale, PNContentIds.BlastScale })
+            PNContentIds.SummonScale, PNContentIds.AreaScale, PNContentIds.MeleeScale, PNContentIds.BlastScale, PNContentIds.BodyScale })
             tags.Register(new PNTagDefinition(id, skillReplicaFactor: true));
         foreach (var id in new[] { PNContentIds.ProjectileDamage, PNContentIds.SummonDamage, PNContentIds.AreaDamage,
             PNContentIds.MeleeDamage, PNContentIds.BlastDamage })

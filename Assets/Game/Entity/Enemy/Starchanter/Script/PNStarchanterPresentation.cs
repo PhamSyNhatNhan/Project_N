@@ -242,7 +242,8 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IDisposable
         {actor.SetFade(vanish);actor.Tick(0);fadingPuppet=true;}
         else RestorePuppetFade();
         fork.SetPositionAndRotation(frame.TransformPoint(new Vector3(side*(.18f+.012f*Mathf.Sin(clock*1.7f)), .23f+.018f*Mathf.Sin(clock*2.2f),-.025f)), frame.rotation * Quaternion.Euler(0,side*-18,side*(-9+Mathf.Sin(clock*1.8f)*5)+activity*Mathf.Sin(clock*35)*.7f));
-        fork.localScale = Vector3.one * (WeaponScale*vanish);
+        float bodySize = actor != null ? actor.transform.localScale.x : 1f;   // body_scale
+        fork.localScale = Vector3.one * (WeaponScale*vanish*bodySize);
         fork.position+=frame.up*(boostVisual.Lift*.24f)-frame.right*(side*boostVisual.Lift*.06f);
         fork.rotation*=Quaternion.Euler(0,0,side*boostVisual.Lift*18);
         boostVisual.DrawFrame(transform.position,camera);
@@ -256,8 +257,8 @@ public sealed class PNStarchanterPresentation : MonoBehaviour, IDisposable
         weaponMaterial.SetColor("_Tint",cast==2?new Color(1.5f,1.1f,.4f):new Color(1.2f,.62f,.20f));
         var rot = Quaternion.LookRotation(camera.transform.forward,camera.transform.up);
         aura.SetPositionAndRotation(fork.TransformPoint(new Vector3(0,.078f,-.025f)),rot);
-        aura.localScale = new Vector3(.12f,.17f,1) * vanish;
-        haze.SetPositionAndRotation(frame.TransformPoint(new Vector3(0,.19f,.04f)),rot);haze.localScale=new Vector3(.40f,.43f,1);
+        aura.localScale = new Vector3(.12f,.17f,1) * (vanish*bodySize);
+        haze.SetPositionAndRotation(frame.TransformPoint(new Vector3(0,.19f,.04f)),rot);haze.localScale=new Vector3(.40f,.43f,1)*bodySize;
         float hazy=cast==0?tail*.20f:activity*.26f*vanish;
         hazeMaterial.SetFloat("_Opacity",hazy);Show(haze,ref hazeOn,hazy>0);
         if(actor!=null&&puppetLight==null)

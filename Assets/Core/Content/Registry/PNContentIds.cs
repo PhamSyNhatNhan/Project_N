@@ -30,6 +30,8 @@ public static class PNContentIds
     // Area modifiers: ordinary tags read from the creator's source snapshot when the area is created (Docs/StrikeBlastPlan.md D7).
     public static readonly EveId AreaScale = EveId.Parse("project_n:area_scale");
     public static readonly EveId MeleeScale = EveId.Parse("project_n:melee_scale");
+    // The size of a living body (capsule and picture about the feet, PNBodyScale); how big a summon is made is SummonScale.
+    public static readonly EveId BodyScale = EveId.Parse("project_n:body_scale");
     public static readonly EveId MeleeDamage = EveId.Parse("project_n:melee_damage");
     public static readonly EveId AreaDamage = EveId.Parse("project_n:area_damage");
     // Blast modifiers: the same, read from the creator's snapshot when the blast is created (Docs/StrikeBlastPlan.md D7).

@@ -47,6 +47,7 @@
   "project_n:stat.attack_speed.name": "Attack speed",
   "project_n:stat.move_speed.name": "Move speed",
   "project_n:stat.melee_scale.name": "Melee size",
+  "project_n:stat.body_scale.name": "Body size",
   "project_n:keyword.stat_tier.name": "tier",
   "project_n:keyword.stat_tier.text": "The level of a stat increase. Increases of the same tier add up, different tiers multiply: +30% and +20% of the same tier make +50%, of different tiers ×1.3 × 1.2 = ×1.56. An increase marked \"base\" is added to the base stat before multiplying.",
   "project_n:skill_page.tier": " ({tier} {group})",

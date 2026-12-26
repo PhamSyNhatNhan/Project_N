@@ -83,17 +83,18 @@ public sealed class PNToolSwingView : IPNActionView, IPNActionViewState
     private void Pose()
     {
         if (holder == null) return;
+        float size = PNBodyScale.Of(skill);   // a bigger body holds a bigger tool (body_scale)
         var camera = PNViewCamera.Current; var f = camera != null ? camera.transform.forward : Vector3.forward;
         float pitch = PNCameraFacing.PitchDegrees(f.x, f.y, f.z), side = direction.x >= -.01f ? 1f : -1f;
         var plane = PNCameraFacing.Rotation(pitch, 0f);
         // the way it is swung, as it looks on the screen: the ground's depth is foreshortened by the pitch
         float aim = Mathf.Atan2(direction.z * Mathf.Sin(pitch * Mathf.Deg2Rad), direction.x) * Mathf.Rad2Deg;
         float angle = aim + side * Mathf.Lerp(Through, Raised, Arc(age, interval, hitShare, bounceAt));
-        var out2 = new Vector3(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad), 0f) * HandReach;
+        var out2 = new Vector3(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad), 0f) * (HandReach * size);
         // in front of the body when it is swung toward the camera or sideways, behind it when away
-        float depth = direction.z > .35f ? .12f : -.12f;
-        holder.transform.SetPositionAndRotation(skill.transform.position + plane * (new Vector3(0f, HandHeight, depth) + out2), plane * Quaternion.Euler(0f, 0f, angle - 45f));
-        var parent = skill.transform.lossyScale; holder.transform.localScale = new Vector3(Size / Safe(parent.x), Size / Safe(parent.y), Size / Safe(parent.z));
+        float depth = (direction.z > .35f ? .12f : -.12f) * size;
+        holder.transform.SetPositionAndRotation(skill.transform.position + plane * (new Vector3(0f, HandHeight * size, depth) + out2), plane * Quaternion.Euler(0f, 0f, angle - 45f));
+        var parent = skill.transform.lossyScale; holder.transform.localScale = new Vector3(size * Size / Safe(parent.x), size * Size / Safe(parent.y), size * Size / Safe(parent.z));
     }
     private static float Safe(float v) => Mathf.Abs(v) < 1e-4f ? 1f : v;
 

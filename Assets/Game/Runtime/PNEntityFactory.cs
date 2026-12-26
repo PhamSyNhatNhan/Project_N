@@ -178,6 +178,7 @@ public sealed class PNEntityFactory : IPNWorldEntityFactory
         if(loader.TryGetComponent<PNVisualBody>(out var visualBody))visualBody.Begin(session.Registry.Characters.Get(EveId.Parse(request.Character)),session.Registry);   // a character with body.visual is drawn as a rig puppet
         PNTraversal.Begin(loader.gameObject,session.Registry,body.Locomotion);   // what the body can stand on (G12): its own locomotion, pushes on top, the fall rule
         PNGroundShadow.Ensure(loader.gameObject,body.Shadow);   // the shadow on the ground under the feet: every character gets one unless its body.shadow is false
+        PNBodyScale.Ensure(loader.gameObject);   // its live size (the tag body_scale): capsule and picture, on every machine
         PNEntityPresence.Begin(loader.gameObject,session.Registry,body,request,session.Role!=EveSessionRole.Client);   // body.entrance / body.exit (Docs/EnemyEntranceExitPlan.md): phases, locks, removal after the exit
         var life=loader.GetComponent<PNEntityLifetime>();
         // Only the authority removes an entity by time; a client entity is removed when the host's removal reaches it.
@@ -233,7 +234,7 @@ public sealed class PNEntityFactory : IPNWorldEntityFactory
     {
         if(loader==null){borrowed.Remove(loader);authored.Remove(loader);detached.Remove(loader);authoredOrigins.Remove(loader);foreach(var root in resources.Keys.Where(x=>x==null).ToArray())DisposeResources(root);return;}
         if(loader.State!=EveEntityLoadState.Idle)throw new InvalidOperationException("Cleanup must complete before return.");
-        loader.gameObject.SetActive(false);loader.GetComponent<PNSummon>()?.Clear();loader.GetComponent<PNTraversal>()?.Clear();loader.GetComponent<PNEntityPresence>()?.Clear();loader.GetComponent<PNPresenceFallbackView>()?.Clear();{if(loader.TryGetComponent<PNVisualBody>(out var visualBody))visualBody.Clear();}loader.GetComponent<EveEntityIdentity>().ResetIdentity();
+        loader.gameObject.SetActive(false);loader.GetComponent<PNSummon>()?.Clear();loader.GetComponent<PNTraversal>()?.Clear();loader.GetComponent<PNEntityPresence>()?.Clear();loader.GetComponent<PNPresenceFallbackView>()?.Clear();loader.GetComponent<PNBodyScale>()?.Clear();{if(loader.TryGetComponent<PNVisualBody>(out var visualBody))visualBody.Clear();}loader.GetComponent<EveEntityIdentity>().ResetIdentity();
         if(borrowed.TryGetValue(loader,out var pool)){pool.Release(loader.gameObject);borrowed.Remove(loader);}
         else if(detached.Remove(loader)){DisposeResources(loader.gameObject);DestroyReturned(loader.gameObject);}
         else

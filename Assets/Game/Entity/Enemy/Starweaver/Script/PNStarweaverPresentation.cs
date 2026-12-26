@@ -59,6 +59,7 @@ public sealed class PNStarweaverPresentation:MonoBehaviour
             }
         }
         weapon.rotation=actor.transform.rotation*Quaternion.Euler(0,0,angle);
+        weapon.localScale=actor.transform.localScale;   // the weapon is as big as the body (body_scale)
     }
 }
 #endif

@@ -525,9 +525,11 @@ skill-sync module. It publishes the current scale/pacing factors selected
 from declared tags and Action presentation tags. It uses the world,
 incarnation and membership scope and the Entity transport life. Sampling
 uses a 125 ms unscaled interval, with a new publication only when values or
-scope change. Missing data reads as 1. The seven built-in factors are
+scope change. Missing data reads as 1. The eight built-in factors are
 projectile speed, scale and lifetime, melee scale, area scale, blast scale,
-and summon scale. Owners and observers use the same state. Enemy enrollment
+summon scale, and body scale (RulesVersion279, `PNBodyScale`; a dead body
+keeps it, the others read 1 when dead). Summons carry this state alone
+through the module `project_n:skill_scale_summon`. Owners and observers use the same state. Enemy enrollment
 belongs to O7.
 
 Eve sweep prediction now reads this state. The Action run continues to

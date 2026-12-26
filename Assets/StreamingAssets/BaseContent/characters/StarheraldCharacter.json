@@ -151,6 +151,11 @@
                 "statId": "base:physical",
                 "value": 0.1,
                 "group": 1
+              },
+              {
+                "statId": "base:body_scale",
+                "value": 0.2,
+                "group": 1
               }
             ]
           },

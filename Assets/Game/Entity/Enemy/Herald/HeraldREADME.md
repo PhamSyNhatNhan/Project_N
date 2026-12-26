@@ -13,7 +13,7 @@ A variant that only changes numbers (windup, radius, targets, Buff modifiers, du
 ## What the Starherald does
 
 - **Skill** `project_n:starherald_sidus`, cooldown **12 s**. Movement is locked for 1.8 s (windup 1.0, release 0.25, recovery 0.55; the `cast` motion runs over the same time). A `block_hits` guard (3 hits, 1.5 s) is put on itself (losing it never stops the cast). At the end of the windup it gives `project_n:sidus_star` (15 s) to up to **2** monsters within **4 m**. It never targets itself and has no attack.
-- **Buff** `project_n:sidus_star`: health / attack power / defense +20 % (group 1), move speed +0.2 (group 0), `base:magic` +50 %, `base:physical` +10 % (group 1). It lives in `StarheraldCharacter.json`, not in code.
+- **Buff** `project_n:sidus_star`: health / attack power / defense +20 % (group 1), move speed +0.2 (group 0), `base:magic` +50 %, `base:physical` +10 % (group 1), body size `base:body_scale` +20 % (group 1, since RulesVersion279: capsule and picture, not its attacks). It lives in `StarheraldCharacter.json`, not in code.
 - **Targets** (`PNHeraldTargets.Pick`, pure): no Sidus and a different kind first, then no Sidus, then a different kind with Sidus, then the rest; inside a tier less time left, nearer, lower entity id. A boss is a candidate only when the zone holds at most two candidates (a Sidus Buff on a boss is inert).
 - **Skipped targets** (H13): dead, no longer allied or beyond the radius when the windup ends: skipped, cooldown spent.
 - **Behavior** (`PNHeraldBehavior`, scan 0.25 s): an ally within `castRange` (3 m) and skill ready: cast (Buff radius stays 4 m). Otherwise an ally within `seek`: walk to it until within `approach` (1.5 m), ready or not. No ally: follow the nearest hostile at `follow` (3 m).

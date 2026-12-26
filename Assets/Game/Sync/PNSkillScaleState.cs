@@ -43,11 +43,15 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
     private (Guid World, ulong Incarnation, ulong Membership) CurrentScope()
         => (identity.World?.InstanceId ?? Guid.Empty, identity.World?.Incarnation ?? 0, identity.MembershipRevision);
 
-    public double ReadScale(EveId tag)
+    public double ReadScale(EveId tag) => TryReadScale(tag, out double factor) ? factor : 1;
+    // False while nothing is known of this membership yet (no image from the authority, or the entity has just changed worlds): a caller that holds a value keeps it.
+    public bool TryReadScale(EveId tag, out double factor)
     {
-        if (sync == null || (!sync.IsAuthority && appliedRevision == 0) || CurrentScope() != scope) return 1;
+        factor = 1;
+        if (sync == null || (!sync.IsAuthority && appliedRevision == 0) || CurrentScope() != scope) return false;
         int index = Array.IndexOf(tags, sync.Session.Registry.Tags().ResolveIdentity(tag));
-        return index >= 0 ? factors[index] : 1;
+        if (index >= 0) factor = factors[index];
+        return true;
     }
 
     public void OnBound(PNSyncService service, PNSyncTarget value)
@@ -100,13 +104,15 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
         bool runnable = loader?.LoadContext?.CanSimulate == true;
         if (!runnable && !changed) return;
         var snapshot = runnable && stat != null && stat.IsReady && !stat.IsDead ? stat.CaptureCombatSource() : null;
+        bool dead = stat != null && stat.IsReady && stat.IsDead;
         // The capture is the same object until a stat changes, and the factors come from it alone.
         if (!changed && sampled != null && ReferenceEquals(sampled, snapshot)) return;
         sampled = snapshot;
         for (int i = 0; i < tags.Length; i++)
         {
-            double factor = snapshot?.Calculate(1d, tags[i]) ?? 1;
-            if (!IsFactor(factor) || (tags[i] == PNContentIds.SummonScale && factor == 0)) factor = 1;
+            // A dead body keeps its size; every other factor of the dead is 1.
+            double factor = snapshot?.Calculate(1d, tags[i]) ?? (dead && tags[i] == PNContentIds.BodyScale ? factors[i] : 1);
+            if (!IsFactor(factor) || (factor == 0 && NeedsSize(tags[i]))) factor = 1;
             changed |= factors[i] != factor;
             factors[i] = factor;
         }
@@ -136,7 +142,7 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
             if (values[i].Type != JTokenType.Float && values[i].Type != JTokenType.Integer)
                 throw new FormatException("Skill factor must be numeric.");
             double factor = (double)values[i];
-            if (!IsFactor(factor) || (tags[i] == PNContentIds.SummonScale && factor == 0))
+            if (!IsFactor(factor) || (factor == 0 && NeedsSize(tags[i])))
                 throw new FormatException("Invalid skill factor.");
             parsed[i] = factor;
         }
@@ -145,6 +151,8 @@ public sealed class PNSkillScaleState : MonoBehaviour, IPNSyncEntityListener, IP
         appliedRevision = revision;
     }
 
+    // The size of an entity is never zero.
+    private static bool NeedsSize(EveId tag) => tag == PNContentIds.SummonScale || tag == PNContentIds.BodyScale;
     private static bool IsFactor(double factor) => factor >= 0 && !double.IsInfinity(factor);
 
     private static ulong Unsigned(JToken value)

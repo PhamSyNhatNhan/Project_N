@@ -44,6 +44,7 @@ public sealed class PNStarreaperShadowSummon : PNEnemyBehavior, IPNSummonOwnerGo
     public override void Tick(float seconds)
     {
         if (!(seconds > 0f) || !started || summon == null || !summon.IsActive || summon.IsRetiring) return;
+        echo?.SetSize(PNBodyScale.Of(this));   // the copy is as big as the Starreaper was: the shadow inherits its body_scale
         if (dissolving)
         {
             dissolveAge += seconds; echo?.Advance(age + dissolveAge, seconds);
