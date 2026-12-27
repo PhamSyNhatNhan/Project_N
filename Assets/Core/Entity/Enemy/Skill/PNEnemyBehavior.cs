@@ -40,6 +40,8 @@ public sealed class PNEnemyBehaviorContext
     public PNBehaviorSkill Owner { get; }
     public PNEnemyMove Move => Owner.GetComponent<PNEnemyMove>();
     public PNStat Stat => Owner.GetComponent<PNStat>();
+    // True while the enemy is Sidus: the behavior picks its Sidus skills then (records with `requires: ["sidus"]`, refused by the cast gate at any other time).
+    public bool IsSidus => Stat is PNEnemyStat enemy && enemy.IsSidus;
     public PNAbilityCollection Abilities => Owner.Abilities;
     // The registered `perform` payload of a skill, for reading only: one copy is kept while this behavior is selected (PNSkillActionData.Perform makes a new one at every call).
     public JToken Perform(EveId skillId)

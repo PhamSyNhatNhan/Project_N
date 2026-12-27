@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "rogueliteRuns": [
+        {
+          "id": "project_n:test_star_sidus_run",
+          "name": "project_n:run.test_star_sidus.name",
+          "description": "project_n:run.test_star_sidus.description",
+          "art": "UI/Gates/map_trial",
+          "accent": [ 232, 206, 140 ],
+          "floors": [ "project_n:floor_test_sidus_starkeeper", "project_n:floor_test_sidus_starforger", "project_n:floor_test_sidus_starchanter", "project_n:floor_test_sidus_starweaver", "project_n:floor_test_sidus_starreaper" ],
+          "startShards": 0,
+          "reviveHealth": 1,
+          "victory": "last_room_cleared"
+        }
+      ],
+      "rogueliteFloors": [
+        { "id": "project_n:floor_test_sidus_starkeeper", "choices": 1, "rooms": [ { "room": "project_n:room_test_sidus_starkeeper", "weight": 1 } ] },
+        { "id": "project_n:floor_test_sidus_starforger", "choices": 1, "rooms": [ { "room": "project_n:room_test_sidus_starforger", "weight": 1 } ] },
+        { "id": "project_n:floor_test_sidus_starchanter", "choices": 1, "rooms": [ { "room": "project_n:room_test_sidus_starchanter", "weight": 1 } ] },
+        { "id": "project_n:floor_test_sidus_starweaver", "choices": 1, "rooms": [ { "room": "project_n:room_test_sidus_starweaver", "weight": 1 } ] },
+        { "id": "project_n:floor_test_sidus_starreaper", "choices": 1, "rooms": [ { "room": "project_n:room_test_sidus_starreaper", "weight": 1 } ] }
+      ],
+      "rogueliteRooms": [
+        {
+          "id": "project_n:room_test_sidus_starkeeper",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starkeeper", "count": 2, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        },
+        {
+          "id": "project_n:room_test_sidus_starforger",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starforger", "count": 2, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        },
+        {
+          "id": "project_n:room_test_sidus_starchanter",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starchanter", "count": 2, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        },
+        {
+          "id": "project_n:room_test_sidus_starweaver",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        },
+        {
+          "id": "project_n:room_test_sidus_starreaper",
+          "kind": "combat",
+          "world": "project_n:map_trial_arena",
+          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "waves": [
+            { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starreaper", "count": 2, "group": "north" } ] }
+          ],
+          "clear": "all_waves",
+          "exits": [ "gate_a" ]
+        }
+      ]
+    }
+  }
+}

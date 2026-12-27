@@ -10,8 +10,8 @@ public static class PNStarforgerHammerGeometry
     public static Mesh Build()
     {
         var v=new List<Vector3>();var c=new List<Color>();var t=new List<int>();
-        var gold=new Color(.86f,.54f,.15f);var pale=new Color(1.05f,.78f,.32f);var dark=new Color(.44f,.24f,.07f);
-        Box(v,c,t,new Vector3(0,-.015f,0),new Vector3(.041f,.25f,.041f),.005f,dark,gold);
+        var gold=new Color(.86f,.54f,.15f);var pale=new Color(1.05f,.78f,.32f);var dark=new Color(.44f,.24f,.07f);var gripDark=new Color(.44f,.24f,.07f,0);var gripGold=new Color(.86f,.54f,.15f,0);   // alpha 1 = the head, the part that glows when it is hot
+        Box(v,c,t,new Vector3(0,-.015f,0),new Vector3(.041f,.25f,.041f),.005f,gripDark,gripGold);
         Box(v,c,t,new Vector3(0,.055f,0),new Vector3(.065f,.065f,.064f),.008f,gold,pale);
         Box(v,c,t,new Vector3(0,HeadY,0),new Vector3(.27f,.15f,.135f),.014f,gold,pale);
         Box(v,c,t,new Vector3(-.126f,HeadY,0),new Vector3(.047f,.162f,.146f),.009f,gold,pale);

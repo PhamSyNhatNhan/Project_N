@@ -7,9 +7,10 @@ using UnityEngine;
 // The Starkeeper's decisions (the plan's section 4): find a target, walk up to it, and choose between the two registered skills by distance and by their own cooldown Abilities.
 // Quet sao when close, Diem sao from a little further (the marked point is clamped to the skill's registered maxRange). Cooldown, windup, recovery and damage are registered data;
 // the ranges below only choose WHICH skill to try. Not a permission to hit: the Actions do their own hit tests.
+// While Sidus it casts the Sidus form of the same two skills, by the same rules and with the same two cooldowns.
 public sealed class PNStarkeeperBehavior : PNEnemyBehavior
 {
-    public override IEnumerable<EveId> SkillIds => new[] { PNStarkeeperCombatContent.StarSweep, PNStarkeeperCombatContent.StarPoint };
+    public override IEnumerable<EveId> SkillIds => new[] { PNStarkeeperCombatContent.StarSweep, PNStarkeeperCombatContent.StarPoint, PNStarkeeperCombatContent.StarSweepSidus, PNStarkeeperCombatContent.StarPointSidus };
     [SerializeField, Min(.1f)] private float aggroRange = 6f, sweepRange = 1.4f, pointMin = 1.5f, pointMax = 4.5f;
     private PNStat target; private PNEnemyNavigationRequest walk; private float scan; private int last;
     private PNEnemyTargeting targeting;
@@ -27,15 +28,15 @@ public sealed class PNStarkeeperBehavior : PNEnemyBehavior
         var point = Context.Ready(PNStarkeeperCombatContent.StarPoint);
         bool sweepReady = sweep.CanConsume(), pointReady = point.CanConsume();
         // the same skill is not repeated while the other one is ready and in its range
-        if (dist <= sweepRange && sweepReady && !(last == 1 && pointReady && dist >= pointMin)) { Cast(PNStarkeeperCombatContent.StarSweep, delta, sweep, 1, null); return; }
-        if (dist >= pointMin && dist <= pointMax && pointReady) { Cast(PNStarkeeperCombatContent.StarPoint, delta, point, 2, MarkedPoint(delta)); return; }
+        if (dist <= sweepRange && sweepReady && !(last == 1 && pointReady && dist >= pointMin)) { Cast(Context.IsSidus ? PNStarkeeperCombatContent.StarSweepSidus : PNStarkeeperCombatContent.StarSweep, delta, sweep, 1, null); return; }
+        if (dist >= pointMin && dist <= pointMax && pointReady) { var id = Context.IsSidus ? PNStarkeeperCombatContent.StarPointSidus : PNStarkeeperCombatContent.StarPoint; Cast(id, delta, point, 2, MarkedPoint(id, delta)); return; }
         if (dist > sweepRange * .9f) { if (walk == null || walk.IsTerminal) walk = Context.GoTo(target.transform.position, sweepRange * .8f); else Context.UpdateGoal(walk, target.transform.position); }
         else CancelWalk();
     }
     // The star is placed at the target's feet, no further than the registered maxRange along the line to it.
-    private Vector3 MarkedPoint(Vector3 delta)
+    private Vector3 MarkedPoint(EveId id, Vector3 delta)
     {
-        float range = Context.Perform(PNStarkeeperCombatContent.StarPoint)["maxRange"].Value<float>();
+        float range = Context.Perform(id)["maxRange"].Value<float>();
         var origin = Context.Owner.transform.position; var flat = delta.magnitude > range ? delta.normalized * range : delta;
         return new Vector3(origin.x + flat.x, origin.y, origin.z + flat.z);
     }

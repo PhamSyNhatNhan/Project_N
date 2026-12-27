@@ -430,7 +430,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         foreach (var definition in hub.Skills.Snapshot().Values)
         {
             if (!(definition.Data is JObject root)) continue;
-            if (root["categoryIds"] != null || root["affectedByAttackSpeed"] != null || root["effects"] != null) PNSkillMetadata.Parse(root, hub);
+            if (root["categoryIds"] != null || root["affectedByAttackSpeed"] != null || root["effects"] != null || root["requires"] != null) PNSkillMetadata.Parse(root, hub);
             if (!(root["action"] is JObject)) continue;
             var data = PNSkillData.Parse(root);
             var action = hub.Actions().Get(data.Action.Id);

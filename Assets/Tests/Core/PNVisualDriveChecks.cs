@@ -96,7 +96,7 @@ public static class PNVisualDriveChecks
             Check(Near(actF.Animator.BaseTime, phaseHeld), "a released Phase clock body keeps the phase it had (it has no clock of its own)");
 
             // the rigs' action states carry no animator events (only walk/run have 'step'), so Drive skipping animator-time events costs the monsters nothing
-            foreach (var id in new[] { "star_sweep", "star_point" })
+            foreach (var id in new[] { "star_sweep", "star_point", "star_sweep_sidus" })
             {
                 var motion = hub.Get<PNVisualMotionDefinition>().Get(EveId.Parse("project_n:starkeeper_" + id));
                 Check(motion.Events.Count == 0, "Starkeeper " + id + " has no animator events");

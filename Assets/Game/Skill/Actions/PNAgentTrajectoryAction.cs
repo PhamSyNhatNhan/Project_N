@@ -76,27 +76,30 @@ public class PNAgentTrajectoryAction : PNSkillAction, IPNSkillMotionAction, IPNS
 {
     private PNSkillActionContext context;
     private PNAgentTrajectorySettings settings;
-    private PNBodyMotion motor;
+    private PNTrajectoryLeg leg;
+    private int legIndex;
     private PNSkillOperation movementLock;
     private Action cancelOwner;
-    private Vector3 origin, direction, side, anchor;
     private float elapsed;
-    private bool performed, disposed, scanning, doorTried;
+    private bool performed, disposed;
     // G8c: on a machine that only shows the Action (Mode Observed) the body's place comes from Move: no motor, no movement lock, no contact; the duration still runs.
     private bool timelineOnly;
-    // V4c: the contact sphere is the shared melee hitbox service (the one a swing uses): its damage is captured at Perform, and a player whose own machine decides his hits is handed a door and tickets instead.
-    private PNSkillMeleeHitbox hitbox;
+    // V4c: the contact sphere is the shared melee hitbox service (the one a swing uses), one per motion: every damage is captured at Perform, and a player whose own machine decides his hits is handed a door
+    // and tickets instead. They live until the Action ends, not until their motion ends: a guest's claim may come later.
+    private PNSkillMeleeHitbox[] hitboxes;
     private PNStat caster;
-    private float hitRadius;
-    private RaycastHit[] sweptHits = new RaycastHit[32];
-    private static readonly IComparer<RaycastHit> SweepOrder = Comparer<RaycastHit>.Create((x, y) => x.distance.CompareTo(y.distance));
     protected virtual bool Contact => false;
-    // Subclass seams (default: exactly the old behaviour). MotionPayload names the part of the registered Perform payload that holds the trajectory schema;
-    // MotionDistance may shorten the configured distance once the start and the optional position anchor are known (a lunge toward a marked point).
+    // Subclass seams (default: exactly the old behaviour). MotionPayload names the part of the registered Perform payload that holds the trajectory schema (asked again for every motion, so a later one may have a schema of its own);
+    // MotionDistance may shorten the configured distance once the start and the optional position anchor are known (a lunge toward a marked point);
+    // Legs is the most motions one cast makes: the first starts with the Action, the others when the subclass asks (StartNextLeg).
     protected virtual JToken MotionPayload(PNSkillActionContext value) => value.Data.Action.Perform;
     protected virtual float MotionDistance(float configured, Vector3 origin, Vector3 anchor) => configured;
+    protected virtual int Legs(PNSkillActionContext value) => 1;
+    // False: the cast begins standing still and asks for its first motion, too, with StartNextLeg (or makes none). Not for a contact motion, whose hitboxes are captured from the first motion's schema.
+    protected virtual bool MovesAtStart => true;
+    // How the motion that runs now (or the last one that ran) ended.
     public PNMotionOutcome Outcome { get; private set; }
-    public bool CleanupPending => scanning;
+    public bool CleanupPending => leg != null && leg.Scanning;
     public override bool HasAuxiliaryTimeline => true;
     public void BindMovementOwner(Action cancel)
     { if (context != null || disposed) throw new InvalidOperationException("Bind before Start."); cancelOwner = cancel ?? throw new ArgumentNullException(nameof(cancel)); }
@@ -110,71 +113,60 @@ public class PNAgentTrajectoryAction : PNSkillAction, IPNSkillMotionAction, IPNS
         // A body this machine does not write (a replay, the host's view of a client's player, an observer) only runs the clock (PNBodyMotion.ShowsOnly): the owner's machine writes the pose and sends it.
         bool shown = value != null && PNBodyMotion.ShowsOnly(value.Skill != null ? value.Skill.GetComponent<PNMove>() : null, value.Mode);
         if (context != null || disposed || value == null || !value.Direction.HasValue || cancelOwner == null && !shown) throw new InvalidOperationException("Invalid trajectory Start or missing motion owner.");
+        if (!MovesAtStart)
+        {
+            if (Contact) throw new InvalidOperationException("A contact motion starts with its Action.");
+            context = value; timelineOnly = shown; legIndex = -1; context.BeginAction(); Outcome = PNMotionOutcome.Completed; if (shown) return;
+            caster = value.Skill.GetComponent<PNStat>(); movementLock = CreateOperation(context, EveId.Parse("base:lock_movement")); movementLock.Execute(context, null);
+            return;
+        }
         settings = PNAgentTrajectorySettings.Parse(MotionPayload(value), value.Registry, Contact);
         if (shown) { context = value; timelineOnly = true; context.BeginAction(); return; }
         if (!value.Skill.Controls.IsAllowed(settings.Permission)) throw new InvalidOperationException("Motion permission denied.");
-        direction = value.Direction.Value; direction.y = 0;
-        if (direction.sqrMagnitude < .000001f) throw new ArgumentException("Planar direction required."); direction.Normalize(); side = new Vector3(-direction.z, 0, direction.x);
-        var move = value.Skill.GetComponent<PNMove>(); if (move == null) throw new InvalidOperationException("Motion body required.");
-        origin = move.Body.position; anchor = value.Position ?? origin;
-        if (settings.Kind != PNTrajectoryKind.OrbitSegment) settings.OverrideDistance(MotionDistance(settings.Distance, origin, anchor));
-        if (settings.Kind == PNTrajectoryKind.OrbitSegment && (value.Position == null || Mathf.Abs(PNAgentGeometry.CenterDistance(origin, anchor) - settings.Radius) > .1f)) throw new ArgumentException("Orbit requires a snapshot anchor at the configured radius.");
+        var first = new PNTrajectoryLeg(value, settings, value.Direction.Value, value.Position, MotionDistance);
         context = value; context.BeginAction(); caster = value.Skill.GetComponent<PNStat>();
         movementLock = CreateOperation(context, EveId.Parse("base:lock_movement")); movementLock.Execute(context, null);
-        motor = new PNBodyMotion(move, settings.Permission, settings.ActorCollision, settings.Kind == PNTrajectoryKind.Hop, cancelOwner);
-        for (int i = 0; i <= 16; i++)
-        {
-            var point = Sample(i / 16f); point.y = origin.y; PNWorldFloor.Along(value.Skill.gameObject.scene, point, point, 1);
-            if (!value.Skill.gameObject.scene.GetPhysicsScene().Raycast(point + Vector3.up * .3f, Vector3.down, out RaycastHit ground, .5f, 1 << 13, QueryTriggerInteraction.Ignore))
-            { Outcome = PNMotionOutcome.InvalidLanding; break; }
-        }
-        if (settings.Kind == PNTrajectoryKind.Hop && Outcome == PNMotionOutcome.Running)
-        {
-            var lease = PNWorldNavigation.Find(value.World);
-            for (int i = 0; i <= 16; i++)
-            {
-                var point = Vector3.Lerp(origin, origin + direction * settings.Distance, i / 16f);
-                if (lease == null || !lease.TryProject(point, .25f, out var projected) || Mathf.Abs(projected.y - origin.y) > .15f)
-                { Outcome = PNMotionOutcome.InvalidLanding; break; }
-            }
-        }
+        leg = first; leg.Take(cancelOwner); Outcome = leg.Outcome;
     }
     public override void Perform(PNSkillActionContext value)
     {
         if (!ReferenceEquals(context, value) || performed || disposed) throw new InvalidOperationException("Invalid trajectory Perform.");
         performed = true;
-        if (timelineOnly) return;
-        if (Contact)
-        {
-            // Captured once at Perform: melee_scale widens the contact radius (travel distance and sweep angle stay), melee_damage joins the tags.
-            hitbox = new PNSkillMeleeHitbox(value, caster, settings.Values, null, settings.CanCrit);
-            hitRadius = hitbox.ScaleLength(settings.HitRadius);
-            double? repeat = settings.RepeatInterval > 0 ? settings.RepeatInterval : (double?)null;
-            hitbox.Open(EveHitboxShape.Sphere(hitRadius), origin, hitRadius, 0, null, target => caster.Targets(target), repeat);
-        }
+        if (timelineOnly || !Contact) return;
+        // Captured once at Perform: melee_damage joins the tags, and a Buff gained during the cast changes no motion of it. Each motion names its hits after those of the one before.
+        hitboxes = new PNSkillMeleeHitbox[Math.Max(1, Legs(value))];
+        int hits = PNMeleeDoor.ContactHits(settings.ActiveStart * settings.Duration, settings.ActiveEnd * settings.Duration, settings.RepeatInterval);
+        for (int i = 0; i < hitboxes.Length; i++) hitboxes[i] = new PNSkillMeleeHitbox(value, caster, settings.Values, null, settings.CanCrit, Math.Min(i * hits, PNHurtClaimLimits.MaxHit));
+        leg.Arm(hitboxes[0], caster.Targets);
     }
-    // The door of the contact (V4c): the dash's path bounds where the body can be, the window is the active part of the dash. Opened only when a player whose own machine decides his hits is within reach.
-    private void OpenDoor()
+    // EN: Starts the next motion of the same registered schema, from where the body stands now toward `direction` (and `anchor`, as at Start), once the one before has ended. It holds the body from here on and
+    //     moves with the next AdvanceAuxiliary, so a subclass may wait first (a second windup). False when that motion cannot be made (no floor along it, the body or the permission is not given): nothing
+    //     changed then and the subclass goes on without it.
+    // VI: Bắt đầu chặng kế, từ chỗ thân đang đứng, khi chặng trước đã xong. Trả về false khi không đi được (không có sàn, không được quyền): Action con cứ làm tiếp phần còn lại.
+    protected bool StartNextLeg(Vector3 direction, Vector3? anchor)
     {
-        if (hitbox == null) return;
-        var first = Sample(0); var last = Sample(1); var center = (first + last) * .5f; float reach = 0f;
-        for (int i = 0; i <= 16; i++) reach = Mathf.Max(reach, Vector3.Distance(Sample(i / 16f), center));
-        hitbox.OpenContactDoor(first, center + Vector3.up * .7f, reach + hitRadius, settings.RepeatInterval, settings.ActiveStart * settings.Duration, settings.ActiveEnd * settings.Duration);
-    }
-    private Vector3 Sample(float t)
-    {
-        if (settings.Kind == PNTrajectoryKind.OrbitSegment)
+        if (context == null || disposed || !performed || Outcome == PNMotionOutcome.Running || CleanupPending || legIndex + 1 >= Legs(context)) throw new InvalidOperationException("No further motion can start now.");
+        var next = PNAgentTrajectorySettings.Parse(MotionPayload(context), context.Registry, Contact);
+        if (!timelineOnly)
         {
-            var offset = origin - anchor; float angle = settings.SweepDegrees * Mathf.Deg2Rad * t;
-            return anchor + new Vector3(offset.x * Mathf.Cos(angle) - offset.z * Mathf.Sin(angle), offset.y, offset.x * Mathf.Sin(angle) + offset.z * Mathf.Cos(angle));
+            if (!context.Skill.Controls.IsAllowed(next.Permission)) return false;
+            var value = new PNTrajectoryLeg(context, next, direction, anchor, MotionDistance);
+            leg?.Dispose();                                      // gives the body back before the next motion takes it
+            try { value.Take(cancelOwner); }
+            catch (InvalidOperationException) { value.Dispose(); return false; }
+            if (value.Outcome != PNMotionOutcome.Running) { value.Dispose(); return false; }
+            leg = value;
+            if (Contact) leg.Arm(hitboxes[legIndex + 1], caster.Targets);
         }
-        var point = origin + direction * (settings.Distance * t);
-        return point + (settings.Kind == PNTrajectoryKind.Hop ? Vector3.up * (4 * settings.Height * t * (1 - t)) : side * (4 * settings.LateralOffset * t * (1 - t)));
+        legIndex++; settings = next; elapsed = 0; Outcome = PNMotionOutcome.Running;
+        return true;
     }
+    // Gives the body back once a motion is over, before the Action itself ends: a hop that a wall stopped then falls to the floor instead of hanging there through the rest of the run. The movement lock stays.
+    protected void ReleaseMotion() { if (Outcome != PNMotionOutcome.Running && !CleanupPending) leg?.Dispose(); }
     public override bool AdvanceAuxiliary(float delta)
     {
         PNAgentGeometry.Nonnegative(delta, nameof(delta));
-        if (scanning) throw new InvalidOperationException("Trajectory timeline cannot reenter.");
+        if (CleanupPending) throw new InvalidOperationException("Trajectory timeline cannot reenter.");
         if (timelineOnly)
         {
             if (disposed || Outcome != PNMotionOutcome.Running) return true;
@@ -184,69 +176,24 @@ public class PNAgentTrajectoryAction : PNSkillAction, IPNSkillMotionAction, IPNS
             return Outcome != PNMotionOutcome.Running;
         }
         if (Outcome != PNMotionOutcome.Running || disposed) return true;
-        if (!performed || delta == 0 || !PNWorldGameplay.CanExecute(context.Skill) || !motor.CanWrite) return false;
-        // The door opens when the motion really starts (a subclass may wait after Perform, as the Starkeeper's star point does through its windup): its window counts from here.
-        if (Contact && !doorTried) { doorTried = true; OpenDoor(); }
-        float next = Mathf.Min(settings.Duration, elapsed + delta); float from = elapsed / settings.Duration, to = next / settings.Duration;
-        float maximumStep = Contact ? Mathf.Min(settings.MaximumSegment, hitRadius * .5f) : settings.MaximumSegment;
-        int steps = 1;
-        while (true)
-        {
-            bool enough = true;
-            for (int i = 0; i < steps; i++)
-            { float x = Mathf.Lerp(from, to, (float)i / steps), y = Mathf.Lerp(from, to, (i + 1f) / steps); if (Vector3.Distance(Sample(x), Sample(y)) > maximumStep || Vector3.Distance(Sample((x + y) * .5f), Vector3.Lerp(Sample(x), Sample(y), .5f)) > settings.ChordError) { enough = false; break; } }
-            if (enough) break; if (steps * 2 > settings.MaximumSubsteps) { Outcome = PNMotionOutcome.BudgetExceeded; return true; } steps *= 2;
-        }
-        scanning = true;
-        try
-        {
-            for (int i = 0; i < steps && !disposed; i++)
-            {
-                float x = Mathf.Lerp(from, to, (float)i / steps), y = Mathf.Lerp(from, to, (i + 1f) / steps);
-                var displacement = Sample(y) - Sample(x); if (settings.Kind != PNTrajectoryKind.Hop) displacement.y = 0;
-                var start = motor.Position; bool complete = motor.Step(displacement); var end = motor.Position;
-                if (Contact) ScanContact(start, end, x * settings.Duration, y * settings.Duration);
-                if (!complete) { Outcome = motor.Outcome; break; }
-                if (Outcome != PNMotionOutcome.Running) break;
-            }
-            elapsed = next;
-            if (!disposed && Outcome == PNMotionOutcome.Running && elapsed >= settings.Duration) Outcome = PNMotionOutcome.Completed;
-        }
-        finally { scanning = false; if (disposed) Cleanup(); }
+        if (!performed || delta == 0 || !PNWorldGameplay.CanExecute(context.Skill) || !leg.CanWrite) return false;
+        var running = leg;
+        // A hit may end the cast in the middle of this step (Dispose): the lock then goes back once the step is over.
+        try { running.Advance(delta); }
+        finally { if (disposed) Cleanup(); else Outcome = running.Outcome; }
         return Outcome != PNMotionOutcome.Running || disposed;
-    }
-    private void ScanContact(Vector3 start, Vector3 end, double timeStart, double timeEnd)
-    {
-        double windowStart = settings.ActiveStart * settings.Duration, windowEnd = settings.ActiveEnd * settings.Duration;
-        if (timeEnd < windowStart || timeStart > windowEnd || disposed) return;
-        float a = timeEnd > timeStart ? (float)Math.Max(0, (windowStart - timeStart) / (timeEnd - timeStart)) : 0;
-        float b = timeEnd > timeStart ? (float)Math.Min(1, (windowEnd - timeStart) / (timeEnd - timeStart)) : 1;
-        var first = Vector3.Lerp(start, end, a) + Vector3.up * .7f; var last = Vector3.Lerp(start, end, b) + Vector3.up * .7f;
-        double t0 = timeStart + (timeEnd - timeStart) * a, t1 = timeStart + (timeEnd - timeStart) * b;
-        Deliver(first, t0); if (disposed) return;
-        var vector = last - first; float length = vector.magnitude;
-        if (length > .00001f)
-        {
-            int count = PNAgentPhysicsQuery.SphereCast(context.Skill.gameObject.scene.GetPhysicsScene(), first, hitRadius, vector / length, ref sweptHits, length, ~0);
-            if (count == sweptHits.Length) { Outcome = PNMotionOutcome.BudgetExceeded; return; }
-            Array.Sort(sweptHits, 0, count, SweepOrder);
-            for (int i = 0; i < count && !disposed; i++)
-            {
-                if (sweptHits[i].collider?.GetComponentInParent<PNStat>() == null) continue;
-                float f = Mathf.Clamp01((sweptHits[i].distance + .001f) / length); Deliver(Vector3.Lerp(first, last, f), t0 + (t1 - t0) * f);
-            }
-        }
-        if (!disposed) Deliver(last, t1);
-    }
-    private void Deliver(Vector3 position, double time)
-    {
-        if (!disposed) hitbox?.Sample(EveHitboxPose.Planar(position, direction), time);
     }
     public override void Exit(PNSkillActionContext value) { value.CompleteAction(); Dispose(); }
     public override void Cancel(PNSkillActionContext value) { try { value.CancelEffects(); if (Outcome == PNMotionOutcome.Running) Outcome = PNMotionOutcome.Cancelled; } finally { Dispose(); } }
-    // The hitbox goes at once (also while a scan runs: it stops handing out hits); the motor and the lock wait for the scan to end.
-    public override void Dispose() { disposed = true; hitbox?.Dispose(); hitbox = null; if (!scanning) Cleanup(); }
-    private void Cleanup() { motor?.Dispose(); motor = null; movementLock?.Dispose(); movementLock = null; }
+    // The hitboxes go at once (also while a scan runs: they stop handing out hits); the motor and the lock wait for the scan to end.
+    public override void Dispose()
+    {
+        disposed = true;
+        if (hitboxes != null) { foreach (var box in hitboxes) box?.Dispose(); hitboxes = null; }
+        leg?.Dispose();
+        if (!CleanupPending) Cleanup();
+    }
+    private void Cleanup() { leg?.Dispose(); leg = null; movementLock?.Dispose(); movementLock = null; }
 }
 public class PNAgentContactMotionAction : PNAgentTrajectoryAction { protected override bool Contact => true; }
 #endif

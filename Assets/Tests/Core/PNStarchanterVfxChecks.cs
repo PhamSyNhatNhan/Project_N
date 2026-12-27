@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -40,6 +41,9 @@ public static partial class PNVisualEditorChecks
             Time("warm up", null); Time("idle", null);
             Time("heal", t => { fx.Heal(1.4f + t, .6f, .7f, 5, 1.5f, 2); if (t % 1.5f < 1f / 120) { fx.PulseReady(); fx.HealRecipient(Vector3.zero, false); } });
             fx.EndCast(true); fx.Advance(3); Time("idle after a heal", null);
+            // The Sidus form over and over: 0.7 s of mist, 0.6 s of gathering, a beat of 0.3 s, the burst and what is left of it.
+            bool given = false; var friends = new List<Transform> { stage.Camera.transform }; Time("heal once", t => { float a = t % 2.9f; if (a < 1.6f) { given = false; fx.Heal(.6f + a, .6f, .7f, .9f, .9f, 2, true); } else if (!given) { given = true; fx.Mercy(friends, 0f); fx.EndCast(true); } });
+            fx.EndCast(true); fx.Advance(3); Time("idle after it", null);
             Time("boost", t => fx.Boost(t % .3f, .3f, 2)); fx.EndCast(false); fx.Advance(3);
             Time("idle after a boost", null);
         }
@@ -79,7 +83,7 @@ public static partial class PNVisualEditorChecks
             Require(fx.HasWeapon,"idle weapon exists");checks++;
             // Hidden parts are off (they cost 1 ms a layout and were drawn at zero opacity): idle shows the fork, its glow and the two mote systems, nothing else.
             string Drawn()=>string.Join(", ",source.transform.Find("Starchanter tuning fork and resonance").GetComponentsInChildren<Renderer>().Where(x=>x.enabled).Select(x=>x.name).OrderBy(x=>x,StringComparer.Ordinal));
-            const string idleParts="Gold and violet resonance motes, Green healing dust, Open gold tuning fork, Violet resonance between tines";
+            const string idleParts="Green healing dust, Open gold tuning fork, Resonance motes";
             Require(Drawn()==idleParts,"idle draws only the fork, its glow and the motes: "+Drawn());checks++;stage.Capture(output+"/01_idle.png");
             var focus=source.transform.Find("Starchanter tuning fork and resonance/Open gold tuning fork");
             Require(Mathf.Abs(focus.localScale.x-.6f)<.0001f,"focus is 60 percent of previous size");checks++;
@@ -135,16 +139,18 @@ public static partial class PNVisualEditorChecks
             Require(smokeMaterial.GetFloat("_Opacity")>.5f,"normal completion keeps the longer healing tail");checks++;
             fx.Advance(1.2f);
             Require(!grains.enabled&&grains.GetComponent<MeshFilter>().sharedMesh.colors.All(x=>x.a<=0),"the field ends at zero and is switched off");checks++;
-            fx.BeginStrike(.25f,Vector3.right*.45f);fx.Advance(.20f);var pulled=fx.ForkPosition;
-            fx.ReleaseStrike(Vector3.right*.45f);fx.Advance(.08f);
-            Require(fx.ForkPosition.x>pulled.x+.04f,"whole fork reaches forward from its backswing toward contact");checks++;
-            var slash=source.GetComponentsInChildren<MeshRenderer>().Where(x=>x.name.StartsWith("Textured violet slash ")).ToArray();
-            Require(slash.Length==3&&slash.All(x=>x.enabled&&x.sharedMaterial.GetTexture("_SlashFlowTex")!=null),"slash has three textured flow/dissolve layers");checks++;
-            var forkWake=slash[0].GetComponent<MeshFilter>().sharedMesh.vertices;
-            Require(Vector3.Distance(forkWake[forkWake.Length-1],focus.TransformPoint(new Vector3(0,.175f,0)))<.001f&&Vector3.Distance(forkWake[forkWake.Length-2],focus.TransformPoint(new Vector3(0,-.205f,0)))<.001f,"latest wake spans the actual whole fork from shaft bottom to prong tip");checks++;
+            // A blow is placed by the age of its run: drawn back, through the hit at .5 s, and its wake is gone .36 s later.
+            var blow=new PNStarchanterBlowSpec{Swing=PNStarchanterSwing.Across,Start=0,At=.5f,Radius=1.2f,Angle=100,Forward=0};
+            fx.BeginBlows(new[]{blow},Vector3.right);fx.SetBlowAge(.42f);fx.Advance(0);var pulled=fx.ForkPosition;
+            fx.SetBlowAge(.56f);fx.Advance(0);
+            Require(Vector3.Distance(fx.ForkPosition,pulled)>.2f,"the fork swings through from its backswing");checks++;
+            var slash=source.GetComponentsInChildren<MeshRenderer>().Where(x=>x.name=="Starchanter tone").ToArray();
+            Require(slash.Length==1&&slash[0].enabled&&slash[0].sharedMaterials.Length==6&&slash[0].sharedMaterials.All(x=>x!=null&&x.shader.name=="AllIn1Vfx/AllIn1VfxURP"),"the stroke is drawn with the six exported All In 1 materials");checks++;
+            var wake=slash[0].GetComponent<MeshFilter>().sharedMesh;var all=wake.vertices;var forkWake=wake.GetIndices((int)PNStarchanterTone.Layer.Blade).Select(x=>all[x]).ToArray();float widest=0;foreach(var point in forkWake){var flat=point-source.transform.position;flat.y=0;widest=Mathf.Max(widest,flat.magnitude);}
+            Require(widest<=1.2f+.001f&&widest>1.1f,"the stroke reaches the edge of the hit and no farther, got "+widest);checks++;
             stage.Capture(output+"/09_slash.png");
-            fx.Advance(.4f);Require(slash.All(x=>!x.enabled),"slash expires without a persistent wave");checks++;
-            fx.Advance(.4f);var idleFocus=fx.ForkPosition;
+            fx.EndBlows();fx.Advance(.4f);Require(wake.GetIndices((int)PNStarchanterTone.Layer.Blade).Length==0,"the stroke expires without a persistent wave");checks++;
+            fx.Advance(.4f);Require(!slash[0].enabled,"the dust goes out after them");checks++;var idleFocus=fx.ForkPosition;
             fx.Boost(0,.3f,2);fx.Advance(.01f);
             fx.Boost(.3f,.3f,2);fx.Advance(0);
             Require(fx.ForkPosition.y>idleFocus.y+.18f,"caster raises the focus for blessing");checks++;

@@ -5,21 +5,21 @@ using UnityEngine;
 // An ally is a living entity with health on the Starchanter's own layer (PNStat.SharesLayer); the Starchanter itself counts where a method says so.
 public static class PNStarchanterSupport
 {
-    // Hurt means at most this fraction of the maximum health (the plan's default; the registered payload does not carry it).
+    // Hurt means below this fraction of the maximum health (the plan's default). A heal whose payload names its own line (`hurtBelow`) uses that one.
     public const double HurtFraction = .95;
     public static bool IsAlly(PNStat caster, PNStat other) => caster != null && other != null && other.IsReady && !other.IsDead && other.HasHealth && caster.SharesLayer(other);
     // A living hostile of `caster`: one it targets, that body.aggro does not exclude, and that is not on its own layer.
     public static bool IsHostileTo(PNStat caster, PNStat other) => caster != null && other != null && !ReferenceEquals(caster, other) && other.IsReady && !other.IsDead && other.HasHealth && caster.Targets(other) && other.AggroMode != PNAggroMode.Ignored && !caster.SharesLayer(other);
-    public static bool IsHurt(PNStat stat) => stat != null && stat.IsReady && !stat.IsDead && stat.HasHealth && stat.GetCurrent(PNContentIds.Health) < stat.GetMax(PNContentIds.Health) * HurtFraction - 1e-9;
+    public static bool IsHurt(PNStat stat, double below = HurtFraction) => stat != null && stat.IsReady && !stat.IsDead && stat.HasHealth && stat.GetCurrent(PNContentIds.Health) < stat.GetMax(PNContentIds.Health) * below - 1e-9;
     public static float Flat(Vector3 a, Vector3 b) { var d = a - b; d.y = 0f; return d.magnitude; }
 
     // The hurt ally or the caster itself with the LOWEST absolute current health (ties: the lower entity id), or null when nobody is hurt.
-    public static PNStat PickHealTarget(PNStat caster, IEnumerable<PNStat> all)
+    public static PNStat PickHealTarget(PNStat caster, IEnumerable<PNStat> all, double below = HurtFraction)
     {
         PNStat best = null;
         foreach (var s in all)
         {
-            if (s == null || !(ReferenceEquals(s, caster) || IsAlly(caster, s)) || !IsHurt(s)) continue;
+            if (s == null || !(ReferenceEquals(s, caster) || IsAlly(caster, s)) || !IsHurt(s, below)) continue;
             if (best == null) { best = s; continue; }
             double a = s.GetCurrent(PNContentIds.Health), b = best.GetCurrent(PNContentIds.Health);
             if (a < b - 1e-9 || System.Math.Abs(a - b) <= 1e-9 && s.EntityId.Value < best.EntityId.Value) best = s;

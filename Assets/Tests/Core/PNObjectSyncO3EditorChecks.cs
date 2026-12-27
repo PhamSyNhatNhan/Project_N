@@ -127,8 +127,20 @@ public static class PNObjectSyncO3EditorChecks
                 for (int i = 0; i < 30 && (client.Snapshot().Count != 0 || host.Snapshot().Count != 0); i++) Advance(.05f);
             }
 
+            // The Starchanter's thrown fork: its launch names how far it flies, and the copy stops on the same spot (the last step is cut to it on both machines).
+            {
+                wire.All.Clear(); wire.Paused = false; var start = new Vector3(0, 1, 170); const float far = 2.35f;
+                var made = host.Create(new PNProjectileLaunch(EveId.Parse("project_n:starchanter_fork"), Newtonsoft.Json.Linq.JObject.Parse("{'distance':2.35}"), source, PNTargetLayers.Of(PNLayers.Enemy)), new PNProjectileSpawn(scene, start, Vector3.right));
+                var flying = scene.GetRootGameObjects().SelectMany(x => x.GetComponentsInChildren<PNProjectileInstance>()).Where(x => x.IsRunning).ToArray();
+                Check(made.Status == PNProjectileStatus.Created && flying.Length == 2, "(setup) the thrown fork and its copy fly (" + made.Status + ", " + flying.Length + ")");
+                var r = flying.Single(x => !x.IsReplica); var c = flying.Single(x => x.IsReplica); wire.Paused = true; float worst = 0f; int steps = 0; Vector3 realEnd = r.Position, copyEnd = c.Position;
+                for (int i = 0; i < 40 && (r.IsRunning || c.IsRunning); i++) { Advance(1f / 30f); if (r.IsRunning && c.IsRunning) { worst = Mathf.Max(worst, Vector3.Distance(r.Position, c.Position)); steps++; } realEnd = r.Position; copyEnd = c.Position; }
+                Check(steps >= 3 && worst < .02f && Mathf.Abs(realEnd.x - far) < .005f && Vector3.Distance(realEnd, copyEnd) < .02f, "the copy of the thrown fork stops where the real one does, " + far + " m on (real " + realEnd.x.ToString("0.000") + ", copy " + copyEnd.x.ToString("0.000") + ", worst gap " + worst.ToString("0.0000") + " over " + steps + " steps)");
+                wire.Paused = false; for (int i = 0; i < 30 && (client.Snapshot().Count != 0 || host.Snapshot().Count != 0); i++) Advance(.05f);
+            }
+
             // 4.3a: every movement kind in the game is covered. A new one (a curve, a bounce, a boomerang) must be added here with a scenario above before the build passes.
-            var covered = new HashSet<string> { "PNDirectionalProjectile", "PNHomingProjectile", "PNTrailHomingProjectile", "PNStarweaverProjectile", "PNStarreaperProjectile", "PNStarforgerBoltProjectile", "PNGuraSlashWave", "PNGuraFangProjectile", "PNGuraThrownTrident" };
+            var covered = new HashSet<string> { "PNDirectionalProjectile", "PNHomingProjectile", "PNTrailHomingProjectile", "PNStarweaverProjectile", "PNStarreaperProjectile", "PNStarforgerBoltProjectile", "PNStarforgerIngotProjectile", "PNStarchanterForkProjectile", "PNGuraSlashWave", "PNGuraFangProjectile", "PNGuraThrownTrident" };
             var unknown = AppDomain.CurrentDomain.GetAssemblies().SelectMany(x => { try { return x.GetTypes(); } catch (Exception) { return Type.EmptyTypes; } })
                 .Where(x => typeof(PNProjectileInstance).IsAssignableFrom(x) && !x.IsAbstract && x != typeof(PNProjectileInstance) && !covered.Contains(x.Name) && (x.Assembly.GetName().Name == "ProjectN.Game" || x.Assembly.GetName().Name == "ProjectN.Core"))
                 .Select(x => x.FullName).ToArray();

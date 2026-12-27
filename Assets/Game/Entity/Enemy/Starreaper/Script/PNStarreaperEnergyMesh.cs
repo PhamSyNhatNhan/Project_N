@@ -53,6 +53,8 @@ public sealed class PNStarreaperEnergyMesh : IDisposable
     private readonly Layer ink,light;private bool disposed;
     public PNStarreaperEnergyMesh(Transform parent,string name){ink=new Layer(parent,name+" ink",false);try{light=new Layer(parent,name+" light",true);}catch{ink.Dispose();throw;}}
     public void Opacity(float value){ink.Material.SetFloat("_GlobalOpacity",Mathf.Clamp01(value));light.Material.SetFloat("_GlobalOpacity",Mathf.Clamp01(value));}
+    // Drawn after the other meshes of this kind at the same place (their order would else depend on which bounds are nearer).
+    public void OnTop(){ink.Material.renderQueue+=4;light.Material.renderQueue+=4;}
     public void Begin(float age){ink.Begin(age);light.Begin(age);}
     public void Quad(bool additive,Vector3 c,Vector3 x,Vector3 y,float length,float width,Color color,int mode,float u0=0,float u1=1,float frame=0){(additive?light:ink).Quad(c,x,y,length,width,color,mode,u0,u1,frame);}
     public void Strip(bool additive,Vector3 a,Vector3 b,Vector3 acrossA,Vector3 acrossB,float width,Color color,int mode,float u0,float u1){(additive?light:ink).Strip(a,b,acrossA,acrossB,width,color,mode,u0,u1);}

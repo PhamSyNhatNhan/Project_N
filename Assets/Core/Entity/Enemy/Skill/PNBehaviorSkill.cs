@@ -20,6 +20,7 @@ public class PNBehaviorSkill : PNSkill
     private PNEnemyCastReceipt runningReceipt;
     private System.IDisposable navigationSuspension;
     private PNStat enemyStat;
+    private bool wasSidus;
     public string ActiveBehaviorId => active != null ? active.BehaviorId : null;
     public bool IsExecutingEnemyAction => running != null;
     public bool IsSwitchPending => pendingSwitch?.Status == PNEnemySwitchStatus.Pending;
@@ -48,7 +49,7 @@ public class PNBehaviorSkill : PNSkill
     { if (enemyContext != null) throw new System.InvalidOperationException("Configure enemy before load."); initialBehaviorId = id; }
     public override void Load(EveEngine.EveEntityLoadContext context)
     {
-        enemyContext = context; behaviors.Clear(); Failure = null;
+        enemyContext = context; behaviors.Clear(); Failure = null; wasSidus = false;
         foreach (var behavior in GetComponentsInChildren<PNEnemyBehavior>(true))
         {
             behavior.ValidateConfiguration();
@@ -86,11 +87,27 @@ public class PNBehaviorSkill : PNSkill
             base.Update();
             var clock = GetComponent<EveEngine.EveTimeScale>(); float delta = fixedDelta ?? (clock != null && clock.isActiveAndEnabled ? clock.DeltaTime : UnityEngine.Time.deltaTime);
             if (delta <= 0) return;
+            NoticeSidus();
             if (!IsSwitchPending && active != null)
             { dispatching = true; try { active.Tick(delta); } finally { dispatching = false; } }
             dispatching = true; try { AdvanceAction(delta); } finally { dispatching = false; } ApplySwitch();
         }
         catch (System.Exception error) { Fault(error); }
+    }
+    // EN: When Sidus ARRIVES, the cooldown of every skill of this entity that requires it is filled, so its new skills are ready at once. A blessing renewed while the old one still runs is no arrival
+    //     (the lease never lets go), so a Starherald does not clear cooldowns every few seconds. A Sidus skill with no cooldown Ability of its own (a stronger form that pays the ordinary skill's) is left alone.
+    // VI: Lúc Sidus VỪA TỚI, nạp đầy hồi chiêu của mọi skill cần Sidus để dùng được ngay. Ban lại khi phước lành cũ còn thì không tính là vừa tới.
+    private void NoticeSidus()
+    {
+        bool now = enemyStat is PNEnemyStat enemy && enemy.IsSidus;
+        if (now == wasSidus) return;
+        wasSidus = now; if (!now) return;
+        foreach (var id in BuiltInSkillIds)
+        {
+            var ready = EveEngine.EveId.Parse(id + "_ready");
+            if (Abilities.Defines(ready) && System.Linq.Enumerable.Contains(PNSkillMetadata.Parse(enemyContext.Registry.Skills.GetEffective(id).Data, enemyContext.Registry).Requirements, PNSkillMetadata.RequiresSidus))
+                Abilities.GetCooldown(ready).ResetToFull();
+        }
     }
     public PNEnemySwitchReceipt Switch(string id, PNEnemySwitchPolicy policy)
     {

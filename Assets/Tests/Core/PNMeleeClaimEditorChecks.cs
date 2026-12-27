@@ -42,7 +42,11 @@ public static class PNMeleeClaimEditorChecks
             bool nine = false; try { new PNActionFact(0, PNMeleeDoor.Key, new double[9]); } catch (ArgumentException) { nine = true; }
             Check(nine, "a ninth number is still refused");
             Check(PNMeleeDoor.TryFrom(EveHitboxShape.Cylinder(.7f, 1f), pose, 0, out var cyl) && cyl.Kind == PNMeleeDoor.Cylinder && PNMeleeDoor.TryRead(cyl.ToValues(), out var cylRead) && cylRead.Kind == PNMeleeDoor.Cylinder && cylRead.A == .7f, "a cylinder makes a door");
-            Check(!PNMeleeDoor.TryFrom(EveHitboxShape.Box(Vector3.one), pose, 0, out _) && !PNMeleeDoor.Supports(EveHitboxShape.Sector(1.4f, .6f, 70f, .5f)), "a box and a ring sector carry no door (the host keeps sweeping them)");
+            Check(!PNMeleeDoor.Supports(EveHitboxShape.Sector(1.4f, .6f, 70f, .5f)), "a ring sector carries no door (the host keeps sweeping it)");
+            Check(PNMeleeDoor.TryFrom(EveHitboxShape.Box(new Vector3(2.2f, .6f, .5f)), pose, 2, out var thrust) && thrust.Kind == PNMeleeDoor.Box && PNMeleeDoor.TryRead(thrust.ToValues(), out var thrustRead) && thrustRead.Hit == 2
+                && thrustRead.BuildShape().Kind == EveHitboxKind.Box && thrustRead.BuildShape().Size == new Vector3(2.2f, .6f, .5f) && Mathf.Abs(thrustRead.Reach - .5f * Mathf.Sqrt(2.2f * 2.2f + .25f)) < 1e-5f && Vector3.Distance(thrustRead.Pose().Position, pose.Position) < 1e-5f,
+                "a box (a straight thrust) reads back with its size, its hit and the reach of its corners");
+            var flatBox = thrust.ToValues(); flatBox[7] = 0; Check(!PNMeleeDoor.TryRead(flatBox, out _), "a box with no width is dropped");
             Check(!PNMeleeDoor.TryFrom(sector, pose, PNHurtClaimLimits.MaxHit + 1, out _), "a hit beyond the claim bound makes no door");
             var bad = (double[])values.Clone(); bad[1] = double.NaN; bool badNaN = PNMeleeDoor.TryRead(bad, out _);
             bad = (double[])values.Clone(); bad[5] = 0; bool badRadius = PNMeleeDoor.TryRead(bad, out _);
@@ -148,7 +152,7 @@ public static class PNMeleeClaimEditorChecks
                     Check(!book.AcceptTicket(early, near, 1.5f) && book.HeldCount == 1, "the same player waits once, not twice");
                     int acc = book.Accepted;
                     book.OpenTicket(early, near.transform.position, 2f, -1f, 0f, stat => { applied++; return true; });
-                    Check(applied == 1 && book.HeldCount == 0 && book.HeldDecided == 1 && book.Accepted == acc + 1, "the ticket opening decides the waiting claim at once, once (applied " + applied + ", held " + book.HeldCount + ")");
+                    Check(applied == 1 && book.HeldCount == 0 && book.HeldDecided == 1 && book.HeldApplied.TryGetValue(near.EntityId.Value, out var waited) && waited == 1 && book.Accepted == acc + 1, "the ticket opening decides the waiting claim at once, once (applied " + applied + ", held " + book.HeldCount + ")");
                     var late = PNClaimTicketKey.Melee(castKey, 9002, 0); int expired0 = book.HeldExpired;
                     Check(!book.AcceptTicket(late, near, 1.5f) && book.HeldCount == 1, "a second waiting claim");
                     clock += .09; book.PruneTickets();
@@ -184,9 +188,12 @@ public static class PNMeleeClaimEditorChecks
             Check(PNMeleeDoor.TryContact(Vector3.zero, 0f, .5f, 0f, 1f, out var onceDoor) && onceDoor.Hits == 1, "a contact door with no repeat is one hit per player");
             Check(!PNMeleeDoor.TryContact(Vector3.zero, .01f, .5f, 0f, 1f, out _) && !PNMeleeDoor.TryContact(Vector3.zero, .2f, 0f, 0f, 1f, out _) && !PNMeleeDoor.TryContact(Vector3.zero, .2f, .5f, 1f, .5f, out _)
                 && !PNMeleeDoor.TryContact(Vector3.zero, .2f, .5f, 0f, 61f, out _) && !PNMeleeDoor.TryContact(Vector3.zero, -1f, .5f, 0f, 1f, out _) && !PNMeleeDoor.TryContact(Vector3.zero, float.NaN, .5f, 0f, 1f, out _), "a contact door over the hit bound, with no radius, a reversed or too long window, or a bad number is not a door");
-            var badContact = contactDoor.ToValues(); badContact[0] = 201; bool badHit = PNMeleeDoor.TryRead(badContact, out _);
+            // a cast that dashes twice opens a second door: its hits are named after those of the first
+            Check(PNMeleeDoor.TryContact(Vector3.zero, .2f, .5f, 0f, 1f, out var laterDoor, 6) && laterDoor.Hit == 6 && laterDoor.Hits == 6 && PNMeleeDoor.TryRead(laterDoor.ToValues(), out var laterRead) && laterRead.Hit == 6 && laterRead.IsContact && laterRead.Hits == 6,
+                "a contact door may name its first hit");
+            var badContact = contactDoor.ToValues(); badContact[0] = 200 + PNHurtClaimLimits.MaxHit; bool badHit = PNMeleeDoor.TryRead(badContact, out _) || PNMeleeDoor.TryContact(Vector3.zero, .2f, .5f, 0f, 1f, out _, -1);
             badContact = contactDoor.ToValues(); badContact[7] = double.PositiveInfinity; bool badInf = PNMeleeDoor.TryRead(badContact, out _);
-            Check(!badHit && !badInf && PNMeleeDoorClaims.Watch(inside, 0) == null && PNMeleeDoorClaims.Watch(new double[3], 0) == null && PNMeleeDoorClaims.Watch(contactDoor.ToValues(), 0) != null, "a contact door names no hit; a swing door and a malformed one start no watch");
+            Check(!badHit && !badInf && PNMeleeDoorClaims.Watch(inside, 0) == null && PNMeleeDoorClaims.Watch(new double[3], 0) == null && PNMeleeDoorClaims.Watch(contactDoor.ToValues(), 0) != null, "a contact door whose hits run past the claim bound is dropped; a swing door and a malformed one start no watch");
 
             // the machine being hit watches the window: a touch sends hit n, the next only after the interval; outside the window or the body nothing is sent
             sink.Sent.Clear(); sink.Who = near; manager.RegisterClaimSink(sink); PNMeleeDoorClaims.Reset();
@@ -200,8 +207,18 @@ public static class PNMeleeClaimEditorChecks
             near.transform.position = new Vector3(.3f, 0, 0); Physics.SyncTransforms();
             Check(watch.Tick(skill, watchKey, 2.35) && sink.Sent.Count == 2 && sink.Sent[1].Detail == 1, "touching again after the interval is hit 1");
             Check(!watch.Tick(skill, watchKey, 3.5) && watch.Done && sink.Sent.Count == 2, "past the window the watch ends");
+            var laterWatch = PNMeleeDoorClaims.Watch(laterDoor.ToValues(), 0.0); sink.Sent.Clear();
+            Check(laterWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 7), .05) && laterWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 7), .3) && sink.Sent.Count == 2 && sink.Sent[0].Detail == 6 && sink.Sent[1].Detail == 7, "the second dash's door sends hits 6 and 7");
             var onceWatch = PNMeleeDoorClaims.Watch(onceDoor.ToValues(), 0.0); sink.Sent.Clear();
             Check(onceWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 6), .1) && onceWatch.Done && !onceWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 6), .2) && sink.Sent.Count == 1, "a door with no repeat sends one hit and is done");
+            // a real player's body: 0.4 m tall, its root 0.14 m above the floor; the monster's copy stands a little above the floor
+            var tall = near.GetComponent<CapsuleCollider>(); (float r, float ht, Vector3 ce) kept = (tall.radius, tall.height, tall.center); tall.radius = .11f; tall.height = .4f; tall.center = Vector3.up * .06f;
+            Check(PNMeleeDoor.TryContact(Vector3.zero, 0f, .35f, 0f, .25f, out var lungeDoor), "the Starkeeper's lunge fits a contact door"); go.transform.position = new Vector3(0, .05f, 0);
+            near.transform.position = new Vector3(.6f, .14f, 0); Physics.SyncTransforms(); var lungeWatch = PNMeleeDoorClaims.Watch(lungeDoor.ToValues(), 0.0); sink.Sent.Clear();
+            Check(!lungeWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 8), .05) && sink.Sent.Count == 0, "a player 0.6 m from the lunging body is not touched");
+            near.transform.position = new Vector3(.3f, .14f, 0); Physics.SyncTransforms();
+            Check(lungeWatch.Tick(skill, new PNActionRunKey(castKey, ordinal + 8), .1) && sink.Sent.Count == 1, "a player 0.3 m from it is, although he is only 0.4 m tall");
+            tall.radius = kept.r; tall.height = kept.ht; tall.center = kept.ce; go.transform.position = Vector3.zero; near.transform.position = new Vector3(.3f, 0, 0); Physics.SyncTransforms();
             manager.UnregisterClaimSink(sink);
 
             // the host: a contact hitbox with the door open leaves a ticket per hit (their grace runs to the window's end) and sweeps only the players it keeps

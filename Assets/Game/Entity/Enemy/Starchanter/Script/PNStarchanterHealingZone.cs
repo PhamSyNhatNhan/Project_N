@@ -25,7 +25,9 @@ public sealed class PNStarchanterHealingZone : IDisposable
     private readonly Grain[] seeds=new Grain[Grains];
     private sealed class Wave
     {
-        public float Birth=-100,Life;public bool Final;
+        public float Birth=-100,Life,Tall=1;public bool Final,Quick;
+        public float Reach(float p)=>Quick?1-(1-p)*(1-p)*(1-p):p;                 // a quick front shoots out and slows down at the edge
+        public float Light(float p)=>Quick?Mathf.Clamp01(p*9)*(1-p*p):Mathf.Sin(p*Mathf.PI);
         public Mesh Mesh;public MeshRenderer Renderer;
         public readonly Vector3[] V=new Vector3[(Segments+1)*WaveBands];
         public readonly Color[] C=new Color[(Segments+1)*WaveBands];
@@ -36,6 +38,18 @@ public sealed class PNStarchanterHealingZone : IDisposable
     private bool interrupted;
     private bool active,disposed,shown=true;
     private readonly List<Renderer> parts=new List<Renderer>();   // everything of the field but the fronts, which switch themselves
+    // The heal that heals once (PNStarchanterMercyVisual): `Gather` 0..1 draws mist, dust and constellations into the middle in a turn, `Burst` throws them out again with three tall fronts one behind the other.
+    private float gathered,burst=-100;
+    private float Out=>burst<-99?0:1-Mathf.Pow(1-Mathf.Clamp01((time-burst)/.30f),3);
+    private float Pull=>gathered*gathered*(1-Out);
+    private float Spin=>gathered*gathered*3.4f+Out*1.1f;
+    public bool HasBurst=>burst>-99;
+    public void Gather(float amount) {if(!disposed&&burst<-99)gathered=Mathf.Clamp01(amount);}
+    public void Burst(float late=0)
+    {
+        if(disposed||burst>-99)return;burst=time-late;gathered=1;
+        for(int i=0;i<3;i++){var w=waves[waveCursor++%waves.Length];w.Birth=burst+(i==0?0:i==1?.08f:.19f);w.Life=.60f+i*.16f;w.Tall=1.9f-i*.45f;w.Final=w.Quick=true;}
+    }
     public bool Active=>active;
     public float Radius=>radius;
     public PNStarchanterHealingZone(Transform parent)
@@ -115,14 +129,15 @@ public sealed class PNStarchanterHealingZone : IDisposable
     private static Vector2[] QuadUV(int count)
     {var u=new Vector2[count*4];for(int i=0;i<count;i++){int k=i*4;u[k]=Vector2.zero;u[k+1]=Vector2.right;u[k+2]=Vector2.one;u[k+3]=Vector2.up;}return u;}
     private static float Hash(int n)=>Mathf.Repeat(Mathf.Sin(n*127.1f+311.7f)*43758.5453f,1);
-    public void Channel(bool value,float size) {if(disposed)return;radius=size;if(value&&!active){entrance=time;stop=-100;foreach(var w in waves)w.Birth=-100;foreach(var ps in cloudSystems){var shape=ps.shape;shape.radius=radius*(ps==cloudSystems[2]?.86f:.70f);var emission=ps.emission;emission.enabled=true;ps.Simulate(4,false,true,false);ps.Pause(false);}}else if(!value&&active){foreach(var ps in cloudSystems){var emission=ps.emission;emission.enabled=false;}}active=value;}
-    public void Pulse(bool last) {if(disposed)return;var w=waves[waveCursor++%waves.Length];w.Birth=time;w.Life=last?1.55f:1.15f;w.Final=last;}
+    public void Channel(bool value,float size) {if(disposed)return;radius=size;if(value&&!active){entrance=time;stop=-100;gathered=0;burst=-100;foreach(var w in waves)w.Birth=-100;foreach(var ps in cloudSystems){var shape=ps.shape;shape.radius=radius*(ps==cloudSystems[2]?.86f:.70f);var emission=ps.emission;emission.enabled=true;ps.Simulate(4,false,true,false);ps.Pause(false);}}else if(!value&&active){foreach(var ps in cloudSystems){var emission=ps.emission;emission.enabled=false;}}active=value;}
+    public void Pulse(bool last) {if(disposed)return;var w=waves[waveCursor++%waves.Length];w.Birth=time;w.Life=last?1.55f:1.15f;w.Final=last;w.Quick=false;w.Tall=1;}
     public void Stop(bool complete=true)
     {
         if(disposed)return;
         foreach(var ps in cloudSystems){var emission=ps.emission;emission.enabled=false;}
         interrupted=!complete;fadeSeconds=complete?1.55f:.45f;
         if(active){stop=time;if(complete)foreach(var w in waves)if(w.Final&&time-w.Birth<.85f)stop=Mathf.Max(stop,w.Birth+.85f);}
+        if(active&&complete&&burst>-99){stop=Mathf.Max(time,burst+.45f);fadeSeconds=.95f;}
         active=false;
     }
     public void Advance(float dt,Vector3 position) {if(disposed)return;time+=Mathf.Max(0,dt);root.transform.SetPositionAndRotation(position,Quaternion.identity);if(dt>0)foreach(var ps in cloudSystems)ps.Simulate(dt,false,false,false);}
@@ -130,17 +145,17 @@ public sealed class PNStarchanterHealingZone : IDisposable
     {
         float power=0;finalPower=0;
         foreach(var w in waves)
-        {float p=(time-w.Birth)/w.Life;if(p<0||p>=1)continue;float at=radius*p;float hit=Mathf.Exp(-Mathf.Pow((distance-at)/(w.Final?.27f:.16f),2));power+=hit;if(w.Final)finalPower+=hit;}
+        {float p=(time-w.Birth)/w.Life;if(p<0||p>=1)continue;float at=radius*w.Reach(p);float hit=Mathf.Exp(-Mathf.Pow((distance-at)/(w.Final?.27f:.16f),2));power+=hit;if(w.Final)finalPower+=hit;}
         return Mathf.Min(1,power);
     }
     private Vector3 LanePoint(int lane,float u,out Vector3 radial)
     {
-        float phase=lane*2.399963f+time*(lane%2==0?.12f:-.08f)+Mathf.Sin(time*(.35f+lane*.012f)+lane)*.09f;
+        float phase=lane*2.399963f+time*(lane%2==0?.12f:-.08f)+Mathf.Sin(time*(.35f+lane*.012f)+lane)*.09f+Spin;
         float span=.95f+Hash(lane+23)*1.25f,a=phase+(u-.5f)*span;
-        float r=radius*(.44f+Hash(lane+3)*.43f)+Mathf.Sin(u*Mathf.PI*2+lane+time*.16f)*.07f;
+        float r=radius*(.44f+Hash(lane+3)*.43f)+Mathf.Sin(u*Mathf.PI*2+lane+time*.16f)*.07f;r*=1-.80f*Pull;
         radial=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
         float wave=PassingWave(r,out var finalPower);
-        float y=.04f+(lane%4)*.032f+Mathf.Sin(u*Mathf.PI)*.05f+Mathf.Sin(time*(.65f+lane*.03f)+u*4+lane)*.035f+wave*.04f+finalPower*.16f;
+        float y=.04f+(lane%4)*.032f+Mathf.Sin(u*Mathf.PI)*.05f+Mathf.Sin(time*(.65f+lane*.03f)+u*4+lane)*.035f+wave*.04f+finalPower*.16f+Pull*(.10f+(lane%5)*.07f);
         return radial*r+Vector3.up*y;
     }
     private static void Quad(Vector3[] v,Color[] c,int i,Vector3 at,Vector3 right,Vector3 up,Color color)
@@ -159,13 +174,15 @@ public sealed class PNStarchanterHealingZone : IDisposable
         borderGlow.startColor=borderGlow.endColor=new Color(.35f,1,.64f,marks*.24f);
         foreach(var m in materials)m.SetFloat("_FxTime",time);
         var right=camera.transform.right;var up=camera.transform.up;
+        float drawn=1-.66f*Pull;var turned=Quaternion.Euler(0,-Spin*Mathf.Rad2Deg,0);
         for(int i=0;i<cloudSystems.Length;i++)
         {
+            cloudSystems[i].transform.localScale=Vector3.one*drawn;cloudSystems[i].transform.localRotation=turned;
             var mat=smokeMaterials[i];mat.SetFloat("_Opacity",fade);mat.SetFloat("_Radius",radius);mat.SetVector("_FieldCenter",root.transform.position);
             int count=cloudSystems[i].GetParticles(cloudParticles);
             for(int k=0;k<count;k++)
             {
-                var p=cloudParticles[k];float wave=PassingWave(new Vector2(p.position.x,p.position.z).magnitude,out var finalPower);
+                var p=cloudParticles[k];float wave=PassingWave(new Vector2(p.position.x,p.position.z).magnitude*drawn,out var finalPower);
                 p.startColor=new Color(.34f+wave*.14f,.65f+wave*.22f,.47f+finalPower*.22f,(i==0?.28f:i==1?.38f:.26f)+wave*.15f);
                 cloudParticles[k]=p;
             }
@@ -194,16 +211,16 @@ public sealed class PNStarchanterHealingZone : IDisposable
         foreach(var w in waves)
         {
             float p=(time-w.Birth)/w.Life;w.Renderer.enabled=p>=0&&p<1&&fade>0;if(!w.Renderer.enabled)continue;
-            float front=radius*p,width=w.Final?.40f:.24f;
+            float front=radius*w.Reach(p),width=w.Final?.40f:.24f;
             for(int i=0;i<=Segments;i++)
             {
                 float a=i/(float)Segments*Mathf.PI*2,warp=.025f*Mathf.Sin(a*7+time*2),cos=Mathf.Cos(a),sin=Mathf.Sin(a);
                 for(int j=0;j<WaveBands;j++)
                 {
                     float v=j/(float)(WaveBands-1),r=Mathf.Max(0,front+(v-.5f)*width+warp);int k=i*WaveBands+j;
-                    float soft=Mathf.Sin(v*Mathf.PI),y=.025f+soft*(w.Final?.32f:.13f)*(1-p*.45f);
+                    float soft=Mathf.Sin(v*Mathf.PI),y=.025f+soft*(w.Final?.32f*w.Tall:.13f)*(1-p*.45f);
                     w.V[k]=new Vector3(cos*r,y,sin*r);
-                    w.C[k]=new Color(w.Final?.45f:.30f,1.1f,w.Final?.95f:.65f,fade*soft*Mathf.Sin(p*Mathf.PI)*(w.Final?1.0f:.75f));
+                    w.C[k]=new Color(w.Final?.45f:.30f,1.1f,w.Final?.95f:.65f,fade*soft*w.Light(p)*(w.Final?1.0f:.75f));
                 }
             }
             w.Mesh.vertices=w.V;w.Mesh.colors=w.C;w.Mesh.RecalculateBounds();

@@ -96,32 +96,12 @@ public sealed class PNStarforgerStarSummon : PNEnemyBehavior
 // The star's picture, owned by one star summon: a gold four-point star that bobs, with a soft glow, and a short flash when it shoots. Camera-facing, on the project's own star effect shader.
 public sealed class PNStarforgerStarVisual
 {
-    private readonly GameObject root; private readonly Material starMaterial, glowMaterial; private readonly Mesh mesh, quad; private readonly Transform star, glow; private float age,charge,shotAt=-10; private Vector3 position,shotDirection,birthOrigin; private bool disposed,running; private readonly PNStarreaperEnergyMesh sparks;
+    private readonly GameObject root; private readonly PNStarforgerStarBody body; private float age,charge,shotAt=-10; private Vector3 position,shotDirection,birthOrigin; private bool disposed,running; private readonly PNStarreaperEnergyMesh sparks;
     public PNStarforgerStarVisual(Transform parent, int layer)
     {
         root = new GameObject("Starforger star visual"); root.layer = layer; root.transform.SetParent(parent, false);
-        var shader = Resources.Load<Shader>("PNStarweaverEffects"); if (shader == null) throw new InvalidOperationException("Missing star VFX shader.");
-        starMaterial = new Material(shader) { name = "Starforger star", hideFlags = HideFlags.HideAndDontSave }; starMaterial.SetFloat("_Mode", 0); starMaterial.SetFloat("_DstBlend", 1); starMaterial.SetColor("_Tint", new Color(1.5f, 1.15f, .45f));
-        glowMaterial = new Material(shader) { name = "Starforger star glow", hideFlags = HideFlags.HideAndDontSave }; glowMaterial.SetFloat("_Mode", 5); glowMaterial.SetFloat("_DstBlend", 1); glowMaterial.SetColor("_Tint", new Color(1.2f, .8f, .25f));
-        glowMaterial.SetTexture("_MainTex", Resources.Load<Texture2D>("StarweaverVfx/Glow"));
-        // a four-point star in the XY plane: outer points on the axes, inner points on the diagonals
-        var vertices = new Vector3[9]; var colors = new Color[9]; var triangles = new int[24]; vertices[8] = Vector3.zero; colors[8] = new Color(1, 1, .85f);
-        for (int i = 0; i < 8; i++) { float a = i * Mathf.PI / 4f, r = i % 2 == 0 ? .5f : .17f; vertices[i] = new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, 0); colors[i] = i % 2 == 0 ? new Color(1, .85f, .4f) : new Color(.9f, .6f, .2f); }
-        for (int i = 0; i < 8; i++) { triangles[i * 3] = 8; triangles[i * 3 + 1] = i; triangles[i * 3 + 2] = (i + 1) % 8; }
-        mesh = new Mesh { name = "Starforger star", hideFlags = HideFlags.HideAndDontSave }; mesh.vertices = vertices; mesh.colors = colors; mesh.triangles = triangles; mesh.RecalculateBounds();
-        quad = Quad(); star = Draw("Star", mesh, starMaterial, layer); glow = Draw("Star glow", quad, glowMaterial, layer);
+        body=new PNStarforgerStarBody(root.transform,layer);
         sparks=new PNStarreaperEnergyMesh(root.transform,"Starforger star sparks");root.SetActive(false);
-    }
-    private Mesh Quad()
-    {
-        var q = new Mesh { name = "Starforger glow quad", hideFlags = HideFlags.HideAndDontSave };
-        q.vertices = new[] { new Vector3(-.5f, -.5f, 0), new Vector3(.5f, -.5f, 0), new Vector3(.5f, .5f, 0), new Vector3(-.5f, .5f, 0) }; q.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
-        q.triangles = new[] { 0, 1, 2, 0, 2, 3 }; var c = new Color[4]; for (int i = 0; i < 4; i++) c[i] = Color.white; q.colors = c; q.RecalculateBounds(); return q;
-    }
-    private Transform Draw(string label, Mesh m, Material material, int layer)
-    {
-        var go = new GameObject(label); go.layer = layer; go.transform.SetParent(root.transform, false); go.AddComponent<MeshFilter>().sharedMesh = m;
-        var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = material; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; return go.transform;
     }
     public void Begin(Vector3 at,Vector3? origin=null)
     {
@@ -141,9 +121,7 @@ public sealed class PNStarforgerStarVisual
         // Aligned with the existing physical muzzle at +0.2m; no projectile physics change.
         float arrival=Mathf.SmoothStep(0,1,Mathf.Clamp01(age/.28f));
         var at=Vector3.Lerp(birthOrigin,position+Vector3.up*(.2f+bob),arrival)+Vector3.up*(Mathf.Sin(arrival*Mathf.PI)*.08f)-shotDirection*(shot*.025f);
-        star.SetPositionAndRotation(at,camera.transform.rotation*Quaternion.Euler(0,0,spin));star.localScale=new Vector3(size,size,1);
-        glow.SetPositionAndRotation(at+camera.transform.forward*.01f,camera.transform.rotation);glow.localScale=Vector3.one*(.36f+.18f*birthFlare+.15f*charge+.12f*shot)*birth;
-        glowMaterial.SetFloat("_Opacity",.25f+.5f*birthFlare+.4f*charge+.35f*shot);
+        body.Place(camera,at,size,spin,(.36f+.18f*birthFlare+.15f*charge+.12f*shot)*birth,.25f+.5f*birthFlare+.4f*charge+.35f*shot);
         var right=camera.transform.right;var up=camera.transform.up;var front=-camera.transform.forward*.004f;sparks.Begin(age);
         float appear=1-Mathf.Clamp01(age/.45f);
         sparks.Quad(true,at+front,right,up,.48f,.36f,new Color(3.0f,2.1f,.8f,Mathf.Exp(-Mathf.Max(0,age-.025f)*32)),2);
@@ -172,7 +150,7 @@ public sealed class PNStarforgerStarVisual
     {
         if (disposed) return;Stop(); disposed = true;sparks?.Dispose();
         if (root != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(root); else UnityEngine.Object.DestroyImmediate(root); }
-        foreach (var o in new UnityEngine.Object[] { starMaterial, glowMaterial, mesh, quad }) if (o != null) { if (Application.isPlaying) UnityEngine.Object.Destroy(o); else UnityEngine.Object.DestroyImmediate(o); }
+        body?.Dispose();
     }
 }
 #endif

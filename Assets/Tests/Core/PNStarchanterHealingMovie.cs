@@ -35,7 +35,7 @@ public static partial class PNVisualEditorChecks
             PNVisualStringSystem.CameraOverride=stage.Camera;
             int nextPulse=0;bool ended=false;string previousState=null;
             if(review>0){source.transform.position=Vector3.zero;allyRoot.transform.position=new Vector3(.45f,0,0);}
-            if(review==2)fx.BeginStrike(.25f,Vector3.right*.45f);
+            if(review==2)fx.BeginBlows(new[]{new PNStarchanterBlowSpec{Swing=PNStarchanterSwing.Across,Start=0,At=.5f,Radius=1.2f,Angle=100}},Vector3.right);
             float[] pulses={2.8f,4.3f,5.8f,6.3f};
             for(int frame=0;frame<first+count;frame++)
             {
@@ -60,7 +60,7 @@ public static partial class PNVisualEditorChecks
                         if(t>=.6f&&!ended){fx.EndCast(true);ended=true;}
                         if(t>.9f&&t<4.5f){allyRoot.transform.position=new Vector3(.45f+Mathf.Sin((t-.9f)*1.5f)*.32f,0,Mathf.Sin((t-.9f)*3)*.10f);ally.Play("run",false);}
                     }
-                    else if(frame==Mathf.CeilToInt(.25f*fps)){fx.ReleaseStrike(allyRoot.transform.position);}
+                    else if(!ended){fx.SetBlowAge(t);if(t>=.9f){fx.EndBlows();ended=true;}}
                 }
                 fx.Advance(1f/fps);PNVisualStringSystem.FixedTime=t;PNVisualStringSystem.Draw();
                 if(frame<first)continue;

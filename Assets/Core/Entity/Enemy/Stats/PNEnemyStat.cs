@@ -44,6 +44,7 @@ public class PNEnemyStat : PNStat
     private readonly List<SidusLock> sidusLocks = new List<SidusLock>();
     // True while at least one Sidus lease is held. Authority only: a client replica holds no lease (the Buff there is presentation).
     public bool IsSidus => sidusLocks.Count > 0;
+    public override bool MeetsSkillRequirement(string requirement) => requirement == PNSkillMetadata.RequiresSidus && IsSidus;
     // True when this enemy can be Sidus at all: ready and registered as normal (a boss never is).
     public bool CanBeSidus => IsReady && enemyType != null && enemyType.Id == PNContentIds.NormalEnemy;
     // Takes a Sidus lease; null when the enemy cannot be Sidus (not ready, or a boss). Dispose returns only this lease; safe to repeat.

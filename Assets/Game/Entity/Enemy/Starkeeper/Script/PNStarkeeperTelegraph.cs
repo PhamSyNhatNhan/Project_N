@@ -16,6 +16,15 @@ public sealed class PNStarkeeperTelegraph : IDisposable, IPNCameraFacing
     private float shown = 1f;
     private Camera preview; private Mesh nodeMesh; private Vector3[] nodeCenters, nodeVertices; private float[] nodeSizes;
     private static readonly Color Gold = new Color(1f, .78f, .25f, 1f);
+    // The violet wash of a strip: it runs from the Starkeeper to the end of the strip while the thrust is prepared, so the gold lines read on pale ground and the player sees when it is about to come.
+    private static readonly Color WashTone = new Color(.20f, .045f, .50f);
+    // Its one All In 1 material, exported from Assets/VFX/AllIn1/Prefabs/StarkeeperStrip.prefab (PNStarkeeperSidusPreview.Author makes it again) and shared by every strip; it goes into the shader warm-up.
+    public const string WashPath = "PNVfx/StarkeeperStrip/Wash";
+    public static readonly EveEngine.EveId Prewarm = EveEngine.EveId.Parse("project_n:prewarm_starkeeper_strip");
+    private static Material wash;
+    public static Material WashMaterial => wash != null ? wash : wash = Resources.Load<Material>(WashPath) ?? throw new InvalidOperationException("Missing effect material " + WashPath);
+    internal static void Warm() => PNShaderWarmup.Enqueue(WashMaterial.shader, WashMaterial.shaderKeywords);
+    private Mesh washMesh; private float washLength, washHalf; private readonly Vector3[] washPoints = new Vector3[4]; private readonly Color[] washColours = new Color[4];
 
     private PNStarkeeperTelegraph(string name, Vector3 position, Quaternion rotation, Scene scene, bool star)
     {
@@ -52,10 +61,7 @@ public sealed class PNStarkeeperTelegraph : IDisposable, IPNCameraFacing
         var t = new PNStarkeeperTelegraph("Starkeeper sweep", origin, Quaternion.LookRotation(direction.normalized, Vector3.up), scene, false);
         try
         {
-            t.preview = preview;
             // Compact luminous round nodes at the slash height; no floor-star stamps.
-            t.fill.SetColor("_Tint", new Color(1f,.70f,.22f,1)); t.fill.SetFloat("_Mode",15); t.fill.SetFloat("_DstBlend",1);
-            t.rim.SetColor("_Tint",new Color(.86f,.53f,.16f,1)); t.rim.SetFloat("_Mode",16); t.rim.SetFloat("_DstBlend",1);
             var nodes = new List<Vector3>();
             var angles = new[] { -.42f,-.24f,-.05f,.23f,.42f };
             var distances = new[] { .95f,.91f,.97f,.9f,.95f };
@@ -65,6 +71,46 @@ public sealed class PNStarkeeperTelegraph : IDisposable, IPNCameraFacing
                 float a=angle*angles[i]*Mathf.Deg2Rad;
                 nodes.Add(new Vector3(Mathf.Sin(a),0,Mathf.Cos(a))*radius*distances[i] + Vector3.up*.275f);
             }
+            t.Constellation(nodes, sizes, preview);
+        }
+        catch { t.Dispose(); throw; }
+        return t;
+    }
+
+    // The warning of a straight thrust: the outline of a strip `length` metres long and `width` wide that starts at `origin` and runs along `direction`, in the same luminous lines as the sweep's boundary.
+    // It turns with SetDirection while the thrust still follows its target.
+    public static PNStarkeeperTelegraph Strip(Vector3 origin, Vector3 direction, float length, float width, Scene scene, Camera preview = null)
+    {
+        direction.y = 0; if (direction.sqrMagnitude < 1e-6f) direction = Vector3.forward;
+        var t = new PNStarkeeperTelegraph("Starkeeper thrust", origin, Quaternion.LookRotation(direction.normalized, Vector3.up), scene, false);
+        try
+        {
+            float half = width * .5f; Vector3 At(float side, float along) => new Vector3(side * half, .275f, along * length);
+            t.Wash(length, half);
+            t.Constellation(new List<Vector3> { At(-1, .14f), At(-1, .58f), At(-1, .97f), At(1, .97f), At(1, .70f), At(1, .14f) }, new[] { .07f, .10f, .13f, .13f, .08f, .07f }, preview);
+        }
+        catch { t.Dispose(); throw; }
+        return t;
+    }
+    private void Wash(float length, float half)
+    {
+        washLength = length; washHalf = half; washMesh = Build("Strip wash", new List<Vector3>(washPoints), new List<int> { 0, 1, 2, 0, 2, 3 }); washMesh.MarkDynamic();
+        washMesh.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) }); washMesh.bounds = new Bounds(new Vector3(0, .27f, length * .5f), new Vector3(half * 2f, .1f, length));
+        Draw("Strip wash", washMesh, WashMaterial);
+    }
+    private void SpreadWash(float phase)
+    {
+        if (washMesh == null) return;
+        float from = washLength * .10f, to = Mathf.Lerp(from, washLength, phase * (2f - phase)); var tone = WashTone; tone.a = (.14f + .18f * phase) * shown;
+        washPoints[0] = new Vector3(-washHalf, .27f, from); washPoints[1] = new Vector3(-washHalf, .27f, to); washPoints[2] = new Vector3(washHalf, .27f, to); washPoints[3] = new Vector3(washHalf, .27f, from);
+        for (int i = 0; i < 4; i++) washColours[i] = tone;
+        washMesh.SetVertices(washPoints, 0, 4, UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds); washMesh.SetColors(washColours);
+    }
+    private void Constellation(List<Vector3> nodes, float[] sizes, Camera camera)
+    {
+            var t = this; t.preview = camera;
+            t.fill.SetColor("_Tint", new Color(1f,.70f,.22f,1)); t.fill.SetFloat("_Mode",15); t.fill.SetFloat("_DstBlend",1);
+            t.rim.SetColor("_Tint",new Color(.86f,.53f,.16f,1)); t.rim.SetFloat("_Mode",16); t.rim.SetFloat("_DstBlend",1);
             var starV = new List<Vector3>(); var starT = new List<int>(); var uv = new List<Vector2>();
             for(int nodeIndex=0;nodeIndex<nodes.Count;nodeIndex++)
             {
@@ -91,9 +137,6 @@ public sealed class PNStarkeeperTelegraph : IDisposable, IPNCameraFacing
             links.SetUVs(0,linkUv); t.Draw("Constellation boundary",links,t.rim);
             t.Apply(0f); t.Align();
             if(Application.isPlaying) PNCameraFacingSystem.Register(t);
-        }
-        catch { t.Dispose(); throw; }
-        return t;
     }
 
     // A four-pointed star of `markRadius` at `anchor` and a thin line from `origin` to it.
@@ -124,9 +167,11 @@ public sealed class PNStarkeeperTelegraph : IDisposable, IPNCameraFacing
     private void Apply(float phase)
     {
         if(!star) { fill.SetFloat("_Reveal",phase); rim.SetFloat("_Reveal",phase); }
+        SpreadWash(phase);
         float baseAlpha = .16f + .26f * phase, blink = star ? Mathf.Max(0f, Mathf.Sin(phase * phase * 70f)) * .45f * phase : 0f;
         fill.SetFloat("_Opacity", (star ? baseAlpha + blink : .6f + .4f * phase) * shown); rim.SetFloat("_Opacity", Mathf.Clamp01(.5f + .5f * phase + blink) * shown);
     }
+    public void SetDirection(Vector3 direction) { direction.y = 0; if (root != null && direction.sqrMagnitude > 1e-6f) root.transform.rotation = Quaternion.LookRotation(direction.normalized, Vector3.up); }
     public void SetOrigin(Vector3 origin) { if (root != null) root.transform.position = origin + Vector3.up * .025f; }
     public bool Align()
     {

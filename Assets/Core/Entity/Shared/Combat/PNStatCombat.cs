@@ -47,6 +47,8 @@ public partial class PNStat
     public PNHealthBarMode HealthBar { get; private set; }
     // "ignored": the enemy Aggro rule never chooses this entity (body.aggro). The aggro stat is a separate weight.
     public PNAggroMode AggroMode { get; private set; }
+    // Whether this entity has what a skill's `requires` asks for now (PNSkillMetadata.Requirements). Nobody has anything by default: a player or a boss given a Sidus skill never starts it.
+    public virtual bool MeetsSkillRequirement(string requirement) => false;
     public virtual bool IsDead => HasHealth && GetCurrent(PNContentIds.Health) <= 0d;
 
     // EN: Capture outgoing bonuses once so delayed effects remain valid after the source unloads.

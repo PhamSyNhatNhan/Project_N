@@ -183,7 +183,14 @@ damage20%; receiver Mitigation uses the same final tag. Buff modifier ownership 
 Attack Speed flags retain their existing contracts.
 
 Activation definitions require root categoryIds (an ID array; empty is allowed) and
-affectedByAttackSpeed (explicit bool). Registry skill_categories has locked public
+affectedByAttackSpeed (explicit bool). An optional root `requires` array names what the
+caster must have for the cast to BEGIN; the only word today is `sidus` (the entity is
+Sidus, PNEnemyStat.IsSidus). PNSkill.CanActivateSkill asks PNStat.MeetsSkillRequirement
+on the machine that decides; a cast already running is not asked again and finishes. An
+unknown word, a repeated one or an empty array is refused when the content loads. When
+Sidus arrives on an enemy, PNBehaviorSkill fills the `<skill id>_ready` cooldown of its
+skills that require it; a blessing renewed while the old one still runs fills nothing.
+Registry skill_categories has locked public
 base:attack/skill/ultimate/dash/burst aliases; each definition maps a registered
 Control permission. Code modules may add categories before seal. Category is not an
 input button or an Action implementation. Category, tags and buffs use separate

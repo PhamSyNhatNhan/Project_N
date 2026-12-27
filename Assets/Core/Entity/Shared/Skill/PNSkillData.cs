@@ -24,7 +24,7 @@ public class PNSkillData
         if (data is PNSkillData typed)
             return new PNSkillData(typed.Skill, typed.Action.Copy());
         if (!(data is JObject root)) throw new FormatException("Core skill data must be an object or PNSkillData.");
-        CheckFields(root, "skill", "action", "categoryIds", "affectedByAttackSpeed", "effects", "triggerIds");
+        CheckFields(root, "skill", "action", "categoryIds", "affectedByAttackSpeed", "effects", "triggerIds", "requires");
         if (root["action"] == null && root["categoryIds"] != null) return null;
         if (!(root["action"] is JObject action)) throw new FormatException("Core skill data requires an action object.");
         CheckFields(action, "id", "start", "perform", "exit", "cancel");

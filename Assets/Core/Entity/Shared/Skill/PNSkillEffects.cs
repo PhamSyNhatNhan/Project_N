@@ -48,8 +48,22 @@ public sealed class PNSkillMetadata
     public bool AffectedByAttackSpeed { get; }
     public IReadOnlyList<PNSkillEffect> Effects { get; }
     public IReadOnlyList<string> TriggerIds { get; }
-    private PNSkillMetadata(EveId[] categories, bool speed, PNSkillEffect[] effects, string[] triggers)
-    { CategoryIds = Array.AsReadOnly(categories); AffectedByAttackSpeed = speed; Effects = Array.AsReadOnly(effects); TriggerIds = Array.AsReadOnly(triggers); }
+    // EN: What the caster must have for a cast to BEGIN (`requires`, optional): asked by PNSkill.CanActivateSkill through PNStat.MeetsSkillRequirement. A cast already running is not asked again, so it
+    //     finishes when the state ends. The words are fixed; an unknown one is refused when the content loads.
+    // VI: Điều kiện để BẮT ĐẦU tung chiêu (`requires`, tùy chọn). Chiêu đang chạy không bị hỏi lại nên vẫn làm nốt khi trạng thái hết. Từ khóa cố định, từ lạ bị từ chối lúc nạp nội dung.
+    public const string RequiresSidus = "sidus";
+    private static readonly string[] KnownRequirements = { RequiresSidus };
+    public IReadOnlyList<string> Requirements { get; }
+    private PNSkillMetadata(EveId[] categories, bool speed, PNSkillEffect[] effects, string[] triggers, string[] requirements)
+    { CategoryIds = Array.AsReadOnly(categories); AffectedByAttackSpeed = speed; Effects = Array.AsReadOnly(effects); TriggerIds = Array.AsReadOnly(triggers); Requirements = Array.AsReadOnly(requirements); }
+    private static string[] ParseRequirements(JToken token)
+    {
+        if (token == null) return Array.Empty<string>();
+        var words = PNBuffContentBatch.Array(token).Select(x => x.Type == JTokenType.String ? x.Value<string>() : throw new FormatException("Requirement string required.")).ToArray();
+        foreach (var word in words) if (!KnownRequirements.Contains(word)) throw new FormatException("Unknown skill requirement: " + word);
+        if (words.Length == 0 || words.Distinct().Count() != words.Length) throw new FormatException("requires lists each requirement once and is left out when there is none.");
+        return words;
+    }
     public static PNSkillMetadata Parse(object data, EveRegistryHub hub)
     {
         if (!(data is JObject root) || !(root["categoryIds"] is JArray) || root["affectedByAttackSpeed"]?.Type != JTokenType.Boolean)
@@ -59,7 +73,7 @@ public sealed class PNSkillMetadata
         var effects = root["effects"] == null ? Array.Empty<PNSkillEffect>() : PNBuffContentBatch.Array(root["effects"]).Select(x => PNSkillEffect.Parse(x, hub)).ToArray();
         var triggers = StandardTriggers.Concat(PNBuffContentBatch.Array(root["triggerIds"]).Select(x => x.Type == JTokenType.String && !string.IsNullOrWhiteSpace(x.Value<string>()) ? x.Value<string>() : throw new FormatException("Trigger string required."))).Distinct().ToArray();
         if (effects.Any(x => !triggers.Contains(x.Trigger))) throw new FormatException("Authored effect uses undeclared trigger.");
-        return new PNSkillMetadata(categories, root["affectedByAttackSpeed"].Value<bool>(), effects, triggers);
+        return new PNSkillMetadata(categories, root["affectedByAttackSpeed"].Value<bool>(), effects, triggers, ParseRequirements(root["requires"]));
     }
 }
 

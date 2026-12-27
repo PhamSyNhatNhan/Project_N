@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using EveEngine;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
@@ -19,6 +20,8 @@ public static partial class PNVisualEditorChecks
         PNVisualPacks.Clear(); PNVisualPacks.Set("project_n", baseDirectory);
         var list = new List<EveContentDocument> { new EveContentDocument("visual", File.ReadAllText(Path.Combine(baseDirectory, "visual", "humanoid.json")), "project_n") };
         foreach (var d in documents) list.Add(new EveContentDocument(d.name, d.json, "project_n"));
+        string strings = Path.Combine(baseDirectory, "visual", "strings.json");       // the string styles every puppet of the game names
+        if (!documents.Any(x => x.json.Contains("\"visualStringStyles\""))) list.Add(new EveContentDocument("strings", File.ReadAllText(strings), "project_n"));
         return new EveContentBootstrap().Build(new EveIContentModule[] { new PNContentModule(), new PNGameplayContentModule() }, list, null, EveGameRuntime.TestContentOn);
     }
 

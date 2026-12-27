@@ -7,13 +7,15 @@ using UnityEngine;
 // EN: The "door" of a melee hit (Docs/SpawnedObjectSyncPlan.md 4.4d, V4b). The authority's hitbox service publishes it as one fact of the run (key `door`) when the sweep has a player whose own machine decides his
 //     hits within reach. The machine of that player evaluates the shape against his own body and sends a Taken-by-cast hit report. The Action author writes nothing for it: the hitbox service does both ends.
 //     Values (<= PNActionFact.MaxValues): [kind*100 + hit, originX, originY, originZ, yawDegrees, p1, p2, p3]. Sector: p = radius, thickness, angle. Cylinder: p = radius, height.
+//     Box: p = length (along the yaw), height, width, around the origin.
 // VI: "Cua trung" cua mot nhat can chien. Dich vu hitbox cua authority phat no nhu mot fact cua run khi nhat quet co nguoi choi do MAY CUA ANH quyet trong tam. May do xet hinh voi than minh roi gui bao Taken theo cast.
 public readonly struct PNMeleeDoor
 {
     public const string Key = "door";
     // Contact (V4c): a sphere that follows the body of the caster while it dashes. Values: [200, startX, startY, startZ, interval, radius, windowStart, windowEnd] (the window is in seconds after the door's own age);
-    // `Yaw` holds the repeat interval and A/B/C the radius and the window. At most MaxContactHits hits (interval 0: one hit per player).
-    public const int Sector = 0, Cylinder = 1, Contact = 2;
+    // `Yaw` holds the repeat interval and A/B/C the radius and the window; `hit` names its first hit (a cast that dashes twice opens a second door after the first). Interval 0: one hit per player.
+    // Box: a straight thrust.
+    public const int Sector = 0, Cylinder = 1, Contact = 2, Box = 3;
     public const float MaxWindow = 60f;
     public readonly int Kind, Hit;
     public readonly Vector3 Origin;
@@ -27,17 +29,17 @@ public readonly struct PNMeleeDoor
     public float Interval => Kind == Contact ? Yaw : 0f;
     public int Hits => Kind == Contact ? ContactHits(B, C, Yaw) : 1;
 
-    public static bool TryContact(Vector3 start, float interval, float radius, float windowStart, float windowEnd, out PNMeleeDoor door)
+    public static bool TryContact(Vector3 start, float interval, float radius, float windowStart, float windowEnd, out PNMeleeDoor door, int firstHit = 0)
     {
         door = default;
-        if (float.IsNaN(interval) || float.IsNaN(radius) || float.IsNaN(windowStart) || float.IsNaN(windowEnd) || interval < 0f || radius <= 0f || radius > 64f
-            || windowStart < 0f || windowEnd < windowStart || windowEnd > MaxWindow || interval > MaxWindow || ContactHits(windowStart, windowEnd, interval) > PNHurtClaimLimits.MaxHit + 1) return false;
-        door = new PNMeleeDoor(Contact, 0, start, interval, radius, windowStart, windowEnd);
+        if (firstHit < 0 || float.IsNaN(interval) || float.IsNaN(radius) || float.IsNaN(windowStart) || float.IsNaN(windowEnd) || interval < 0f || radius <= 0f || radius > 64f
+            || windowStart < 0f || windowEnd < windowStart || windowEnd > MaxWindow || interval > MaxWindow || firstHit + ContactHits(windowStart, windowEnd, interval) > PNHurtClaimLimits.MaxHit + 1) return false;
+        door = new PNMeleeDoor(Contact, firstHit, start, interval, radius, windowStart, windowEnd);
         return true;
     }
 
     // The shapes a door can carry; a hitbox of another shape keeps the host's own sweep (way A).
-    public static bool Supports(EveHitboxShape shape) => shape != null && (shape.Kind == EveHitboxKind.Sector && shape.InnerRadius == 0f || shape.Kind == EveHitboxKind.Cylinder);
+    public static bool Supports(EveHitboxShape shape) => shape != null && (shape.Kind == EveHitboxKind.Sector && shape.InnerRadius == 0f || shape.Kind == EveHitboxKind.Cylinder || shape.Kind == EveHitboxKind.Box);
 
     public static bool TryFrom(EveHitboxShape shape, EveHitboxPose pose, int hit, out PNMeleeDoor door)
     {
@@ -47,9 +49,15 @@ public readonly struct PNMeleeDoor
         float yaw = forward.sqrMagnitude < 1e-8f ? 0f : Mathf.Atan2(forward.z, forward.x) * Mathf.Rad2Deg;
         door = shape.Kind == EveHitboxKind.Sector
             ? new PNMeleeDoor(Sector, hit, pose.Position, yaw, shape.Radius, shape.Height, shape.Angle)
+            : shape.Kind == EveHitboxKind.Box
+            ? new PNMeleeDoor(Box, hit, pose.Position, yaw, shape.Size.x, shape.Size.y, shape.Size.z)
             : new PNMeleeDoor(Cylinder, hit, pose.Position, yaw, shape.Radius, shape.Height, 0f);
         return true;
     }
+
+    // Where the sphere of a contact stands: on the floor under the body, as high as its own radius. A player's body is only 0.4 m tall, so a sphere at a monster's waist passes over his head. The authority's
+    // sweep and the watch of the machine being hit both ask here.
+    public static Vector3 ContactCenter(Vector3 body, float radius) => body + Vector3.up * Mathf.Min(.7f, radius);
 
     public double[] ToValues() => new double[] { Kind * 100 + Hit, Origin.x, Origin.y, Origin.z, Yaw, A, B, C };
     public bool IsContact => Kind == Contact;
@@ -64,22 +72,22 @@ public readonly struct PNMeleeDoor
         if (v == null || v.Length != 8) return false;
         foreach (var x in v) if (double.IsNaN(x) || double.IsInfinity(x)) return false;
         int packed = (int)v[0]; int kind = packed / 100, hit = packed % 100;
-        if (packed != v[0] || packed < 0 || kind > Contact || hit > PNHurtClaimLimits.MaxHit) return false;
-        if (kind == Contact) return hit == 0 && TryContact(new Vector3((float)v[1], (float)v[2], (float)v[3]), (float)v[4], (float)v[5], (float)v[6], (float)v[7], out door);
+        if (packed != v[0] || packed < 0 || kind > Box || hit > PNHurtClaimLimits.MaxHit) return false;
+        if (kind == Contact) return TryContact(new Vector3((float)v[1], (float)v[2], (float)v[3]), (float)v[4], (float)v[5], (float)v[6], (float)v[7], out door, hit);
         if (v[5] <= 0 || v[5] > 64 || v[6] <= 0 || v[6] > 64) return false;
-        if (kind == Sector && (v[7] <= 0 || v[7] > 360)) return false;
+        if (kind == Sector && (v[7] <= 0 || v[7] > 360) || kind == Box && (v[7] <= 0 || v[7] > 64)) return false;
         door = new PNMeleeDoor(kind, hit, new Vector3((float)v[1], (float)v[2], (float)v[3]), (float)v[4], (float)v[5], (float)v[6], (float)v[7]);
         return true;
     }
 
-    public EveHitboxShape BuildShape() => Kind == Contact ? EveHitboxShape.Sphere(A) : Kind == Sector ? EveHitboxShape.Sector(A, B, C) : EveHitboxShape.Cylinder(A, B);
+    public EveHitboxShape BuildShape() => Kind == Contact ? EveHitboxShape.Sphere(A) : Kind == Sector ? EveHitboxShape.Sector(A, B, C) : Kind == Box ? EveHitboxShape.Box(new Vector3(A, B, C)) : EveHitboxShape.Cylinder(A, B);
     public EveHitboxPose Pose()
     {
         float rad = Yaw * Mathf.Deg2Rad;
         return EveHitboxPose.Planar(Origin, new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad)));
     }
-    // The planar reach of the shape: what the authority checks a claim against (plus the slack).
-    public float Reach => A;
+    // The planar reach of the shape from its origin: what the authority checks a claim against (plus the slack).
+    public float Reach => Kind == Box ? .5f * Mathf.Sqrt(A * A + C * C) : A;
 }
 
 // EN: The machine of the player being hit: takes the doors of the runs it watches and answers with a Taken-by-cast report when ITS copy of the player's body is inside the shape. Called by the Observed view driver
@@ -151,20 +159,20 @@ public static class PNMeleeDoorClaims
             if (Done || age < begin) return false;
             if (age > end + 1e-9) { Done = true; return false; }
             if (age < next || hit >= door.Hits || skill == null || !skill.IsReady || !Claimant(out var book, out var sink, out var claimant)) return false;
-            // The body is the copy of the monster on this machine, as the player sees it; the height matches the authority's sphere (a hand above the feet).
+            // The body is the copy of the monster on this machine, as the player sees it; the height is the authority's.
             var self = skill.GetComponent<PNStat>(); if (self == null || !self.IsReady) return false;
             bool inside;
             try
             {
                 using (var query = new EveHitboxQuery(door.BuildShape(), claimant.gameObject.scene.GetPhysicsScene()))
                 {
-                    targets.Query(query, EveHitboxPose.Planar(skill.transform.position + Vector3.up * .7f, Vector3.right), found, self, ~0, QueryTriggerInteraction.Ignore, x => ReferenceEquals(x, claimant));
+                    targets.Query(query, EveHitboxPose.Planar(PNMeleeDoor.ContactCenter(skill.transform.position, door.Radius), Vector3.right), found, self, ~0, QueryTriggerInteraction.Ignore, x => ReferenceEquals(x, claimant));
                     inside = found.Count != 0;
                 }
             }
             catch (ArgumentException) { return false; }
             finally { found.Clear(); }
-            if (!inside || !Send(skill, run, hit, book, sink, claimant)) return false;
+            if (!inside || !Send(skill, run, door.Hit + hit, book, sink, claimant)) return false;
             ContactSentTotal++;
             hit++; next = age + door.Interval;
             if (door.Interval <= 0f) Done = true;

@@ -295,7 +295,8 @@ public static partial class PNVisualEditorChecks
                 ("hurt", "hurt", .15f, true), ("dead_fall", "dead", .3f, true), ("dead_floor", "dead", 2.2f, false), ("stun_hit", "stun", .3f, true), ("stun_fall", "stun", .6f, false), ("stun_daze", "stun", 3f, false),
                 ("recover_0", "recover", .05f, true), ("recover_mid", "recover", .45f, false), ("recover_end", "recover", .9f, false),
                 ("sweep_cock", "star_sweep", .38f, true), ("sweep_hit1", "star_sweep", .1f, false), ("sweep_ready", "star_sweep", .2f, false), ("sweep_hit2", "star_sweep", .1f, false), ("sweep_end", "star_sweep", .5f, false),
-                ("point_wind", "star_point", 1.0f, true), ("point_tremble", "star_point", .9f, false), ("point_lunge", "star_point", .3f, false), ("point_end", "star_point", 1.2f, false) })
+                ("point_wind", "star_point", 1.0f, true), ("point_tremble", "star_point", .9f, false), ("point_lunge", "star_point", .3f, false), ("point_end", "star_point", 1.2f, false),
+                ("thrust_coil", "star_sweep_sidus", 1.08f, true), ("thrust_hit", "star_sweep_sidus", .1f, false), ("thrust_end", "star_sweep_sidus", .57f, false) })
             {
                 if (step.state == "hurt") { actor.Play("idle", true); actor.Tick(.5f); }
                 actor.Play(step.state, step.restart); float t = 0f; while (t < step.time - 1e-4f) { float dt = Mathf.Min(.02f, step.time - t); actor.Tick(dt); t += dt; }

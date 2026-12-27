@@ -9,6 +9,7 @@ using UnityEngine;
 // Starchanter heal: it vanishes (teleportOut), reappears next to the chosen ally (the Position of the cast is the landing point; the cast's first target is the ally, the caster itself when it heals
 // alone and does not move), stands still (teleportIn then `duration` seconds of channel) with a block_hits guard on itself and heals every ally in `radius` (itself too): `tickPercent` of each one's
 // maximum health every `interval`, and `finalPercent` when the channel ends. If the guard is lost (its hits spent, or removed) the cast ends at once and the final heal is skipped.
+// Without `interval` and `tickPercent` there is only the final heal (the Sidus form), and `selfBuffId` gives the Starchanter a Buff of its own when the channel is done.
 // Every number is the registered payload; the cooldown is spent when the cast starts and never refunded.
 // The picture (vanish/arrive/channel, the teleport light, the healing zone and its pulses) is `PNStarchanterHealView`, placed by the run's age on every machine; this Action keeps the teleport, the guard and the healing
 // and presents one `heal` fact per pulse (final flag + up to 3 recipient ids).
@@ -25,8 +26,8 @@ public sealed class PNStarchanterHealAction : PNSkillAction
         PNStarchanterCombatContent.ValidateHeal(c.Data.Action, c.Registry);
         if (!c.Position.HasValue || !c.Direction.HasValue) throw new InvalidOperationException("Landing point and direction required");
         var p = c.Data.Action.Perform;
-        outSeconds = p["teleportOut"].Value<float>(); inSeconds = p["teleportIn"].Value<float>(); duration = p["duration"].Value<float>(); interval = p["interval"].Value<float>();
-        tickPercent = p["tickPercent"].Value<float>(); finalPercent = p["finalPercent"].Value<float>(); radius = p["radius"].Value<float>(); recovery = p["recovery"].Value<float>();
+        outSeconds = p["teleportOut"].Value<float>(); inSeconds = p["teleportIn"].Value<float>(); duration = p["duration"].Value<float>(); interval = p["interval"]?.Value<float>() ?? duration;
+        tickPercent = p["tickPercent"]?.Value<float>() ?? 0f; finalPercent = p["finalPercent"].Value<float>(); radius = p["radius"].Value<float>(); recovery = p["recovery"].Value<float>();
         context = c; context.BeginAction(); caster = c.Skill.GetComponent<PNStat>(); landing = c.Position.Value;
         ally = c.Targets != null ? c.Targets.FirstOrDefault() : null; if (ally == null) ally = caster;
         move = c.Skill.GetComponent<PNMove>(); buffs = c.Skill.GetComponent<PNBuffManager>();
@@ -60,7 +61,7 @@ public sealed class PNStarchanterHealAction : PNSkillAction
         if (!GuardAlive()) { aborted = true; return true; }                                   // the guard broke: the cast ends, no final heal
         while (nextTick < duration - 1e-4f && channelAge >= nextTick) { HealZone(tickPercent); nextTick += interval; }
         if (channelAge < duration) return false;
-        HealZone(finalPercent); finished = true;
+        HealZone(finalPercent); finished = true; PNStarchanterCast.Haste(context, caster);
         return recovery <= 0f;
     }
     private bool ApplyGuard()
@@ -96,7 +97,19 @@ public sealed class PNStarchanterHealAction : PNSkillAction
     }
 }
 
+internal static class PNStarchanterCast
+{
+    // The Buff the payload names for the Starchanter itself (`selfBuffId`), if any.
+    public static void Haste(PNSkillActionContext context, PNStat caster)
+    {
+        var id = context.Data.Action.Perform["selfBuffId"]; if (id == null || caster == null) return;
+        var buffs = caster.GetComponent<PNBuffManager>(); if (buffs == null || !buffs.IsReady) return;
+        try { context.ApplyBuff(buffs, EveId.Parse(id.Value<string>()), caster); } catch (Exception error) { Debug.LogException(error, caster); }
+    }
+}
+
 // Starchanter boost: a short stand-still, then speed_boost on every ally within `radius` of the Starchanter and on itself (each one its own instance). The behavior walks to the ally first.
+// With `selfBuffId` in the payload (the Sidus form) it gives itself that Buff too.
 // The picture is `PNStarchanterBoostView` (gathering light and the pulse by age); this Action gives the Buff and presents a `boost` fact [recipient ids].
 public sealed class PNStarchanterBoostAction : PNSkillAction
 {
@@ -133,6 +146,7 @@ public sealed class PNStarchanterBoostAction : PNSkillAction
             try { if (context.ApplyBuff(manager, buffId, caster).Succeeded && boosted.Count < PNStarchanterBoostView.MaxRecipients) boosted.Add(target.EntityId.Value); }
             catch (Exception error) { Debug.LogException(error, target); }
         }
+        PNStarchanterCast.Haste(context, caster);
         context.Present(PNStarchanterBoostView.BoostFact, boosted.ToArray());
     }
     public override void Exit(PNSkillActionContext c) { if (!ReferenceEquals(context, c)) throw new InvalidOperationException("Invalid boost Exit."); c.CompleteAction(); Dispose(); }

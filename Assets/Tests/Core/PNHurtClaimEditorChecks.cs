@@ -151,6 +151,36 @@ public static class PNHurtClaimEditorChecks
             host.Create(Launch(), Spawn(new Vector3(-3, 0.8f, 0))); Advance(.5f);
             Check(Hp(victim) < health, "once the policy hands the player back the authority hits him itself (health " + health + " -> " + Hp(victim) + ")");
 
+            // ---- a projectile that ended on its own (SS3): the claim of a player it had already passed on his machine is still on its way ----
+            host.PredictionClock = () => clock;      // the grace runs on this fixture's clock
+            policy.Ids.Add(victim.EntityId.Value); Advance(6f);
+            var second = Victim("Claim second victim", new Vector3(0, 0, .9f)); policy.Ids.Add(second.EntityId.Value); Physics.SyncTransforms(); Advance(.04f);
+            sink.Relay = null; sink.Sent.Clear();
+            long Last() => wire.All.Last(x => x.Type == PNObjectRecordType.Spawn).Id;
+            bool Claim(long id, PNStat who) => host.AcceptHitReport(PNHitReport.TakenFromObject(PNObjectKind.Projectile, id), who, 1.5f);
+            int Refused(string why) => host.ClaimRefusals.TryGetValue(why, out var n) ? n : 0;
+            PNProjectileLaunch Short(double distance) => new PNProjectileLaunch(shot, JObject.Parse("{'distance':" + distance.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}"), source, layers, prepared);
+            health = Hp(victim); double other = Hp(second);
+            var brief = host.Create(Short(2.2), Spawn(new Vector3(-2, 0.8f, 0))); Advance(.02f); long briefId = Last(); Advance(.28f);
+            Check(!brief.Handle.IsAlive && sink.Sent.Count == 1 && Hp(victim) == health, "a short flight is over on the authority while the claim of the player it passed is still on its way (sent " + sink.Sent.Count + ")");
+            Check(Claim(briefId, victim) && Hp(victim) < health && damageKeys.Last() == "o" + briefId + ":" + PNHurtClaimLimits.ClaimKeyIndex(victim.EntityId.Value), "the late claim hurts him, named as his machine named it (" + damageKeys.Last() + ")");
+            double once = Hp(victim); int again = Refused("again"), rule = Refused("rule"), gone = Refused("gone");
+            Check(!Claim(briefId, victim) && Hp(victim) == once && Refused("again") == again + 1, "once");
+            Check(!Claim(briefId, second) && Hp(second) == other && Refused("rule") == rule + 1, "a bolt with one hit left hurts one of two players who claim it");
+            host.Create(Short(2.2), Spawn(new Vector3(-2, 0.8f, 0))); Advance(.02f); long staleId = Last(); Advance(.3f + (float)PNHurtClaimLimits.ClaimGraceSeconds);
+            Check(!Claim(staleId, victim) && Hp(victim) == once && Refused("gone") == gone + 1, "past the grace the claim is refused as gone");
+            var spent = host.Create(Launch(), Spawn(new Vector3(-2, 0.8f, 0))); Advance(.02f); long spentId = Last(); Advance(.12f); gone = Refused("gone");
+            Check(Claim(spentId, victim) && !spent.Handle.IsAlive, "a bolt that is still flying ends on the claimed hit, as before"); other = Hp(second);
+            Check(!Claim(spentId, second) && Hp(second) == other && Refused("gone") == gone + 1, "a bolt that ended on a hit leaves nothing to claim");
+            var stopped = host.Create(Launch(), Spawn(new Vector3(-2, 0.8f, 0))); Advance(.02f); long stoppedId = Last(); stopped.Handle.End(); Advance(.04f); gone = Refused("gone");
+            Check(!Claim(stoppedId, victim) && Refused("gone") == gone + 1, "nor does one that was taken away");
+            var wall = NewObject("Claim wall"); SceneManager.MoveGameObjectToScene(wall, scene); wall.layer = LayerMask.NameToLayer("Wall"); wall.transform.position = new Vector3(1.0f, 1f, 0); wall.AddComponent<BoxCollider>().size = new Vector3(.4f, 3f, 6f);
+            var behind = Victim("Claim victim behind the wall", new Vector3(1.7f, 0, 0)); policy.Ids.Add(behind.EntityId.Value); Physics.SyncTransforms(); Advance(.04f);
+            health = Hp(victim); other = Hp(behind); var blocked = host.Create(Launch(), Spawn(new Vector3(-2, 0.8f, 0))); Advance(.02f); long blockedId = Last(); Advance(.32f); rule = Refused("rule");
+            Check(!blocked.Handle.IsAlive && !Claim(blockedId, behind) && Hp(behind) == other && Refused("rule") == rule + 1, "after a wall a player behind it is not hit, wherever the copy flew on to");
+            Check(Claim(blockedId, victim) && Hp(victim) < health, "the player in front of the wall is");
+            policy.Ids.Clear(); Advance(1f);
+
             // ---- the record refuses a negative mask ----
             bool refusedMask = false;
             try { PNObjectRecord.Spawn(PNObjectKind.Projectile, 1, new PNObjectWorld(Guid.NewGuid(), 1), shot, null, new PNObjectVector(0, 0, 0), new PNObjectVector(1, 0, 0), 0, 0, 0, null, 0, 1, 1, 1, 0, 0, 0f, -1); }
@@ -170,7 +200,7 @@ public static class PNHurtClaimEditorChecks
             try { if (EveRegistrySession.State != EveSessionState.Stopped) EveRegistrySession.End(); }
             finally { foreach (var obj in objects) if (obj != null) UnityEngine.Object.DestroyImmediate(obj); EditorSceneManager.ClosePreviewScene(anchor); }
         }
-        return "PASS " + count + " hurt claim checks (the machine of a player decides his hits: record carries the targets, one claim, applied once, refused when gone / not handed over / far / twice, taken back when the policy lets go)";
+        return "PASS " + count + " hurt claim checks (the machine of a player decides his hits: record carries the targets, one claim, applied once, refused when gone / not handed over / far / twice, taken back when the policy lets go; a projectile that ended on its own can still be claimed for the grace, never past a wall)";
     }
 }
 #endif

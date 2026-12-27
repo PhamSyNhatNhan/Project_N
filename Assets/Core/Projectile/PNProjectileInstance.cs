@@ -125,6 +125,8 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
     protected virtual int EnvironmentMask => 0;
     protected virtual Vector3 Gravity => Vector3.zero;
     protected virtual bool IsExpired => false;
+    // How many more hits its own rule allows (a hit limit); read when it ends, for the hits claimed late (LateHit).
+    protected virtual int HitsLeft => int.MaxValue;
     // An implementation may cap its own sub-step count below the manager cap.
     protected virtual int SubStepLimit => int.MaxValue;
     protected virtual float StepDistance(float dt) => (Velocity + External).magnitude * dt;
@@ -289,7 +291,7 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
         {
             using (EveHotPathMetrics.Measure("projectile.env-cast"))
             {
-                PNWorldFloor.Along(World.PhysicsOwner, from, to, HalfExtents.magnitude);   // far from every player a large world has no walls until somebody asks
+                PNWorldFloor.Along(World != null ? World.PhysicsOwner : Scene, from, to, HalfExtents.magnitude);   // far from every player a large world has no walls until somebody asks
                 PNProjectileGeometry.Frame(heading, out right, out up, out forward); framed = true;
                 if (physics.BoxCast(from, HalfExtents, segment / length, out var hit, Quaternion.LookRotation(forward, up), length, environment, QueryTriggerInteraction.Ignore))
                 { contacts.HasEnvironment = true; contacts.Environment = new PNProjectileContact(null, hit.point, hit.normal, Mathf.Clamp01(hit.distance / length)); }
@@ -368,6 +370,33 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
         bool taken = HitCount > before; if (taken) PNReportOvershoot.Note("taken/projectile", (target.transform.position - position).magnitude - HalfExtents.magnitude, target.EntityId.Value); return taken;
     }
 
+    // ---- the late claim (SS3, 2026-12-27) ----
+    // EN: The authority's projectile that ends on its own (its life is over, a wall) may already have passed through a player on that player's machine, whose claim is still on its way: a short flight that ends at its target
+    //     nearly always is. The manager leaves a ticket for it (PNHurtClaimLimits.ClaimGraceSeconds, as a blast and a melee sweep do). The hit is the ordinary one: the launch's prepared damage and the frozen OnHit effects with
+    //     this projectile's admission, as many hits as its rule had left; only the implementation's own picture of the impact is gone with it. A copy meets no walls (it flies on until the End record comes), so after a wall only a player on the near side of it is hit.
+    //     Null when there is nothing to claim. Holds no reference to the instance (pooled).
+    // VI: Vien that tu het duong (het doi, cham tuong) co the da xuyen qua nguoi choi tren may cua ho, lenh bao con dang di. Manager de lai ve; cu trung la cu binh thuong: sat thuong da chuan bi, effect OnHit da dong bang,
+    //     dung so lan trung con lai. Ban hinh khong gap tuong, nen sau khi cham tuong chi nguoi dung phia truoc tuong moi bi tinh. Khong giu tham chieu toi instance (pool).
+    internal Func<PNStat, bool> LateHit(PNProjectileEndReason reason)
+    {
+        if (Launch == null || Launch.IsReplica || Launch.IsPrediction || Launch.ShooterDecides || Manager == null || ((Launch.TargetLayers.Mask >> PNLayers.Player) & 1) == 0 || (Launch.Damage == null && Launch.HitPlan == null)) return null;
+        int left = HitsLeft; if (left <= 0) return null;
+        var launch = Launch; var world = World; var way = heading; var prefix = HitPrefix; var registry = Manager.Session.Registry; int index = HitCount; var context = hitContext; var admitted = admission;
+        bool wall = reason == PNProjectileEndReason.Environment; var face = hasWall ? wallNormal : -heading; var stop = hasWall && wallPoint != Vector3.zero ? wallPoint : position;     // a cast that began inside the wall names no point
+        return target =>
+        {
+            if (left <= 0 || ((launch.TargetLayers.Mask >> target.gameObject.layer) & 1) == 0 || !ReferenceEquals(target.GetComponent<EveEntityIdentity>()?.World, world)) return false;
+            if (wall && Vector3.Dot(target.transform.position - stop, face) < -.1f) return false;
+            left--; var result = new PNProjectileHitResult { Target = target, HitIndex = index++ };
+            Strike(launch, world, registry, result, prefix == null ? null : prefix + ":" + PNHurtClaimLimits.ClaimKeyIndex(target.EntityId.Value), new PNProjectileContact(target, target.transform.position, -way, 0f), way, ref context, ref admitted);
+            return true;
+        };
+    }
+    // Where a claim for that hit may still come from: along the last ReportLagSeconds of its flight (at the speed it really made, because the last step may be cut short), and whoever it already hit.
+    internal float LateReach => HalfExtents.magnitude + Mathf.Min(Distance, Distance / Mathf.Max(Age, 1e-3f) * ReportLagSeconds);
+    internal System.Collections.Generic.IEnumerable<long> PlayersHit => playersHit;
+    private System.Collections.Generic.HashSet<long> playersHit;
+
     // True while this projectile's box at `at` overlaps its shooter's box (false when the shooter is no candidate: dead, unloaded, no box).
     private bool InsideShooter(Vector3 at, Vector3 direction, PNTargetCandidates candidates)
     {
@@ -420,19 +449,24 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
             RaiseImpact(PNImpactKind.Target, contact.Point, contact.Normal, target, target.EntityId.Value, result.HitIndex);
             return result;
         }
-        if (Launch.Damage != null)
-        {
-            var snapshot = Launch.Source.Snapshot ?? throw new InvalidOperationException("Projectile damage needs a source with a combat snapshot.");
-            // The hit is named by cast key, index in the volley and hit index (the shooter's guess names it the same), so the combat event can be matched to the guess's early phase.
-            result.Damage = target.ReceiveDamage(snapshot.CreateDamage(Launch.Damage).WithHit(HitKey(claimTarget == target.EntityId.Value ? PNHurtClaimLimits.ClaimKeyIndex(claimTarget) : result.HitIndex), contact.Point.x, contact.Point.y, contact.Point.z, contact.Normal.x, contact.Normal.y, contact.Normal.z));
-        }
-        if (Launch.HitPlan != null)
-        {
-            if (hitContext == null) { hitContext = new PNProjectileHitContext(Launch.HitPlan.EntrySkillId, Launch.Source, World, Manager.Session.Registry); admission = new PNSkillHitAdmission(); }
-            result.Effects = Launch.HitPlan.Execute(hitContext, target, contact.Point, heading, result.HitIndex, admission);
-        }
+        if (target.gameObject.layer == PNLayers.Player && Manager.HurtClaimPolicy != null) (playersHit ??= new System.Collections.Generic.HashSet<long>()).Add(target.EntityId.Value);
+        // The hit is named by cast key, index in the volley and hit index (the shooter's guess names it the same), so the combat event can be matched to the guess's early phase.
+        Strike(Launch, World, Manager.Session.Registry, result, HitKey(claimTarget == target.EntityId.Value ? PNHurtClaimLimits.ClaimKeyIndex(claimTarget) : result.HitIndex), contact, heading, ref hitContext, ref admission);
         RaiseImpact(PNImpactKind.Target, contact.Point, contact.Normal, target, target.EntityId.Value, result.HitIndex);
         return result;
+    }
+
+    // What a hit does, from the launch alone (a claim that comes after the projectile ended uses it too).
+    private static void Strike(PNProjectileLaunch launch, EveWorldContext world, EveRegistryHub registry, PNProjectileHitResult result, string key, PNProjectileContact contact, Vector3 way, ref PNProjectileHitContext context, ref PNSkillHitAdmission admitted)
+    {
+        if (launch.Damage != null)
+        {
+            var snapshot = launch.Source.Snapshot ?? throw new InvalidOperationException("Projectile damage needs a source with a combat snapshot.");
+            result.Damage = result.Target.ReceiveDamage(snapshot.CreateDamage(launch.Damage).WithHit(key, contact.Point.x, contact.Point.y, contact.Point.z, contact.Normal.x, contact.Normal.y, contact.Normal.z));
+        }
+        if (launch.HitPlan == null) return;
+        if (context == null) { context = new PNProjectileHitContext(launch.HitPlan.EntrySkillId, launch.Source, world, registry); admitted = new PNSkillHitAdmission(); }
+        result.Effects = launch.HitPlan.Execute(context, result.Target, contact.Point, way, result.HitIndex, admitted);
     }
 
     // EN: A hit the shooter's machine reported for this (authority) projectile: accepted when the target is on a layer the launch targets and near the projectile (its box, `tolerance`, and the flight of the lag
@@ -459,7 +493,7 @@ public abstract class PNProjectileInstance : MonoBehaviour, EveIPoolable, IPNTim
     public virtual void OnPoolRelease()
     {
         if (timeEntry != null) { PNTimeTargets.Unregister(timeEntry); timeEntry = null; }
-        claimedHere?.Clear(); Manager = null; World = null; Definition = null; Launch = null; Handle = default; life.Release(); ending = false; DestroyedBy = null; target = default; hitContext = null; admission = null;
+        claimedHere?.Clear(); playersHit?.Clear(); Manager = null; World = null; Definition = null; Launch = null; Handle = default; life.Release(); ending = false; DestroyedBy = null; target = default; hitContext = null; admission = null;
         if (CleanupFailed) throw new InvalidOperationException("Faulted projectile cleanup; the pool must discard this instance.");
     }
     protected virtual void OnDisable() { if (life.IsRunning || life.IsEnding) Finish(PNProjectileEndReason.Disabled); }

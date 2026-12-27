@@ -96,11 +96,11 @@ internal sealed class PNSkillMeleeHitbox : IPNHitReportReceiver, IDisposable
     private void TryOpenDoor(EveHitboxPose pose, double time)
     {
         if (!context.CanPresent || !context.ShownToOthers || !PNMeleeDoor.TryFrom(shape, pose, hitIndex, out var door)) return;
-        reachCast ??= new PNHitboxCast(EveHitboxShape.Sphere(shape.Radius + PNSkillRemoteInput.HitTolerance), caster.gameObject.scene.GetPhysicsScene());
+        reachCast ??= new PNHitboxCast(EveHitboxShape.Sphere(door.Reach + PNSkillRemoteInput.HitTolerance), caster.gameObject.scene.GetPhysicsScene());
         reachCast.Query(pose, time, reach, caster, filter: target => Allows(target) && Decided(target));
         if (reach.Count == 0) return;
         context.Present(PNMeleeDoor.Key, door.ToValues());
-        claimBook.OpenTicket(PNClaimTicketKey.Melee(context.Invocation.CastKey, context.ActionOrdinal, hitIndex), pose.Position, shape.Radius, -1f, 0f, target => ApplyClaimed(target, hitIndex));
+        claimBook.OpenTicket(PNClaimTicketKey.Melee(context.Invocation.CastKey, context.ActionOrdinal, hitIndex), pose.Position, door.Reach, -1f, 0f, target => ApplyClaimed(target, hitIndex));
         doorOpened = true;
     }
 
@@ -111,7 +111,7 @@ internal sealed class PNSkillMeleeHitbox : IPNHitReportReceiver, IDisposable
     public bool OpenContactDoor(Vector3 start, Vector3 center, float pathReach, float interval, float windowStart, float windowEnd)
     {
         if (disposed || doorOpened || context.Mode != PNSkillMode.Authority || claimBook?.Policy == null || cast == null || (context.Invocation?.CastKey ?? 0) <= 0 || !context.CanPresent || !context.ShownToOthers) return false;
-        if (!PNMeleeDoor.TryContact(start, interval, shape.Radius, windowStart, windowEnd, out var door)) return false;
+        if (!PNMeleeDoor.TryContact(start, interval, shape.Radius, windowStart, windowEnd, out var door, hitIndex)) return false;
         reachCast ??= new PNHitboxCast(EveHitboxShape.Sphere(pathReach + PNSkillRemoteInput.HitTolerance), caster.gameObject.scene.GetPhysicsScene());
         reachCast.Query(EveHitboxPose.Planar(center, Vector3.right), 0d, reach, caster, filter: target => Allows(target) && Decided(target));
         bool anyone = reach.Count != 0; reach.Clear();
@@ -122,7 +122,7 @@ internal sealed class PNSkillMeleeHitbox : IPNHitReportReceiver, IDisposable
         long castKey = context.Invocation.CastKey; var ordinal = context.ActionOrdinal;
         for (int n = 0; n < door.Hits; n++)
         {
-            int index = n;
+            int index = hitIndex + n;
             claimBook.OpenTicket(PNClaimTicketKey.Melee(castKey, ordinal, index), center, pathReach, -1f, 0f, target => ApplyClaimed(target, index), null, windowEnd);
         }
         doorOpened = true;
@@ -156,13 +156,13 @@ internal sealed class PNSkillMeleeHitbox : IPNHitReportReceiver, IDisposable
         return true;
     }
 
-    // The hit's name for this target: the Action's hit index for a hitbox that hits once; the target's own count for one that repeats (capped at the claim bound).
+    // The hit's name for this target: the Action's hit index for a hitbox that hits once; that index plus the target's own count for one that repeats (capped at the claim bound).
     private int NextIndex(PNStat target)
     {
         if (!repeating) return hitIndex;
         touches.TryGetValue(target.EntityId, out int count);
         touches[target.EntityId] = count + 1;
-        return Math.Min(count, PNHurtClaimLimits.MaxHit);
+        return Math.Min(hitIndex + count, PNHurtClaimLimits.MaxHit);
     }
 
     private void Contact(PNStat target, int index)

@@ -93,7 +93,7 @@ half4 frag(V i):SV_Target {
   float taper=pow(ends,.38);
   float cross=abs(p.y+(n-.5)*.15)/max(.06,taper);
   float boundary=.62+(n-.5)*.30;
-  if(fmod(floor(mode),2)>.5) {
+  if(fmod(floor(mode+.5),2)>.5) {   // rounded: across a strip that goes into the depth the interpolated 10 is also 9.99999, and half of the ink's pixels took the rim's branch
    float rim=exp(-pow((cross-boundary)*11,2));
    alpha=rim*ends*(.5+n*.5);
   } else {

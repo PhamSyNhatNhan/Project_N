@@ -59,11 +59,14 @@ public sealed class PNDirectionalSettings
     }
     private static double Number(JObject obj, string field)
     { double value = PNBuffContentBatch.Number(obj, field); if (value < 0 || value > 1e9) throw new FormatException("Projectile " + field + " must be nonnegative."); return value; }
-    // Directional projectiles take no launch input.
-    public static void ValidateInput(JToken input)
+    // Launch input: nothing, or `distance` (optional, > 0): this one flies exactly that far and ends there (Expired), never farther than the definition's own life lets it.
+    public static void ValidateInput(JToken input) => InputDistance(input);
+    public static double? InputDistance(JToken input)
     {
-        if (input == null || input.Type == JTokenType.Null) return;
-        var obj = PNBuffContentBatch.Object(input); PNBuffContentBatch.Fields(obj);
+        if (input == null || input.Type == JTokenType.Null) return null;
+        var obj = PNBuffContentBatch.Object(input); PNBuffContentBatch.Fields(obj, "distance"); if (obj["distance"] == null) return null;
+        double distance = PNBuffContentBatch.Number(obj, "distance"); if (!(distance > 0) || distance > 1000) throw new FormatException("Projectile distance must be > 0 and at most 1000.");
+        return distance;
     }
     public static void ValidateDefinition(JToken token, EveRegistryHub hub) => ValidateLayers(new PNDirectionalSettings(token));
     public static void ValidateLayers(PNDirectionalSettings settings)
@@ -85,6 +88,8 @@ public class PNDirectionalProjectile : PNProjectileInstance
     private PNDirectionalSettings settings;
     private int environmentMask;
     private double speed, speedMin, speedMax, limit;
+    // Where this one stops (the launch input's `distance`), infinite without one. The last step is cut to it, so it ends on the spot and not up to a step behind it.
+    private double stopAt = double.PositiveInfinity;
     // The motion heading chosen by this implementation; Forward (the box orientation) also follows the external velocity such as gravity.
     private Vector3 direction;
     protected Vector3 Direction { get => direction; set { if (value.sqrMagnitude > 1e-12f) direction = value.normalized; } }
@@ -100,26 +105,28 @@ public class PNDirectionalProjectile : PNProjectileInstance
     protected override void OnCorrected(Vector3 newHeading) { Direction = newHeading; Velocity = direction * (float)speed; }
     // Reads only the record's factors and its own clock: a copy flies the same path.
     public override bool SyncDeterministic => true;
-    public override float LifeHint => settings == null ? 0f : (float)(settings.ByDistance ? (speed > 1e-6 ? limit / speed : 0d) : limit);
+    public override float LifeHint => settings == null ? 0f : (float)Math.Min(settings.ByDistance ? (speed > 1e-6 ? limit / speed : 0d) : limit, speed > 1e-6 ? stopAt / speed : double.PositiveInfinity);
     protected override Vector3 Gravity => settings.Gravity == null ? Vector3.zero : new Vector3((float)settings.Gravity[0], (float)settings.Gravity[1], (float)settings.Gravity[2]);
-    protected override bool IsExpired => settings.ByDistance ? Distance >= limit : Age >= limit;
+    protected override bool IsExpired => (settings.ByDistance ? Distance >= limit : Age >= limit) || Distance >= stopAt - 1e-4;
     protected override int SubStepLimit => settings.SubSteps > 0 ? settings.SubSteps : int.MaxValue;
     protected override void OnStart(PNProjectileSpawn spawn)
     {
         settings = ParseSettings();
         double factor = Launch.SpeedFactor;
         speed = settings.Speed * factor; speedMin = settings.SpeedMin * factor; speedMax = settings.SpeedMax * factor;
-        limit = settings.LifeValue * Launch.LifetimeFactor;
+        limit = settings.LifeValue * Launch.LifetimeFactor; stopAt = InputStop();
         double scale = Launch.ScaleFactor;
         HalfExtents = new Vector3((float)(settings.SizeX * scale / 2), (float)(settings.SizeY * scale / 2), (float)(settings.SizeZ * scale / 2));
         direction = spawn.Direction; environmentMask = 0; lastHit.Clear();
         foreach (var name in settings.EnvironmentLayers) environmentMask |= 1 << LayerMask.NameToLayer(name);
         Velocity = direction * (float)speed;
     }
+    // Only the plain directional input has a `distance`; an implementation with an input of its own is not asked.
+    private double InputStop() => Launch.Input is JObject input && input["distance"] != null ? PNDirectionalSettings.InputDistance(input) ?? double.PositiveInfinity : double.PositiveInfinity;
     protected override void Move(float dt)
     {
         if (settings.Acceleration != 0) speed = Math.Min(speedMax, Math.Max(speedMin, speed + settings.Acceleration * dt));
-        Velocity = direction * (float)speed;
+        Velocity = direction * (float)(dt > 0f ? Math.Min(speed, Math.Max(0d, stopAt - Distance) / dt) : speed);
     }
     protected override void OnContacts(PNProjectileContacts contacts)
     {
@@ -132,6 +139,7 @@ public class PNDirectionalProjectile : PNProjectileInstance
     }
     // Hit rule: each overlapping target is hit once, or again after hitCooldown (this projectile's clock); the projectile ends after hitLimit hits.
     private readonly Dictionary<EveEntityId, float> lastHit = new Dictionary<EveEntityId, float>();
+    protected override int HitsLeft => settings == null ? 0 : Math.Max(0, settings.HitLimit - HitCount);
     protected virtual void OnTargets(IReadOnlyList<PNProjectileContact> targets)
     {
         for (int i = 0; i < targets.Count && IsRunning; i++)

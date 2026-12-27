@@ -53,7 +53,7 @@ public static class PNHitCaptureEditorChecks
                         {
                             float radius = box.ScaleLength(data["radius"].Value<float>()), height = box.ScaleLength(data["height"].Value<float>());
                             var op = (PNStarforgerSlamHitOperation)context.Registry.Operations().Get(PNStarforgerCombatContent.SlamHit).Create();
-                            op.Bind(box, radius, height); Physics.SyncTransforms(); op.Execute(context, data); op.Dispose();
+                            op.Bind(box, landing, radius, height); Physics.SyncTransforms(); op.Execute(context, data); op.Dispose();
                             if (mode == PNSkillMode.Authority) Check(radius == PNHitCapture.ScaleLength(.7f, box.Scale) && box.Scale >= 1d, label + ": radius is the captured scale of the payload");
                         }
                     }

@@ -44,9 +44,12 @@ public partial class PNSkill : EveSkill, EveIEntityLoadPreparation, EveIEntityCo
         var categories = prepared.AdmissionCategories;
         LastControlDecision = Controls.CheckSkill(categories.Select(x => registry.SkillCategories().Get(x).ControlPermissionId), skillId);
         // A skill with no category is allowed; it bypasses category rights but never SkillAll or exact-skill leases.
-        bool allowed = LastControlDecision.Allowed && (stat == null || !stat.IsDead) && (!prepared.Metadata.AffectedByAttackSpeed || stat != null && stat.IsReady && stat.Evaluate(PNContentIds.AttackSpeed) > 0);
+        bool allowed = LastControlDecision.Allowed && MeetsRequirements(prepared.Metadata, stat) && (stat == null || !stat.IsDead) && (!prepared.Metadata.AffectedByAttackSpeed || stat != null && stat.IsReady && stat.Evaluate(PNContentIds.AttackSpeed) > 0);
         if (!allowed) { prepared.Dispose(); prepared = null; } return allowed;
     }
+    // The registered `requires` of the skill (PNSkillMetadata.Requirements), answered by the caster's stats; asked by the authority only, when a cast begins.
+    private static bool MeetsRequirements(PNSkillMetadata metadata, PNStat stat)
+    { foreach (var requirement in metadata.Requirements) if (stat == null || !stat.MeetsSkillRequirement(requirement)) return false; return true; }
     public bool CanActivateSkill(EveId category, EveId skillId)
         => CanActivateSkill(skillId);
     protected void BeginActivation(EveId skillId)

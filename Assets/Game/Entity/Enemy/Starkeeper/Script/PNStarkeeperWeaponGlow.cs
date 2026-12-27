@@ -39,7 +39,9 @@ public sealed class PNStarkeeperWeaponGlow : IDisposable
     {
         if(disposed || spear==null || camera==null)return;
         strength=Mathf.Clamp01(strength);
-        overlay.SetPositionAndRotation(spear.position,spear.rotation);overlay.localScale=spear.lossyScale*1.025f;
+        // The spear and this overlay are both transparent and sorted by their distance to the camera: at the very same place either may be drawn last (the game's Player drew the gold spear over it), so the
+        // overlay stands 1 cm nearer to the camera.
+        overlay.SetPositionAndRotation(spear.position-camera.transform.forward*.01f,spear.rotation);overlay.localScale=spear.lossyScale*1.025f;
         surface.SetFloat("_Opacity",(surfaceStrength<0?strength:Mathf.Clamp01(surfaceStrength))*.86f);surface.SetFloat("_FxTime",age);
         halo.SetFloat("_Opacity",strength*.75f);halo.SetFloat("_FxTime",age);
         var bottom=spear.TransformPoint(new Vector3(0,-.25f,0));var top=spear.TransformPoint(new Vector3(0,.29f,0));

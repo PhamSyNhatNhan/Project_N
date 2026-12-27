@@ -64,8 +64,14 @@ public sealed class PNStarforgerBoltVisual : MonoBehaviour
 // Detached from a returned projectile; world-clock retirement survives shooter/projectile cleanup.
 public sealed class PNStarforgerBoltImpact : MonoBehaviour
 {
-    public const float Duration=.28f;
-    private PNStarreaperEnergyMesh mesh;private EveWorldContext world;private double started;private Vector3 point;private float scale;private bool disposed;
+    // A bolt's contact, and the longer one of a struck star that blows up.
+    public const float Duration=.28f,StarSeconds=.65f;
+    public float Lasts=>tailScale>0?StarSeconds:Duration;
+    private PNStarreaperEnergyMesh mesh,pieces;private EveWorldContext world;private double started;private Vector3 point;private float scale;private bool disposed;
+    // The tail of a struck star that ended here: its way, how far and how long it flew, its size (0 = there was none).
+    private Vector3 tailWay;private float tailFlown,tailAge,tailScale;
+    public bool HasTail=>tailScale>0;
+    public void KeepTail(Vector3 way,float flown,float age,float size){if(disposed)return;if(pieces==null){pieces=new PNStarreaperEnergyMesh(transform,"Starforger star blast");pieces.OnTop();}tailWay=way;tailFlown=flown;tailAge=age;tailScale=size;OnView();}
     public static PNStarforgerBoltImpact Create(Scene scene,EveWorldContext world,Vector3 at,float size=1)
     {
         var go=new GameObject("Starforger bolt contact");go.layer=PNLayers.Projectile;go.transform.position=at;SceneManager.MoveGameObjectToScene(go,scene);
@@ -76,14 +82,16 @@ public sealed class PNStarforgerBoltImpact : MonoBehaviour
     {
         if(disposed)return;
         if(world!=null&&(!world.Session.IsActive||world.State==EveWorldState.Unloading||world.State==EveWorldState.Disposed||world.State==EveWorldState.Failed)){Dispose();return;}
-        if(CurrentAge>=Duration)Dispose();
+        if(CurrentAge>=Lasts)Dispose();
     }
     private float CurrentAge=>(float)((world!=null?world.GameplayTime:Time.timeAsDouble)-started);
     private void OnView(){Render(CurrentAge,PNViewCamera.Current);}
     public void Render(float age,Camera camera)
     {
-        if(disposed||camera==null)return;mesh.Begin(age);float fade=1-Mathf.Clamp01(age/Duration);var right=camera.transform.right;var up=camera.transform.up;var front=-camera.transform.forward*.004f;
-        if(fade>0)
+        if(disposed||camera==null)return;if(tailScale>0){pieces.Begin(age);if(age<StarSeconds)PNStarforgerBlowFx.BurstStar(pieces,camera,point,tailWay,age,StarSeconds,tailScale);pieces.End();}
+        mesh.Begin(age);float fade=1-Mathf.Clamp01(age/Duration);var right=camera.transform.right;var up=camera.transform.up;var front=-camera.transform.forward*.004f;
+        if(fade>0&&tailScale>0)PNStarforgerComet.Draw(mesh,camera,point,tailWay,tailFlown,tailAge,tailScale,Mathf.Max(.001f,age),Duration);
+        if(fade>0&&tailScale<=0)
         {
             mesh.Quad(true,point+front,right,up,.30f*scale,.23f*scale,new Color(2.3f,1.6f,.7f,Mathf.Exp(-age*40)),2);
             mesh.Quad(true,point+front*2,right,up,.27f*scale,.23f*scale,new Color(.8f,.16f,1.3f,fade*.65f),21,frame:age/Duration*3);
@@ -96,7 +104,7 @@ public sealed class PNStarforgerBoltImpact : MonoBehaviour
         }
         mesh.End();
     }
-    private void Release(){if(disposed)return;disposed=true;PNViewCamera.Updated-=OnView;mesh?.Dispose();}
+    private void Release(){if(disposed)return;disposed=true;PNViewCamera.Updated-=OnView;mesh?.Dispose();pieces?.Dispose();}
     public void Dispose(){if(disposed)return;Release();if(Application.isPlaying)Destroy(gameObject);else DestroyImmediate(gameObject);}
     private void OnDestroy(){Release();}
 }

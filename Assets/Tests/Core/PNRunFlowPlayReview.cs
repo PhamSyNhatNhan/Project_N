@@ -145,6 +145,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             yield return Seconds(3.5f); yield return Shot("hall");
             { var view = PNCameraDirector.Current?.ViewCamera; var actor = PNLocalWorldContext.Current?.Actor; lines.Add("NOTE hall camera at " + (view == null ? "none" : view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor + " mask " + view.cullingMask) + "; actor at " + (actor == null ? "none" : actor.transform.position.ToString()) + "; viewed world " + (PNCameraDirector.Current?.ViewedWorld?.DefinitionId.ToString() ?? "none")); }   // the camera of the shell scene is the entry world's: the Hall is seen from the scene's own rig
             if (Scenario != null && Scenario.StartsWith("trial", StringComparison.Ordinal)) PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:star_trial_run"));
+            if (Scenario == "sidus") PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:test_star_sidus_run"));     // needs --pn-content-test
             PNGameFlow.StartRoguelite(PNFlowMode.Offline); watchCover = true;
             yield return Until("the run is playing", () => EveRegistrySession.IsReady && Game != null && Game.Runs.Phase == PNRunPhase.Playing && Game.Runs.Room != null && !PNGameFlow.Busy, 90);
         }
@@ -154,6 +155,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         else if (!failed && Scenario == "victory") yield return Victory();
         else if (!failed && Scenario == "shadow") yield return Shadows();
         else if (!failed && (Scenario == "trial" || Scenario == "trial_fight")) yield return Trial(Scenario == "trial_fight");
+        else if (!failed && Scenario == "sidus") yield return SidusTrial();
         else if (!failed && Scenario == "terrain") yield return Terrain();
         else if (!failed && Scenario == "bodies") yield return OtherBodies();
         else if (!failed && (Scenario == "gamepad" || Scenario == "touch")) yield return Devices(Scenario == "gamepad");
@@ -751,6 +753,92 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(EndShown() && s.RoomsClearedTotal >= 4 && s.Kills > 0 && s.ShardsEarned >= 90 && s.ShardsEarned == 30 * (fight ? 4 : 3), "the end screen shows a summary: 30 shards for each combat room (" + s.RoomsClearedTotal + " rooms, " + s.Kills + " kills, " + s.ShardsEarned + " shards)");
         yield return Shot("trial_end");
         yield return LeaveByButton();
+    }
+
+    // ---- the blessed Star test run (Docs/StarSidusSkillsPlan.md): one room per Star, each with a Starherald. In the rooms of the Stars that have their Sidus skills (Starkeeper, Starforger, Starchanter) they fight a very tough
+    // player on their own AI until every one was used; the other rooms are only opened and cleared (their skills come with the later steps).
+    private IEnumerator SidusTrial()
+    {
+        var runs = Game.Runs; var kinds = new[] { "starkeeper", "starforger", "starchanter", "starweaver", "starreaper" };
+        for (int floor = 0; floor < kinds.Length && !failed; floor++)
+        {
+            var room = runs.Room; var seen = new List<string>(); bool last = runs.IsLastRoom;
+            { var stat = PlayerStat; stat.SetSource(EveId.Parse("test:tough"), new[] { new EveStatModifier(PNContentIds.Health, 1e7, 0) }); stat.SetCurrent(PNContentIds.Health, stat.GetMax(PNContentIds.Health)); }
+            if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
+            yield return Until("floor " + (floor + 1) + " fights", () => room.Flow.Phase == PNRoomPhase.Combat && room.Enemies.Count == 3, 20); if (failed) yield break;
+            foreach (var enemy in room.Enemies) seen.Add(enemy.GetComponent<PNStat>().CharacterDefinitionId.Replace("project_n:", ""));
+            Check(seen.Count(x => x == "starherald") == 1 && seen.Count(x => x == kinds[floor]) == 2, "floor " + (floor + 1) + " has a Starherald and two of " + kinds[floor] + " (" + string.Join(", ", seen) + ")");
+            if (floor == 0) yield return WatchBlessed(room, "starkeeper", new Dictionary<string, int> { ["starkeeper_star_sweep_sidus"] = 3, ["starkeeper_star_point_sidus"] = 2 }, new[]
+            {
+                ("starkeeper_star_sweep_sidus", .46f, "keeper_arc"), ("starkeeper_star_sweep_sidus", 1.0f, "keeper_sweep"), ("starkeeper_star_sweep_sidus", 1.21f, "keeper_thrust"), ("starkeeper_star_point_sidus", 1.75f, "keeper_point")
+            });
+            else if (floor == 1) yield return WatchBlessed(room, "starforger", new Dictionary<string, int> { ["starforger_slam_sidus"] = 2, ["starforger_strike_stars"] = 2, ["starforger_star_sidus"] = 1 }, new[]
+            {
+                ("starforger_slam_sidus", 1.62f, "forger_ring_1"), ("starforger_slam_sidus", 1.88f, "forger_hammer_1"), ("starforger_slam_sidus", 2.35f, "forger_step"), ("starforger_slam_sidus", 2.70f, "forger_hammer_2"), ("starforger_strike_stars", 1.40f, "forger_drawn_back"),
+                ("starforger_strike_stars", 1.56f, "forger_struck_1"), ("starforger_strike_stars", 2.60f, "forger_struck_3"), ("starforger_star_sidus", 1.0f, "forger_star")
+            });
+            else if (floor == 2)
+            {
+                // Blessed it only heals somebody below half: one of the two is wounded again and again until both the heal and the jump after it were used.
+                float hurtAt = 0f; yield return WatchBlessed(room, "starchanter", new Dictionary<string, int> { ["starchanter_boost_sidus"] = 2, ["starchanter_throw"] = 2, ["starchanter_combo"] = 2, ["starchanter_heal_sidus"] = 1, ["starchanter_leap"] = 1 }, new[]
+                {
+                    ("starchanter_boost_sidus", .40f, "chanter_boost"), ("starchanter_throw", .68f, "chanter_flying"), ("starchanter_throw", 1.15f, "chanter_standing"), ("starchanter_throw", 1.55f, "chanter_rung"), ("starchanter_combo", .56f, "chanter_blow_1"), ("starchanter_combo", 1.60f, "chanter_jump"),
+                    ("starchanter_combo", 1.95f, "chanter_blow_3"), ("starchanter_heal_sidus", 1.75f, "chanter_gather"), ("starchanter_heal_sidus", 2.08f, "chanter_beat"), ("starchanter_heal_sidus", 2.38f, "chanter_burst"), ("starchanter_leap", .98f, "chanter_leap")
+                }, 100f, (pair, casts) =>
+                {
+                    if (Time.realtimeSinceStartup < hurtAt || casts.ContainsKey("starchanter_leap") || !pair.Any(x => x != null && x.GetComponent<PNEnemyStat>().IsSidus)) return; hurtAt = Time.realtimeSinceStartup + 3f;
+                    var hurt = pair.Last(x => x != null).GetComponent<PNStat>(); hurt.SetCurrent(PNContentIds.Health, hurt.GetMax(PNContentIds.Health) * .4);
+                });
+            }
+            if (failed) yield break;
+            float end = Time.realtimeSinceStartup + 40f; while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
+            Check(room.Flow.Phase == PNRoomPhase.Cleared, "floor " + (floor + 1) + " is cleared"); if (failed) yield break;
+            yield return Seconds(.3f); var gate = Item(room, "gate_a"); Check(gate.Available && (last || runs.Exits().Count == 1), "its one gate opens");
+            var old = room.World; yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command); if (last) break;
+            yield return Until("the next room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
+        }
+        if (failed) yield break;
+        Check(runs.Phase == PNRunPhase.Ended && runs.State.Result == PNRunResult.Victory, "the last gate ends the test run");
+        yield return Seconds(.4f); yield return LeaveByButton();
+    }
+    private IEnumerator WatchBlessed(PNRoomDirector room, string kind, Dictionary<string, int> need, (string Id, float After, string Name)[] pictures, float limit = 75f, System.Action<PNBehaviorSkill[], Dictionary<string, int>> each = null)
+    {
+        yield return Until("everyone has arrived", () => AllPresent(room), 15); if (failed) yield break;
+        var keepers = room.Enemies.Where(x => x.GetComponent<PNStat>().CharacterDefinitionId.ToString() == "project_n:" + kind).Select(x => x.GetComponent<PNBehaviorSkill>()).ToArray(); var casts = new Dictionary<string, int>(); var last = new Dictionary<PNSkill, long>(); var wrong = new List<string>(); var shots = new HashSet<string>(); var due = new List<(float At, string Id, PNSkill Who)>(); var was = new Dictionary<PNSkill, bool>();
+        var nav = PNWorldNavigation.Find(room.World); if (!Check(nav != null, "the room has navigation")) yield break;
+        float began = Time.realtimeSinceStartup, moveAt = 0f; int side = 0; var home = Player.transform.position; var blessedFor = 0f; var gap = new Dictionary<PNSkill, float>(); float firstSidus = -1f, blessedAt = -1f;
+        while (Time.realtimeSinceStartup - began < limit && !need.All(x => casts.TryGetValue(x.Key, out var had) && had >= x.Value))
+        {
+            each?.Invoke(keepers, casts);
+            // The player stands now 1.1 m, now 2.8 m from one of them, so both the near and the far attack have their turn (a monster only sees 6 m).
+            if (Time.realtimeSinceStartup > moveAt)
+            {
+                var by = keepers[side % keepers.Length].transform.position; float reach = side % 4 < 2 ? 2.8f : 1.1f;
+                var spot = Enumerable.Range(0, 16).Select(i => by + Quaternion.AngleAxis(side * 40f + i * 22.5f, Vector3.up) * Vector3.back * reach).Where(x => nav.TryProject(x, .3f, out _)).Select(x => (Vector3?)x).FirstOrDefault(); side++;
+                if (spot.HasValue) { moveAt = Time.realtimeSinceStartup + 3.6f; var to = spot.Value; to.y = home.y; Player.transform.position = to; var rb = Player.GetComponent<Rigidbody>(); if (rb != null) { rb.position = to; rb.linearVelocity = Vector3.zero; } }
+            }
+            foreach (var keeper in keepers)
+            {
+                if (keeper == null) continue; bool sidus = keeper.GetComponent<PNEnemyStat>().IsSidus; if (sidus) { blessedFor += Time.deltaTime; if (blessedAt < 0f) blessedAt = Time.realtimeSinceStartup; }
+                if (keeper.Failure != null) { Fail("a " + kind + "'s behavior failed: " + keeper.Failure.Message); yield break; }
+                if (keeper.CastCount != (last.TryGetValue(keeper, out var had) ? had : 0) && keeper.CurrentInvocation != null)
+                {
+                    last[keeper] = keeper.CastCount; var id = keeper.CurrentInvocation.SkillId.ToString().Replace("project_n:", ""); casts[id] = (casts.TryGetValue(id, out var n) ? n : 0) + 1;
+                    // The blessing may come or go in the very frame of the cast, after the monster chose: only a caster that was the other kind a frame ago and still is counts as wrong.
+                    bool before = was.TryGetValue(keeper, out var w) && w; bool form = need.ContainsKey(id); if (form && firstSidus < 0f) firstSidus = Time.realtimeSinceStartup;
+                    if (before == sidus && form != sidus) wrong.Add(id + (sidus ? " while Sidus" : " without Sidus"));
+                    foreach (var picture in pictures) if (picture.Id == id && shots.Add(picture.Name)) due.Add((Time.realtimeSinceStartup + picture.After, picture.Name, keeper));
+                    due.Sort((x, y) => x.At.CompareTo(y.At));
+                }
+                was[keeper] = sidus;
+            }
+            // Taken without stopping this loop, which has to see every cast in the frame it begins.
+            if (due.Count != 0 && Time.realtimeSinceStartup >= due[0].At) { var shot = due[0]; due.RemoveAt(0); if (shot.Who != null) StartCoroutine(ShotAt("blessed_" + shot.Id, shot.Who.transform.position)); }
+            yield return null;
+        }
+        Check(need.All(x => casts.TryGetValue(x.Key, out var had) && had >= x.Value), "a blessed " + kind + " uses every Sidus skill on its own (" + string.Join(", ", casts.Select(x => x.Key + " " + x.Value)) + " in " + (Time.realtimeSinceStartup - began).ToString("0") + " s)");
+        Check(wrong.Count == 0, "and each cast matches whether its caster was Sidus when it began (" + string.Join("; ", wrong) + ")");
+        lines.Add("NOTE blessed for " + blessedFor.ToString("0.0") + " s of two monsters' time; first Sidus cast " + (firstSidus - blessedAt).ToString("0.0") + " s after the first blessing; player lost " + (PlayerStat.GetMax(PNContentIds.Health) - PlayerStat.GetCurrent(PNContentIds.Health)).ToString("0"));
     }
 
     // "Sum up now" in the pause menu while a run is played (Docs/StellaPlan.md Q6): the first press asks, the second ends the run as retired; standing on the first floor it pays nothing.

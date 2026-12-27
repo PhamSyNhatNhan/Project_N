@@ -442,12 +442,25 @@ public sealed class PNProjectileManager : MonoBehaviour, IPNHitReportReceiver
         if (objectId <= 0 || target == null || Session == null || !Session.HasAuthority) return false;
         var policy = HurtClaimPolicy;
         if (policy == null || !policy.ClaimsDecide(target)) return Refuse("policy");
-        if (!objectEntries.TryGetValue(objectId, out var entryId) || !entries.TryGetValue(entryId, out var entry) || entry.Replica || entry.Predicted || entry.Instance == null) return Refuse("gone");
+        if (!objectEntries.TryGetValue(objectId, out var entryId) || !entries.TryGetValue(entryId, out var entry) || entry.Replica || entry.Predicted || entry.Instance == null)
+        {
+            var late = PNClaimTicketKey.Projectile(objectId);        // it ended on its own a moment ago (LeaveTicket); asked first, so a claim for one that is simply gone is not kept waiting
+            return claimBook.HasTicket(late) ? claimBook.AcceptTicket(late, target, tolerance) : Refuse("gone");
+        }
         if (entry.Claimed == null) entry.Claimed = new HashSet<long>();
         if (!entry.Claimed.Add(target.EntityId.Value)) return Refuse("again");
         bool applied = entry.Instance.TakeClaimedHit(target, tolerance);
         if (applied) claimBook.NoteAccepted(); else Refuse("rule");
         return applied;
+    }
+    // A real, synced projectile whose life ended or that met a wall: for PNHurtClaimLimits.ClaimGraceSeconds a player whose machine decides his own hits may still claim it (PNProjectileInstance.LateHit). Not for one that
+    // ended on a hit (its hits are used up), was destroyed or was cancelled.
+    private void LeaveTicket(Entry entry, PNProjectileEndReason reason)
+    {
+        if (entry.ObjectId == 0 || entry.Replica || entry.Predicted || claimBook.Policy == null || reason != PNProjectileEndReason.Expired && reason != PNProjectileEndReason.Environment) return;
+        var instance = entry.Instance; var hit = instance.LateHit(reason); if (hit == null) return;
+        float reach = instance.LateReach; IEnumerable<long> taken = entry.Claimed; if (instance.PlayersHit != null) taken = taken == null ? instance.PlayersHit : taken.Concat(instance.PlayersHit);
+        claimBook.OpenTicket(PNClaimTicketKey.Projectile(entry.ObjectId), instance.Position, reach, reach, 1f, hit, () => PredictionNow, 0f, taken);
     }
     // The sink and the source the service talks to: copies on a client, live state for the baseline on the authority.
     private sealed class ObjectBridge : IPNObjectSyncSink, IPNObjectSyncSource
@@ -612,7 +625,7 @@ public sealed class PNProjectileManager : MonoBehaviour, IPNHitReportReceiver
         if (begin == PNInstanceBegin.Ignored && !instance.CleanupFailed) return false;
         if (begin == PNInstanceBegin.RunEnd)
         {
-            try { instance.RunEnd(reason); }
+            try { LeaveTicket(entry, reason); instance.RunEnd(reason); }
             catch (Exception error)
             {
                 Debug.LogException(error, this);

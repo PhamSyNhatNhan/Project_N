@@ -51,14 +51,15 @@ public sealed partial class PNHurtClaimBook
 }
 
 #if UNITY_5_3_OR_NEWER
-// EN: What a claim ticket names: a blast object of the authority that detonated (V2), or one hit of a melee Action (V4b, cast key + Action ordinal + hit). One store and one rule for both (see PNHurtClaimBook tickets).
-// VI: Ve noi ve cai gi: mot blast da no (V2) hoac mot nhat can chien cua Action (V4b). Mot kho va mot luat cho ca hai.
+// EN: What a claim ticket names: a blast object of the authority that detonated (V2), one hit of a melee Action (V4b, cast key + Action ordinal + hit), or a projectile that ended on its own (SS3). One store and one rule for all (see PNHurtClaimBook tickets).
+// VI: Ve noi ve cai gi: mot blast da no (V2), mot nhat can chien cua Action (V4b), hoac mot vien dan tu het duong (SS3). Mot kho va mot luat cho tat ca.
 public readonly struct PNClaimTicketKey : System.IEquatable<PNClaimTicketKey>
 {
     public readonly byte Kind; public readonly long A, B; public readonly int C;
     private PNClaimTicketKey(byte kind, long a, long b, int c) { Kind = kind; A = a; B = b; C = c; }
     // A blast may strike several times (IL2): each strike has its own ticket, named by the blast and the strike index.
     public static PNClaimTicketKey Blast(long objectId, int strike = 0) => new PNClaimTicketKey(1, objectId, 0L, strike);
+    public static PNClaimTicketKey Projectile(long objectId) => new PNClaimTicketKey(3, objectId, 0L, 0);
     public static PNClaimTicketKey Melee(long castKey, long actionOrdinal, int hit) => new PNClaimTicketKey(2, castKey, actionOrdinal, hit);
     public bool Equals(PNClaimTicketKey other) => Kind == other.Kind && A == other.A && B == other.B && C == other.C;
     public override bool Equals(object other) => other is PNClaimTicketKey key && Equals(key);
@@ -75,16 +76,19 @@ public sealed partial class PNHurtClaimBook
     // The clock of tickets opened without one (melee); a manager passes its own (blast). Null = unscaled time.
     public System.Func<double> Clock { get; set; }
     public int TicketCount => tickets.Count;
+    public bool HasTicket(PNClaimTicketKey key) { PruneTickets(); return tickets.ContainsKey(key); }
     private static double Now(System.Func<double> clock) => clock != null ? clock() : UnityEngine.Time.unscaledTimeAsDouble;
 
     // `height` < 0: no vertical check. `slack` is added to the report's tolerance (a blast gives 1 m). `apply` deals the prepared damage and says whether it did.
+    // `claimed`: players this hit already took, who may not claim it again.
     // `extraSeconds` lengthens the grace for a hit that has not happened yet when its ticket is opened (a contact door: the hit comes while the dash runs).
-    public void OpenTicket(PNClaimTicketKey key, UnityEngine.Vector3 center, float radius, float height, float slack, System.Func<PNStat, bool> apply, System.Func<double> clock = null, float extraSeconds = 0f)
+    public void OpenTicket(PNClaimTicketKey key, UnityEngine.Vector3 center, float radius, float height, float slack, System.Func<PNStat, bool> apply, System.Func<double> clock = null, float extraSeconds = 0f, System.Collections.Generic.IEnumerable<long> claimed = null)
     {
         if (apply == null || Policy == null) return;
         PruneTickets();
         clock = clock ?? Clock;
-        tickets[key] = new Ticket { Expires = Now(clock) + PNHurtClaimLimits.ClaimGraceSeconds + System.Math.Max(0f, extraSeconds), Clock = clock, Center = center, Radius = radius, Height = height, Slack = slack, Apply = apply };
+        var ticket = new Ticket { Expires = Now(clock) + PNHurtClaimLimits.ClaimGraceSeconds + System.Math.Max(0f, extraSeconds), Clock = clock, Center = center, Radius = radius, Height = height, Slack = slack, Apply = apply }; if (claimed != null) ticket.Claimed.UnionWith(claimed);
+        tickets[key] = ticket;
         ResolveHeld(key);
     }
     // EN: A claim that names a ticket the authority has not opened yet (a copy's strike can land in the same frame as the real one, ahead of it in the frame order) waits up to EarlyHoldSeconds for that
@@ -98,6 +102,8 @@ public sealed partial class PNHurtClaimBook
     // Claims that waited and were then decided / that ran out of time.
     public int HeldDecided { get; private set; }
     public int HeldExpired { get; private set; }
+    // The waiting claims that then hurt their player, by player: whoever sent them was told nothing yet when they arrived (PNSkillRemoteInput counts them as rejected), so a count of a player's hits needs both.
+    public readonly System.Collections.Generic.Dictionary<long, int> HeldApplied = new System.Collections.Generic.Dictionary<long, int>();
     private bool TryHold(PNClaimTicketKey key, PNStat target, float tolerance)
     {
         if (EarlyHoldSeconds <= 0d || held.Count >= MaxHeld) return false;
@@ -112,7 +118,11 @@ public sealed partial class PNHurtClaimBook
         foreach (var h in held) if (h.Key.Equals(key)) (ready ??= new System.Collections.Generic.List<Held>()).Add(h);
         if (ready == null) return;
         foreach (var h in ready) held.Remove(h);
-        foreach (var h in ready) { HeldDecided++; if (h.Target != null) AcceptTicket(h.Key, h.Target, h.Tolerance); else Refuse("gone"); }
+        foreach (var h in ready)
+        {
+            HeldDecided++; if (h.Target == null) { Refuse("gone"); continue; }
+            long id = h.Target.EntityId.Value; if (AcceptTicket(h.Key, h.Target, h.Tolerance)) HeldApplied[id] = (HeldApplied.TryGetValue(id, out var n) ? n : 0) + 1;
+        }
     }
     private void ExpireHeld()
     {
@@ -141,7 +151,7 @@ public sealed partial class PNHurtClaimBook
         var d = target.transform.position - ticket.Center; float slack = System.Math.Max(0f, tolerance) + ticket.Slack;
         if (System.Math.Sqrt(d.x * d.x + d.z * d.z) > ticket.Radius + slack || ticket.Height >= 0f && System.Math.Abs(d.y) > ticket.Height + slack + 1f) return Refuse("rule");
         if (!ticket.Apply(target)) return Refuse("rule");
-        PNReportOvershoot.Note(key.Kind == 1 ? "taken/blast" : "taken/melee", (float)System.Math.Sqrt(d.x * d.x + d.z * d.z) - ticket.Radius, target.EntityId.Value);
+        PNReportOvershoot.Note(key.Kind == 1 ? "taken/blast" : key.Kind == 3 ? "taken/projectile" : "taken/melee", (float)System.Math.Sqrt(d.x * d.x + d.z * d.z) - ticket.Radius, target.EntityId.Value);
         NoteAccepted(); return true;
     }
 }

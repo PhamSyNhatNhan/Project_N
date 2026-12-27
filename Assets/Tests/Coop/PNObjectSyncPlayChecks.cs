@@ -13,7 +13,7 @@ namespace ProjectN.Coop.Tests
     // Client2 (and client1) must see the host's projectiles as copies through the object channel, and see the pet at the same size and near its owner (PNMove + summon_scale).
     public static class PNObjectSyncPlayChecks
     {
-        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
+        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSidus || DodgeSidusForger || DodgeSidusChanter || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
         private static bool Dodge => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodge");
         // V2 variant of the dodge fixture: the host drops a cylinder blast where it sees the player (plan 4.4c); the machine of the player decides whether it hurt him.
         // O7 (--pn-object-sync-strike): the host spawns a Starkeeper next to the players and its AI sweeps them; every other machine must replay the sweep from the enemy's `skill_cast` block.
@@ -30,6 +30,14 @@ namespace ProjectN.Coop.Tests
         private static bool Strike => Environment.GetCommandLineArgs().Contains("--pn-object-sync-strike");
         private static bool DodgeBlast => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeblast");
         private static bool DodgeMelee => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgemelee");
+        // --pn-object-sync-dodgesidus (Docs/StarSidusSkillsPlan.md, SS1): the melee dodge with a Starkeeper the host keeps blessed: its thrust and its second lunge are judged on the player's machine and drawn on all.
+        private static bool DodgeSidus => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidus");
+        // --pn-object-sync-dodgesidusforger (SS2): the same with a blessed Starforger: its two extra hammers are judged on the player's machine, its struck stars are projectiles every machine flies itself.
+        private static bool DodgeSidusForger => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidusforger");
+        // --pn-object-sync-dodgesiduschanter (SS3): the same with a blessed Starchanter: its three blows are judged on the player's machine, its jump and the place where its thrown fork rings must be the host's.
+        private static bool DodgeSidusChanter => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesiduschanter");
+        // Added to one of the above: from second 40 on the guests have little health left, so each dies of a claimed blow (the count of claims has to hold for that one too).
+        private static bool Lethal => Environment.GetCommandLineArgs().Contains("--pn-object-sync-lethal");
         private static bool DodgeSlam => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeslam");
         private static bool DodgePoint => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgepoint");
         private static bool DodgeDash => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgedash");
@@ -108,6 +116,9 @@ namespace ProjectN.Coop.Tests
             if (Hits) { yield return HitsBody(folder, name, e1, log); yield break; }
             if (Dodge || DodgeBlast) { yield return DodgeBody(folder, name, e1, log); yield break; }
             if (DodgeMelee) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper"); yield break; }
+            if (DodgeSidus) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true, false, true); yield break; }
+            if (DodgeSidusForger) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starforger", "tarforger", false, false, true); yield break; }
+            if (DodgeSidusChanter) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starchanter", "tarchanter", false, false, true); yield break; }
             if (DodgeSlam) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starforger", "tarforger"); yield break; }
             if (DodgePoint) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true); yield break; }
             if (DodgeDash) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true, true); yield break; }
@@ -690,11 +701,11 @@ namespace ProjectN.Coop.Tests
         // The claims each player's machine got applied, read the moment the damage observer is detached (a claim that lands later has no event counted, so reading late would show a false gap).
         private static System.Collections.Generic.List<(long id, int claims, bool decided)> SnapshotClaims()
         {
-            var list = new System.Collections.Generic.List<(long, int, bool)>(); var policy = PNHurtClaimBooks.Find(EveRegistrySession.Context)?.Policy;
+            var list = new System.Collections.Generic.List<(long, int, bool)>(); var book = PNHurtClaimBooks.Find(EveRegistrySession.Context); var policy = book?.Policy;      // a claim that waited for its ticket counts too (a copy's blast may go off a frame before the real one)
             foreach (var input in UnityEngine.Object.FindObjectsByType<PNSkillRemoteInput>())
             {
                 var stat = input.GetComponent<PNStat>(); var identity = input.GetComponent<EveEntityIdentity>(); if (stat == null || identity == null) continue;
-                list.Add((identity.Id.Value, input.ClaimsApplied, policy != null && policy.ClaimsDecide(stat)));
+                list.Add((identity.Id.Value, input.ClaimsApplied + (book != null && book.HeldApplied.TryGetValue(identity.Id.Value, out var waited) ? waited : 0), policy != null && policy.ClaimsDecide(stat)));
             }
             return list;
         }
@@ -838,6 +849,8 @@ namespace ProjectN.Coop.Tests
             int current = -1; var hostHit = new bool[shots]; var toldHit = new bool[shots]; var sawOverlap = new bool[shots]; var closest = new float[shots]; for (int i = 0; i < shots; i++) closest[i] = float.MaxValue;
             var damageBy = new System.Collections.Generic.Dictionary<long, int>();
             var kinds = new System.Collections.Generic.SortedDictionary<string, int>(); int target0 = projectiles.ImpactsOfKind(PNImpactKind.Target), wall0 = projectiles.ImpactsOfKind(PNImpactKind.Wall), expired0 = projectiles.ImpactsOfKind(PNImpactKind.Expired);
+            // Which shots ended on somebody here, and for which shots this machine sent a claim: a shot takes one hit, so a claim for one that already hit somebody else is rightly refused, any other refusal is a lost hit (SS3).
+            var spent = new bool[shots]; var claimedShot = new bool[shots]; int targetsSeen = target0; long claimsSeen = projectiles.ClaimsSent;
             Action<PNCombatEvent, bool> onEvent = (combatEvent, matched) => { if (combatEvent.Kind == PNCombatEventKind.Damage || combatEvent.Kind == PNCombatEventKind.Blocked) damageBy[combatEvent.TargetId] = (damageBy.TryGetValue(combatEvent.TargetId, out var dn) ? dn : 0) + 1; { string layer = "?"; if (EveRegistrySession.Context.Entities.TryGet(new EveEntityId(combatEvent.TargetId), out var loader) && loader != null) layer = LayerMask.LayerToName(loader.gameObject.layer); var k = (combatEvent.TargetId == playerId ? "self/" : "other/") + layer + "/" + combatEvent.Kind + (combatEvent.Applied > 0 ? ">0" : "=0"); kinds[k] = (kinds.TryGetValue(k, out var n) ? n : 0) + 1; } if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.TargetId == playerId && current >= 0) { if (host) hostHit[current] = true; toldHit[current] = true; } };
             PNCombatEvents.Observed += onEvent;
             UnityEngine.InputSystem.Keyboard keyboard = null; Vector3 start = e1.transform.position, low = start, high = start;
@@ -890,6 +903,9 @@ namespace ProjectN.Coop.Tests
                             var box = body.bounds; foreach (var snapshot in projectiles.Snapshot()) if (snapshot.IsRunning && snapshot.DefinitionId.ToString() == definition && new Bounds(snapshot.Position, snapshot.HalfExtents * 2f).Intersects(box)) sawOverlap[current] = true;
                         }
                     }
+                    int targetsNow = projectiles.ImpactsOfKind(PNImpactKind.Target); long claimsNow = projectiles.ClaimsSent;
+                    if (current >= 0) { if (targetsNow > targetsSeen) spent[current] = true; if (claimsNow > claimsSeen) claimedShot[current] = true; }
+                    targetsSeen = targetsNow; claimsSeen = claimsNow;
                     yield return null;
                 }
                 if (keyboard != null) UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
@@ -897,6 +913,7 @@ namespace ProjectN.Coop.Tests
             finally { PNCombatEvents.Observed -= onEvent; if (keyboard != null) UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard); }
             var claimsAtEnd = SnapshotClaims();
             string Bits(bool[] values) => new string(values.Select(x => x ? '1' : '0').ToArray());
+            if (!host) { File.WriteAllText(Path.Combine(folder, name + ".claimed"), Bits(claimedShot)); Mark(folder, name + "-claimed"); }
             if (host) { File.WriteAllText(Path.Combine(folder, "host.dodge"), Bits(hostHit)); Mark(folder, "host-observed"); }
             yield return Wait(() => Has("host-observed"), "host observed");
             var hostBits = File.ReadAllText(Path.Combine(folder, "host.dodge")).Select(x => x == '1').ToArray();
@@ -912,7 +929,21 @@ namespace ProjectN.Coop.Tests
             if (host && !Has("shot-" + (shots - 1))) throw new Exception("the host did not fire every shot " + log);
             if (name == "client1" && (high - low).magnitude < .5f) throw new Exception("client1 did not move " + log);
             if (!host && told != hits) throw new Exception("this machine was told " + told + " hits but the host applied " + hits + " " + log);
-            if (host && !DodgeBlast) log.Append(ReconcileClaims(damageBy, claimsAtEnd, log) + "; ");
+            if (host && !DodgeBlast)
+            {
+                yield return Wait(() => Has("client1-claimed") && Has("client2-claimed"), "the guests' claims are listed");
+                int onSpent = 0, onEnded = 0; string text = "";
+                foreach (var guest in new[] { "client1", "client2" })
+                {
+                    var bits = File.ReadAllText(Path.Combine(folder, guest + ".claimed")); text += " " + guest + "=" + bits;
+                    for (int i = 0; i < shots && i < bits.Length; i++) if (bits[i] == '1') { if (spent[i]) onSpent++; else onEnded++; }
+                }
+                int gone = projectiles.ClaimRefusals.TryGetValue("gone", out var refusedGone) ? refusedGone : 0;
+                log.Append("shots that hit somebody=" + Bits(spent) + " claimed:" + text + " (claims for a shot that hit somebody=" + onSpent + ", for one that hit nobody here=" + onEnded + ", accepted=" + projectiles.ClaimsAccepted + ", refused gone=" + gone + "); ");
+                // Every shot has one hit: of the claims for the shots that hit somebody only the ones that made the hit are accepted; a claim for a shot that ended on its own must be accepted.
+                if (projectiles.ClaimsAccepted < onEnded || gone > onSpent) throw new Exception("a claim for a shot that hit nobody was refused " + log);
+                log.Append(ReconcileClaims(damageBy, claimsAtEnd, log) + "; ");
+            }
             if (host) log.Append(PNReportOvershoot.Summary() + "; ");
         }
 
@@ -1197,10 +1228,10 @@ namespace ProjectN.Coop.Tests
         // V4b/V4c melee dodge (--pn-object-sync-dodgemelee: Starkeeper sweeps, --pn-object-sync-dodgeslam: Starforger slam): the host spawns the monster next to the players and its AI attacks them while client1's player keeps walking a square.
         // The machine of a player decides his melee hits (door + ticket). Evidence: every machine is told the same hits the host applied, the host took melee claims (counted apart from projectile claims: the Starforger's stars also shoot),
         // and the melee claims the host judged never exceed what the clients sent. All machines start together (the host spawns once every client is ready), so none misses a hit by joining late.
-        private static IEnumerator DodgeMeleeBody(string folder, string name, PNPlayerMove e1, System.Text.StringBuilder log, string character, string hint, bool needContact = false, bool dash = false)
+        private static IEnumerator DodgeMeleeBody(string folder, string name, PNPlayerMove e1, System.Text.StringBuilder log, string character, string hint, bool needContact = false, bool dash = false, bool blessed = false)
         {
             bool Has(string value) => File.Exists(Path.Combine(folder, value));
-            bool host = name == "host"; double seconds = needContact ? 70 : 40;
+            bool host = name == "host"; double seconds = needContact ? 70 : blessed ? 60 : 40;
             long playerId = e1.GetComponent<EveEntityIdentity>().Id.Value;
             var walkSpeeds = new System.Collections.Generic.List<float>(); var dashSpeeds = new System.Collections.Generic.List<float>(); int dashesPressed = 0, dashesStarted = 0;
             int told = 0; float toldAmount = 0f; var damageBy = new System.Collections.Generic.Dictionary<long, int>(); var trace = new System.Text.StringBuilder(); var appliedBy = new System.Collections.Generic.Dictionary<long, int>(); var hitStamps = new System.Collections.Generic.List<double>();
@@ -1217,19 +1248,98 @@ namespace ProjectN.Coop.Tests
                     yield return Wait(() => Has("client1-melee-ready") && Has("client2-melee-ready"), "the clients are ready");
                     var world = PNLocalWorldContext.Current.World;
                     var request = new PNEntityRequest { Entity = "project_n:enemy", Template = "project_n:enemy", Character = character, World = world, WorldIncarnation = world.Incarnation, ContentSlot = PNGridWorldController.SlotId, SceneKey = "objectsync:dodgemelee", EntityKey = "", Position = e1.transform.position + new Vector3(4f, 0, 0) };
-                    if (PNEntityHosts.For(EveRegistrySession.Context).TrySpawn(request, null, null, error => Debug.LogException(error)) == null) throw new Exception("the host refused the monster");
+                    long spawnedId = 0;
+                    if (PNEntityHosts.For(EveRegistrySession.Context).TrySpawn(request, null, loader => spawnedId = loader.GetComponent<EveEntityIdentity>().Id.Value, error => Debug.LogException(error)) == null) throw new Exception("the host refused the monster");
+                    yield return Wait(() => spawnedId != 0, "the monster is published"); File.WriteAllText(Path.Combine(folder, "monster.id"), spawnedId.ToString());
                     Mark(folder, "monster-spawned");
                 }
                 yield return Wait(() => Has("monster-spawned"), "the monster is spawned");
-                yield return Wait(() => UnityEngine.Object.FindObjectsByType<PNSkill>().Any(x => x.gameObject.layer == PNLayers.Enemy && x.IsReady && x.name.ToLowerInvariant().Contains(hint)), "the monster exists");
+                // By its id, never by its name: the players come from a world with a Starkeeper of its own, and with a delay a guest still has that copy for a moment (it was watched instead, six runs out of six at 120 ms).
+                long monsterId = long.Parse(File.ReadAllText(Path.Combine(folder, "monster.id")));
+                PNSkill Spawned() => UnityEngine.Object.FindObjectsByType<PNSkill>().FirstOrDefault(x => x.gameObject.layer == PNLayers.Enemy && x.IsReady && x.GetComponent<EveEntityIdentity>().Id.Value == monsterId);
+                yield return Wait(() => Spawned() != null, "the monster exists");
                 if (name == "client1") keyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
                 var keys = new[] { UnityEngine.InputSystem.Key.D, UnityEngine.InputSystem.Key.None, UnityEngine.InputSystem.Key.W, UnityEngine.InputSystem.Key.None, UnityEngine.InputSystem.Key.A, UnityEngine.InputSystem.Key.None, UnityEngine.InputSystem.Key.S, UnityEngine.InputSystem.Key.None };
-                PNSkill monster = dash || needContact ? UnityEngine.Object.FindObjectsByType<PNSkill>().FirstOrDefault(x => x.gameObject.layer == PNLayers.Enemy && x.IsReady && x.name.ToLowerInvariant().Contains(hint)) : null;
+                PNSkill monster = dash || needContact || blessed ? Spawned() : null;
                 UnityEngine.InputSystem.Key Pursue() { var d = monster.transform.position - e1.transform.position; d.y = 0; if (d.magnitude < 1.8f) d = -d; return Mathf.Abs(d.x) >= Mathf.Abs(d.z) ? (d.x > 0 ? UnityEngine.InputSystem.Key.D : UnityEngine.InputSystem.Key.A) : (d.z > 0 ? UnityEngine.InputSystem.Key.W : UnityEngine.InputSystem.Key.S); }
+                // The skills only a blessed monster has: each guest must have drawn every one of them.
+                var blessedSkills = character.EndsWith("starforger") ? new[] { "starforger_slam_sidus", "starforger_strike_stars", "starforger_star_sidus" } : character.EndsWith("starchanter") ? new[] { "starchanter_boost_sidus", "starchanter_throw", "starchanter_combo", "starchanter_heal_sidus", "starchanter_leap" } : new[] { "starkeeper_star_sweep_sidus", "starkeeper_star_point_sidus" };
+                // The Starforger's last hammer jumps to a new place: every machine writes where it drew that blow (the second bed of cracks of one slam), how far its copy of the body then stood from it and how high it had jumped.
+                bool forger = blessed && character.EndsWith("starforger"); var beds = new HashSet<int>(); double lastBed = -9; float floorY = 0f, peak = 0f; var blows = new List<string>();
+                // The Starchanter: where its jump came down here and where its thrown fork rang, from the floor warnings each machine draws.
+                bool chanter = blessed && character.EndsWith("starchanter"); var forks = new List<string>(); var standing = new HashSet<PNStarchanterForkBlast>(); var thrown = new HashSet<long>(); Vector3 jumpTo = default; double jumpSince = -1, nextHurt = 0, nextFork = 0;
+                string Line(params double[] values) => string.Join(",", new[] { (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds }.Concat(values).Select(x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+                var ingots = new HashSet<long>(); double nextIngot = 0; var casts = new List<string>(); long castSeen = 0;
+                double nextBless = 0, nextPlace = 0; PNEntityRole[] guests = null;
+                // A lunge needs a target 1.5 m away or more, and only a guest judges a contact door. Left alone the monster stands over whoever it met first (often the host's own player) and only sweeps, so this
+                // scenario used to pass by luck: the host's player leaves, and before each lunge the host puts the monster 2 to 4 m from both guests. What it then does is its own decision.
+                if ((needContact || blessed) && host && !dash)
+                {
+                    var own = PNLocalWorldContext.Current.Actor; var lease = PNWorldNavigation.Find(own.LoadContext.Identity.World); guests = UnityEngine.Object.FindObjectsByType<PNEntityRole>().Where(x => PNEntityRoles.IsPlayer(x.GetComponent<EveEntityLoader>()) && x.gameObject != own.gameObject).ToArray();
+                    var spots = Enumerable.Range(0, 24).Select(i => start + Quaternion.AngleAxis(i * 15f, Vector3.up) * Vector3.forward * 9f).Where(x => lease != null && lease.TryProject(x, .3f, out _)).ToArray();
+                    if (spots.Length == 0) throw new Exception("no room for the host's player away from the guests"); own.transform.position = spots[0]; var ownBody = own.GetComponent<Rigidbody>(); if (ownBody != null) ownBody.position = spots[0]; log.Append(" guests=" + guests.Length + "; ");
+                }
+                // What a guest's own machine saw of each lunge: how far the copy of the monster stood from this player, frame by frame, from the moment the contact door was watched.
+                var lunges = new System.Text.StringBuilder(); int seenWatches = PNMeleeDoorClaims.ContactWatchesStarted; double lungeAt = -1; int lungeCount = 0;
+                var watch = new System.Text.StringBuilder(); double nextWatch = 0; string watchedState = "";
+                bool weakened = false; double longestSilence = 0; var claimPolicy = PNHurtClaimBooks.Find(EveRegistrySession.Context)?.Policy as PNHurtClaimPolicy; var guestStats = guests?.Select(x => x.GetComponent<PNStat>()).ToArray();
+                int placed = 0; float Planar(Vector3 a, Vector3 b) { a.y = b.y; return Vector3.Distance(a, b); }
                 double until = Time.realtimeSinceStartupAsDouble + seconds, nextKey = 0; int keyIndex = 0; double nextDash = until - seconds + 4, dashOff = 0, lastT = Time.realtimeSinceStartupAsDouble; Vector3 lastPos = e1.transform.position; int dashes = 0, dashesDone = 0; bool wasDashing = false; var lastKey = UnityEngine.InputSystem.Key.None; var dashSkill = e1.GetComponent<PNRogueliteSkill>();
                 while (Time.realtimeSinceStartupAsDouble < until)
                 {
                     double now = Time.realtimeSinceStartupAsDouble; var position = e1.transform.position; low = Vector3.Min(low, position); high = Vector3.Max(high, position);
+                    if (host && guestStats != null)
+                    {   // how long a guest's machine was silent (past PNHurtClaimLimits.SilenceSeconds the host decides his hits itself), and the killing blow
+                        foreach (var guest in guestStats) if (guest != null && claimPolicy?.SilentSeconds != null) longestSilence = Math.Max(longestSilence, claimPolicy.SilentSeconds(guest.GetComponent<EveEntityLoader>().LoadContext.Identity.OwnerId));
+                        if (Lethal && !weakened && now > until - seconds + 40) { weakened = true; foreach (var guest in guestStats) if (guest != null && !guest.IsDead) guest.SetCurrent(PNContentIds.Health, 60); }
+                    }
+                    if (needContact && now >= nextWatch)
+                    {   // whether this machine still has the monster it began with, and whether its action stream still runs: a line each time that changes
+                        nextWatch = now + .25; var stream = (PNNetworkManager)NetworkManager.singleton; var copies = UnityEngine.Object.FindObjectsByType<PNSkill>(FindObjectsInactive.Include).Where(x => x.gameObject.layer == PNLayers.Enemy && x.name.ToLowerInvariant().Contains(hint)).ToArray();
+                        string state = (monster == null ? "GONE " : "") + string.Join("+", copies.Select(x => x.GetEntityId().GetHashCode() + (x.gameObject.activeInHierarchy ? "" : "(off)") + (x.IsReady ? "" : "(not ready)") + (x.CanUseObservedActionPresentation ? "" : "(no pictures)"))) + " bound=" + stream.ActionPreparedBindings + " again=" + stream.ActionRecoveries;
+                        if (state != watchedState) { watchedState = state; watch.Append(" | " + DateTime.UtcNow.ToString("mm:ss.f") + " " + state + " seq=" + stream.ActionAppliedSequence + " drawn=" + copies.Sum(x => x.ViewedBySkill.Values.Sum()) + " run=" + copies.Sum(x => x.ActionRunsPublished) + (copies.Length > 0 ? " at " + copies[0].transform.position.ToString("F1") : "")); }
+                    }
+                    if (needContact && !host && monster != null)
+                    {
+                        var ownPlayer = PNLocalWorldContext.Current.Actor.transform;
+                        if (PNMeleeDoorClaims.ContactWatchesStarted != seenWatches) { seenWatches = PNMeleeDoorClaims.ContactWatchesStarted; lungeAt = now; if (++lungeCount <= 6) lunges.Append(" | sent " + (PNMeleeDoorClaims.ContactSentTotal - contact0)); }
+                        if (lungeAt >= 0 && now - lungeAt < .6 && lungeCount <= 6) lunges.Append(" " + (now - lungeAt).ToString("0.00") + ":" + Planar(monster.transform.position, ownPlayer.position).ToString("0.00"));
+                    }
+                    if (guests != null && monster is PNBehaviorSkill free && !free.IsExecutingEnemyAction && now >= nextPlace)
+                    {
+                        var lease = PNWorldNavigation.Find(monster.GetComponent<EveEntityIdentity>().World); var middle = guests.Aggregate(Vector3.zero, (sum, x) => sum + x.transform.position) / guests.Length;
+                        var place = Enumerable.Range(0, 48).Select(i => middle + Quaternion.AngleAxis(i * 45f + placed * 90f, Vector3.up) * Vector3.forward * (2f + i / 8 * .4f)).Where(x => guests.All(g => Planar(g.transform.position, x) > 1.9f && Planar(g.transform.position, x) < 4.2f) && lease.TryProject(x, .3f, out _)).Select(x => (Vector3?)x).FirstOrDefault();
+                        if (place.HasValue) { nextPlace = now + 7.6; placed++; var at = place.Value; at.y = monster.transform.position.y; monster.transform.position = at; monster.GetComponent<Rigidbody>().position = at; }
+                    }
+                    if (blessed && host && monster != null && now >= nextBless) { nextBless = now + 8; var own = monster.GetComponent<PNStat>(); monster.GetComponent<PNBuffManager>().Buffs.Apply(new PNBuffApplyRequest(EveId.Parse("project_n:sidus_star"), PNCombatSource.Capture(own))); }
+                    if (blessed && host && monster is PNBehaviorSkill chooser && chooser.CastCount != castSeen && chooser.CurrentInvocation != null)
+                    {   // what the monster chose, when, and how far its nearest player stood
+                        castSeen = chooser.CastCount; var near = UnityEngine.Object.FindObjectsByType<PNEntityRole>().Where(x => PNEntityRoles.IsPlayer(x.GetComponent<EveEntityLoader>())).Select(x => Planar(x.transform.position, monster.transform.position)).DefaultIfEmpty(-1f).Min();
+                        casts.Add((now - until + seconds).ToString("0.0") + "s " + chooser.CurrentInvocation.SkillId.ToString().Split(':')[1] + (monster.GetComponent<PNEnemyStat>().IsSidus ? "" : " (not Sidus)") + " " + near.ToString("0.0") + "m");
+                    }
+                    if (forger && monster != null)
+                    {
+                        peak = Mathf.Max(peak, monster.transform.position.y - floorY);
+                        foreach (var root in monster.gameObject.scene.GetRootGameObjects())
+                        {
+                            if (root.name != "Starforger ground cracks" || !beds.Add(root.GetHashCode())) continue;
+                            if (now - lastBed > 1.2) { lastBed = now; floorY = monster.transform.position.y; peak = 0f; continue; }
+                            lastBed = -9; var at = root.transform.position;
+                            blows.Add(string.Join(",", new[] { (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds, at.x, at.z, Planar(at, monster.transform.position), peak }.Select(x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture))));
+                        }
+                    }
+                    if (chanter && monster != null)
+                    {
+                        if (host && now >= nextHurt && monster.GetComponent<PNEnemyStat>().IsSidus) { nextHurt = now + 16.5; var own = monster.GetComponent<PNStat>(); own.SetCurrent(PNContentIds.Health, own.GetMax(PNContentIds.Health) * .4); }          // so it has somebody to heal: itself
+                        var warned = monster.GetComponent<PNStarchanterPresentation>()?.Warned; if (warned.HasValue) { if (jumpSince < 0) { jumpSince = now; floorY = monster.transform.position.y; peak = 0f; } jumpTo = warned.Value.Centre; }
+                        if (jumpSince >= 0) { peak = Mathf.Max(peak, monster.transform.position.y - floorY); if (!warned.HasValue) { if (now - jumpSince > .5) blows.Add(Line(jumpTo.x, jumpTo.z, Planar(jumpTo, monster.transform.position), peak)); jumpSince = -1; } }
+                        if (now >= nextFork)
+                        {
+                            nextFork = now + .05; foreach (var ring in Resources.FindObjectsOfTypeAll<PNStarchanterForkBlast>()) { bool stands = ring.Visual != null && ring.Visual.Standing; if (stands && standing.Add(ring) && ring.Visual.Warned.HasValue) { var at = ring.Visual.Warned.Value.Centre; forks.Add(Line(at.x, at.z, 0, 9)); } else if (!stands) standing.Remove(ring); }
+                            foreach (var shot in Resources.FindObjectsOfTypeAll<PNStarchanterForkProjectile>()) if (shot.IsRunning) thrown.Add(shot.Handle.InstanceId);
+                        }
+                    }
+                    if (blessed && now >= nextIngot) { nextIngot = now + .05; foreach (var picture in UnityEngine.Object.FindObjectsByType<PNStarforgerIngotVisual>()) { var shot = picture.GetComponentInParent<PNStarforgerIngotProjectile>(); if (shot != null && shot.IsRunning) ingots.Add(shot.Handle.InstanceId); } }     // by its picture: a projectile's root is DontSave, which FindObjects skips
                     if (dash) { bool dashingNow = dashSkill != null && dashSkill.IsDashing; if (dashingNow && !wasDashing) dashesDone++; wasDashing = dashingNow; }
                     if (dash && now - lastT >= .25) { var step = e1.transform.position - lastPos; step.y = 0; float speed = (float)(step.magnitude / (now - lastT)); (now < until - seconds + 4 ? walkSpeeds : dashSpeeds).Add(speed); lastPos = e1.transform.position; lastT = now; }
                     if (name == "client1" && now >= nextKey) { UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(lastKey = monster != null ? Pursue() : keys[keyIndex++ % keys.Length])); nextKey = now + .6; }
@@ -1238,6 +1348,20 @@ namespace ProjectN.Coop.Tests
                     yield return null;
                 }
                 dashesPressed = dashes; dashesStarted = dashesDone;
+                if (host) log.Append("longest silence of a guest=" + longestSilence.ToString("0.00") + "s of " + PNHurtClaimLimits.SilenceSeconds + "; guests dead at the end=" + (guestStats?.Count(x => x != null && x.IsDead) ?? 0) + "; all claims rejected=" + string.Join("+", UnityEngine.Object.FindObjectsByType<PNSkillRemoteInput>().Select(x => x.ClaimsRejected)) + " refusals{" + string.Join(",", (PNHurtClaimBooks.Find(EveRegistrySession.Context)?.Refusals ?? new System.Collections.Generic.Dictionary<string, int>()).Select(x => x.Key + "x" + x.Value)) + "}; ");
+                if (host) log.Append("claims that waited and hurt=" + string.Join("+", (PNHurtClaimBooks.Find(EveRegistrySession.Context)?.HeldApplied ?? new System.Collections.Generic.Dictionary<long, int>()).Select(x => "p" + x.Key + ":" + x.Value)) + "; ");
+                else log.Append(name + " own player dead here=" + (PNVitals.TryRead(PNLocalWorldContext.Current.Actor.GetComponent<PNStat>(), PNContentIds.Health, out _, out _, out var gone) ? gone.ToString() : "unknown") + "; ");
+                if (needContact) log.Append(name + " watched the monster[" + watch + "]; ");
+                if (needContact && !host) log.Append(name + " saw lunges[" + lunges + "]; ");
+                if (blessed)
+                {
+                    var viewed = monster.ViewedBySkill; log.Append(name + " blessed views[" + string.Join(",", viewed.Select(x => x.Key + "=" + x.Value)) + "] published=" + monster.ActionRunsPublished + " viewFailures=" + monster.ActionViewFailures + (host ? " casts[" + string.Join(", ", casts) + "]" : "") + "; ");
+                    if (!host) foreach (var id in blessedSkills) if (!viewed.Any(x => x.Key.EndsWith(id) && x.Value > 0)) throw new Exception("this machine never drew " + id + " " + log);
+                    if (forger) File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows));
+                    if (chanter) { File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows)); File.WriteAllText(Path.Combine(folder, name + ".forks"), string.Join(";", forks)); log.Append(name + " forks flown/rung here=" + thrown.Count + "/" + forks.Count + "; "); if (thrown.Count < 1) throw new Exception("this machine saw " + thrown.Count + " thrown forks " + log); }
+                    if (character.EndsWith("starforger")) { log.Append(name + " struck stars flown here=" + ingots.Count + "; "); if (ingots.Count < 3) throw new Exception("this machine saw " + ingots.Count + " struck stars " + log); }
+                    if (monster.ActionViewFailures != 0) throw new Exception("a picture failed " + log);
+                }
                 if (keyboard != null) UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
             }
             finally { PNCombatEvents.Observed -= onEvent; if (keyboard != null) UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard); }
@@ -1258,7 +1382,24 @@ namespace ProjectN.Coop.Tests
             if (dash) log.Append(" dash(pressed/started)=" + dashesPressed + "/" + dashesStarted + ";");
             log.Append(" trace[" + trace + " end=" + endStamp + "] ");
             if (dash && name == "client1" && (dashesPressed < 5 || dashesStarted < 3)) throw new Exception("client1 did not really dash " + log);
-            if (hostTold < 1 && !dash) throw new Exception("the monster never hurt the player in " + seconds + " s " + log);
+            // What this machine drew against the host's own: the same place, and for a jump the body there and high enough.
+            void Compare(string file, string what)
+            {
+                double[][] Blows(string who) => File.ReadAllText(Path.Combine(folder, who + file)).Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
+                var made = Blows("host"); var drawn = Blows(name); int matched = 0; double worstPlace = 0, worstBody = 0, lowest = 99;
+                foreach (var blow in drawn)
+                {
+                    var truth = made.Where(x => Math.Abs(x[0] - blow[0]) < 1.0).OrderBy(x => Math.Abs(x[0] - blow[0])).FirstOrDefault(); if (truth == null) continue;
+                    matched++; worstPlace = Math.Max(worstPlace, Math.Sqrt((truth[1] - blow[1]) * (truth[1] - blow[1]) + (truth[2] - blow[2]) * (truth[2] - blow[2]))); worstBody = Math.Max(worstBody, blow[3]); lowest = Math.Min(lowest, blow[4]);
+                }
+                log.Append(name + " " + what + " host/here/matched=" + made.Length + "/" + drawn.Length + "/" + matched + " worst place off=" + worstPlace.ToString("0.000") + "m body from the blow=" + worstBody.ToString("0.00") + "m lowest jump=" + lowest.ToString("0.00") + "m; ");
+                if (matched < 1) throw new Exception("this machine drew none of the host's " + what + " " + log);
+                if (worstPlace > .05) throw new Exception("one of the " + what + " fell somewhere else here " + log);
+                if (worstBody > .6 || lowest < .6) throw new Exception("the body did not jump to one of the " + what + " here " + log);
+            }
+            if (blessed && character.EndsWith("starforger")) Compare(".blows", "last hammers");
+            if (blessed && character.EndsWith("starchanter")) { Compare(".blows", "jumps"); Compare(".forks", "ringing forks"); }
+            if (hostTold < 1 && !dash && !needContact) throw new Exception("the monster never hurt the player in " + seconds + " s " + log);
             if (hostApplied < 1) throw new Exception("the host took no melee claim " + log);
             if (needContact && contactClaims < 1) throw new Exception("no player claimed a lunge (contact door) in " + seconds + " s " + log);
             if (hostApplied + hostRejected > clientSent) throw new Exception("the host judged more melee claims than the clients sent " + log);

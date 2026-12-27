@@ -42,9 +42,9 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
     private PNStarkeeperPresentation presentation;private PNVisualBody ownerBody;private PNStarkeeperWeaponGlow energyAura;
     private Material energyMaterial,groundMaterial,flashMaterial;private Mesh particles;
     private Camera preview;private Vector3 anchor,direction,throwOrigin,plantPosition,recallOrigin;private Quaternion throwRotation,plantRotation,recallRotation;
-    private float age,windup,throwSeconds,anchorDiameter,finishAge=-1;private bool flying,reached,disposed,cancelFading;
+    private float age,windup,throwSeconds,anchorDiameter,finishAge=-1;private bool flying,reached,disposed,cancelFading,goldTaken;
     public bool IsFading=>cancelFading&&!disposed;public bool Reached=>reached;public float VisualAge=>age;public int TrailSampleCount=>dashHistory.Count;
-    public static PNStarkeeperPointVisual Create(Transform source,PNStarkeeperPresentation presentation,Vector3 anchor,float markRadius,float windup,Camera preview=null,Vector3? facing=null)
+    public static PNStarkeeperPointVisual Create(Transform source,PNStarkeeperPresentation presentation,Vector3 anchor,float markRadius,float windup,Camera preview=null,Vector3? facing=null,PNStarkeeperPointVisual from=null)
     {
         var root=new GameObject("Starkeeper star point");SceneManager.MoveGameObjectToScene(root,source.gameObject.scene);root.layer=source.gameObject.layer;
         var v=root.AddComponent<PNStarkeeperPointVisual>();v.source=source;v.ownerBody=source.GetComponent<PNVisualBody>();v.presentation=presentation;v.spear=source.Find("Star spear");v.anchor=anchor;v.windup=windup;v.throwSeconds=windup*.16f;v.anchorDiameter=markRadius*1.15f;v.preview=preview;
@@ -54,6 +54,12 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
             if(v.spear==null)throw new InvalidOperationException("Starkeeper spear required.");
             v.sourceRenderer=v.spear.GetComponent<MeshRenderer>();v.originalVisible=v.sourceRenderer.enabled;
             v.throwOrigin=v.spear.position;v.throwRotation=v.spear.rotation;
+            // A second star: the gold spear flies on from the first star; the first picture keeps only its trails and gives the real spear up.
+            if(from!=null && !from.disposed)
+            {
+                v.originalVisible=from.originalVisible;v.throwOrigin=from.gold.position;v.throwRotation=from.gold.rotation;v.throwSeconds=windup*.22f;
+                from.goldTaken=true;from.gold.gameObject.SetActive(false);from.sourceRenderer=null;
+            }
             var down=(Vector3.down+v.direction*.20f).normalized;v.plantRotation=Quaternion.FromToRotation(Vector3.up,down);
             v.plantPosition=anchor+Vector3.up*.015f-v.plantRotation*(Vector3.up*.28f*v.spear.lossyScale.y);
             v.Build();v.sourceRenderer.enabled=false;v.SetTime(0,false);
@@ -186,7 +192,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
         {
             float p=Mathf.SmoothStep(0,1,recall);gold.SetPositionAndRotation(Vector3.Lerp(recallOrigin,spear.position,p)+Vector3.up*(Mathf.Sin(p*Mathf.PI)*.16f),Quaternion.Slerp(recallRotation,spear.rotation,p));
         }
-        gold.localScale=spear.lossyScale;gold.gameObject.SetActive(after<0 || recall<1);
+        gold.localScale=spear.lossyScale;gold.gameObject.SetActive(!goldTaken && (after<0 || recall<1));
         if(sourceRenderer!=null)sourceRenderer.enabled=originalVisible && after>=0 && recall>=1;
         goldHistory.Add(age,gold.TransformPoint(new Vector3(0,.28f,0)));
         float dissolve=after<0?1:1-Mathf.Clamp01(after/.16f);
@@ -199,7 +205,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
         groundMaterial.SetFloat("_Opacity",age<throwSeconds?0:after<0?.12f+land*.25f+ready*.15f:(1-recall)*.12f);
         flash.SetPositionAndRotation(after<0?anchor+Vector3.up*.055f:tip,camera.transform.rotation);flash.localScale=Vector3.one*(after<0?.19f:.12f);
         flashMaterial.SetFloat("_Opacity",after<0?land*.45f+ready*.16f:reached?Mathf.Exp(-after*24)*.25f:0);
-        float goldTrail=(age<throwSeconds+.09f || after>=0 && recall<1)?1:0;
+        float goldTrail=!goldTaken && (age<throwSeconds+.09f || after>=0 && recall<1)?1:0;
         float dashTrail=flying?1:after>=0?1-Mathf.Clamp01(after/.14f):0;
         UpdateTrail(0,goldHistory,.09f,.65f,.024f,goldTrail,camera);UpdateTrail(1,dashHistory,.08f,.65f,.035f,dashTrail,camera);UpdateTrail(2,dashHistory,.10f,.65f,.065f,dashTrail*.22f,camera);
         UpdateBodyTrail(camera,dashTrail);

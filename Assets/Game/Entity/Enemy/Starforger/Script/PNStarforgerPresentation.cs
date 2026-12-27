@@ -10,24 +10,30 @@ using UnityEngine.Rendering;
 [DefaultExecutionOrder(200)]
 public sealed class PNStarforgerPresentation : MonoBehaviour
 {
-    private enum Pose { None, Slam, Star }
+    private enum Pose { None, Slam, Star, Strike }
     [SerializeField, Min(.1f)] private float hoverPeriod = 3f;
     private PNVisualBody body; private PNVisualActor owner;
     private PNStarforgerFlightVisual flight;private PNStarforgerForgeVisual forge;
     private Transform hammer; private Mesh mesh; private Material material;
     private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
     private Pose pose; private float phase, age, crouch, air, recovery, swing, release, pulse,landPoseAt;
+    // Sidus: the hammers after the landing (seconds after it), and the struck stars (where each one is hit and which way it goes; zero until the view knows).
+    private float[] beats = Array.Empty<float>(); private float stepSeconds, forging, every; private Vector3[] strikeAt = Array.Empty<Vector3>(), strikeWay = Array.Empty<Vector3>(); private float[] aimedAt = Array.Empty<float>();
+    private PNStarforgerSwingFx swingFx; private readonly Vector3[] swingHeads = new Vector3[10], wheelHeads = new Vector3[14]; private Color hot = Color.white; private float heat;
     // The hammer head's centre in world space (the slam's impact point on the hammer).
     private static Vector3 ForgeLocal(float side)=>new Vector3(side*.36f,.11f,-.05f);
     public Vector3 ForgePosition => body!=null&&body.Actor!=null?body.Actor.transform.TransformPoint(ForgeLocal(body.Actor.FacingLeft?-1:1)):HeadPosition;
     public Vector3 ForgeStrikePoint => hammer!=null?hammer.TransformPoint(new Vector3((body!=null&&body.Actor!=null&&body.Actor.FacingLeft?-1:1)*PNStarforgerHammerGeometry.StrikeFaceX,PNStarforgerHammerGeometry.HeadY,0)):ForgePosition;
     public Vector3 HeadPosition => hammer != null ? hammer.TransformPoint(new Vector3(0, PNStarforgerHammerGeometry.HeadY, 0)) : transform.position + Vector3.up * .3f;
 
-    public void BeginSlam(float crouchSeconds, float airSeconds, float recoverySeconds) { forge?.Clear();flight?.Clear(); pose = Pose.Slam; age = 0; swing = 0; crouch = crouchSeconds; air = airSeconds; recovery = recoverySeconds; if (isActiveAndEnabled) Tick(0); }
+    public void BeginSlam(float crouchSeconds, float airSeconds, float recoverySeconds, float[] hammers = null, float lastStep = 0f) { beats = hammers ?? Array.Empty<float>(); stepSeconds = lastStep; forge?.Clear();flight?.Clear(); pose = Pose.Slam; age = 0; swing = 0; crouch = crouchSeconds; air = airSeconds; recovery = recoverySeconds; if (isActiveAndEnabled) Tick(0); }
     public void BeginStar(float castSeconds,float recoverySeconds) { flight?.Clear();forge?.Clear();pose = Pose.Star; age = 0; crouch = castSeconds; recovery=recoverySeconds; pulse = 0; if (isActiveAndEnabled) Tick(0); }
+    public void BeginStrike(float forgeSeconds, int stars, float interval, float recoverySeconds)
+    { flight?.Clear();forge?.Clear();pose = Pose.Strike; age = 0; forging = forgeSeconds; every = interval; recovery = recoverySeconds; strikeAt = new Vector3[stars]; strikeWay = new Vector3[stars]; aimedAt = new float[stars]; if (isActiveAndEnabled) Tick(0); }
+    public void SetStrike(int star, Vector3 point, Vector3 way) { if (pose == Pose.Strike && star >= 0 && star < strikeAt.Length) { if (strikeWay[star] == Vector3.zero) aimedAt[star] = age; strikeAt[star] = point; strikeWay[star] = way; } }
     public void SetAge(float seconds) { if (pose != Pose.None) age = seconds; }
     public void Slam() { if (pose == Pose.Slam) {swing = .0001f;landPoseAt=age;} }
-    public void EndPose() { forge?.Clear();flight?.Clear(); if (pose != Pose.None) release = 1f; pose = Pose.None; swing = 0; if (isActiveAndEnabled) Tick(0); }
+    public void EndPose() { forge?.Clear();flight?.Clear();swingFx?.Clear(); if (pose != Pose.None) release = 1f; pose = Pose.None; swing = 0; if (isActiveAndEnabled) Tick(0); }
 
     private void Awake() { body = GetComponent<PNVisualBody>(); }
     private void LateUpdate()
@@ -35,7 +41,7 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
         if (body == null) body = GetComponent<PNVisualBody>();
         if (body != null && body.Actor != null) Tick(body.Actor.ClockDelta());
     }
-    private void OnDisable() { forge?.Clear();flight?.Clear(); owner = null; phase = 0f; pose = Pose.None; release = 0f; swing = 0f; if (hammer != null) hammer.gameObject.SetActive(false); }
+    private void OnDisable() { forge?.Clear();flight?.Clear();swingFx?.Clear(); owner = null; phase = 0f; pose = Pose.None; release = 0f; swing = 0f; if (hammer != null) hammer.gameObject.SetActive(false); }
     private void OnDestroy() { DisposeOwned(); }
 
     private void Ensure()
@@ -94,20 +100,165 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
             if(forge==null)forge=new PNStarforgerForgeVisual(transform);forge.Advance(actor,age,crouch,ForgeLocal(side));
         }
         else if (release > 0f) { /* drifting back to rest: the rest pose above is already the target, the blend is the position lerp below */ }
-        if(pose==Pose.Slam && age>=crouch && (swing<=0 || age-landPoseAt<.20f))
+        // The wake of the jump, and of the step before the last hammer.
+        float stepEnd=stepSeconds>0&&beats.Length>0?landPoseAt+beats[beats.Length-1]:0;bool steps=pose==Pose.Slam&&swing>0&&stepEnd>0&&age>=stepEnd-stepSeconds&&age<stepEnd+.20f;
+        if(steps || pose==Pose.Slam && age>=crouch && (swing<=0 || age-landPoseAt<.20f))
         {
             if(flight==null)flight=new PNStarforgerFlightVisual(transform);
-            flight.Advance(actor,age,swing>0?landPoseAt:-1);
+            flight.Advance(actor,age,steps?age>=stepEnd?stepEnd:-1:swing>0?landPoseAt:-1);
         }
         else flight?.Clear();
-        hammer.position = position; hammer.rotation = actor.transform.rotation * Quaternion.Euler(0, 0, angle); hammer.localScale = actor.transform.localScale;   // as big as the body (body_scale)
+        var held = new HammerPose(position, actor.transform.rotation * Quaternion.Euler(0, 0, angle)); heat = 0f;
+        if (pose == Pose.Strike || pose == Pose.Slam && swing > 0f && beats.Length > 0) SidusPose(actor, side, ref held);
+        else swingFx?.Clear();
+        material.SetColor("_HotGlow", hot * (heat * .30f));
+        hammer.position = held.Grip; hammer.rotation = held.Turn; hammer.localScale = actor.transform.localScale;   // as big as the body (body_scale)
+    }
+
+    // ---- The two Sidus skills. Each pose is a function of the age alone, so the streak behind a swing asks for the moments before. Directions are written for a body that faces right: 0 = forward, 90 = up. ----
+    private readonly struct HammerPose
+    {
+        public readonly Vector3 Grip; public readonly Quaternion Turn;
+        public HammerPose(Vector3 grip, Quaternion turn) { Grip = grip; Turn = turn; }
+        public Vector3 Head(float size) => Grip + Turn * new Vector3(0, PNStarforgerHammerGeometry.HeadY * size, 0);
+        public static HammerPose At(Vector3 head, Quaternion turn, float size) => new HammerPose(head - turn * new Vector3(0, PNStarforgerHammerGeometry.HeadY * size, 0), turn);
+        public static HammerPose Lerp(HammerPose a, HammerPose b, float t, float size) => At(Vector3.Lerp(a.Head(size), b.Head(size), t), Quaternion.Slerp(a.Turn, b.Turn, t), size);
+    }
+    private static float Smooth(float from, float to, float at) => Mathf.SmoothStep(0, 1, Mathf.InverseLerp(from, to, at));
+    private static Vector2 Curve(Vector2 a, Vector2 b, Vector2 c, float s) => (1 - s) * (1 - s) * a + 2 * s * (1 - s) * b + s * s * c;
+    private static Quaternion Handle(PNVisualActor actor, float side, float degrees) => actor.transform.rotation * Quaternion.Euler(0, 0, side * (degrees - 90f));
+    private static HammerPose Grip(PNVisualActor actor, float side, float x, float y, float degrees) => new HammerPose(actor.transform.TransformPoint(new Vector3(side * x, y, -.045f)), Handle(actor, side, degrees));
+
+    private void SidusPose(PNVisualActor actor, float side, ref HammerPose held)
+    {
+        float lastBlow = beats.Length > 0 && stepSeconds > 0f ? beats[beats.Length - 1] : -1f; bool wheel = pose == Pose.Slam && lastBlow > 0f && age - landPoseAt >= lastBlow - stepSeconds - WheelEarly && age - landPoseAt < lastBlow + .25f;
+        float Back = wheel ? .017f : .011f; var heads = wheel ? wheelHeads : swingHeads; var rest = held; float size = actor.transform.localScale.x, since = age - landPoseAt; bool strike = pose == Pose.Strike;
+        HammerPose At(float back) => strike ? StrikePose(actor, side, rest, Mathf.Max(0f, age - back)) : BlowPose(actor, side, rest, Mathf.Max(0f, since - back));
+        held = At(0f); for (int i = 0; i < heads.Length; i++) heads[i] = i == 0 ? held.Head(size) : At(i * Back).Head(size);
+        if (strike) { ForgeTaps(actor, side); StrikeHeat(); } else BlowHeat(since);
+        swingFx ??= new PNStarforgerSwingFx(transform); swingFx.Draw(PNViewCamera.Current, heads, size, age, hot, heat, wheel ? 1.45f : 1f);
+    }
+    // The colour of the head: `rising` toward the next blow, dying after the last one.
+    private void Heat(Color before, float dying, Color next, float rising) { bool up = rising > dying; hot = up ? next : before; heat = Mathf.Clamp01(up ? rising : dying); }
+
+    private const float WheelEarly = .05f;                                    // the wheel begins this long before the feet leave the floor
+    // After the landing: each hammer is lifted over the shoulder and comes down on its beat; the last one turns a full circle overhead first and falls from higher. With a step before it the circle is made
+    // during the jump up, and the blow falls with the body.
+    private HammerPose BlowPose(PNVisualActor actor, float side, HammerPose rest, float since)
+    {
+        int next = 0; while (next < beats.Length && since >= beats[next]) next++;
+        var down = Grip(actor, side, .10f, .15f, -2f); float size = actor.transform.localScale.x;
+        if (next == beats.Length) return HammerPose.Lerp(down, rest, Smooth(.20f, Mathf.Max(.21f, recovery), since - beats[next - 1]), size);
+        float from = next > 0 ? beats[next - 1] : 0f, wait = beats[next] - from, u = since - from, raise = Smooth(.07f, wait - .16f, u), fall = Mathf.InverseLerp(wait - .11f, wait - .004f, u); fall *= fall; bool last = next == beats.Length - 1;
+        if (last && stepSeconds > 0f)
+        {
+            float begin = wait - stepSeconds - WheelEarly, lift = Smooth(.09f, begin - .02f, u); if (u < begin) return Grip(actor, side, Mathf.Lerp(.10f, -.07f, lift), Mathf.Lerp(.15f, .40f, lift), Mathf.Lerp(-2f, 140f, lift));
+            float s = Mathf.InverseLerp(begin, wait - .004f, u), spin = Smooth(0f, .60f, s), over = Smooth(0f, .30f, s), high = Smooth(.40f, .66f, s), dive = Mathf.InverseLerp(.76f, 1f, s); dive *= dive;
+            float turn = Mathf.Lerp(Mathf.Lerp(140f, -212f, spin) - 16f * Smooth(.60f, .78f, s) * (1f - dive), -362f, dive);
+            // one full circle while the body rises (the hand goes round too, so the head draws a wide wheel beside the body), a moment high behind the shoulder at the top, then all of it comes down with the body
+            var wheel = new Vector2(.05f, .40f) + .15f * new Vector2(Mathf.Cos(turn * Mathf.Deg2Rad), Mathf.Sin(turn * Mathf.Deg2Rad)); var grip = Vector2.Lerp(Vector2.Lerp(Vector2.Lerp(new Vector2(-.07f, .40f), wheel, over), new Vector2(-.02f, .56f), high), new Vector2(.10f, .15f), dive);
+            return Grip(actor, side, grip.x, grip.y, turn);
+        }
+        float x = last ? .02f : -.05f, y = last ? .60f : .40f, degrees = Mathf.Lerp(-2f, last ? 488f : 132f, raise); if (fall > 0f) degrees = Mathf.Lerp(last ? 128f : 132f, -2f, fall);
+        return Grip(actor, side, Mathf.Lerp(Mathf.Lerp(.10f, x, raise), .10f, fall), Mathf.Lerp(Mathf.Lerp(.15f, y, raise), .15f, fall), degrees);
+    }
+    private void BlowHeat(float since)
+    {
+        int next = 0; while (next < beats.Length && since >= beats[next]) next++; float from = next > 0 ? beats[next - 1] : 0f;
+        Color Of(int i) => i < 0 ? PNStarforgerBlowFx.Violet : i == beats.Length - 1 ? PNStarforgerBlowFx.White : PNStarforgerBlowFx.Gold;
+        Heat(Of(next - 1), Mathf.Exp(-(since - from) * 5f), next < beats.Length ? Of(next) : Color.white, next < beats.Length ? .9f * Smooth(from + .08f, beats[next] - .12f, since) : 0f);
+    }
+
+    // Struck stars: the anvil is tapped from one side, from the other, then after a turn overhead; the stars are hit by a flat swing around the body, a swing from below and one from above after a full wheel.
+    private int SwingOf(int star) => star == strikeAt.Length - 1 && star > 0 ? 2 : star % 2;
+    private void ForgeTaps(PNVisualActor actor, float side)
+    {
+        const float Flash = .14f; int stars = strikeAt.Length; float beat = forging / stars; forge ??= new PNStarforgerForgeVisual(transform);
+        if (age >= forging) { if (age - forging < .2f) forge.Advance(actor, beat + age - forging, beat, ForgeLocal(side)); else forge.Clear(); return; }
+        int tap = Mathf.Min(stars - 1, (int)(age / beat)); float local = age - tap * beat;
+        // the burst of the tap before, then the next blank grows
+        if (tap > 0 && local < Flash) forge.Advance(actor, beat + local, beat, ForgeLocal(side));
+        else { float lost = tap > 0 ? Flash : 0f; forge.Advance(actor, (local - lost) * beat / (beat - lost), beat, ForgeLocal(side)); }
+    }
+    private void StrikeHeat()
+    {
+        int stars = strikeAt.Length; float beat = forging / stars;
+        if (age < forging) { int tap = (int)(age / beat); Heat(PNStarforgerBlowFx.Gold, tap > 0 ? .5f * Mathf.Exp(-(age - tap * beat) * 9f) : 0f, PNStarforgerBlowFx.Gold, 0f); return; }
+        int star = Mathf.Min(stars, (int)((age - forging) / every)); float u = age - forging - star * every; Color Of(int i) => i == stars - 1 ? PNStarforgerBlowFx.White : PNStarforgerBlowFx.Gold;
+        Heat(Of(star - 1), (star > 0 ? 1f : .5f) * Mathf.Exp(-u * 6f), star < stars ? Of(star) : Color.white, star < stars ? .85f * Smooth(.12f, every - .12f, u) : 0f);
+    }
+    private HammerPose TapPose(PNVisualActor actor, float side, int tap, float lift, float degrees)
+    {
+        bool far = tap % 2 == 1; return Grip(actor, side, ForgeLocal(1).x + (far ? 1f : -1f) * PNStarforgerHammerGeometry.HeadY, ForgeLocal(1).y + PNStarforgerHammerGeometry.StrikeFaceX + lift, degrees);
+    }
+    private static float TapEnd(int tap) => tap % 2 == 1 ? 180f : 0f;
+    private HammerPose StrikePose(PNVisualActor actor, float side, HammerPose rest, float at)
+    {
+        int stars = strikeAt.Length; float beat = forging / stars, size = actor.transform.localScale.x;
+        if (at < forging)
+        {
+            int tap = Mathf.Min(stars - 1, (int)(at / beat)); float q = (at - tap * beat) / beat, raise = Smooth(tap > 0 ? .16f : 0f, .62f, q), blow = Mathf.InverseLerp(.68f, 1f, q); blow *= blow;
+            bool turn = tap == stars - 1 && tap > 0; float top = tap % 2 == 1 ? 62f : 118f, lift = (turn ? .26f : .12f) * raise * (1f - blow), start = tap > 0 ? TapEnd(tap - 1) : 78f;
+            var before = tap > 0 ? TapPose(actor, side, tap - 1, lift, 0f).Grip : rest.Grip; var over = TapPose(actor, side, tap, lift, 0f).Grip;
+            return new HammerPose(Vector3.Lerp(before, over, raise), Handle(actor, side, blow > 0f ? Mathf.Lerp(top, TapEnd(tap), blow) : Mathf.Lerp(start, top + (turn ? 360f : 0f), raise)));
+        }
+        int star = Mathf.Min(stars, (int)((at - forging) / every)); float u = at - forging - star * every;
+        var from = star > 0 ? Through(actor, side, star - 1, u, at) : TapPose(actor, side, stars - 1, 0f, TapEnd(stars - 1));
+        if (star == stars) return HammerPose.Lerp(from, rest, Smooth(.17f, Mathf.Max(.18f, recovery * .9f), u), size);
+        float hit = Mathf.InverseLerp(every - .13f, every, u); if (hit > 0f) return Swing(actor, side, star, Mathf.Pow(hit, 1.6f), at);
+        float wind = Smooth(star > 0 ? .13f : .03f, every - .14f, u); if (wind <= 0f) return from;
+        if (SwingOf(star) == 2 && SwingOf(star - 1) == 1)
+        {
+            // the wheel: from in front of the face down, under, behind and up again, the head outward all the way
+            float a = Mathf.Lerp(36f, -202f, wind) * Mathf.Deg2Rad, r = Mathf.Lerp(.28f, .37f, wind);
+            return Place(actor, side, star, new Vector2(-.10f + Mathf.Cos(a) * r, .15f + Mathf.Sin(a) * r * .85f), 0f, 0f, at, Mathf.Lerp(30f, -200f, wind));
+        }
+        var back = Swing(actor, side, star, 0f, at); var eased = HammerPose.Lerp(from, back, wind, size); return new HammerPose(eased.Grip + actor.transform.up * (Mathf.Sin(wind * Mathf.PI) * (star > 0 ? .20f : .10f) * size), eased.Turn);
+    }
+    // A swing at a star, `s` = how much of it is done (1 = the face is on the star, square to the way it will fly).
+    private HammerPose Swing(PNVisualActor actor, float side, int star, float s, float at)
+    {
+        switch (SwingOf(star))
+        {
+            case 0: return Flat(actor, side, star, 150f * (1f - s), s, at);
+            case 1: return Place(actor, side, star, Curve(new Vector2(-.42f, .12f), new Vector2(-.28f, -.22f), Vector2.zero, s), 0f, s, at, Mathf.Lerp(185f, 270f, s), true);
+            default: return Place(actor, side, star, Curve(new Vector2(-.44f, .28f), new Vector2(-.24f, .24f), Vector2.zero, s), 0f, s, at, Mathf.Lerp(160f, 90f, s), true);
+        }
+    }
+    // The hammer stops for a moment on the star, then goes on through.
+    private HammerPose Through(PNVisualActor actor, float side, int star, float seconds, float at)
+    {
+        float q = 1f - Mathf.Exp(-Mathf.Max(0f, seconds - .05f) * 17f);
+        switch (SwingOf(star))
+        {
+            case 0: return Flat(actor, side, star, -85f * q, 1f, at);
+            case 1: return Place(actor, side, star, Curve(Vector2.zero, new Vector2(.12f, .06f), new Vector2(.12f, .30f), q), 0f, 1f - q, at, Mathf.Lerp(270f, 390f, q), true);
+            default: return Place(actor, side, star, Curve(Vector2.zero, new Vector2(.14f, .02f), new Vector2(.16f, -.12f), q), 0f, 1f - q, at, Mathf.Lerp(90f, 2f, q), true);
+        }
+    }
+    // Around the body at one height: behind it, past the back and across the front, the head leaning outward.
+    private HammerPose Flat(PNVisualActor actor, float side, int star, float around, float s, float at)
+    {
+        float a = around * Mathf.Deg2Rad; var pose = Place(actor, side, star, new Vector2(-Mathf.Sin(a) * (around > 0f ? .46f : .26f), .05f * Mathf.Abs(Mathf.Sin(a))), .17f * (1f - Mathf.Cos(a)), s, at, 90f, true); float size = actor.transform.localScale.x;
+        return HammerPose.At(pose.Head(size), pose.Turn * Quaternion.Euler(0, side * around, 0) * Quaternion.Euler(-40f, 0, 0), size);
+    }
+    // A place around the point where the face meets star `star`, in the frame of the blow: `offset` along its way and across it, `depth` away from the viewer. The frame turns to the star's own way as the blow arrives
+    // (`s` = 1), so a wind-up looks the same whichever way the star will go. `degrees`: the handle; `follow`: counted from the way instead of from the body.
+    private HammerPose Place(PNVisualActor actor, float side, int star, Vector2 offset, float depth, float s, float at, float degrees, bool follow = false)
+    {
+        float size = actor.transform.localScale.x, known = strikeWay[star] != Vector3.zero ? Mathf.Clamp01((at - aimedAt[star]) / .10f) : 0f, way = 0f; var turn = actor.transform.rotation; var target = actor.transform.TransformPoint(new Vector3(side * .33f, .21f, 0f));
+        if (known > 0f) { var flat = Quaternion.Inverse(turn) * strikeWay[star]; way = Mathf.LerpAngle(0f, Mathf.Atan2(flat.y, flat.x * side) * Mathf.Rad2Deg, known); target = Vector3.Lerp(target, strikeAt[star], known); }
+        float frame = way * Mathf.Lerp(.35f, 1f, Mathf.SmoothStep(0, 1, s)), c = Mathf.Cos(way * Mathf.Deg2Rad), n = Mathf.Sin(way * Mathf.Deg2Rad), fc = Mathf.Cos(frame * Mathf.Deg2Rad), fn = Mathf.Sin(frame * Mathf.Deg2Rad), gap = .10f + PNStarforgerHammerGeometry.StrikeFaceX;
+        var local = new Vector3(side * (-c * gap + offset.x * fc - offset.y * fn), -n * gap + offset.x * fn + offset.y * fc, depth - .03f); var head = target + turn * local * size;
+        var inBody = actor.transform.InverseTransformPoint(head); if (inBody.y < .10f) { inBody.y = .10f; head = actor.transform.TransformPoint(inBody); }        // never through the floor
+        return HammerPose.At(head, Handle(actor, side, degrees + (follow ? frame : 0f)), size);
     }
 
     public void RenderFlight(Camera camera){flight?.Render(camera);forge?.Render(camera);}
     public void Dispose(){DisposeOwned();}
     private void DisposeOwned()
     {
-        forge?.Dispose();forge=null;flight?.Dispose();flight=null;
+        forge?.Dispose();forge=null;flight?.Dispose();flight=null;swingFx?.Dispose();swingFx=null;
         foreach (var o in owned) if (o != null) { if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
         owned.Clear(); mesh = null; material = null;
         if (hammer != null) { if (Application.isPlaying) Destroy(hammer.gameObject); else DestroyImmediate(hammer.gameObject); }
@@ -119,36 +270,44 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
 public sealed class PNStarforgerTelegraph : IDisposable
 {
     private readonly GameObject root;private readonly PNStarreaperEnergyMesh fx;
-    private readonly Vector3 centre;private readonly float radius,total;
-    private bool disposed,impacted;private float age,impactAt;private IPNCameraHandle impactShake;
+    private readonly Vector3 centre;private readonly float radius,total;private readonly PNStarforgerBlow blow;
+    private bool disposed,impacted;private float age,impactAt,kickAt=-1;private Vector3 kickFrom,kickWay;private IPNCameraHandle impactShake;
     public static readonly PNShakeSpec LandingShake=new PNShakeSpec(.065f,28,.18f,.15f,0,PNShakeShape.Recoil,.35f,1,0,6,PNShakeFalloff.Quadratic);
-    public static PNStarforgerTelegraph Create(UnityEngine.SceneManagement.Scene scene,Vector3 centre,float radius,float seconds)=>new PNStarforgerTelegraph(scene,centre,radius,seconds);
-    private PNStarforgerTelegraph(UnityEngine.SceneManagement.Scene scene,Vector3 at,float r,float seconds)
+    // the last hammer of a Sidus slam
+    public static readonly PNShakeSpec ShatterShake=new PNShakeSpec(.10f,26,.26f,.2f,0,PNShakeShape.Recoil,.35f,1,0,6,PNShakeFalloff.Quadratic);
+    public static PNStarforgerTelegraph Create(UnityEngine.SceneManagement.Scene scene,Vector3 centre,float radius,float seconds,PNStarforgerBlow blow=PNStarforgerBlow.Landing)=>new PNStarforgerTelegraph(scene,centre,radius,seconds,blow);
+    private PNStarforgerTelegraph(UnityEngine.SceneManagement.Scene scene,Vector3 at,float r,float seconds,PNStarforgerBlow kind)
     {
-        centre=at;radius=r;total=Mathf.Max(.01f,seconds);root=new GameObject("Starforger slam warning");root.transform.position=at;UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root,scene);
+        blow=kind;centre=at;radius=r;total=Mathf.Max(.01f,seconds);root=new GameObject("Starforger slam warning");root.transform.position=at;UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root,scene);
         fx=new PNStarreaperEnergyMesh(root.transform,"Starforger slam");PNViewCamera.Updated+=OnView;SetTime(0);
     }
     private void OnView(){Render(PNViewCamera.Current);}
     public void SetTime(float seconds){if(disposed)return;age=seconds;OnView();}
     public float Age=>age;
     public float Radius=>radius;
+    public bool Impacted=>impacted;
+    public Vector3 Centre=>centre;
     public void SetVisible(bool visible){if(!disposed&&root!=null)root.SetActive(visible);}
+    // The body pushes off from `from` at `at` seconds of this ring and comes here.
+    public void Kick(Vector3 from,float at){kickFrom=from;kickWay=centre-from;kickWay.y=0;if(kickWay.sqrMagnitude<.0025f)return;kickWay.Normalize();kickAt=at;}
     public void Impact()
     {
         if(disposed||impacted)return;impacted=true;impactAt=age;
-        if(Application.isPlaying)impactShake=PNCameraServices.Current.RequestShake(root,"starforger.slam",LandingShake);
+        if(Application.isPlaying)impactShake=PNCameraServices.Current.RequestShake(root,"starforger.slam",blow==PNStarforgerBlow.Shatter?ShatterShake:LandingShake);
         OnView();
     }
     public void Render(Camera camera)
     {
         if(disposed||camera==null)return;fx.Begin(age);
         var ground=centre+Vector3.up*.025f;var right=camera.transform.right;var up=camera.transform.up;var front=-camera.transform.forward*.004f;
+        if(kickAt>=0)PNStarforgerBlowFx.Kick(fx,camera,kickFrom,kickWay,age-kickAt);
         if(!impacted)
         {
             float p=Mathf.Clamp01(age/total);
             fx.Quad(true,ground,Vector3.right,Vector3.forward,radius*2/.82f,radius*2/.82f,new Color(1.15f,.68f,.18f,.48f+p*.25f),16);
             fx.Quad(true,ground+Vector3.up*.003f,Vector3.right,Vector3.forward,radius*1.7f*p,radius*1.7f*p,new Color(.75f,.35f,.08f,.12f+p*.12f),17);
         }
+        else if(blow!=PNStarforgerBlow.Landing)PNStarforgerBlowFx.Floor(fx,camera,centre,radius,Mathf.Max(0,age-impactAt),blow==PNStarforgerBlow.Shatter);
         else
         {
             float t=Mathf.Max(0,age-impactAt),q=t/.65f,fade=1-Mathf.SmoothStep(0,1,q);
