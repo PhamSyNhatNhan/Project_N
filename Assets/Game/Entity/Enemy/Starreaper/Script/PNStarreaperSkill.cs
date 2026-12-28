@@ -6,6 +6,7 @@ using EveEngine;
 
 // Starreaper's enemy-skill owner. Phase policy (HP thresholds, behavior switches) belongs here, as PNSentinelSkill does; the shared owner knows none.
 // It also keeps the small per-entity state of the afterimage: which side the next shadow's second arrow leans to (it alternates between uses). The shadow itself is a summon (group `starreaper_shadow`, limit 1).
+// And the places of the ring's shadows, for the same reason.
 [DisallowMultipleComponent]
 public class PNStarreaperSkill : PNEnemySkill
 {
@@ -30,5 +31,8 @@ public class PNStarreaperSkill : PNEnemySkill
     // The side the next shadow's second arrow leans to; each shadow takes one when it starts, and the side alternates between shadows (the afterimage's registered 'sideAngle' is its size).
     public int NextShadowSide { get; private set; } = 1;
     public int TakeShadowSide() { int side = NextShadowSide; NextShadowSide = PNStarreaperPlanner.NextSide(side); return side; }
+    // The places and turns of the shadows of its last ring (PNStarreaperRingAction); each shadow takes its own when it starts.
+    public PNStarreaperRing Ring { get; private set; }
+    internal void BeginRing(PNStarreaperRing value) => Ring = value;
 }
 #endif

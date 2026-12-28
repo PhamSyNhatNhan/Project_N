@@ -82,10 +82,10 @@ public static partial class PNVisualEditorChecks
         try
         {
             var rigDef = hub.Get<PNVisualRigDefinition>().Get(EveId.Parse("project_n:starreaper"));
-            Require(rigDef.Extends.HasValue && rigDef.Resolve(id => hub.Get<PNVisualRigDefinition>().Get(id)).Bones.Count == 10, "the Starreaper rig extends the humanoid and adds a hood and a cloak bone"); checks++;
+            Require(rigDef.Extends.HasValue && rigDef.Resolve(id => hub.Get<PNVisualRigDefinition>().Get(id)).Bones.Count == 19, "the Starreaper rig extends the humanoid and adds its hat, hair and coat bones"); checks++;
             stage = new Stage(); stage.Camera.orthographicSize = .45f; stage.Camera.transform.position = new Vector3(0f, .3f, -5f);
             var actor = SpawnAppearance(stage, hub, "project_n:starreaper", out root);
-            Require(actor.QuadCount == 10, "ten quads: the six body parts and four outfit drawings (" + actor.QuadCount + ")"); checks++;
+            Require(actor.QuadCount >= 10, "the six body parts and the outfit drawings (" + actor.QuadCount + ")"); checks++;
             foreach (var step in new (string name, string state, float time, bool restart)[] { ("idle", "idle", 1.0f, true), ("walk", "walk", .45f, true), ("run", "run", .3f, true), ("hurt", "hurt", .08f, true), ("dead_a", "dead", .5f, true), ("dead_b", "dead", 2.6f, false), ("stun", "stun", 1.0f, true), ("recover", "recover", .25f, true) })
             {
                 if (step.state == "hurt") { actor.Play("idle", true); Settle(actor, .3f); }

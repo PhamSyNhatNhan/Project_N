@@ -34,6 +34,11 @@ public abstract class PNTimedBlast : PNBlastInstance
     protected virtual void OnPhase(float time, float delay) { }
     protected virtual void OnDetonated() { }
     protected virtual void OnEnded() { }
+    // How far from `Center` the shape reaches on the floor: a player's own machine may claim its hit from no farther away.
+    protected virtual float Reach => Radius;
+    // A blast that is ended before it struck shows nothing more, unless it asks for a moment to take its picture down (`OnFall`, seconds since the end). It never strikes.
+    protected virtual float FallSeconds => 0f;
+    protected virtual void OnFall(float seconds) { }
 
     protected sealed override void OnStart(PNBlastCreateRequest context)
     {
@@ -66,14 +71,14 @@ public abstract class PNTimedBlast : PNBlastInstance
         Detonate(); Finish(PNBlastEndReason.Expired);
     }
     // A copy that is told the blast ended before its own clock reached the strike (the trip made it late) strikes now, so its player is not spared and it draws the detonation.
-    // A blast ended before it struck (its owner lost, a guess nobody took over) never strikes and has no tail.
+    // A blast ended before it struck (its owner lost, its cast cancelled, a guess nobody took over) never strikes and has no tail.
     protected sealed override void OnEnd(PNBlastEndReason reason)
     {
         if (!detonated && IsReplica && reason == PNBlastEndReason.Expired) Detonate();
         tailAge = 0;
     }
-    public sealed override float EndingDuration => detonated ? tail : 0f;
-    protected sealed override void OnEnding(float delta) { tailAge += delta; OnPhase(delay + tailAge, delay); }
+    public sealed override float EndingDuration => detonated ? tail : FallSeconds;
+    protected sealed override void OnEnding(float delta) { tailAge += delta; if (detonated) OnPhase(delay + tailAge, delay); else OnFall(tailAge); }
     public override float ProgressSeconds => detonated ? delay + tailAge : age;
     private float baseRadius, baseHeight;
     protected virtual void OnShapeChanged() { }
@@ -86,7 +91,7 @@ public abstract class PNTimedBlast : PNBlastInstance
     private void Detonate()
     {
         detonated = true;
-        Strike(new PNBlastStrike(Center, Radius, Height, Hits, capture, prepared));
+        Strike(new PNBlastStrike(Center, Reach, Height, Hits, capture, prepared));
         OnDetonated();
     }
     protected override void Cleanup() { OnEnded(); }
@@ -112,6 +117,19 @@ public class PNPolygonBlast : PNTimedBlast
     protected override void ReadShape(JObject input) { Sides = input["sides"].Value<int>(); Rotation = input["rotation"].Value<float>(); }
     protected override bool Hits(Bounds b) => PNBlastGeometry.PolygonIntersectsBox(Center.x, Center.z, Radius, Sides, Rotation, b.min.x, b.min.z, b.max.x, b.max.z);
 }
+
+// A straight band (Docs/StarSidusSkillsPlan.md 3.5): `length` metres along `rotation` (degrees, 0 = +z, clockwise from above) with its middle at the centre, `radius` to each side and round at both ends, half height `height`.
+// `blast_scale` makes it thicker and higher, never longer: a band that ends at a wall still ends there.
+public class PNStripBlast : PNTimedBlast
+{
+    protected float Length { get; private set; }
+    protected float Rotation { get; private set; }
+    protected Vector3 Along => Quaternion.AngleAxis(Rotation, Vector3.up) * Vector3.forward;
+    public static void Validate(JToken token, EveRegistryHub hub = null) => PNBlastSchema.ValidateStrip(token, hub);
+    protected override void ReadShape(JObject input) { Length = input["length"].Value<float>(); Rotation = input["rotation"].Value<float>(); }
+    protected override float Reach => Length * .5f + Radius;
+    protected override bool Hits(Bounds b) => PNBlastGeometry.StripIntersectsBox(Center.x, Center.z, Length, Radius, Rotation, b.min.x, b.min.z, b.max.x, b.max.z);
+}
 #else
 using EveEngine;
 using Newtonsoft.Json.Linq;
@@ -123,5 +141,9 @@ public class PNCylinderBlast
 public class PNPolygonBlast
 {
     public static void Validate(JToken token, EveRegistryHub hub = null) { PNBlastSchema.ValidatePolygon(token, hub); }
+}
+public class PNStripBlast
+{
+    public static void Validate(JToken token, EveRegistryHub hub = null) { PNBlastSchema.ValidateStrip(token, hub); }
 }
 #endif

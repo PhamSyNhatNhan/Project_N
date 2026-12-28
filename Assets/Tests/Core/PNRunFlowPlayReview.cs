@@ -755,8 +755,8 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         yield return LeaveByButton();
     }
 
-    // ---- the blessed Star test run (Docs/StarSidusSkillsPlan.md): one room per Star, each with a Starherald. In the rooms of the Stars that have their Sidus skills (Starkeeper, Starforger, Starchanter) they fight a very tough
-    // player on their own AI until every one was used; the other rooms are only opened and cleared (their skills come with the later steps).
+    // ---- the blessed Star test run (Docs/StarSidusSkillsPlan.md): one room per Star, each with a Starherald. In every room they fight a very tough
+    // player on their own AI until every Sidus skill was used.
     private IEnumerator SidusTrial()
     {
         var runs = Game.Runs; var kinds = new[] { "starkeeper", "starforger", "starchanter", "starweaver", "starreaper" };
@@ -790,6 +790,18 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
                     var hurt = pair.Last(x => x != null).GetComponent<PNStat>(); hurt.SetCurrent(PNContentIds.Health, hurt.GetMax(PNContentIds.Health) * .4);
                 });
             }
+            // The web snaps 4.3 to 4.9 s after it began, with its number of needles. The constellation is cast in both forms.
+            else if (floor == 3) yield return WatchBlessed(room, "starweaver", new Dictionary<string, int> { ["starweaver_web"] = 3, ["starweaver_weave_sidus"] = 2 }, new[]
+            {
+                ("starweaver_web", 1.1f, "weaver_needles"), ("starweaver_web", 2.6f, "weaver_threads"), ("starweaver_web", 4.15f, "weaver_glow"), ("starweaver_web", 4.42f, "weaver_snap_a"), ("starweaver_web", 4.72f, "weaver_snap_b"), ("starweaver_web", 5.02f, "weaver_snap_c"),
+                ("starweaver_weave_sidus", .78f, "weaver_volley")
+            }, 100f, null, "starweaver_constellation");
+            // One roll decides between the three forms of the scythe skill and one between the two reaps, so this takes longer.
+            else yield return WatchBlessed(room, "starreaper", new Dictionary<string, int> { ["starreaper_ring"] = 2, ["starreaper_moon_cut"] = 1, ["starreaper_eclipse"] = 1, ["starreaper_rush"] = 1, ["starreaper_reap"] = 1, ["starreaper_grand_reap"] = 1 }, new[]
+            {
+                ("starreaper_ring", 1.0f, "reaper_ring"), ("starreaper_ring", 1.6f, "reaper_ring_shots"), ("starreaper_moon_cut", .95f, "reaper_moon_1"), ("starreaper_moon_cut", 1.95f, "reaper_moon_3"), ("starreaper_eclipse", .9f, "reaper_disc"), ("starreaper_eclipse", 1.56f, "reaper_cut"),
+                ("starreaper_eclipse", 2.1f, "reaper_waning"), ("starreaper_rush", .6f, "reaper_gather"), ("starreaper_rush", 1.05f, "reaper_arrive"), ("starreaper_rush", 1.28f, "reaper_swing"), ("starreaper_reap", .95f, "reaper_sweep"), ("starreaper_grand_reap", .9f, "reaper_warn"), ("starreaper_grand_reap", 1.25f, "reaper_hook")
+            }, 160f);
             if (failed) yield break;
             float end = Time.realtimeSinceStartup + 40f; while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
             Check(room.Flow.Phase == PNRoomPhase.Cleared, "floor " + (floor + 1) + " is cleared"); if (failed) yield break;
@@ -801,7 +813,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(runs.Phase == PNRunPhase.Ended && runs.State.Result == PNRunResult.Victory, "the last gate ends the test run");
         yield return Seconds(.4f); yield return LeaveByButton();
     }
-    private IEnumerator WatchBlessed(PNRoomDirector room, string kind, Dictionary<string, int> need, (string Id, float After, string Name)[] pictures, float limit = 75f, System.Action<PNBehaviorSkill[], Dictionary<string, int>> each = null)
+    private IEnumerator WatchBlessed(PNRoomDirector room, string kind, Dictionary<string, int> need, (string Id, float After, string Name)[] pictures, float limit = 75f, System.Action<PNBehaviorSkill[], Dictionary<string, int>> each = null, string bothForms = null)
     {
         yield return Until("everyone has arrived", () => AllPresent(room), 15); if (failed) yield break;
         var keepers = room.Enemies.Where(x => x.GetComponent<PNStat>().CharacterDefinitionId.ToString() == "project_n:" + kind).Select(x => x.GetComponent<PNBehaviorSkill>()).ToArray(); var casts = new Dictionary<string, int>(); var last = new Dictionary<PNSkill, long>(); var wrong = new List<string>(); var shots = new HashSet<string>(); var due = new List<(float At, string Id, PNSkill Who)>(); var was = new Dictionary<PNSkill, bool>();
@@ -826,7 +838,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
                     last[keeper] = keeper.CastCount; var id = keeper.CurrentInvocation.SkillId.ToString().Replace("project_n:", ""); casts[id] = (casts.TryGetValue(id, out var n) ? n : 0) + 1;
                     // The blessing may come or go in the very frame of the cast, after the monster chose: only a caster that was the other kind a frame ago and still is counts as wrong.
                     bool before = was.TryGetValue(keeper, out var w) && w; bool form = need.ContainsKey(id); if (form && firstSidus < 0f) firstSidus = Time.realtimeSinceStartup;
-                    if (before == sidus && form != sidus) wrong.Add(id + (sidus ? " while Sidus" : " without Sidus"));
+                    if (before == sidus && form != sidus && id != bothForms) wrong.Add(id + (sidus ? " while Sidus" : " without Sidus"));
                     foreach (var picture in pictures) if (picture.Id == id && shots.Add(picture.Name)) due.Add((Time.realtimeSinceStartup + picture.After, picture.Name, keeper));
                     due.Sort((x, y) => x.At.CompareTo(y.At));
                 }

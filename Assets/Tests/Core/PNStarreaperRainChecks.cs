@@ -91,15 +91,15 @@ public static partial class PNVisualEditorChecks
             var first=root.Find("Rain landing 0 light").GetComponent<MeshFilter>().sharedMesh;
             var firstInk=root.Find("Rain landing 0 ink").GetComponent<MeshFilter>().sharedMesh;
             rain.Advance(.5f);rain.RenderSky(stage.Camera);
-            Check(first.uv2.Any(v=>v.x==16)&&firstInk.uv2.Any(v=>v.x==17),"warning combines grounded violet boundary and dark centre");
-            var warning=first.vertices;float extent=warning.Take(4).Max(v=>v.x)-warning.Take(4).Min(v=>v.x);
-            Check(Mathf.Abs(extent*.82f-1f)<.0001f,"warning mask rim uses the actual 0.5m radius diameter");
+            Check(firstInk.uv2.Any(v=>v.x==32)&&firstInk.uv2.Any(v=>v.x==33)&&!first.uv2.Any(v=>v.x==16),"the warning is a pool of darkness with violet veins, no circles");
+            var warning=firstInk.vertices;float extent=warning.Take(4).Max(v=>v.x)-warning.Take(4).Min(v=>v.x);
+            Check(Mathf.Abs(extent/1.05f-1f)<.0001f,"the edge of the pool (95% of its square) is the actual radius of 0.5 m");
             rain.Advance(.9f);rain.RenderSky(stage.Camera);
             Check(first.uv2.Any(v=>v.x==5)&&first.uv2.Any(v=>v.x==6)&&firstInk.uv2.Any(v=>v.x==14),"fall contains textured spindle, violet wake and black stars");
             var held=first.vertices;rain.Advance(.9f);rain.RenderSky(stage.Camera);Check(held.SequenceEqual(first.vertices),"same area age freezes falling rain");
             Shot("fall_detail");
             rain.Advance(1.033f);rain.RenderSky(stage.Camera);
-            Check(!first.uv2.Any(v=>v.x==16)&&first.uv2.Any(v=>v.x==1)&&firstInk.uv2.Any(v=>v.x==17),"contact replaces warning with strike fragments and ink deposit");
+            Check(!firstInk.uv2.Any(v=>v.x==33)&&first.uv2.Any(v=>v.x==1)&&firstInk.uv2.Any(v=>v.x==17),"contact replaces warning with strike fragments and ink deposit");
             Check(first.uv2.Any(v=>v.x==6)&&!first.uv2.Any(v=>v.x==13),"impact consumes incoming wake with no upright energy ribbons");
             Check(firstInk.uv2.Any(v=>v.x==23)&&first.uv2.Any(v=>v.x==20)&&!firstInk.uv2.Any(v=>v.x==18),"explosion uses animated pack impact and smoke sheets instead of procedural lobes");
             var sheetFrames=first.uv2;rain.Advance(1.08f);rain.RenderSky(stage.Camera);
@@ -112,8 +112,8 @@ public static partial class PNVisualEditorChecks
             Check(!root.GetComponentsInChildren<LineRenderer>().Any(),"rain has no old untextured line rings or falling lines");
             int retained=root.GetComponentsInChildren<MeshFilter>().Length;
             rain.Begin(fx.ProjectilePosition,landing,.5f,1,.15f,Vector3.up);rain.Advance(.2f);rain.RenderSky(stage.Camera);
-            Check(root.GetComponentsInChildren<MeshFilter>().Length==retained&&first.vertexCount>0,"pooled visual restarts and reuses all landing batches");
-            rain.Stop();rain.RenderSky(stage.Camera);Check(first.vertexCount==0,"camera redraw cannot resurrect cancelled landing VFX");
+            Check(root.GetComponentsInChildren<MeshFilter>().Length==retained&&firstInk.vertexCount>0,"pooled visual restarts and reuses all landing batches");
+            rain.Stop();rain.RenderSky(stage.Camera);Check(first.vertexCount==0&&firstInk.vertexCount==0,"camera redraw cannot resurrect cancelled landing VFX");
 
         }
         finally

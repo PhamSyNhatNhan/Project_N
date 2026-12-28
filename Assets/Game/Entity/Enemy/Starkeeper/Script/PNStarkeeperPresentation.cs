@@ -18,6 +18,20 @@ public sealed class PNStarkeeperPresentation : MonoBehaviour
     private Vector3 aim, thrustAim, lastOffset, heldOffset;
     private float thrustStart = -1f, thrustHit, lastAngle, heldAngle; private bool carried;
     public bool HasWeapon => weapon != null;
+    private PNStarWeaponLight light; private MeshRenderer drawn; private float shine, clock; private readonly float[] blows = new float[3];
+    // The light of the spear at this moment of the cast; the lunge's own visual lights the thrown spear with it while the held one is hidden.
+    public float Shine => shine;
+    private void Shining(float dt)
+    {
+        clock += dt; int n = 0;
+        if (pose == Pose.Sweep) { blows[n++] = windup; blows[n++] = windup + second; if (thrustStart >= 0f) blows[n++] = thrustHit; }
+        else if (pose == Pose.Point) blows[n++] = windup;
+        float want = n > 0 ? PNStarWeaponLight.Rhythm(age, blows, n) : 0f; if (pose == Pose.Point && age >= windup) want = 1f;      // it shines as long as the lunge flies
+        shine = n > 0 ? want : Mathf.Max(0f, shine - dt / PNStarWeaponLight.Out);
+        if (light == null) { if (shine <= 0f) return; var mesh = weapon.GetComponent<MeshFilter>()?.sharedMesh; if (mesh == null) return; drawn = weapon.GetComponent<MeshRenderer>(); light = new PNStarWeaponLight(weapon, mesh, weapon.gameObject.layer, .05f, PNStarWeaponLight.Violet); }
+        light.Set(drawn == null || drawn.enabled ? shine : 0f, clock, PNViewCamera.Current);
+    }
+    private void OnDestroy() { light?.Dispose(); light = null; }
     // The spear's blade tip in world space (local +Y of the mesh, 0.5 m long, origin at the middle diamond).
     public Vector3 TipPosition => weapon != null ? weapon.TransformPoint(new Vector3(0, .28f, 0)) : transform.position + Vector3.up * .3f;
 
@@ -36,7 +50,7 @@ public sealed class PNStarkeeperPresentation : MonoBehaviour
         if (body == null) body = GetComponent<PNVisualBody>();
         if (body != null && body.Actor != null) TickWeapon(body.Actor.ClockDelta());
     }
-    private void OnDisable() { owner = null; phase = 0f; pose = Pose.None; release = 0f; }
+    private void OnDisable() { owner = null; phase = 0f; pose = Pose.None; release = 0f; shine = 0f; light?.Set(0f, 0f, null); }
 
     // A fast swing from `from` to `to` degrees over `seconds` starting at `start`, eased out; before start it holds `from`, after the end `to`.
     private static float Swing(float t, float start, float seconds, float from, float to) => Mathf.Lerp(from, to, 1f - Mathf.Pow(1f - Mathf.Clamp01((t - start) / seconds), 3f));
@@ -91,6 +105,7 @@ public sealed class PNStarkeeperPresentation : MonoBehaviour
         weapon.position = position;
         weapon.rotation = actor.transform.rotation * Quaternion.Euler(0, 0, angle);
         weapon.localScale = actor.transform.localScale;   // the weapon is as big as the body (body_scale)
+        Shining(Mathf.Max(0f, dt));
     }
 }
 #endif

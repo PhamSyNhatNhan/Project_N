@@ -200,6 +200,9 @@ public sealed class PNStarreaperAfterimageAction : PNSkillAction
 }
 public sealed class PNStarreaperProjectile { }
 public sealed class PNStarreaperRainBlast { }
+public sealed class PNStarreaperCrescentProjectile { }
+public sealed class PNStarreaperEclipseBlast { }
+public sealed class PNStarreaperTrailBlast { }
 public sealed class PNStarreaperRainOperation : PNSkillOperation
 {
     public override void Execute(PNSkillActionContext c, Newtonsoft.Json.Linq.JToken data) { PNStarreaperCombatContent.ValidateRainInput(data); }

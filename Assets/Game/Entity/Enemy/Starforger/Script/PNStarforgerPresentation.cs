@@ -22,6 +22,7 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
     private PNStarforgerSwingFx swingFx; private readonly Vector3[] swingHeads = new Vector3[10], wheelHeads = new Vector3[14]; private Color hot = Color.white; private float heat;
     // The hammer head's centre in world space (the slam's impact point on the hammer).
     private static Vector3 ForgeLocal(float side)=>new Vector3(side*.36f,.11f,-.05f);
+    public bool IsForging => pose == Pose.Star;
     public Vector3 ForgePosition => body!=null&&body.Actor!=null?body.Actor.transform.TransformPoint(ForgeLocal(body.Actor.FacingLeft?-1:1)):HeadPosition;
     public Vector3 ForgeStrikePoint => hammer!=null?hammer.TransformPoint(new Vector3((body!=null&&body.Actor!=null&&body.Actor.FacingLeft?-1:1)*PNStarforgerHammerGeometry.StrikeFaceX,PNStarforgerHammerGeometry.HeadY,0)):ForgePosition;
     public Vector3 HeadPosition => hammer != null ? hammer.TransformPoint(new Vector3(0, PNStarforgerHammerGeometry.HeadY, 0)) : transform.position + Vector3.up * .3f;
@@ -35,14 +36,26 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
     public void Slam() { if (pose == Pose.Slam) {swing = .0001f;landPoseAt=age;} }
     public void EndPose() { forge?.Clear();flight?.Clear();swingFx?.Clear(); if (pose != Pose.None) release = 1f; pose = Pose.None; swing = 0; if (isActiveAndEnabled) Tick(0); }
 
+    private PNStarWeaponLight light; private float shine, clock; private readonly float[] blows = new float[8];
+    // The hammer shines through the whole skill; the heat of its head (Heat) comes on top at the blows of the Sidus skills.
+    private void Shining(float dt)
+    {
+        clock += dt; int n = 0;
+        if (pose == Pose.Slam) { float land = swing > 0f ? landPoseAt : crouch + air; blows[n++] = land; for (int i = 0; i < beats.Length && n < blows.Length; i++) blows[n++] = land + beats[i]; }
+        else if (pose == Pose.Star) blows[n++] = crouch;
+        else if (pose == Pose.Strike) for (int i = 0; i < strikeAt.Length && n < blows.Length; i++) blows[n++] = forging + every * (i + 1);
+        shine = n > 0 ? PNStarWeaponLight.Rhythm(age, blows, n) : Mathf.Max(0f, shine - dt / PNStarWeaponLight.Out);
+        if (light == null) { if (shine <= 0f) return; light = new PNStarWeaponLight(hammer, mesh, gameObject.layer, .07f, PNStarWeaponLight.Gold); }
+        light.Set(shine * (1f - .55f * heat), clock, PNViewCamera.Current);
+    }
     private void Awake() { body = GetComponent<PNVisualBody>(); }
     private void LateUpdate()
     {
         if (body == null) body = GetComponent<PNVisualBody>();
         if (body != null && body.Actor != null) Tick(body.Actor.ClockDelta());
     }
-    private void OnDisable() { forge?.Clear();flight?.Clear();swingFx?.Clear(); owner = null; phase = 0f; pose = Pose.None; release = 0f; swing = 0f; if (hammer != null) hammer.gameObject.SetActive(false); }
-    private void OnDestroy() { DisposeOwned(); }
+    private void OnDisable() { forge?.Clear();flight?.Clear();swingFx?.Clear(); owner = null; phase = 0f; pose = Pose.None; release = 0f; swing = 0f; shine = 0f; light?.Set(0f, 0f, null); if (hammer != null) hammer.gameObject.SetActive(false); }
+    private void OnDestroy() { light?.Dispose(); light = null; DisposeOwned(); }
 
     private void Ensure()
     {
@@ -113,6 +126,7 @@ public sealed class PNStarforgerPresentation : MonoBehaviour
         else swingFx?.Clear();
         material.SetColor("_HotGlow", hot * (heat * .30f));
         hammer.position = held.Grip; hammer.rotation = held.Turn; hammer.localScale = actor.transform.localScale;   // as big as the body (body_scale)
+        Shining(dt);
     }
 
     // ---- The two Sidus skills. Each pose is a function of the age alone, so the streak behind a swing asks for the moments before. Directions are written for a body that faces right: 0 = forward, 90 = up. ----

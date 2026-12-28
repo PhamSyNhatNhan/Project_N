@@ -66,7 +66,23 @@ namespace ProjectN.Coop
             =>actionPresentationStats[(int)phase];
 
         bool CanReadActionPresentation(Binding b) => ActionsEnabled&&!NetworkServer.active&&!b.Retiring&&
-            b.Actions.HasSkill&&b.Movement.Component?.NetworkRole==PNMoveNetworkRole.Observer;
+            b.Actions.HasSkill&&(StandsStill(b)||b.Movement.Component?.NetworkRole==PNMoveNetworkRole.Observer);
+
+        // A body without a Move component (a summon that stays where it was put) has no pose stream, whose stamp is what a moving body's casts are drawn by. It is drawn by the same presentation time.
+        static bool StandsStill(Binding b) => b.Shell!=null&&!b.Shell.HasMove&&b.Movement.Component==null&&b.Candidate?.Loader?.IsReady==true;
+        void StampStillBodies()
+        {
+            if(!ActionsEnabled||NetworkServer.active||paused||clientInterrupted>=0||subscribedSession==null)return;
+            PNTimeSample? sample=null;
+            foreach(var b in bindings.Values)
+            {
+                if(b.Retiring||!b.Actions.HasSkill||!StandsStill(b))continue;
+                sample=sample??PNTimeService.For(subscribedSession).Sample();
+                if(!sample.Value.Ready)return;
+                b.Actions.PoseStamp=sample.Value.Presentation;
+                b.Actions.PoseFrame=Time.frameCount;
+            }
+        }
 
         public PNActionPresentationCoverage ReadObservedActions(uint netId,List<PNObservedAction> destination,out double? presentation)
         {
@@ -271,6 +287,7 @@ namespace ProjectN.Coop
         {RequiredAdapters.Remove(ActionKind);actionTransport?.Dispose();actionTransport=null;foreach(var p in actionPeers.Values.ToArray())RemoveActionPeer(p);actionCredit.Clear();if(actionAuthority){PNSkill.ActionPublicationEnabled=previousPublicationFlag;actionAuthority=false;}}
         void PumpActions()
         {
+            StampStillBodies();
             if(!PNActionDiagnostics.Enabled){PumpActionsCore();return;}
             long observer=PNActionDiagnostics.ObserverTicks,begin=System.Diagnostics.Stopwatch.GetTimestamp();
             PumpActionsCore();

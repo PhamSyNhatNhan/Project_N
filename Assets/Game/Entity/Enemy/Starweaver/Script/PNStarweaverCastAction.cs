@@ -50,17 +50,14 @@ public sealed class PNStarweaverCastAction : PNSkillAction
 
 public sealed class PNStarweaverProjectile:PNDirectionalProjectile
 {
-    private PNStarweaverNeedleVisual visual; private Vector3 contactPoint,environmentPoint;
+    private PNStarweaverNeedleVisual visual;
     public override void OnPoolCreated(){base.OnPoolCreated();visual=PNStarweaverNeedleVisual.Create(this);}
-    protected override void OnStart(PNProjectileSpawn spawn){base.OnStart(spawn);contactPoint=environmentPoint=spawn.Position;visual?.Begin(spawn,(float)Launch.ScaleFactor);}
-    protected override void OnContacts(PNProjectileContacts contacts)
-    {if(contacts.HasEnvironment)environmentPoint=contacts.Environment.Point;base.OnContacts(contacts);}
-    protected override void OnTargets(System.Collections.Generic.IReadOnlyList<PNProjectileContact> targets)
-    {if(targets.Count>0)contactPoint=targets[0].Point;base.OnTargets(targets);}
-    protected override void OnEnd(PNProjectileEndReason reason)
+    protected override void OnStart(PNProjectileSpawn spawn){base.OnStart(spawn);visual?.Begin(spawn,(float)Launch.ScaleFactor);}
+    // The contact belongs to the impact: the real needle, a guess and a copy on another machine all show it, and one that goes through people shows it at each of them.
+    protected override void OnImpact(PNImpact impact)
     {
-        if(reason==PNProjectileEndReason.Hit||reason==PNProjectileEndReason.Environment)visual?.Contact(reason==PNProjectileEndReason.Environment?environmentPoint:contactPoint);
-        base.OnEnd(reason);
+        base.OnImpact(impact);if(impact.Kind!=PNImpactKind.Target&&impact.Kind!=PNImpactKind.Wall)return;
+        PNStarweaverNeedleImpact.Create(gameObject.scene,World,impact.Point,Forward,impact.Normal,impact.Kind==PNImpactKind.Wall,(float)Launch.ScaleFactor);
     }
     protected override void Cleanup(){try{visual?.End();}finally{base.Cleanup();}}
     public override void DisposePooledResources(){visual?.Dispose();visual=null;base.DisposePooledResources();}

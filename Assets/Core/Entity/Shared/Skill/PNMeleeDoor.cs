@@ -7,7 +7,7 @@ using UnityEngine;
 // EN: The "door" of a melee hit (Docs/SpawnedObjectSyncPlan.md 4.4d, V4b). The authority's hitbox service publishes it as one fact of the run (key `door`) when the sweep has a player whose own machine decides his
 //     hits within reach. The machine of that player evaluates the shape against his own body and sends a Taken-by-cast hit report. The Action author writes nothing for it: the hitbox service does both ends.
 //     Values (<= PNActionFact.MaxValues): [kind*100 + hit, originX, originY, originZ, yawDegrees, p1, p2, p3]. Sector: p = radius, thickness, angle. Cylinder: p = radius, height.
-//     Box: p = length (along the yaw), height, width, around the origin.
+//     Box: p = length (along the yaw), height, width, around the origin. Ring (a sector with a safe middle): p = outer radius, thickness, whole degrees of the angle + inner/outer radius (0..1).
 // VI: "Cua trung" cua mot nhat can chien. Dich vu hitbox cua authority phat no nhu mot fact cua run khi nhat quet co nguoi choi do MAY CUA ANH quyet trong tam. May do xet hinh voi than minh roi gui bao Taken theo cast.
 public readonly struct PNMeleeDoor
 {
@@ -15,7 +15,8 @@ public readonly struct PNMeleeDoor
     // Contact (V4c): a sphere that follows the body of the caster while it dashes. Values: [200, startX, startY, startZ, interval, radius, windowStart, windowEnd] (the window is in seconds after the door's own age);
     // `Yaw` holds the repeat interval and A/B/C the radius and the window; `hit` names its first hit (a cast that dashes twice opens a second door after the first). Interval 0: one hit per player.
     // Box: a straight thrust.
-    public const int Sector = 0, Cylinder = 1, Contact = 2, Box = 3;
+    public const int Sector = 0, Cylinder = 1, Contact = 2, Box = 3, Ring = 4;
+    private const float WidestRing = .99f;
     public const float MaxWindow = 60f;
     public readonly int Kind, Hit;
     public readonly Vector3 Origin;
@@ -39,7 +40,7 @@ public readonly struct PNMeleeDoor
     }
 
     // The shapes a door can carry; a hitbox of another shape keeps the host's own sweep (way A).
-    public static bool Supports(EveHitboxShape shape) => shape != null && (shape.Kind == EveHitboxKind.Sector && shape.InnerRadius == 0f || shape.Kind == EveHitboxKind.Cylinder || shape.Kind == EveHitboxKind.Box);
+    public static bool Supports(EveHitboxShape shape) => shape != null && (shape.Kind == EveHitboxKind.Sector && shape.InnerRadius <= shape.Radius * WidestRing || shape.Kind == EveHitboxKind.Cylinder || shape.Kind == EveHitboxKind.Box);
 
     public static bool TryFrom(EveHitboxShape shape, EveHitboxPose pose, int hit, out PNMeleeDoor door)
     {
@@ -47,7 +48,9 @@ public readonly struct PNMeleeDoor
         if (!Supports(shape) || hit < 0 || hit > PNHurtClaimLimits.MaxHit) return false;
         var forward = pose.Rotation * Vector3.right; forward.y = 0f;
         float yaw = forward.sqrMagnitude < 1e-8f ? 0f : Mathf.Atan2(forward.z, forward.x) * Mathf.Rad2Deg;
-        door = shape.Kind == EveHitboxKind.Sector
+        door = shape.Kind == EveHitboxKind.Sector && shape.InnerRadius > 0f
+            ? new PNMeleeDoor(Ring, hit, pose.Position, yaw, shape.Radius, shape.Height, Mathf.Clamp(Mathf.Round(shape.Angle), 1f, 360f) + shape.InnerRadius / shape.Radius)
+            : shape.Kind == EveHitboxKind.Sector
             ? new PNMeleeDoor(Sector, hit, pose.Position, yaw, shape.Radius, shape.Height, shape.Angle)
             : shape.Kind == EveHitboxKind.Box
             ? new PNMeleeDoor(Box, hit, pose.Position, yaw, shape.Size.x, shape.Size.y, shape.Size.z)
@@ -72,15 +75,16 @@ public readonly struct PNMeleeDoor
         if (v == null || v.Length != 8) return false;
         foreach (var x in v) if (double.IsNaN(x) || double.IsInfinity(x)) return false;
         int packed = (int)v[0]; int kind = packed / 100, hit = packed % 100;
-        if (packed != v[0] || packed < 0 || kind > Box || hit > PNHurtClaimLimits.MaxHit) return false;
+        if (packed != v[0] || packed < 0 || kind > Ring || hit > PNHurtClaimLimits.MaxHit) return false;
         if (kind == Contact) return TryContact(new Vector3((float)v[1], (float)v[2], (float)v[3]), (float)v[4], (float)v[5], (float)v[6], (float)v[7], out door, hit);
         if (v[5] <= 0 || v[5] > 64 || v[6] <= 0 || v[6] > 64) return false;
+        if (kind == Ring && (v[7] <= 1 || v[7] >= 361 || v[7] - Math.Floor(v[7]) > WidestRing + .001)) return false;
         if (kind == Sector && (v[7] <= 0 || v[7] > 360) || kind == Box && (v[7] <= 0 || v[7] > 64)) return false;
         door = new PNMeleeDoor(kind, hit, new Vector3((float)v[1], (float)v[2], (float)v[3]), (float)v[4], (float)v[5], (float)v[6], (float)v[7]);
         return true;
     }
 
-    public EveHitboxShape BuildShape() => Kind == Contact ? EveHitboxShape.Sphere(A) : Kind == Sector ? EveHitboxShape.Sector(A, B, C) : Kind == Box ? EveHitboxShape.Box(new Vector3(A, B, C)) : EveHitboxShape.Cylinder(A, B);
+    public EveHitboxShape BuildShape() => Kind == Contact ? EveHitboxShape.Sphere(A) : Kind == Sector ? EveHitboxShape.Sector(A, B, C) : Kind == Ring ? EveHitboxShape.Sector(A, B, Mathf.Floor(C), (C - Mathf.Floor(C)) * A) : Kind == Box ? EveHitboxShape.Box(new Vector3(A, B, C)) : EveHitboxShape.Cylinder(A, B);
     public EveHitboxPose Pose()
     {
         float rad = Yaw * Mathf.Deg2Rad;

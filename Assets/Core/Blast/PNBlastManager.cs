@@ -266,7 +266,7 @@ public abstract class PNBlastInstance : MonoBehaviour, EveIPoolable, IPNTimeTarg
     protected virtual void OnDestroy() { if (life.IsRunning || life.IsEnding) Finish(PNBlastEndReason.Disabled); DisposePooledResources(); }
 }
 
-// What one `Strike` needs from the author: where and how big (the claim reach of a player's own machine uses `Center`/`Radius`/`Height`; `Height` is the half extent up and down), the footprint test,
+// What one `Strike` needs from the author: where and how big (the claim reach of a player's own machine uses `Center`/`Radius`/`Height`, so `Radius` is how far the shape reaches from the centre, whatever the shape; `Height` is the half extent up and down), the footprint test,
 // and the prepared damage taken from the capture (a copy has neither capture nor damage: pass null).
 public readonly struct PNBlastStrike
 {

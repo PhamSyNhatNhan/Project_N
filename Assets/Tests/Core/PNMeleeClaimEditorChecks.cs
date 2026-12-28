@@ -42,7 +42,12 @@ public static class PNMeleeClaimEditorChecks
             bool nine = false; try { new PNActionFact(0, PNMeleeDoor.Key, new double[9]); } catch (ArgumentException) { nine = true; }
             Check(nine, "a ninth number is still refused");
             Check(PNMeleeDoor.TryFrom(EveHitboxShape.Cylinder(.7f, 1f), pose, 0, out var cyl) && cyl.Kind == PNMeleeDoor.Cylinder && PNMeleeDoor.TryRead(cyl.ToValues(), out var cylRead) && cylRead.Kind == PNMeleeDoor.Cylinder && cylRead.A == .7f, "a cylinder makes a door");
-            Check(!PNMeleeDoor.Supports(EveHitboxShape.Sector(1.4f, .6f, 70f, .5f)), "a ring sector carries no door (the host keeps sweeping it)");
+            var halfRing = EveHitboxShape.Sector(1.6f, .6f, 180f, .6f);
+            Check(PNMeleeDoor.TryFrom(halfRing, pose, 2, out var ring) && ring.Kind == PNMeleeDoor.Ring && ring.Hit == 2 && ring.Reach == 1.6f && PNMeleeDoor.TryRead(ring.ToValues(), out var ringRead) && ringRead.BuildShape().Kind == EveHitboxKind.Sector && ringRead.BuildShape().Angle == 180f
+                && Mathf.Abs(ringRead.BuildShape().InnerRadius - .6f) < 1e-3f && ringRead.BuildShape().Radius == 1.6f && ringRead.BuildShape().Height == .6f, "a half ring (a sector with a safe middle) reads back with both radii and its angle");
+            Check(PNMeleeDoor.TryFrom(EveHitboxShape.Sector(2f, .6f, 360f, .2f), pose, 0, out var whole) && PNMeleeDoor.TryRead(whole.ToValues(), out var wholeRead) && wholeRead.BuildShape().Angle == 360f && Mathf.Abs(wholeRead.BuildShape().InnerRadius - .2f) < 1e-3f, "so does a whole ring");
+            var badRing = ring.ToValues(); badRing[7] = 361.2; bool overWide = PNMeleeDoor.TryRead(badRing, out _); badRing[7] = .4; bool noAngle = PNMeleeDoor.TryRead(badRing, out _); badRing[7] = 180.997; bool noReach = PNMeleeDoor.TryRead(badRing, out _); badRing = ring.ToValues(); badRing[0] = 502; bool unknown = PNMeleeDoor.TryRead(badRing, out _);
+            Check(!overWide && !noAngle && !noReach && !unknown, "a ring wider than a circle, with no angle, with nothing between its radii, or of an unknown kind is dropped");
             Check(PNMeleeDoor.TryFrom(EveHitboxShape.Box(new Vector3(2.2f, .6f, .5f)), pose, 2, out var thrust) && thrust.Kind == PNMeleeDoor.Box && PNMeleeDoor.TryRead(thrust.ToValues(), out var thrustRead) && thrustRead.Hit == 2
                 && thrustRead.BuildShape().Kind == EveHitboxKind.Box && thrustRead.BuildShape().Size == new Vector3(2.2f, .6f, .5f) && Mathf.Abs(thrustRead.Reach - .5f * Mathf.Sqrt(2.2f * 2.2f + .25f)) < 1e-5f && Vector3.Distance(thrustRead.Pose().Position, pose.Position) < 1e-5f,
                 "a box (a straight thrust) reads back with its size, its hit and the reach of its corners");

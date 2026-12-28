@@ -8,17 +8,19 @@ using UnityEngine;
 //   1. Tàn Ảnh when the target is within its registered `range` (1.5 m), it is ready and there is room to step back,
 //   2. otherwise Mưa Tinh when the target is within its `range` (2.5 m) and it is ready,
 //   3. otherwise Xuyên Tinh when the target is within its `range` (3 m) and it is ready,
+//   While it is Sidus (Docs/StarSidusSkillsPlan.md 4.5) 1 to 3 are: the ring, the scythe skill (one roll among its three forms, one cooldown for all), and a reap: one roll decides between the triple and the grand one, and both must be ready.
 //   4. otherwise it walks toward the target until it is within `standDistance` and then stands (it never kites; the afterimage is its answer to being rushed).
 // Nothing here keeps a combat number: damage, cooldowns, times and ranges are registered data; only the sight, the stand distance and the pause between casts are tuned here.
 public sealed class PNStarreaperBehavior : PNEnemyBehavior
 {
-    public override IEnumerable<EveId> SkillIds => new[] { PNStarreaperCombatContent.Afterimage, PNStarreaperCombatContent.Rain, PNStarreaperCombatContent.Pierce };
+    public override IEnumerable<EveId> SkillIds => new[] { PNStarreaperCombatContent.Afterimage, PNStarreaperCombatContent.Rain, PNStarreaperCombatContent.Pierce,
+        PNStarreaperCombatContent.Ring, PNStarreaperScytheContent.MoonCut, PNStarreaperScytheContent.Eclipse, PNStarreaperScytheContent.Rush, PNStarreaperCombatContent.Reap, PNStarreaperCombatContent.GrandReap };
     [SerializeField, Min(.1f)] private float standDistance = 2.5f, vision = 7f, pause = .35f;
     private PNStat target; private PNEnemyNavigationRequest walk; private float rest, scan;
-    private PNEnemyTargeting targeting;
+    private PNEnemyTargeting targeting; private PNSkillRandom rolls;
     private readonly RaycastHit[] hits = new RaycastHit[8];
     // The sight range is the character's registered `body.vision`; `vision` is the default of an entity that has no role data.
-    public override void Enter() { target = null; walk = null; rest = scan = 0; targeting = new PNEnemyTargeting(Context, vision); }
+    public override void Enter() { target = null; walk = null; rest = scan = 0; targeting = new PNEnemyTargeting(Context, vision); rolls = new PNSkillRandom(PNSkillRandom.Seed(Context.Owner.CastCount + 1, Context.Stat.EntityId.Value)); }
     private JToken Perform(EveId id) => Context.Perform(id);
     public override void Tick(float dt)
     {
@@ -38,8 +40,22 @@ public sealed class PNStarreaperBehavior : PNEnemyBehavior
     private PNAbilityCooldown Cooldown(EveId id) => Context.Ready(id);
     private float Range(EveId id) => Perform(id)["range"].Value<float>();
 
+    private bool TryBlessedCasts(Vector3 delta, float distance)
+    {
+        bool Can(EveId id, EveId paid) => Cooldown(paid).CanConsume() && distance <= Range(id); var from = Context.Owner.transform.position;
+        if (Can(PNStarreaperCombatContent.Ring, PNStarreaperCombatContent.Ring) && Cast(PNStarreaperCombatContent.Ring, delta, from, Cooldown(PNStarreaperCombatContent.Ring))) return true;
+        if (Cooldown(PNStarreaperScytheContent.MoonCut).CanConsume())
+        {
+            var form = PNStarreaperScytheContent.Forms[rolls.Range(0, PNStarreaperScytheContent.Forms.Count)];
+            if (Can(form, PNStarreaperScytheContent.MoonCut) && Cast(form, delta, target.transform.position, Cooldown(PNStarreaperScytheContent.MoonCut))) return true;
+        }
+        if (!Cooldown(PNStarreaperCombatContent.Reap).CanConsume() || !Cooldown(PNStarreaperCombatContent.GrandReap).CanConsume()) return false;
+        var reap = rolls.Chance(.5) ? PNStarreaperCombatContent.Reap : PNStarreaperCombatContent.GrandReap;
+        return distance <= Range(reap) && Cast(reap, delta, from, Cooldown(reap));
+    }
     private bool TryCasts(Vector3 delta, float distance)
     {
+        if (Context.IsSidus) return TryBlessedCasts(delta, distance);
         var after = Cooldown(PNStarreaperCombatContent.Afterimage); var rain = Cooldown(PNStarreaperCombatContent.Rain); var pierce = Cooldown(PNStarreaperCombatContent.Pierce);
         if (after.CanConsume() && distance <= Range(PNStarreaperCombatContent.Afterimage) && CastAfterimage(delta, after)) return true;
         if (rain.CanConsume() && distance <= Range(PNStarreaperCombatContent.Rain) && Cast(PNStarreaperCombatContent.Rain, delta, target.transform.position, rain)) return true;

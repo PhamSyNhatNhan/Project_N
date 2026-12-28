@@ -12,13 +12,13 @@ using UnityEngine.Rendering;
 // `lifetime` (the skill's registered number) and every `interval` seconds shoots one bolt at the nearest hostile within `range` (first shot `firstDelay` + slot * `stagger` after it appeared; the slot is the number
 // in its group name). The shot itself is the star's registered skill `starforger_star_bolt` (a projectile_action over create_projectile): the damage is read from the star's own attack power, which the star
 // inherits from the Starforger when it is made (PNSummonInherit). DEPENDENT: no KeepWhenOwnerGone, so the owner's death, unload or leaving the world retires it. The slam asks every star for one extra bolt
-// toward its landing (FireToward), which ignores `range` and does not move the rhythm.
+// toward its landing (FireToward), which ignores `range` and does not move the rhythm. What it looks like is PNStarforgerStarLook, on every machine; this behavior only moves it.
 [DisallowMultipleComponent]
 public sealed class PNStarforgerStarSummon : PNEnemyBehavior
 {
     private PNSummon summon; private PNStat stat; private PNProjectileManager projectiles; private PNCombatSource source; private PNTargetRule rule; private EveEntityId ownerId;
     private float interval, range, age, nextShot; private int slot = -1; private bool started; private Vector3 position;
-    private PNStarforgerStarVisual visual;
+    private PNStarforgerStarLook look;
     public override IEnumerable<EveId> SkillIds => new[] { PNStarforgerCombatContent.StarBolt };
     public int Slot => slot;
     public float Age => age;
@@ -26,12 +26,12 @@ public sealed class PNStarforgerStarSummon : PNEnemyBehavior
     public bool IsRunning => started && summon != null && summon.IsActive && !summon.IsRetiring;
     public bool Started => started;
     public int Shots { get; private set; }
-    public void RenderVisual(Camera camera) { visual?.Render(camera); }
+    public void RenderVisual(Camera camera) { if (look != null) look.Render(camera); }
     protected override void OnDisable() { try { base.OnDisable(); } finally { Reset(); } }
     private void OnDestroy() => Reset();
     private void Reset()
     {
-        visual?.Dispose(); visual = null; summon = null; stat = null; source = null; projectiles = null; rule = default; slot = -1; started = false; age = 0; Shots = 0;
+        if (look != null) look.Clear(); look = null; summon = null; stat = null; source = null; projectiles = null; rule = default; slot = -1; started = false; age = 0; Shots = 0;
     }
 
     // First tick of the runner: read the character's block and the owner. No owner at all (unloaded before the star existed) or a group that is no slot: nothing to shoot for, retire.
@@ -47,8 +47,7 @@ public sealed class PNStarforgerStarSummon : PNEnemyBehavior
         nextShot = PNStarforgerPlanner.FirstShot(o["firstDelay"].Value<float>(), o["stagger"].Value<float>(), slot);
         projectiles = PNProjectileManager.Resolve(EveRegistrySession.Context, gameObject.scene);
         age = 0; Shots = 0;
-        if (visual == null) visual = new PNStarforgerStarVisual(transform, gameObject.layer);
-        var forge = owner.GetComponent<PNStarforgerPresentation>(); visual.Begin(position, forge != null ? forge.ForgePosition : position + Vector3.up * .2f);
+        var forge = owner.GetComponent<PNStarforgerPresentation>(); look = GetComponent<PNStarforgerStarLook>(); if (look != null) look.Drive(position, forge != null ? forge.ForgePosition : position + Vector3.up * .2f);
         started = true;
     }
     // One step of `delta` seconds of the star's entity time (the runner calls it; a fixture calls PNBehaviorSkill.Advance).
@@ -64,7 +63,7 @@ public sealed class PNStarforgerStarSummon : PNEnemyBehavior
         }
         float lead = nextShot - age;
         float charge = lead >= 0 && lead < .15f && NearestHostile().HasValue ? 1 - lead / .15f : 0;
-        visual?.Advance(age, charge);
+        if (look != null) look.Step(age, charge);
     }
     public override void Exit(PNEnemyBehaviorExit reason) { }
     // The planar direction to the nearest living hostile (the star's target rule: Aggro within its target layers) within `range`, or null.
@@ -89,11 +88,11 @@ public sealed class PNStarforgerStarSummon : PNEnemyBehavior
         if (Context == null || !Context.IsCurrent || !Context.Owner.CanExecuteBehavior) return false;
         var admission = Context.TryCast(PNStarforgerCombatContent.StarBolt, heading, PNEnemyActionExecution.Instant, out _, null, null, position + Vector3.up * .2f);
         if (admission != PNEnemyCastAdmission.Started) return false;
-        visual?.Flash(heading, age); Shots++; return true;
+        Shots++; return true;
     }
 }
 
-// The star's picture, owned by one star summon: a gold four-point star that bobs, with a soft glow, and a short flash when it shoots. Camera-facing, on the project's own star effect shader.
+// The star's picture, owned by one PNStarforgerStarLook: a gold four-point star that bobs, with a soft glow, and a short flash when it shoots. Camera-facing, on the project's own star effect shader.
 public sealed class PNStarforgerStarVisual
 {
     private readonly GameObject root; private readonly PNStarforgerStarBody body; private float age,charge,shotAt=-10; private Vector3 position,shotDirection,birthOrigin; private bool disposed,running; private readonly PNStarreaperEnergyMesh sparks;

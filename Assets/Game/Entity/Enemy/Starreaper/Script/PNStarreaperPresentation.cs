@@ -34,9 +34,47 @@ public sealed class PNStarreaperPresentation : MonoBehaviour, IDisposable
     public void SetAge(float seconds){if(drawing)age=seconds;}
     public void Release(){fired=true;release=1;}
     public void EndPose(){if(drawing)release=Mathf.Max(release,.6f);drawing=false;if(isActiveAndEnabled)Tick(0);}
-    private void Awake(){body=GetComponent<PNVisualBody>();}
+    // ---- What takes the bow's place in its hands (the scythe of the reap and of the scythe skill): placed by the cast's age.
+    private IPNStarreaperHeld held;private Material bowDark;private bool bowShown=true;
+    public IPNStarreaperHeld Held=>held;
+    public PNStarreaperReapVisual Reap=>held as PNStarreaperReapVisual;
+    // `make` is given the height of the bow.
+    public void BeginHeld(Func<float,IPNStarreaperHeld> make){held?.Dispose();held=null;held=make(bowHeight);if(isActiveAndEnabled)Tick(0);}
+    public void SetHeldAge(float seconds){held?.SetAge(seconds);}
+    public void EndHeld(){held?.End();}
+    public void BeginReap(PNStarreaperReapTimes times,float radius,float inner,float angle,bool rising,Vector3 way)=>BeginHeld(height=>new PNStarreaperReapVisual(transform,times,radius,inner,angle,rising,height,way));
+    // The place and direction of a sweep.
+    public void ReapAppeared(int sweep,Vector3 at,Vector3 way){Reap?.Appeared(sweep,at,way);}
+    // The bow while the scythe is drawn: it dissolves with the body, is away while the scythe is out, and comes back with the end of the rest.
+    private void DrawHeld(float dt,PNVisualActor actor)
+    {
+        if(held==null)return;
+        held.Draw(dt,actor,bow,PNViewCamera.Current);
+        if(held.Finished){held.Dispose();held=null;ShowBow(true,0);return;}
+        ShowBow(held.ShowsBow,held.BowDissolve);
+    }
+    private void ShowBow(bool shown,float dissolve)
+    {
+        if(bow==null)return;
+        bool dark=shown&&dissolve>.001f;
+        if(dark&&bowDark==null)
+        {
+            bowDark=new Material(Resources.Load<Shader>("PNStarreaperPierce")){name="Starreaper bow in the dark",hideFlags=HideFlags.HideAndDontSave,renderQueue=3011};owned.Add(bowDark);
+            bowDark.SetFloat("_EchoMode",2);bowDark.SetFloat("_DstBlend",10);bowDark.SetTexture("_RainNoiseTex",Resources.Load<Texture2D>("StarreaperVfx/RainNoise"));bowDark.SetFloat("_EchoHeight",.4f);bowDark.SetFloat("_EchoGlow",.3f);
+        }
+        if(dark){bowDark.SetFloat("_FxTime",fxAge);bowDark.SetFloat("_EchoDissolve",dissolve);}
+        if(shown!=bowShown||dark||held!=null)foreach(var r in bow.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if(r.sharedMaterial!=bowMaterial&&r.sharedMaterial!=bowDark)continue;
+            r.enabled=shown;r.sharedMaterial=dark?bowDark:bowMaterial;
+        }
+        bowShown=shown;
+        if(!shown||dissolve>.15f){bowString.enabled=stringHalo.enabled=nock.enabled=false;pierceFx.Clear();}
+    }
+    private PNEnemyStat stat;
+    private void Awake(){body=GetComponent<PNVisualBody>();stat=GetComponent<PNEnemyStat>();}
     private void LateUpdate(){if(body==null)body=GetComponent<PNVisualBody>();if(echoActor==null&&body!=null&&body.Actor!=null)Tick(body.Actor.ClockDelta());}
-    private void OnDisable(){if(retreatCoat!=null)retreatCoat.SetActive(false);retreatAge=10;owner=null;drawing=false;release=0;if(bowMaterial!=null)bowMaterial.SetFloat("_ChargeGlow",0);pierceFx?.Clear();if(bow!=null)bow.gameObject.SetActive(false);}
+    private void OnDisable(){if(retreatCoat!=null)retreatCoat.SetActive(false);retreatAge=10;held?.Dispose();held=null;ShowBow(true,0);owner=null;drawing=false;release=0;if(bowMaterial!=null)bowMaterial.SetFloat("_ChargeGlow",0);pierceFx?.Clear();if(bow!=null)bow.gameObject.SetActive(false);}
     private void OnDestroy(){DisposeOwned();}
     private Material Make(Color tint)
     {
@@ -132,11 +170,12 @@ public sealed class PNStarreaperPresentation : MonoBehaviour, IDisposable
         projectilePosition=bow.TransformPoint(new Vector3(back+.17f*storedScale,0,-.012f));
         DrawPierce(back,pull);
         DrawRetreatCoat(actor);
+        DrawHeld(dt,actor);
     }
 
     private void DrawPierce(float back,float pull)
     {
-        float charge= pierce&&drawing&&!fired?Mathf.Clamp01(age/windup):pierce&&fired?release*release:0;
+        float shine=stat!=null&&stat.IsSidus?1.45f:1,charge=(drawing&&!fired?Mathf.Clamp01(age/windup):fired&&release>.01f?1.55f*release*release:0)*shine;
         bowMaterial.SetFloat("_ChargeGlow",charge);
         pierceFx.Begin(fxAge);
         var x=bow.TransformVector(Vector3.right).normalized;var y=bow.up;
@@ -152,7 +191,7 @@ public sealed class PNStarreaperPresentation : MonoBehaviour, IDisposable
                 float head=IntakeHead(ribbon,q);
                 absorbed+=Mathf.Exp(-Mathf.Pow((head-1.55f)*15,2));
             }
-            bowMaterial.SetFloat("_ChargeGlow",q+absorbed*.18f);
+            bowMaterial.SetFloat("_ChargeGlow",(q+absorbed*.18f)*shine);
             pierceFx.Body(centre,x,rain?y:y*1.25f,-bow.forward*.004f,rain?1:1.15f,rain?.36f:.44712f,fxAge,.65f+q*.35f+absorbed*.12f,rain?1:1.3f);
             // Each stream has one bounded lifespan. The head reaches the front
             // tip first, then stays there while the entire trailing window enters.
@@ -301,7 +340,7 @@ public sealed class PNStarreaperPresentation : MonoBehaviour, IDisposable
     public void Dispose(){DisposeOwned();owner=null;drawing=false;fired=false;release=0;}
     private void DisposeOwned()
     {
-        pierceFx?.Dispose();pierceFx=null;
+        held?.Dispose();held=null;bowDark=null;bowShown=true;pierceFx?.Dispose();pierceFx=null;
         foreach (var o in owned) if (o != null) { if (Application.isPlaying) Destroy(o); else DestroyImmediate(o); }
         owned.Clear();retreatCoat=null;retreatCoatFilter=null;retreatCoatMaterial=null; mesh = null; bowMaterial = lineMaterial = null;
         if (bow != null) { if (Application.isPlaying) Destroy(bow.gameObject); else DestroyImmediate(bow.gameObject); }

@@ -39,7 +39,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
     private readonly Color[][] trailColors={new Color[(TrailSegments+1)*2],new Color[(TrailSegments+1)*2],new Color[(TrailSegments+1)*2]};
     private readonly Mesh[] trails=new Mesh[3];private readonly Material[] trailMaterials=new Material[3];
     private Transform source,spear,gold,energy,ground,flash;private MeshRenderer sourceRenderer;private bool originalVisible;
-    private PNStarkeeperPresentation presentation;private PNVisualBody ownerBody;private PNStarkeeperWeaponGlow energyAura;
+    private PNStarkeeperPresentation presentation;private PNVisualBody ownerBody;private PNStarkeeperWeaponGlow energyAura;private PNStarWeaponLight goldLight;
     private Material energyMaterial,groundMaterial,flashMaterial;private Mesh particles;
     private Camera preview;private Vector3 anchor,direction,throwOrigin,plantPosition,recallOrigin;private Quaternion throwRotation,plantRotation,recallRotation;
     private float age,windup,throwSeconds,anchorDiameter,finishAge=-1;private bool flying,reached,disposed,cancelFading,goldTaken;
@@ -98,7 +98,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
     private void Build()
     {
         var shared=spear.GetComponent<MeshFilter>().sharedMesh;
-        gold=Draw("Thrown gold spear",shared,sourceRenderer.sharedMaterial);gold.localScale=spear.lossyScale;gold.GetComponent<MeshRenderer>().enabled=originalVisible;
+        gold=Draw("Thrown gold spear",shared,sourceRenderer.sharedMaterial);gold.localScale=spear.lossyScale;gold.GetComponent<MeshRenderer>().enabled=originalVisible;if(originalVisible)goldLight=new PNStarWeaponLight(gold,shared,gold.gameObject.layer,.05f,PNStarWeaponLight.Violet);
         var spectral=UnityEngine.Object.Instantiate(shared);spectral.name="Starkeeper point spectral spear";spectral.hideFlags=HideFlags.HideAndDontSave;meshes.Add(spectral);
         var vertices=spectral.vertices;var uv=new Vector2[vertices.Length];var bounds=shared.bounds;
         for(int i=0;i<vertices.Length;i++){uv[i]=new Vector2(Mathf.InverseLerp(bounds.min.x,bounds.max.x,vertices[i].x),Mathf.InverseLerp(bounds.min.y,bounds.max.y,vertices[i].y));vertices[i].x*=.65f;vertices[i].z*=.65f;}
@@ -192,7 +192,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
         {
             float p=Mathf.SmoothStep(0,1,recall);gold.SetPositionAndRotation(Vector3.Lerp(recallOrigin,spear.position,p)+Vector3.up*(Mathf.Sin(p*Mathf.PI)*.16f),Quaternion.Slerp(recallRotation,spear.rotation,p));
         }
-        gold.localScale=spear.lossyScale;gold.gameObject.SetActive(!goldTaken && (after<0 || recall<1));
+        gold.localScale=spear.lossyScale;gold.gameObject.SetActive(!goldTaken && (after<0 || recall<1));goldLight?.Set(after<0?Mathf.Lerp(.55f,1,Mathf.Clamp01(age/windup)):1-recall,age,camera);
         if(sourceRenderer!=null)sourceRenderer.enabled=originalVisible && after>=0 && recall>=1;
         goldHistory.Add(age,gold.TransformPoint(new Vector3(0,.28f,0)));
         float dissolve=after<0?1:1-Mathf.Clamp01(after/.16f);
@@ -261,7 +261,7 @@ public sealed class PNStarkeeperPointVisual : MonoBehaviour,IPNCameraFacing,IDis
     private void Release()
     {
         if(disposed)return;disposed=true;PNCameraFacingSystem.Unregister(this);if(sourceRenderer!=null)sourceRenderer.enabled=originalVisible;
-        energyAura?.Dispose();energyAura=null;foreach(var m in materials)DestroyOwned(m);foreach(var m in meshes)DestroyOwned(m);materials.Clear();meshes.Clear();
+        goldLight?.Dispose();goldLight=null;energyAura?.Dispose();energyAura=null;foreach(var m in materials)DestroyOwned(m);foreach(var m in meshes)DestroyOwned(m);materials.Clear();meshes.Clear();
     }
     public void Dispose(){if(disposed)return;Release();gameObject.SetActive(false);DestroyOwned(gameObject);}
     private void OnDestroy(){Release();}

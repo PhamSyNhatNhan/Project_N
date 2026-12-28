@@ -23,6 +23,7 @@ public static class PNSummonAttackEditorChecks
         var worlds = new PNWorldRuntime(session, scheduler); var factory = new PNEntityFactory(session, worlds) { Scheduler = scheduler };
         GameObject managerObject = null;
         void Pump(Func<bool> ready, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { for (int i = 0; i < 3000 && !ready(); i++) scheduler.AdvanceFrame(); if (!ready()) throw new Exception("Spawn work did not drain (line " + line + ")."); }
+        var forged = new System.Collections.Generic.List<PNStarforgerStarSummon>();                       // Edit Mode runs neither OnDisable nor OnDestroy: their pictures would go on listening to the camera
         try
         {
             var world = worlds.Create(EveId.Parse("fixture:world")); Pump(() => world.CanExecute);
@@ -91,6 +92,7 @@ public static class PNSummonAttackEditorChecks
             var star0 = Summon<PNStarforgerStarSummon>(forgerStat, "project_n:starforger_star", PNStarforgerCombatContent.SlotGroup(0), new Vector3(1.2f, 0.4f, 0), 16d);
             var star1 = Summon<PNStarforgerStarSummon>(forgerStat, "project_n:starforger_star", PNStarforgerCombatContent.SlotGroup(1), new Vector3(-.6f, 0.4f, 1.04f), 16d);
             StarStep(star0.Behavior, .1f); StarStep(star1.Behavior, .1f);
+            forged.Add(star0.Behavior); forged.Add(star1.Behavior);
             Check(star0.Behavior.Slot == 0 && star1.Behavior.Slot == 1 && PNSummons.Of(forgerStat.EntityId).Count(x => PNStarforgerCombatContent.TrySlot(x.Group, out _)) == 2, "each star takes the slot of its group and the index counts both");
             Check(star0.Behavior.GetComponentsInChildren<Collider>().Length == 0 && !star0.Behavior.GetComponent<PNStat>().HasHealth, "a star has no Health and no collider");
             for (int i = 0; i < 9; i++) StarStep(star0.Behavior, .1f);
@@ -115,7 +117,7 @@ public static class PNSummonAttackEditorChecks
                 damageOwner.SetSource(EveId.Parse("test:no_crit"), new[] { new EveStatModifier(PNContentIds.CritRate, -1000d, 0) });
                 player.transform.position = new Vector3(0f, 0f, 0f); Physics.SyncTransforms();
                 var shooter = Summon<PNStarforgerStarSummon>(damageOwner, "project_n:starforger_star", PNStarforgerCombatContent.SlotGroup(0), new Vector3(0f, 0f, 1.5f), 16d);
-                double ownerAttack = damageOwner.Evaluate(PNContentIds.AttackPower), starAttack = shooter.Behavior.GetComponent<PNStat>().Evaluate(PNContentIds.AttackPower);
+                forged.Add(shooter.Behavior); double ownerAttack = damageOwner.Evaluate(PNContentIds.AttackPower), starAttack = shooter.Behavior.GetComponent<PNStat>().Evaluate(PNContentIds.AttackPower);
                 Check(ownerAttack > 1d && Math.Abs(starAttack - ownerAttack) < 1e-6, "the star inherited its owner's attack power (" + starAttack + " of " + ownerAttack + ")");
                 float before = (float)player.GetCurrent(PNContentIds.Health);
                 for (int i = 0; i < 12; i++) StarStep(shooter.Behavior, .1f);
@@ -139,6 +141,7 @@ public static class PNSummonAttackEditorChecks
         }
         finally
         {
+            foreach (var star in forged) try { star.Release(); } catch (Exception) { }
             try { if (managerObject != null) { managerObject.GetComponent<PNProjectileManager>()?.Shutdown(); UnityEngine.Object.DestroyImmediate(managerObject); } } catch (Exception) { }
             try { foreach (var live in session.Worlds.Snapshot().ToArray()) Pump(() => worlds.Unload(live)); } catch (Exception) { }
             PNEntityHosts.Remove(session); EveRegistrySession.End();

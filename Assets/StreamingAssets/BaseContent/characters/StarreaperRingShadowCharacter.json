@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "characters": [
+    {
+      "id": "project_n:starreaper_ring_shadow",
+      "portraitPath": "",
+      "data": {
+        "body": {
+          "prefab": "starreaper_shadow",
+          "aggro": "ignored",
+          "healthBar": "hidden",
+          "exit": "project_n:exit.star_dust"
+        },
+        "shadow": {
+          "appearance": "project_n:starreaper",
+          "skill": "project_n:starreaper_ring_shot"
+        },
+        "combat": {
+          "targetLayers": [
+            "Player"
+          ]
+        }
+      },
+      "stats": [
+        {
+          "statId": "base:attack_power",
+          "base": 1
+        }
+      ],
+      "skill": []
+    }
+  ]
+}

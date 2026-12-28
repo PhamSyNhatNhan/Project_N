@@ -102,7 +102,7 @@ public sealed class PNStarweaverNeedleProbe:UnityEngine.MonoBehaviour
         foreach(var p in all)if(p.IsRunning){count++;string id=p.GetEntityId().ToString();if(handles.Add(p.Handle.InstanceId)&&!ids.Add(id))reuses++;}
         if(began<0){if(count==0)return;began=UnityEngine.Time.time;}
         float age=UnityEngine.Time.time-began;maxRunning=UnityEngine.Mathf.Max(maxRunning,count);
-        foreach(var v in UnityEngine.Object.FindObjectsByType<PNStarweaverNeedleVisual>())if(v.gameObject.name=="Starweaver needle contact")contacts++;
+        contacts+=UnityEngine.Object.FindObjectsByType<PNStarweaverNeedleImpact>().Length;
         if(age<.75f&&age>=next&&captures<45){UnityEngine.ScreenCapture.CaptureScreenshot(output+"/"+(captures++).ToString("D2")+".png");next=age+.025f;}
         if(age>10)
         {

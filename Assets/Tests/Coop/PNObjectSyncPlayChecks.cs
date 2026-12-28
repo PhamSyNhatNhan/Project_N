@@ -13,7 +13,7 @@ namespace ProjectN.Coop.Tests
     // Client2 (and client1) must see the host's projectiles as copies through the object channel, and see the pet at the same size and near its owner (PNMove + summon_scale).
     public static class PNObjectSyncPlayChecks
     {
-        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSidus || DodgeSidusForger || DodgeSidusChanter || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
+        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSidus || DodgeSidusForger || DodgeSidusChanter || DodgeSidusWeaver || DodgeSidusReaper || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
         private static bool Dodge => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodge");
         // V2 variant of the dodge fixture: the host drops a cylinder blast where it sees the player (plan 4.4c); the machine of the player decides whether it hurt him.
         // O7 (--pn-object-sync-strike): the host spawns a Starkeeper next to the players and its AI sweeps them; every other machine must replay the sweep from the enemy's `skill_cast` block.
@@ -36,6 +36,12 @@ namespace ProjectN.Coop.Tests
         private static bool DodgeSidusForger => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidusforger");
         // --pn-object-sync-dodgesiduschanter (SS3): the same with a blessed Starchanter: its three blows are judged on the player's machine, its jump and the place where its thrown fork rings must be the host's.
         private static bool DodgeSidusChanter => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesiduschanter");
+        // --pn-object-sync-dodgesidusweaver (SS4): the same with a blessed Starweaver, which has no melee blow: its needles (projectiles) and its threads (strip blasts) are judged on the player's machine, every thread must lie where the
+        // host's lies and snap with it, and a needle's contact must be drawn at the person it struck.
+        private static bool DodgeSidusWeaver => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidusweaver");
+        // --pn-object-sync-dodgesidusreaper (SS5): the same with a blessed Starreaper: its sweeps are judged on the player's machine; where it hung over the disc it cut and where its rush ended must be the host's places with the body there,
+        // and every machine must draw its flying blades and the shadows of its ring.
+        private static bool DodgeSidusReaper => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidusreaper");
         // Added to one of the above: from second 40 on the guests have little health left, so each dies of a claimed blow (the count of claims has to hold for that one too).
         private static bool Lethal => Environment.GetCommandLineArgs().Contains("--pn-object-sync-lethal");
         private static bool DodgeSlam => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeslam");
@@ -119,6 +125,8 @@ namespace ProjectN.Coop.Tests
             if (DodgeSidus) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true, false, true); yield break; }
             if (DodgeSidusForger) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starforger", "tarforger", false, false, true); yield break; }
             if (DodgeSidusChanter) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starchanter", "tarchanter", false, false, true); yield break; }
+            if (DodgeSidusWeaver) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starweaver", "tarweaver", false, false, true); yield break; }
+            if (DodgeSidusReaper) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starreaper", "tarreaper", false, false, true); yield break; }
             if (DodgeSlam) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starforger", "tarforger"); yield break; }
             if (DodgePoint) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true); yield break; }
             if (DodgeDash) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true, true); yield break; }
@@ -1231,11 +1239,12 @@ namespace ProjectN.Coop.Tests
         private static IEnumerator DodgeMeleeBody(string folder, string name, PNPlayerMove e1, System.Text.StringBuilder log, string character, string hint, bool needContact = false, bool dash = false, bool blessed = false)
         {
             bool Has(string value) => File.Exists(Path.Combine(folder, value));
-            bool host = name == "host"; double seconds = needContact ? 70 : blessed ? 60 : 40;
+            bool host = name == "host"; double seconds = needContact ? 70 : blessed ? character.EndsWith("starreaper") ? 90 : 60 : 40;
             long playerId = e1.GetComponent<EveEntityIdentity>().Id.Value;
             var walkSpeeds = new System.Collections.Generic.List<float>(); var dashSpeeds = new System.Collections.Generic.List<float>(); int dashesPressed = 0, dashesStarted = 0;
+            var everyHit = new List<(double At, long Target)>(); var guestIds = new HashSet<long>();
             int told = 0; float toldAmount = 0f; var damageBy = new System.Collections.Generic.Dictionary<long, int>(); var trace = new System.Text.StringBuilder(); var appliedBy = new System.Collections.Generic.Dictionary<long, int>(); var hitStamps = new System.Collections.Generic.List<double>();
-            Action<PNCombatEvent, bool> onEvent = (combatEvent, matched) => { if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.Applied > 0) appliedBy[combatEvent.TargetId] = (appliedBy.TryGetValue(combatEvent.TargetId, out var an) ? an : 0) + 1; if (combatEvent.Kind == PNCombatEventKind.Damage || combatEvent.Kind == PNCombatEventKind.Blocked) trace.Append(" ").Append(DateTime.UtcNow.ToString("ss.fff")).Append(combatEvent.Kind == PNCombatEventKind.Damage ? "D" : "B").Append(combatEvent.TargetId).Append("a").Append(combatEvent.Applied.ToString("F0")); if (combatEvent.Kind == PNCombatEventKind.Damage || combatEvent.Kind == PNCombatEventKind.Blocked) damageBy[combatEvent.TargetId] = (damageBy.TryGetValue(combatEvent.TargetId, out var dn) ? dn : 0) + 1; if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.TargetId == playerId && combatEvent.Applied > 0) { told++; toldAmount += (float)combatEvent.Applied; hitStamps.Add((DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds); } };
+            Action<PNCombatEvent, bool> onEvent = (combatEvent, matched) => { if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.Applied > 0) appliedBy[combatEvent.TargetId] = (appliedBy.TryGetValue(combatEvent.TargetId, out var an) ? an : 0) + 1; if (combatEvent.Kind == PNCombatEventKind.Damage || combatEvent.Kind == PNCombatEventKind.Blocked) trace.Append(" ").Append(DateTime.UtcNow.ToString("ss.fff")).Append(combatEvent.Kind == PNCombatEventKind.Damage ? "D" : "B").Append(combatEvent.TargetId).Append("a").Append(combatEvent.Applied.ToString("F0")); if (combatEvent.Kind == PNCombatEventKind.Damage || combatEvent.Kind == PNCombatEventKind.Blocked) damageBy[combatEvent.TargetId] = (damageBy.TryGetValue(combatEvent.TargetId, out var dn) ? dn : 0) + 1; if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.TargetId == playerId && combatEvent.Applied > 0) { told++; toldAmount += (float)combatEvent.Applied; hitStamps.Add((DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds); } if (combatEvent.Kind == PNCombatEventKind.Damage && combatEvent.Applied > 0) everyHit.Add(((DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds, combatEvent.TargetId)); };
             PNCombatEvents.Observed += onEvent;
             int sent0 = PNMeleeDoorClaims.SentTotal, contact0 = PNMeleeDoorClaims.ContactSentTotal; int tried0 = PNMeleeDoorClaims.ContactDoorsTried, opened0 = PNMeleeDoorClaims.ContactDoorsOpened, watched0 = PNMeleeDoorClaims.ContactWatchesStarted;
             UnityEngine.InputSystem.Keyboard keyboard = null; Vector3 start = e1.transform.position, low = start, high = start;
@@ -1263,11 +1272,15 @@ namespace ProjectN.Coop.Tests
                 PNSkill monster = dash || needContact || blessed ? Spawned() : null;
                 UnityEngine.InputSystem.Key Pursue() { var d = monster.transform.position - e1.transform.position; d.y = 0; if (d.magnitude < 1.8f) d = -d; return Mathf.Abs(d.x) >= Mathf.Abs(d.z) ? (d.x > 0 ? UnityEngine.InputSystem.Key.D : UnityEngine.InputSystem.Key.A) : (d.z > 0 ? UnityEngine.InputSystem.Key.W : UnityEngine.InputSystem.Key.S); }
                 // The skills only a blessed monster has: each guest must have drawn every one of them.
-                var blessedSkills = character.EndsWith("starforger") ? new[] { "starforger_slam_sidus", "starforger_strike_stars", "starforger_star_sidus" } : character.EndsWith("starchanter") ? new[] { "starchanter_boost_sidus", "starchanter_throw", "starchanter_combo", "starchanter_heal_sidus", "starchanter_leap" } : new[] { "starkeeper_star_sweep_sidus", "starkeeper_star_point_sidus" };
+                var blessedSkills = character.EndsWith("starforger") ? new[] { "starforger_slam_sidus", "starforger_strike_stars", "starforger_star_sidus" } : character.EndsWith("starchanter") ? new[] { "starchanter_boost_sidus", "starchanter_throw", "starchanter_combo", "starchanter_heal_sidus", "starchanter_leap" } : character.EndsWith("starweaver") ? new[] { "starweaver_weave_sidus", "starweaver_web" } : character.EndsWith("starreaper") ? new[] { "starreaper_ring", "starreaper_moon_cut", "starreaper_eclipse", "starreaper_rush", "starreaper_reap", "starreaper_grand_reap" } : new[] { "starkeeper_star_sweep_sidus", "starkeeper_star_point_sidus" };
                 // The Starforger's last hammer jumps to a new place: every machine writes where it drew that blow (the second bed of cracks of one slam), how far its copy of the body then stood from it and how high it had jumped.
                 bool forger = blessed && character.EndsWith("starforger"); var beds = new HashSet<int>(); double lastBed = -9; float floorY = 0f, peak = 0f; var blows = new List<string>();
                 // The Starchanter: where its jump came down here and where its thrown fork rang, from the floor warnings each machine draws.
                 bool chanter = blessed && character.EndsWith("starchanter"); var forks = new List<string>(); var standing = new HashSet<PNStarchanterForkBlast>(); var thrown = new HashSet<long>(); Vector3 jumpTo = default; double jumpSince = -1, nextHurt = 0, nextFork = 0;
+                // The Starweaver: every thread here (both ends, when it was laid, when it snapped) and how far each needle's contact was drawn from the nearest player.
+                bool weaver = blessed && character.EndsWith("starweaver"); var threadsSeen = new List<double[]>(); var laid = new Dictionary<PNStarweaverWebThread, double[]>(); var contacts = new HashSet<PNStarweaverNeedleImpact>(); float contactOff = 0f; int struck = 0;
+                // The Starreaper: where the disc was cut (with the body over it, and how high) and where the line of its rush ends, both a moment before they strike (a blast that struck no longer counts as running); its flying blades; the shadows drawn here.
+                bool reaper = blessed && character.EndsWith("starreaper"); var trails = new List<string>(); var struckBlasts = new HashSet<PNTimedBlast>(); var blades = new HashSet<long>(); var chosen = new HashSet<string>(); int shadows0 = PNStarreaperShadowView.Drawn, lit0 = PNStarWeaponLight.Lit, stars0 = PNStarforgerStarLook.Drawn, flashes0 = PNStarforgerStarLook.Flashed; double nextScythe = 0;
                 string Line(params double[] values) => string.Join(",", new[] { (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds }.Concat(values).Select(x => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
                 var ingots = new HashSet<long>(); double nextIngot = 0; var casts = new List<string>(); long castSeen = 0;
                 double nextBless = 0, nextPlace = 0; PNEntityRole[] guests = null;
@@ -1277,6 +1290,8 @@ namespace ProjectN.Coop.Tests
                 {
                     var own = PNLocalWorldContext.Current.Actor; var lease = PNWorldNavigation.Find(own.LoadContext.Identity.World); guests = UnityEngine.Object.FindObjectsByType<PNEntityRole>().Where(x => PNEntityRoles.IsPlayer(x.GetComponent<EveEntityLoader>()) && x.gameObject != own.gameObject).ToArray();
                     var spots = Enumerable.Range(0, 24).Select(i => start + Quaternion.AngleAxis(i * 15f, Vector3.up) * Vector3.forward * 9f).Where(x => lease != null && lease.TryProject(x, .3f, out _)).ToArray();
+                    foreach (var guest in guests) guestIds.Add(guest.GetComponent<EveEntityIdentity>().Id.Value);
+                    if (reaper) foreach (var guest in guests) { var tough = guest.GetComponent<PNStat>(); tough.SetSource(EveId.Parse("test:tough"), new[] { new EveStatModifier(PNContentIds.Health, 1e6, 0) }); tough.SetCurrent(PNContentIds.Health, tough.GetMax(PNContentIds.Health)); }      // it would kill both within a minute
                     if (spots.Length == 0) throw new Exception("no room for the host's player away from the guests"); own.transform.position = spots[0]; var ownBody = own.GetComponent<Rigidbody>(); if (ownBody != null) ownBody.position = spots[0]; log.Append(" guests=" + guests.Length + "; ");
                 }
                 // What a guest's own machine saw of each lunge: how far the copy of the monster stood from this player, frame by frame, from the moment the contact door was watched.
@@ -1339,6 +1354,39 @@ namespace ProjectN.Coop.Tests
                             foreach (var shot in Resources.FindObjectsOfTypeAll<PNStarchanterForkProjectile>()) if (shot.IsRunning) thrown.Add(shot.Handle.InstanceId);
                         }
                     }
+                    if (reaper && monster != null)
+                    {
+                        // One roll decides between the three forms and one between the two reaps: until each was used once, the host lets those that are still missing recover at once.
+                        if (host && monster is PNBehaviorSkill roller)
+                        {
+                            if (roller.CurrentInvocation != null) chosen.Add(roller.CurrentInvocation.SkillId.ToString().Split(':')[1]); bool forms = chosen.Contains("starreaper_moon_cut") && chosen.Contains("starreaper_eclipse") && chosen.Contains("starreaper_rush"), reaps = chosen.Contains("starreaper_reap") && chosen.Contains("starreaper_grand_reap");
+                            if (!roller.IsExecutingEnemyAction && (!forms || !reaps)) foreach (var ready in monster.GetComponent<PNAbilityManager>().Abilities.Instances.OfType<PNAbilityCooldown>()) { string of = ready.Id.ToString(); if (ready.Current == 0 && (!forms ? of.EndsWith("starreaper_moon_cut_ready") : of.EndsWith("reap_ready"))) ready.ResetToFull(); }
+                        }
+                        var own = monster.transform.position; if (!Resources.FindObjectsOfTypeAll<PNStarreaperEclipseBlast>().Any(x => x.IsRunning && x.Visual != null && x.Visual.Running)) { floorY = own.y; peak = 0f; } else peak = Mathf.Max(peak, own.y - floorY);
+                        if (now >= nextScythe)
+                        {
+                            nextScythe = now + .02;
+                            foreach (var disc in Resources.FindObjectsOfTypeAll<PNStarreaperEclipseBlast>()) { if (!disc.IsRunning || disc.ProgressSeconds < 1.35f) struckBlasts.Remove(disc); else if (struckBlasts.Add(disc)) blows.Add(Line(disc.Center.x, disc.Center.z, Planar(disc.Center, own), peak)); }
+                            foreach (var trail in Resources.FindObjectsOfTypeAll<PNStarreaperTrailBlast>()) { if (!trail.IsRunning || trail.Visual == null || trail.ProgressSeconds < .3f) struckBlasts.Remove(trail); else if (struckBlasts.Add(trail)) trails.Add(Line(trail.Visual.To.x, trail.Visual.To.z, Planar(trail.Visual.To, own), 9)); }
+                            foreach (var blade in Resources.FindObjectsOfTypeAll<PNStarreaperCrescentProjectile>()) if (blade.IsRunning) blades.Add(blade.Handle.InstanceId);
+                        }
+                    }
+                    if (weaver)
+                    {
+                        double stamp = (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
+                        foreach (var thread in Resources.FindObjectsOfTypeAll<PNStarweaverWebThread>())
+                        {
+                            if (thread.Visual == null || !thread.Visual.Shown) { laid.Remove(thread); continue; }
+                            var line = thread.Visual.Line;      // the blasts are pooled: another line is another thread
+                            if (!laid.TryGetValue(thread, out var seen) || seen[1] != line.From.x || seen[2] != line.From.z) { laid[thread] = seen = new[] { stamp, line.From.x, line.From.z, line.To.x, line.To.z, 0d }; threadsSeen.Add(seen); }
+                            if (seen[5] == 0d && thread.Visual.Snapped) seen[5] = stamp;
+                        }
+                        foreach (var contact in UnityEngine.Object.FindObjectsByType<PNStarweaverNeedleImpact>())
+                        {
+                            if (!contacts.Add(contact) || contact.Wall) continue; struck++;
+                            contactOff = Mathf.Max(contactOff, UnityEngine.Object.FindObjectsByType<PNEntityRole>().Where(x => PNEntityRoles.IsPlayer(x.GetComponent<EveEntityLoader>())).Select(x => Planar(x.transform.position, contact.Point)).DefaultIfEmpty(99f).Min());
+                        }
+                    }
                     if (blessed && now >= nextIngot) { nextIngot = now + .05; foreach (var picture in UnityEngine.Object.FindObjectsByType<PNStarforgerIngotVisual>()) { var shot = picture.GetComponentInParent<PNStarforgerIngotProjectile>(); if (shot != null && shot.IsRunning) ingots.Add(shot.Handle.InstanceId); } }     // by its picture: a projectile's root is DontSave, which FindObjects skips
                     if (dash) { bool dashingNow = dashSkill != null && dashSkill.IsDashing; if (dashingNow && !wasDashing) dashesDone++; wasDashing = dashingNow; }
                     if (dash && now - lastT >= .25) { var step = e1.transform.position - lastPos; step.y = 0; float speed = (float)(step.magnitude / (now - lastT)); (now < until - seconds + 4 ? walkSpeeds : dashSpeeds).Add(speed); lastPos = e1.transform.position; lastT = now; }
@@ -1359,7 +1407,19 @@ namespace ProjectN.Coop.Tests
                     if (!host) foreach (var id in blessedSkills) if (!viewed.Any(x => x.Key.EndsWith(id) && x.Value > 0)) throw new Exception("this machine never drew " + id + " " + log);
                     if (forger) File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows));
                     if (chanter) { File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows)); File.WriteAllText(Path.Combine(folder, name + ".forks"), string.Join(";", forks)); log.Append(name + " forks flown/rung here=" + thrown.Count + "/" + forks.Count + "; "); if (thrown.Count < 1) throw new Exception("this machine saw " + thrown.Count + " thrown forks " + log); }
-                    if (character.EndsWith("starforger")) { log.Append(name + " struck stars flown here=" + ingots.Count + "; "); if (ingots.Count < 3) throw new Exception("this machine saw " + ingots.Count + " struck stars " + log); }
+                    if (reaper)
+                    {
+                        File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows)); File.WriteAllText(Path.Combine(folder, name + ".trails"), string.Join(";", trails)); int shadows = PNStarreaperShadowView.Drawn - shadows0;
+                        log.Append(name + " flying blades/shadows here=" + blades.Count + "/" + shadows + "; "); if (blades.Count < 3 || shadows < 3) throw new Exception("this machine drew " + blades.Count + " flying blades and " + shadows + " shadows " + log);
+                    }
+                    if (character.EndsWith("starkeeper") || character.EndsWith("starforger") || character.EndsWith("starweaver")) { int lit = PNStarWeaponLight.Lit - lit0; log.Append(name + " weapon shone=" + lit + "; "); if (blessed && lit < 1) throw new Exception("the weapon never shone on this machine " + log); }
+                    if (character.EndsWith("starforger")) { int hung = PNStarforgerStarLook.Drawn - stars0, flashed = PNStarforgerStarLook.Flashed - flashes0; log.Append(name + " struck stars flown here=" + ingots.Count + ", hanging stars drawn=" + hung + ", their shots flashed=" + flashed + "; "); if (blessed && (hung < 1 || flashed < 1)) throw new Exception("this machine drew " + hung + " hanging stars and " + flashed + " of their shots " + log); if (ingots.Count < 3) throw new Exception("this machine saw " + ingots.Count + " struck stars " + log); }
+                    if (weaver)
+                    {
+                        File.WriteAllText(Path.Combine(folder, name + ".threads"), string.Join(";", threadsSeen.Select(x => string.Join(",", x.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))))));
+                        log.Append(name + " needle contacts here=" + struck + " on players, " + (contacts.Count - struck) + " on walls, farthest from a player=" + contactOff.ToString("0.00") + "m; ");
+                        if (struck < 1) throw new Exception("this machine drew no needle striking a player " + log); if (contactOff > 1.2f) throw new Exception("a needle's contact was drawn away from everybody " + log);
+                    }
                     if (monster.ActionViewFailures != 0) throw new Exception("a picture failed " + log);
                 }
                 if (keyboard != null) UnityEngine.InputSystem.InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
@@ -1399,8 +1459,32 @@ namespace ProjectN.Coop.Tests
             }
             if (blessed && character.EndsWith("starforger")) Compare(".blows", "last hammers");
             if (blessed && character.EndsWith("starchanter")) { Compare(".blows", "jumps"); Compare(".forks", "ringing forks"); }
+            if (blessed && character.EndsWith("starreaper")) { Compare(".blows", "cut discs"); Compare(".trails", "rushes"); }
+            bool web = blessed && character.EndsWith("starweaver");
+            if (web)
+            {
+                double[][] Threads(string who) => File.ReadAllText(Path.Combine(folder, who + ".threads")).Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToArray();
+                var made = Threads("host"); var here = Threads(name); int matched = 0, snapped = 0; double worst = 0, late = 0, lateSnap = 0;
+                foreach (var thread in here)
+                {
+                    var truth = made.Where(x => Math.Abs(x[0] - thread[0]) < 1.0).OrderBy(x => Enumerable.Range(1, 4).Sum(i => Math.Abs(x[i] - thread[i]))).FirstOrDefault(); if (truth == null) continue;
+                    matched++; worst = Math.Max(worst, Enumerable.Range(1, 4).Max(i => Math.Abs(truth[i] - thread[i]))); late = Math.Max(late, Math.Abs(thread[0] - truth[0]));
+                    if (truth[5] > 0 && thread[5] > 0) { snapped++; lateSnap = Math.Max(lateSnap, Math.Abs(thread[5] - truth[5])); }
+                }
+                log.Append(name + " threads host/here/matched/snapped=" + made.Length + "/" + here.Length + "/" + matched + "/" + snapped + " worst end off=" + worst.ToString("0.000") + "m laid apart=" + late.ToString("0.00") + "s snapped apart=" + lateSnap.ToString("0.00") + "s; ");
+                if (matched < 6 || snapped < 6) throw new Exception("this machine saw too few of the host's threads " + log);
+                if (matched < here.Length || worst > .05) throw new Exception("a thread lies somewhere else here " + log);
+                if (lateSnap > .4) throw new Exception("a thread snapped at another moment here " + log);
+                if (host)
+                {
+// The one book of claims counts every kind together, so what hurt a guest is told apart by its moment: with a snap, or while needles were flying.
+                    var onGuests = everyHit.Where(x => guestIds.Contains(x.Target)).ToArray(); bool Snap(double at) => made.Any(x => x[5] > 0 && at > x[5] - .1 && at < x[5] + .6);
+                    int byThreads = onGuests.Count(x => Snap(x.At)), byNeedles = onGuests.Count(x => !Snap(x.At) && made.Any(m => x.At > m[0] && x.At < m[0] + 2.1));
+                    log.Append("hits on the guests: with a snap=" + byThreads + " while needles flew=" + byNeedles + " of " + onGuests.Length + "; "); if (byThreads < 1 || byNeedles < 1) throw new Exception("the guests were not hurt by both the needles and the threads " + log);
+                }
+            }
             if (hostTold < 1 && !dash && !needContact) throw new Exception("the monster never hurt the player in " + seconds + " s " + log);
-            if (hostApplied < 1) throw new Exception("the host took no melee claim " + log);
+            if (hostApplied < 1 && !web) throw new Exception("the host took no melee claim " + log);
             if (needContact && contactClaims < 1) throw new Exception("no player claimed a lunge (contact door) in " + seconds + " s " + log);
             if (hostApplied + hostRejected > clientSent) throw new Exception("the host judged more melee claims than the clients sent " + log);
             // `e1` is client1's player on EVERY machine (PNSkillPlayChecks hands each machine the same two entities), so all three count the hits on that one player. The machines stop watching at slightly different moments

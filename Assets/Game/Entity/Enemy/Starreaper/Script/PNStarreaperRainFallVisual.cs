@@ -19,20 +19,9 @@ public sealed class PNStarreaperRainFallVisual : IDisposable
         var ground=point+Vector3.up*.024f;
         if(after<0)
         {
-            float squeeze=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.13f,0,after));
-            // Outer extent remains the physical radius. The faint inner mark
-            // compresses before contact, while the boundary stays readable.
-            mesh.Quad(false,ground,Vector3.right,Vector3.forward,radius*2,radius*2,new Color(.018f,.006f,.030f,.36f),17);
-            mesh.Quad(true,ground+Vector3.up*.003f,Vector3.right,Vector3.forward,radius*2/.82f,radius*2/.82f,new Color(.68f,.22f,1.30f,.55f+squeeze*.30f),16);
-            float inner=radius*(.60f-.34f*squeeze);
-            mesh.Quad(true,ground+Vector3.up*.006f,Vector3.right,Vector3.forward,inner,inner,new Color(.69f,.23f,1.40f,.15f+squeeze*.30f),17);
-            for(int i=0;i<7;i++)
-            {
-                float a=i*2.39996f+seed;float u=Mathf.Repeat(age*.62f+i*.173f,1);
-                var radial=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
-                var p=ground+radial*radius*(.44f+.20f*Mathf.Sin(i))+Vector3.up*(u*.23f);
-                mesh.Quad(true,p+front,viewRight,viewUp,.012f,.012f,new Color(1.20f,.79f,.24f,Mathf.Sin(u*Mathf.PI)*.65f),3);
-            }
+            // A pool of the arrows' own darkness as wide as the hit: its veins grow inward, light up as the arrow comes, and it draws together a little at the last moment.
+            float near=Mathf.Clamp01(age/Mathf.Max(.05f,land)),shown=Mathf.SmoothStep(0,1,Mathf.Clamp01(age/.18f));
+            mesh.Pool(ground,radius,Mathf.Pow(near,1.2f),shown);
             float fall=(after+FallSeconds)/FallSeconds;
             if(fall>=0)
             {

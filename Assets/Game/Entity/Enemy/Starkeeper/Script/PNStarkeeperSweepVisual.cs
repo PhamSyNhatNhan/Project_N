@@ -27,7 +27,6 @@ public sealed class PNStarkeeperSweepVisual : MonoBehaviour, IPNCameraFacing, ID
     private readonly Color[] particleColors = new Color[ParticleCount * 4];
     private Transform source, spear, glow; private PNStarkeeperPresentation presentation;
     private LineRenderer edge; private Mesh particleMesh; private Material glowMaterial, edgeMaterial;
-    private PNStarkeeperWeaponGlow fullWeaponGlow;
     private Camera preview; private float age, windup, gap, radius, angle; private Vector3 aim;
     private int nextSpark; private bool disposed;
     // The thrust of the Sidus form, built only when the skill has one: the same slash pulled out straight. The bright rim of the sweeps runs down the middle, to the end of the hit, and their torn veil hangs
@@ -84,7 +83,6 @@ public sealed class PNStarkeeperSweepVisual : MonoBehaviour, IPNCameraFacing, ID
         if (slashMask == null || slashDissolve == null || flow == null || grain == null) throw new InvalidOperationException("Starkeeper slash masks are missing.");
         glowMaterial = Make(5, "Glow", new Color(.65f, .2f, 1.2f, 1), true);
         edgeMaterial = Make(5, "Ribbon", new Color(.95f, .2f, 1.5f, 1), true);
-        if(spear!=null) fullWeaponGlow=new PNStarkeeperWeaponGlow(transform,spear,"Starkeeper sweep ");
         var stars = Make(1, null, new Color(1.35f, .88f, .25f, 1), true);
         var uv = new Vector2[(Segments + 1) * 2]; var triangles = new int[Segments * 6];
         for (int i = 0; i <= Segments; i++)
@@ -306,10 +304,6 @@ public sealed class PNStarkeeperSweepVisual : MonoBehaviour, IPNCameraFacing, ID
         var tip = presentation != null ? presentation.TipPosition : source.position + Vector3.up * .3f;
         float charge = age < windup ? Mathf.Clamp01(age / windup) : 0;
         float flash = 0; foreach (var s in strokes) if (s.Birth >= 0 && age >= s.Birth) flash = Mathf.Max(flash, Mathf.Clamp01(1 - (age - s.Birth) / .1f));
-        float slashGlow=0;
-        foreach(var s in strokes) if(s.Birth>=0 && age>=s.Birth) slashGlow=Mathf.Max(slashGlow,Mathf.Clamp01(1-(age-s.Birth)/.18f));
-        if(thrustBirth>=0f && age>=thrustBirth) slashGlow=Mathf.Max(slashGlow,Mathf.Clamp01(1-(age-thrustBirth-.1f)/.2f));
-        fullWeaponGlow?.Set(slashGlow,age,camera);
         glow.SetPositionAndRotation(tip, Quaternion.LookRotation(camera.transform.forward, up)); glow.localScale = Vector3.one * (.04f + charge * .07f + flash * .08f);
         glowMaterial.SetFloat("_Opacity", charge * .5f + flash * .8f);
         edge.SetPosition(0, spear != null ? spear.TransformPoint(new Vector3(0, .06f, 0)) : tip - aim * .16f); edge.SetPosition(1, tip);
@@ -336,7 +330,7 @@ public sealed class PNStarkeeperSweepVisual : MonoBehaviour, IPNCameraFacing, ID
     private void Release()
     {
         if (disposed) return; disposed = true; PNCameraFacingSystem.Unregister(this);
-        fullWeaponGlow?.Dispose();fullWeaponGlow=null;
+        
         foreach (var m in materials) DestroyResource(m); foreach (var m in meshes) DestroyResource(m); materials.Clear(); meshes.Clear();
     }
     public void Dispose() { if (disposed) return; Release(); gameObject.SetActive(false); DestroyResource(gameObject); }

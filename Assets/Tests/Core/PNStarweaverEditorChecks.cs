@@ -239,8 +239,8 @@ public static class PNStarweaverEditorChecks
                     if(Vector3.Distance(strand.GetPosition(0),strand.GetPosition(39))<=shortLength)throw new Exception("Reborn strand did not extend");
                     if(visuals[0].transform.Find("Violet energy wake").GetComponent<LineRenderer>().widthMultiplier<.3f)throw new Exception("Violet-black wake too narrow");
                     for(int i=0;i<3;i++){visuals[i].Dispose();visuals[i]=null;}
-                    var impact=PNStarweaverNeedleVisual.Preview(rig.Scene,rig.Camera,true);
-                    try{f=4;foreach(float t in new[]{.025f,.12f,.28f}){impact.Render(Vector3.up*.15f,Vector3.right,t);Shot((f++).ToString("D2"));}}finally{impact.Dispose();}
+                    var impact=PNStarweaverNeedleImpact.Create(rig.Scene,null,Vector3.up*.15f,Vector3.right,Vector3.left,false);
+                    try{f=4;foreach(float t in new[]{.025f,.12f,.28f}){impact.Render(t,rig.Camera);Shot((f++).ToString("D2"));}}finally{impact.Dispose();}
                 }
                 finally{foreach(var v in visuals)if(v!=null)v.Dispose();}
                 void Shot(string name)

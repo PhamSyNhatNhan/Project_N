@@ -44,7 +44,7 @@ public sealed class PNStarreaperRainOperation : PNSkillOperation
         var scene = caster.gameObject.scene; var manager = PNBlastManager.Resolve(EveRegistrySession.Context, scene);
         if (!ReferenceEquals(manager.Session.Registry, context.Registry)) throw new InvalidOperationException("Rain session mismatch.");
         var source = PNCombatSource.Capture(caster); var centre = Seek(context, source.TargetLayers.Mask, context.Position.Value, input["seek"].Value<float>());
-        var planned = PNStarreaperPlanner.RainPoints(centre.x, centre.z, input["scatterRadius"].Value<float>(), input["minSpacing"].Value<float>(), input["minCount"].Value<int>(), input["maxCount"].Value<int>(), new System.Random());
+        var planned = PNStarreaperPlanner.RainPoints(centre.x, centre.z, input["scatterRadius"].Value<float>(), input["minSpacing"].Value<float>(), input["minCount"].Value<int>(), input["maxCount"].Value<int>(), context.Invocation?.Random ?? new PNSkillRandom(0));
         float flight = input["flight"].Value<float>(), interval = input["interval"].Value<float>();
         var points = new List<Vector3>();
         for (int i = 0; i < planned.Count; i++)

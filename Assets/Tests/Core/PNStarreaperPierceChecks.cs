@@ -120,7 +120,7 @@ public static partial class PNVisualEditorChecks
             manager.Advance(.1f);Check(a.GetCurrent(PNContentIds.Health)==afterA&&bTarget.GetCurrent(PNContentIds.Health)==afterB,"pierced targets are not hit twice");
             var visual=arrow.GetComponentInChildren<PNStarreaperArrowVisual>();visual.Render(arrow.Position,arrow.Forward,arrow.Age,stage.Camera);var trail=visual.transform.Find("Piercing starlight light").GetComponent<MeshFilter>().sharedMesh;var held=trail.vertices;
             manager.Advance(0);visual.Render(arrow.Position,arrow.Forward,arrow.Age,stage.Camera);Check(held.SequenceEqual(trail.vertices),"flight and contact particles freeze on projectile age");
-            manager.End(arrow.Handle,PNProjectileEndReason.Requested);Check(visual.GetComponentsInChildren<MeshFilter>().All(m=>m.sharedMesh.vertexCount==0),"pooled end clears both visual batches");
+            manager.End(arrow.Handle,PNProjectileEndReason.Requested);Check(visual.GetComponentsInChildren<MeshFilter>().All(m=>m.sharedMesh.vertexCount==0||!m.GetComponent<MeshRenderer>().enabled)&&!visual.Running,"pooled end leaves nothing drawn");
             if(!exit)action.Cancel(context);action.Dispose();action=null;
             var cancelled=skill.CreateAction(PNStarreaperCombatContent.Pierce,out var cc,new[]{a},Vector3.right,Vector3.zero);
             try{cancelled.Start(cc);Adv(cancelled,cc,.8f);fx.Tick(.1f);cancelled.Cancel(cc);fx.Tick(0);Check(manager.ActiveCount==0&&source.transform.Find("Starreaper violet bow/Xuyen Tinh charge light").GetComponent<MeshFilter>().sharedMesh.vertexCount==0,"cancel removes charge without release or projectile");}finally{cancelled.Dispose();}
@@ -138,7 +138,10 @@ public static partial class PNVisualEditorChecks
                 var stream=reused.GetComponentInChildren<PNStarreaperArrowVisual>();stream.Render(reused.Position,reused.Forward,reused.Age,stage.Camera);
                 var flightMesh=stream.transform.Find("Piercing starlight light").GetComponent<MeshFilter>().sharedMesh;
                 Check(!flightMesh.uv2.Any(v=>v.x>3.5f&&v.x<4.5f),"oval energy envelope is removed from the live projectile");
-                Check(new[]{0,5,6,7,9}.All(mode=>flightMesh.uv2.Any(v=>v.x==mode))&&!flightMesh.uv2.Any(v=>v.x==2||v.x==8),"flight joins old soft wake, sheath and side energy with no detached leading effect");
+                Check(flightMesh.uv2.Any(v=>v.x==5)&&flightMesh.uv2.Any(v=>v.x==9)&&flightMesh.uv2.Any(v=>v.x==11)&&!flightMesh.uv2.Any(v=>v.x==0||v.x==2),"the shaft and its veined sheath fly together, without the old blurred wake");
+                var inkMesh=stream.transform.Find("Piercing starlight ink").GetComponent<MeshFilter>().sharedMesh;var strands=inkMesh.vertices.Select((v,i)=>(Kind:inkMesh.uv2[i].x,Point:stream.transform.Find("Piercing starlight ink").TransformPoint(v))).Where(v=>v.Kind==10).Select(v=>v.Point).ToArray();
+                var flat=Vector3.Cross(stage.Camera.transform.forward,reused.Forward).normalized;float along(Vector3 v)=>Vector3.Dot(v-reused.Position,reused.Forward);float aside(Vector3 v)=>Mathf.Abs(Vector3.Dot(v-reused.Position,flat));
+                Check(strands.Length>0&&strands.Max(aside)<.26f&&strands.Min(along)<-.1f&&strands.Any(v=>along(v)>0),"the tail's strands of ink start inside the sheath and stay behind the arrow");
                 var flightMaterial=stream.transform.Find("Piercing starlight light").GetComponent<MeshRenderer>().sharedMaterial;
                 Check(new[]{"_BeamTex","_FlowTex","_CoverTex"}.All(property=>flightMaterial.GetTexture(property)!=null),"all three project-owned pack masks are bound");
                 for(int i=0;i<36;i++)manager.Advance(1f/30);
@@ -152,6 +155,8 @@ public static partial class PNVisualEditorChecks
         }
         finally
         {
+            // Edit Mode sends no OnDestroy to a component like this one: what is still going out is put away by hand.
+            if(stage!=null)foreach(var fading in Resources.FindObjectsOfTypeAll<PNStarreaperArrowFade>().Where(f=>f!=null&&f.gameObject.scene==stage.Scene))fading.Dispose();
             action?.Dispose();manager?.Shutdown();if(wireMaterial!=null)UnityEngine.Object.DestroyImmediate(wireMaterial);if(session)EveRegistrySession.End();
             if(source!=null){source.GetComponent<PNStarreaperPresentation>()?.Dispose();source.GetComponent<PNVisualBody>()?.Clear();UnityEngine.Object.DestroyImmediate(source);}
             if(stage!=null)stage.Camera.targetTexture=stage.Target;if(rt!=null){rt.Release();UnityEngine.Object.DestroyImmediate(rt);}if(tex!=null)UnityEngine.Object.DestroyImmediate(tex);PNVisualStringSystem.Release();stage?.Dispose();PNVisualRuntime.Release();PNVisualPacks.Clear();PNVisualStringSystem.CameraOverride=oldStringCamera;PNVisualStringSystem.FixedTime=oldStringTime;

@@ -13,11 +13,8 @@
           "exit": "project_n:exit.star_dust"
         },
         "shadow": {
-          "delay": 2.0,
-          "gap": 0.15,
-          "sideAngle": 10,
-          "aimRadius": 12,
-          "appearance": "project_n:starreaper"
+          "appearance": "project_n:starreaper",
+          "skill": "project_n:starreaper_echo_shot"
         },
         "combat": {
           "targetLayers": [

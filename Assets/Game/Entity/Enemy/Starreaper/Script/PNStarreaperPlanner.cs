@@ -9,11 +9,11 @@ public static class PNStarreaperPlanner
 
     // A random number of landing points (minCount..maxCount) inside the disc (centerX, centerZ, radius), spread out: each is at least `minSpacing` from the others.
     // A point that cannot be placed after a bounded number of tries takes the best of its candidates, so the count is always met.
-    public static List<Point> RainPoints(float centerX, float centerZ, float radius, float minSpacing, int minCount, int maxCount, Random random)
+    public static List<Point> RainPoints(float centerX, float centerZ, float radius, float minSpacing, int minCount, int maxCount, PNSkillRandom random)
     {
         if (random == null) throw new ArgumentNullException(nameof(random));
         if (!(radius > 0f) || minSpacing < 0f || minCount < 1 || maxCount < minCount) throw new ArgumentOutOfRangeException(nameof(radius));
-        int count = random.Next(minCount, maxCount + 1);
+        int count = random.Range(minCount, maxCount + 1);
         var points = new List<Point>(count);
         for (int i = 0; i < count; i++)
         {
@@ -45,9 +45,53 @@ public static class PNStarreaperPlanner
         return new Point((float)(x * c - z * s), (float)(x * s + z * c));
     }
 
+    // The bearings (degrees, clockwise from above) at which the shadows of the ring stand around the target, seen from where the body stands: with the body they are spread evenly, so the arrows come round in order and the body's is last.
+    public static float[] RingTurns(int shadows)
+    {
+        if (shadows < 1) throw new ArgumentOutOfRangeException(nameof(shadows));
+        var turns = new float[shadows]; for (int i = 0; i < shadows; i++) turns[i] = 360f * (i + 1) / (shadows + 1); return turns;
+    }
+
+    // The bearings to try for the lit side of an eclipse, in order: eight ways round from a rolled one, so that the side which is open is not always the same.
+    public static float[] LitTurns(PNSkillRandom random)
+    { if (random == null) throw new ArgumentNullException(nameof(random)); float first = random.Range(0f, 360f); var turns = new float[8]; for (int i = 0; i < turns.Length; i++) turns[i] = (first + (i + 1) / 2 * (i % 2 == 0 ? -45f : 45f) + 360f) % 360f; return turns; }
+
     // The shadow's second arrow leaves `side` * angle away from the first; the side alternates between uses (side is +1 or -1).
     public static int NextSide(int side) => side >= 0 ? -1 : 1;
 
     // A retreat of `distance` along (dx, dz) needs `free` clear length; a small margin keeps the body off the wall.
     public static bool HasRoom(float free, float distance, float margin = .05f) => free >= distance + margin;
+}
+
+// When the cuts of the crescents fall, in seconds of the cast: it dissolves (`dissolve`), stands off its target, raises the scythe (`windup`) and cuts `count` times, `interval` apart, then rests.
+public sealed class PNStarreaperCutTimes
+{
+    private readonly float first, interval;
+    public int Count { get; }
+    public float Appear { get; }
+    public float End { get; }
+    public float Interval => interval;
+    public PNStarreaperCutTimes(float dissolve, float windup, float interval, int count, float recovery)
+    { if (count < 1) throw new ArgumentOutOfRangeException(nameof(count)); Appear = dissolve; first = dissolve + windup; this.interval = interval; Count = count; End = Cut(count - 1) + recovery; }
+    public float Cut(int index) => first + index * interval;
+}
+
+// When the parts of a reap fall, in seconds of the cast, for the Action and for its picture: for every sweep the Starreaper dissolves (`dissolve`), stands behind its target, warns (`warnings[i]`) and sweeps; it follows through for
+// `follow` before it dissolves again, and rests for `recovery` after the last one.
+public sealed class PNStarreaperReapTimes
+{
+    private readonly float[] vanish, appear, hit;
+    public int Count => hit.Length;
+    public float Dissolve { get; }
+    public float End { get; }
+    public PNStarreaperReapTimes(float dissolve, float[] warnings, float follow, float recovery)
+    {
+        if (warnings == null || warnings.Length < 1) throw new ArgumentException("A reap has at least one sweep.", nameof(warnings));
+        Dissolve = dissolve; vanish = new float[warnings.Length]; appear = new float[warnings.Length]; hit = new float[warnings.Length]; float at = 0f;
+        for (int i = 0; i < warnings.Length; i++) { vanish[i] = at; appear[i] = at + dissolve; hit[i] = appear[i] + warnings[i]; at = hit[i] + follow; }
+        End = hit[hit.Length - 1] + recovery;
+    }
+    public float Vanish(int sweep) => vanish[sweep];
+    public float Appear(int sweep) => appear[sweep];
+    public float Hit(int sweep) => hit[sweep];
 }

@@ -13,7 +13,7 @@ public class PNStarweaverSkill : PNEnemySkill
         var loader=GetComponent<EveEntityLoader>();
         if(!IsReady||loader==null||!loader.IsReady||loader.LoadContext==null)throw new InvalidOperationException("Ready loaded Starweaver required");
         var hub=loader.LoadContext.Registry;var selected=hub.Skills.ResolveIdentity(id);
-        if(selected!=PNStarweaverCombatContent.Weave)return base.CreateAction(id,out context,targets,direction,position);
+        if(selected!=PNStarweaverCombatContent.Weave&&selected!=PNStarweaverCombatContent.WeaveSidus)return base.CreateAction(id,out context,targets,direction,position);
         var weapon=GetComponent<PNStarweaverPresentation>();
         if(weapon==null||!weapon.HasWeapon)throw new InvalidOperationException("Starweaver weave requires its golden needle");
         var data=GetData(id)??throw new InvalidOperationException("Starweaver weave action data missing");

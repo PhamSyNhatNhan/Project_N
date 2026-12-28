@@ -86,6 +86,16 @@ public sealed class PNStarchanterTone : IDisposable
         points.Add(centre - x - y); points.Add(centre - x + y); points.Add(centre + x + y); points.Add(centre + x - y); uvs.Add(new Vector2(u + pad, v + pad)); uvs.Add(new Vector2(u + pad, v + .5f - pad)); uvs.Add(new Vector2(u + .25f - pad, v + .5f - pad)); uvs.Add(new Vector2(u + .25f - pad, v + pad));
         for (int i = 0; i < 4; i++) colours.Add(colour); var list = triangles[(int)layer]; list.Add(a); list.Add(a + 1); list.Add(a + 2); list.Add(a); list.Add(a + 2); list.Add(a + 3);
     }
+    // A plain part of a flat ring around `centre` between two radii, from one angle to another (degrees, counted from `way` clockwise from above), shaded from `near` (inner) to `far` (outer).
+    public void Band(Vector3 centre, Vector3 way, float from, float to, float inner, float outer, Color near, Color far)
+    {
+        if (Mathf.Approximately(from, to) || outer <= inner || near.a <= .003f && far.a <= .003f) return; int parts = Mathf.Max(1, Mathf.CeilToInt(Mathf.Abs(to - from) / 5f)), first = points.Count; var list = triangles[(int)Layer.Floor]; var solid = new Vector2(.125f, .75f);      // the middle of the Glow cell
+        for (int i = 0; i <= parts; i++)
+        {
+            var ray = Quaternion.AngleAxis(Mathf.Lerp(from, to, i / (float)parts), Vector3.up) * way; points.Add(centre + ray * inner); points.Add(centre + ray * outer); uvs.Add(solid); uvs.Add(solid); colours.Add(near); colours.Add(far);
+            if (i == parts) break; int p = first + i * 2; list.Add(p); list.Add(p + 1); list.Add(p + 2); list.Add(p + 1); list.Add(p + 3); list.Add(p + 2);
+        }
+    }
     public static Color Fade(Color colour, float alpha) { colour.a = alpha; return colour; }
     public static float Hash(int i) => PNStarforgerBlowFx.Hash(i);
 

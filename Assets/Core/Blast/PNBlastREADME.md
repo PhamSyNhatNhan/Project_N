@@ -12,7 +12,7 @@ Starreaper rain (a chain of cylinders) are Blasts.
 | `PNBlastInstance` | `Core/Blast/PNBlastManager.cs` | pooled component with the shared lifecycle hooks (`OnStart`, `OnPerform(gameDelta)` already scaled by the blast clock, `OnEnd`, `EndingDuration`/`OnEnding`, `OnCancel`, `Cleanup`) and the `Strike` door; reads `blast_scale` once (`ScaleFactor`), builds the combat capture (`CreateCapture`), checks the Owner dependency |
 | `PNBlastManager` | `Core/Blast` | one per session on the runtime (same lifecycle as `PNAreaManager`): create/end commands, pools per (definition, scene), world leases, `ActorWorldChanging`, `ReleaseWorld`, `Shutdown`, scene unload |
 | `PNBlastClock` | `Core/Area/PNTimeTargets.cs` | an `EveTimeScale` (minScale 0) driven by the manager |
-| `PNTimedBlast` / `PNCylinderBlast` / `PNPolygonBlast` | `Game/Blast` | the game's behaviour: delay, one detonation, tail, hits; shapes |
+| `PNTimedBlast` / `PNCylinderBlast` / `PNPolygonBlast` / `PNStripBlast` | `Game/Blast` | the game's behaviour: delay, one detonation, tail, hits; shapes |
 | `PNBlastSchema`, `PNBlastGeometry` | `Game/Blast` | input schema and the pure planar shape tests (standalone-testable) |
 | `PNCreateBlastOperation` | `Game/Skill/Operations` | registered `project_n:create_blast` (`blastId`, `dependency`, `input`); like `create_projectile` / `create_area` |
 
@@ -54,6 +54,13 @@ The creator's snapshot is read **once** at creation: `blast_scale` (Scale route 
 
 - `PNCylinderBlast`: input `delay, tail, radius, height, value, canCrit, tags`; a disc on XZ against the target's body bounds plus a vertical range of `height` above and below the centre.
 - `PNPolygonBlast`: the same plus `sides` (3..16) and `rotation` (degrees; the first vertex is at +z). `sides = 3` is the Starweaver triangle.
+- `PNStripBlast` (`project_n:blast_strip`): the common fields plus `length` (0..100 m) and `rotation` (degrees, 0 = along +z, clockwise from above). A straight band whose **middle** is the blast's position,
+  `radius` to each side of the line and round at both ends. `blast_scale` makes it thicker and higher, **not longer**, so a band measured up to a wall stays in front of it. The Starweaver's web is made of these
+  (`starweaver_web_thread` adds its own fields through `PNBlastSchema.ValidateStrip(token, hub, extra...)`).
+
+A new shape overrides `Hits` and, when it reaches farther than `Radius` from its centre, `Reach`: that is the distance within which a player's own machine may claim its hit.
+
+A blast that is **ended before it struck** (its cast cancelled, its owner lost) never strikes and has no tail. When its picture should not vanish at once, override `FallSeconds` and `OnFall(seconds)`.
 
 ## Network note
 

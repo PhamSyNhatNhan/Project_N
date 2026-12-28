@@ -29,6 +29,23 @@ internal static class PNEnemyCast
         if (owner.gameObject.scene.GetPhysicsScene().Raycast(owner.transform.position + Vector3.up * .2f, direction, out RaycastHit wall, free, LayerMask.GetMask("Wall"), QueryTriggerInteraction.Ignore)) free = wall.distance;
         return PNStarforgerPlanner.JumpDistance(toTarget, range, free);
     }
+    // A place to appear `distance` metres from `center`: toward `way` or, when that side is taken, turned from it by each of `turns` (degrees, clockwise from above) in order. No wall may stand between; with `stand` there must
+    // also be a floor that the walkers of this world can use. False when no side fits.
+    public static bool Beside(PNSkillActionContext c, Vector3 center, Vector3 way, float distance, float[] turns, bool stand, out Vector3 spot)
+    {
+        var scene = c.Skill.gameObject.scene; var physics = scene.GetPhysicsScene(); int walls = LayerMask.GetMask("Wall"); var paths = stand ? PNWorldNavigation.Find(c.World) : null;
+        foreach (float turn in turns)
+        {
+            var side = Quaternion.AngleAxis(turn, Vector3.up) * way; spot = center + side * distance;
+            if (physics.Raycast(center + Vector3.up * .2f, side, out _, distance + .25f, walls, QueryTriggerInteraction.Ignore)) continue;
+            if (!stand) return true;
+            PNWorldFloor.Around(scene, spot);
+            if (!physics.Raycast(spot + Vector3.up * .3f, Vector3.down, out _, .5f, 1 << 13, QueryTriggerInteraction.Ignore)) continue;
+            if (paths != null && (!paths.TryProject(spot, .25f, out var on) || Mathf.Abs(on.y - spot.y) > .15f)) continue;
+            return true;
+        }
+        spot = default; return false;
+    }
     public static JArray Tags(PNSkillActionContext c, JToken registered) => new JArray(c.EffectiveTags().Concat(PNSkillEffect.Ids(registered)).Select(x => x.ToString()).Distinct());
     // Every registered Buff that locks control permissions (a stun: the Lorica break and every profile of the control template). Taken from the payloads, so a control Buff added later is covered.
     public static EveId[] ControlBuffIds(EveRegistryHub hub)

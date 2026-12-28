@@ -84,8 +84,8 @@ public static class PNStarkeeperSweepVfxChecks
                         var planar=retained[i]; planar.y=0;
                         if(Mathf.Abs(planar.magnitude-1.4f)>.001f || Vector3.Angle(Vector3.forward,planar)>50.01f) throw new Exception("Slash extends outside registered 1.4m/100deg sector.");
                     }
-                    var glowMaterial=fx.transform.Find("Spear purple cast glow").GetComponent<MeshRenderer>().sharedMaterial;
-                    if(glowMaterial.GetFloat("_Opacity")<=0 || glowMaterial.GetColor("_Tint").b<=glowMaterial.GetColor("_Tint").g) throw new Exception("No purple weapon glow during sweep.");
+                    // The light of the weapon belongs to the weapon (PNStarWeaponLight); its rhythm is what the sweep promises: strongest at the blow, gone afterwards.
+                    var blow=new[]{.4f}; if(PNStarWeaponLight.Rhythm(.4f,blow,1)<.99f || PNStarWeaponLight.Rhythm(.2f,blow,1)>=PNStarWeaponLight.Rhythm(.35f,blow,1) || PNStarWeaponLight.Rhythm(.4f+PNStarWeaponLight.Out+.1f,blow,1)>0) throw new Exception("The weapon light does not follow the blow.");
                 }
                 if (age == .60f && (retained == null || !retained.SequenceEqual(slash.vertices))) throw new Exception("Slash mark moved after the spear's swing ended.");
                 if(age==.53f || age==.88f)

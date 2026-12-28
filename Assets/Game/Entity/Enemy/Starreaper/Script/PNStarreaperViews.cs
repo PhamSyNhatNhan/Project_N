@@ -145,4 +145,144 @@ public sealed class PNStarreaperAfterimageView : IPNActionView
         body?.EndAction(); body = null;
     }
 }
+
+// EN: The reap: the body dissolves, stands where the `appear` fact says, and sweeps; everything between is placed by the run's age and the registered times. A machine that saw no `appear` keeps the cast's own direction.
+// VI: Gặt: tan biến, hiện ra ở chỗ dữ kiện `appear` báo, báo trước rồi quét; các nhịp còn lại đặt theo tuổi của run.
+public sealed class PNStarreaperReapView : IPNActionView, IPNActionViewState
+{
+    public const string AppearFact = "appear";
+    public bool IsState(string factKey) => factKey == AppearFact;
+    private readonly PNStarreaperReapTimes times; private PNStarreaperPresentation presentation; private PNVisualBody body; private bool lead = true, rising, ended;
+    public bool HasTail => false;
+    public bool Lead { set { lead = value; } }
+    public bool Ended => ended;
+    public float Radius { get; }
+    public float Inner { get; }
+    public int Appeared { get; private set; }
+    public Vector3 Point { get; private set; }
+    public Vector3 Way { get; private set; }
+
+    public static IPNActionView Create(PNActionViewBuild build) => new PNStarreaperReapView(build);
+    private PNStarreaperReapView(PNActionViewBuild build)
+    {
+        var p = (JObject)build.Data.Action.Perform; times = PNStarreaperCombatContent.ReapTimes(p);
+        Radius = PNHitCapture.ScaleLength(p["radius"].Value<float>(), build.Scale); Inner = PNHitCapture.ScaleLength(p["inner"].Value<float>(), build.Scale);
+        Way = PNStarreaperViewShared.Flat(build.Direction, Vector3.forward); Point = build.Skill.transform.position;
+        body = build.Skill.GetComponent<PNVisualBody>(); presentation = build.Skill.GetComponent<PNStarreaperPresentation>();
+        PNStarreaperViewShared.Face(body, lead, Way); presentation?.BeginReap(times, Radius, Inner, p["angle"].Value<float>(), rising = p["rising"].Value<bool>(), Way);
+    }
+    public void Advance(double age, double rate, bool seeking)
+    {
+        if (ended) return; float t = (float)age; presentation?.SetHeldAge(t); if (!lead) return;
+        // One motion per sweep, by phase: whatever the numbers are, the body appears at `AppearPhase` and the blade falls at `HitPhase`; the last one goes on into the rest.
+        int sweep = 0; while (sweep + 1 < times.Count && t >= times.Vanish(sweep + 1)) sweep++; bool last = sweep + 1 == times.Count;
+        body?.PlayActionAt(rising ? "reap_hook" : last ? "reap_last" : "reap", Phase(sweep, t), 1f, seeking);
+    }
+    public const float AppearPhase = .2f, HitPhase = .6f;
+    public float Phase(int sweep, float t)
+    {
+        float end = sweep + 1 < times.Count ? times.Vanish(sweep + 1) : times.End;
+        return t < times.Appear(sweep) ? AppearPhase * Mathf.InverseLerp(times.Vanish(sweep), times.Appear(sweep), t) : t < times.Hit(sweep) ? Mathf.Lerp(AppearPhase, HitPhase, Mathf.InverseLerp(times.Appear(sweep), times.Hit(sweep), t)) : Mathf.Lerp(HitPhase, 1f, Mathf.InverseLerp(times.Hit(sweep), end, t));
+    }
+    public void Fact(string key, double[] values, double age)
+    {
+        if (ended || key != AppearFact || values == null || values.Length < 6) return; int sweep = (int)values[0]; if (sweep < 0 || sweep >= times.Count) return;
+        Appeared = sweep + 1; Point = new Vector3((float)values[1], (float)values[2], (float)values[3]); Way = PNStarreaperViewShared.Flat(new Vector3((float)values[4], 0f, (float)values[5]), Way);
+        presentation?.ReapAppeared(sweep, Point, Way); PNStarreaperViewShared.Face(body, lead, Way);
+    }
+    public void Result(in PNActionViewResult result) { }
+    public void Hide() { }
+    public void End(PNActionViewEnd kind) { if (ended) return; ended = true; presentation?.EndHeld(); presentation = null; body?.EndAction(); body = null; }
+}
+
+// The ring: the step back, then the bow drawn until its turn comes (the last), then the shot. The shadows draw themselves (PNStarreaperShadowView).
+public sealed class PNStarreaperRingView : IPNActionView
+{
+    public const string FinishFact = "finish";
+    private readonly float retreat, shotAt, recovery; private PNStarreaperPresentation presentation; private PNVisualBody body; private bool lead = true, drawn, fired, ended; private Vector3 aim;
+    public bool HasTail => false;
+    public bool Lead { set { lead = value; } }
+    public bool Ended => ended;
+    public bool Fired => fired;
+
+    public static IPNActionView Create(PNActionViewBuild build) => new PNStarreaperRingView(build);
+    private PNStarreaperRingView(PNActionViewBuild build)
+    {
+        var p = (JObject)build.Data.Action.Perform; retreat = p["motion"]["duration"].Value<float>(); recovery = p["recovery"].Value<float>(); shotAt = p["aim"].Value<float>() + p["summon"]["limit"].Value<int>() * p["interval"].Value<float>();
+        aim = PNStarreaperViewShared.Flat(build.Direction, Vector3.forward); body = build.Skill.GetComponent<PNVisualBody>(); PNStarreaperViewShared.Face(body, lead, aim);
+        presentation = build.Skill.GetComponent<PNStarreaperPresentation>(); presentation?.BeginRetreat(retreat);
+    }
+    public void Advance(double age, double rate, bool seeking)
+    {
+        if (ended) return; float t = (float)age;
+        if (t < retreat) { if (lead) body?.PlayActionAt("dash", age, retreat + .1f, seeking); return; }
+        if (!drawn) { drawn = true; presentation?.BeginDraw(shotAt - retreat, aim, true); }
+        if (t < shotAt) { if (lead) body?.PlayActionAt("pierce_charge", t - retreat, shotAt - retreat, seeking); if (!fired) presentation?.SetAge(t - retreat); return; }
+        if (!fired) Release();
+        if (lead) body?.PlayActionAt("pierce_release", t - shotAt, recovery, seeking);
+    }
+    private void Release()
+    {
+        fired = true; if (presentation == null) return; if (!drawn) { drawn = true; presentation.BeginDraw(shotAt - retreat, aim, true); }
+        presentation.SetAge(shotAt - retreat); presentation.Tick(0); presentation.Release(); presentation.EndPose();
+    }
+    public void Fact(string key, double[] values, double age)
+    {
+        if (ended || fired || values == null) return;
+        if (key == PNStarreaperViewShared.AimFact && values.Length >= 2) aim = PNStarreaperViewShared.Flat(new Vector3((float)values[0], 0f, (float)values[1]), aim);
+        else if (key == FinishFact && values.Length >= 3) aim = PNStarreaperViewShared.Flat(new Vector3((float)values[1], 0f, (float)values[2]), aim); else return;
+        if (drawn) presentation?.SetAim(aim); PNStarreaperViewShared.Face(body, lead, aim); if (key == FinishFact) Release();
+    }
+    public void Result(in PNActionViewResult result) { }
+    public void Hide() { }
+    public void End(PNActionViewEnd kind) { if (ended) return; ended = true; presentation?.EndPose(); presentation = null; body?.EndAction(); body = null; }
+}
+
+// EN: A shadow, on every machine: the puppet of the character's `shadow.appearance`, its bow, its shots and how it dissolves (PNStarreaperEchoVisual). It lives as long as the shadow's one cast.
+// VI: Bóng của Starreaper trên mọi máy: hình con rối, cây cung, phát bắn và lúc tan, theo tuổi của lượt chiêu duy nhất của bóng.
+public sealed class PNStarreaperShadowView : IPNActionView, IPNActionViewState
+{
+    public const string PlanFact = "plan", ShotFact = "shot", GoneFact = "gone";
+    private const float Late = .15f;                                            // a shadow whose shot was never told dissolves this long after its last arrow was due
+    public bool IsState(string factKey) => factKey == PlanFact;
+    private readonly PNSkill skill; private readonly float gap; private readonly int count; private PNStarreaperEchoVisual echo; private PNGroundShadow ground; private float first, shown, dissolvedAt = -1f; private int shots; private bool begun, ended;
+    public bool HasTail => false;
+    public bool Lead { set { } }
+    public bool Ended => ended;
+    public int Shots => shots;
+    public PNStarreaperEchoVisual Echo => echo;
+    // Of all shadows this machine has drawn since it started: how many (evidence for the checks).
+    public static int Drawn;
+
+    public static IPNActionView Create(PNActionViewBuild build) => new PNStarreaperShadowView(build);
+    private PNStarreaperShadowView(PNActionViewBuild build)
+    {
+        skill = build.Skill; var p = build.Data.Action.Perform; first = p["delay"].Value<float>(); gap = p["gap"].Value<float>(); count = p["count"].Value<int>();
+        var registry = EveRegistrySession.Context.Registry; var block = PNStarreaperShadowSummon.Block(registry, skill.GetComponent<PNStat>().CharacterId);
+        echo = new PNStarreaperEchoVisual(skill.transform, registry, EveId.Parse(block["appearance"].Value<string>())); skill.GetComponent<PNStarreaperShadowSummon>()?.Shown(echo); Drawn++;
+    }
+    private void Begin(bool left) { begun = true; echo?.Begin(left, first, gap); }
+    public void Advance(double age, double rate, bool seeking)
+    {
+        if (ended || echo == null) return; float t = (float)age, step = Mathf.Max(0f, t - shown); shown = t; if (!begun) Begin(false);
+        echo.SetSize(PNBodyScale.Of(skill));                                    // as big as the Starreaper was: the shadow inherits its body_scale
+        if (dissolvedAt < 0f && (shots >= count || t >= first + (count - 1) * gap + Late)) { dissolvedAt = t; echo.Dissolve(); }
+        echo.Advance(t, step); if (ground == null) ground = skill.GetComponentInChildren<PNGroundShadow>(true); if (ground != null) ground.Suppressed = echo.IsTorn || echo.Gone > .5f;            // a torn one stands in its own pool
+    }
+    public void Fact(string key, double[] values, double age)
+    {
+        if (ended || echo == null) return;
+        if (key == PlanFact && values != null && values.Length >= 3 && shots == 0)
+        {
+            first = Mathf.Max(.05f, (float)values[0]); var look = new Vector3((float)values[1], 0f, (float)values[2]); bool left = PNStarreaperEchoVisual.IsLeft(look); if (!begun) Begin(left);
+            echo.Aim(left ? Vector3.left : Vector3.right, first);       // it turns to his side with the bow upright, wherever the arrow will go
+            if (values.Length >= 7) echo.Torn(new Vector3((float)values[3], 0f, (float)values[4]), new Vector3((float)values[5], 0f, (float)values[6]));
+        }
+        else if (key == ShotFact && values != null && values.Length >= 3) { if (!begun) Begin(false); shots = Mathf.Max(shots, (int)values[0] + 1); echo.Shot(new Vector3((float)values[1], 0f, (float)values[2])); }
+        else if (key == GoneFact && dissolvedAt < 0f) { if (!begun) Begin(false); dissolvedAt = (float)age; echo.Dissolve(); }
+    }
+    public void Result(in PNActionViewResult result) { }
+    public void Hide() { }
+    public void End(PNActionViewEnd kind) { if (ended) return; ended = true; if (skill != null) skill.GetComponent<PNStarreaperShadowSummon>()?.Shown(null); echo?.Dispose(); echo = null; }
+}
 #endif

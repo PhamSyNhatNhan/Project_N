@@ -29,6 +29,29 @@ public static class PNBlastGeometry
         }
         return true;
     }
+    // A band along a segment of `length` through (cx, cz), `radius` to each side and round at both ends, turned by `degrees` (0 = along +z, clockwise from above like the polygon) against an axis-aligned footprint on XZ,
+    // boundary included: the distance from the segment to the box.
+    public static bool StripIntersectsBox(float cx, float cz, float length, float radius, float degrees, float minX, float minZ, float maxX, float maxZ)
+    {
+        if (!(radius > 0f) || float.IsInfinity(radius)) throw new ArgumentOutOfRangeException(nameof(radius));
+        if (!(length > 0f) || float.IsInfinity(length)) throw new ArgumentOutOfRangeException(nameof(length));
+        double turn = degrees * Math.PI / 180d, dx = Math.Sin(turn) * length, dz = Math.Cos(turn) * length, ax = cx - dx * .5, az = cz - dz * .5;
+        // The part of the segment inside the box (Liang-Barsky): any at all and they meet.
+        double from = 0d, to = 1d;
+        if (Clip(-dx, ax - minX, ref from, ref to) && Clip(dx, maxX - ax, ref from, ref to) && Clip(-dz, az - minZ, ref from, ref to) && Clip(dz, maxZ - az, ref from, ref to)) return true;
+        // Apart, an end of the segment or a corner of the box is one of the two nearest points.
+        double best = Math.Min(ToBox(ax, az), ToBox(ax + dx, az + dz));
+        foreach (var (x, z) in new[] { ((double)minX, (double)minZ), (minX, maxZ), (maxX, minZ), (maxX, maxZ) })
+        { double u = Math.Max(0d, Math.Min(1d, ((x - ax) * dx + (z - az) * dz) / ((double)length * length))), ex = ax + dx * u - x, ez = az + dz * u - z; best = Math.Min(best, ex * ex + ez * ez); }
+        return best <= (double)radius * radius + 1e-9;
+        double ToBox(double x, double z) { double ox = x < minX ? minX - x : x > maxX ? x - maxX : 0d, oz = z < minZ ? minZ - z : z > maxZ ? z - maxZ : 0d; return ox * ox + oz * oz; }
+    }
+    private static bool Clip(double p, double q, ref double from, ref double to)
+    {
+        if (p == 0d) return q >= 0d;
+        double r = q / p; if (p < 0d) { if (r > to) return false; if (r > from) from = r; } else { if (r < from) return false; if (r < to) to = r; }
+        return true;
+    }
     private static bool Axis(double x, double z, double[] vx, double[] vz, float minX, float minZ, float maxX, float maxZ)
     {
         double lo = double.MaxValue, hi = double.MinValue;
