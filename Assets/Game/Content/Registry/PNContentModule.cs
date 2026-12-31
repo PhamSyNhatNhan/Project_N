@@ -166,6 +166,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNRunDefinition>(); hub.NameRegistry<PNRunDefinition>("roguelite_runs");
         hub.GetOrCreate<PNFloorDefinition>(); hub.NameRegistry<PNFloorDefinition>("roguelite_floors");
         hub.GetOrCreate<PNRoomDefinition>(); hub.NameRegistry<PNRoomDefinition>("roguelite_rooms");
+        hub.GetOrCreate<PNRoomPieceDefinition>(); hub.NameRegistry<PNRoomPieceDefinition>("roomPieces");
         hub.GetOrCreate<PNRogueConstellationDefinition>(); hub.NameRegistry<PNRogueConstellationDefinition>("rogue_constellations");
         hub.GetOrCreate<PNRogueSparkDefinition>(); hub.NameRegistry<PNRogueSparkDefinition>("rogue_sparks");
         hub.GetOrCreate<PNRogueLodestarDefinition>(); hub.NameRegistry<PNRogueLodestarDefinition>("rogue_lodestars");

@@ -7,10 +7,11 @@ using UnityEngine;
 
 // EN: Plays one room (Docs/RogueliteFramePlan.md 7.3-7.4). The PNRoomFlow machine decides what happens next; this class carries the commands out in the room's world: it spawns each wave
 //     (places picked from the map's spawn groups with the run's Spawn stream, put on the navigation mesh, built through the entity host so a coop host enrols them), puts the floor's enemy
-//     Buffs on them, counts the deaths for the machine, watches the players, and on a clear pays the reward. The start switch is not here yet: PressStart is what the switch will call
-//     (Docs/InteractablePlan.md), and tests press it directly.
+//     Buffs on them, counts the deaths for the machine, watches the players, and on a clear pays the reward.
+//     What starts the room and what leads out of it are room pieces (PNRoomPieces.cs, Docs/FirstMapRoomPlan.md): they do not exist until their moment comes, then this class runs the one the room
+//     names and places its things in the grid of the room's world; the room's own things (a fountain, a shop stand) are placed on entering.
 // VI: Chơi một phòng: máy PNRoomFlow quyết định, lớp này thực hiện lệnh trong world của phòng (sinh wave quái ở nhóm điểm trên navigation, áp Buff của tầng, đếm quái chết, theo dõi người chơi, trả thưởng).
-public sealed class PNRoomDirector : IDisposable
+public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
 {
     public const string EnemySceneKey = "roguelite:enemy";
     // A spawn waiting for its turn: `At` is the room time (seconds of Tick) from which it may be built (the wave's stagger spreads the entrances).
@@ -20,9 +21,11 @@ public sealed class PNRoomDirector : IDisposable
     private readonly PNRunDirector runs;
     private readonly PNGameSession game;
     // A place enemies may appear: the content slot it is in and how to pick a spot (from the run's Spawn stream).
-    private struct GroupPlace { public string Slot; public Func<PNRunRandom, Vector3> Pick; }
+    private struct GroupPlace { public string Slot; public Func<PNRunRandom, Vector3> Pick; public Vector3? Point; }
     private readonly Dictionary<string, GroupPlace> groups = new Dictionary<string, GroupPlace>();
-    private readonly Dictionary<string, PNInteractable> interactables = new Dictionary<string, PNInteractable>();
+    private readonly PNGridWorldController grid;
+    // The room's own things: the point each was asked for at, and its id among the placed things.
+    private readonly List<(string At, int Id)> things = new List<(string, int)>();
     private readonly Queue<PendingSpawn> pending = new Queue<PendingSpawn>();
     private readonly List<EveEntityLoader> enemies = new List<EveEntityLoader>();
     private int deaths, inFlight;
@@ -34,8 +37,14 @@ public sealed class PNRoomDirector : IDisposable
     public EveWorldContext World { get; }
     public string Slot { get; }
     public PNRoomFlow Flow { get; }
-    // The start switch may be used (the room waits for it).
-    public bool StartAvailable { get; private set; }
+    // The piece that is running (what starts the room, later what leads out), or null.
+    public PNRoomPieceRunner Piece { get; private set; }
+    // The room waits for its start piece.
+    public bool StartAvailable => Piece != null && Piece.Running && Piece.Definition.Role == PNRoomPieceRole.Start;
+    // What the running piece has put in the room, in the order it was placed (one entry per gate for the plain gates).
+    public IReadOnlyList<PNInteractable> PieceItems => Piece == null || !Piece.Running ? Array.Empty<PNInteractable>() : Piece.Things.Select(x => grid?.InteractableOf(x)).Where(x => x != null).ToArray();
+    // The room's own thing that was placed for the point `at`.
+    public PNInteractable Thing(string at) => things.Where(x => x.At == at).Select(x => grid?.InteractableOf(x.Id)).FirstOrDefault(x => x != null);
     public IReadOnlyList<EveEntityLoader> Enemies => enemies;
     public int EnemiesSpawned { get; private set; }
 
@@ -46,66 +55,97 @@ public sealed class PNRoomDirector : IDisposable
         foreach (var content in game.Worlds.Get(world).Slots)
             foreach (var group in content.Roots.Where(x => x != null).SelectMany(x => x.GetComponentsInChildren<PNRoomSpawnGroup>(true)))
             { var captured = group; groups[group.Group] = new GroupPlace { Slot = content.Id, Pick = random => captured.Pick(random) }; }
-        var grid = PNGridWorldController.Find(world);
+        grid = PNGridWorldController.Find(world);
         if (grid?.Meta != null)
             foreach (var group in grid.Meta.Groups)
             {
                 if (groups.ContainsKey(group.Name)) continue;
                 var data = grid.Data; var centre = new Vector3((group.X + .5f) * data.CellSize, 0f, (group.Z + .5f) * data.CellSize); double radius = group.Radius;
-                groups[group.Name] = new GroupPlace { Slot = PNGridWorldController.SlotId, Pick = random => PickInDisc(random, centre, radius) };
+                groups[group.Name] = new GroupPlace { Slot = PNGridWorldController.SlotId, Pick = random => PickInDisc(random, centre, radius), Point = centre };
             }
-        foreach (var content in game.Worlds.Get(world).Slots)
-            foreach (var item in content.Roots.Where(x => x != null).SelectMany(x => x.GetComponentsInChildren<PNInteractable>(true)))
-                interactables[item.Key] = item;
         // A room is only as good as its map: every group a wave names has to be there.
         foreach (var name in definition.Waves.SelectMany(x => x.Spawns).Select(x => x.Group).Distinct())
             if (!groups.ContainsKey(name)) throw new InvalidOperationException("Room " + definition.Id + " needs spawn group '" + name + "' that its map does not have.");
+        foreach (var name in definition.PointsUsed()) PointOf(name);
     }
+
+    private Vector3 PointOf(string name)
+        => groups.TryGetValue(name, out var place) && place.Point.HasValue ? place.Point.Value : throw new InvalidOperationException("Room " + Definition.Id + " needs the point '" + name + "', which its map does not have (a grid map names it as a group).");
 
     public void Enter()
     {
-        // Everything of the map starts closed; the room opens what it names.
-        foreach (var item in interactables.Values) item.SetAvailable(false);
-        foreach (var key in Definition.Interactables) Interactable(key)?.SetAvailable(true);
+        foreach (var thing in Definition.Things) things.Add((thing.At, Put(thing.Placeable, thing.At, 0, 0, "")));
         Apply(Flow.Entered());
     }
 
-    private PNInteractable Interactable(string key)
-        => interactables.TryGetValue(key, out var item) ? item : throw new InvalidOperationException("Room " + Definition.Id + " names interactable '" + key + "' that its map has no PNInteractable for.");
+    // ---- pieces ----
+    private void BeginPiece(PNRoomPieceUse use, IEnumerable<PNRoomChoice> choices)
+    {
+        var definition = game.Session.Registry.RoomPieces().GetEffective(use.Piece);
+        definition.CheckParams(use.Params);   // a mod's replacement is checked against the params of this room here
+        ulong seed = PNGridRandom.Mix(runs.State.Random.Seed ^ PNGridRandom.Fnv(use.Piece.ToString()) ^ PNGridRandom.Mix((ulong)(runs.State.Floor + 1)));
+        Piece = new PNRoomPieceRunner(definition, use, this, choices, seed); Piece.Begin();
+    }
 
-    // The index of a gate by its key (the order of the room's `exits`), or -1.
-    public int GateIndex(string key) { for (int i = 0; i < Definition.Exits.Count; i++) if (Definition.Exits[i] == key) return i; return -1; }
+    // Ends the running piece; what it placed goes with it.
+    internal void StopPieces() => Piece?.Stop();
 
-    // After a clear: one gate per drawn option, each saying which kind of room is behind it; the last room has one gate that finishes the run.
+    // After a clear: the room's gate piece, told the ways out, each saying which kind of room is behind it; the last room has the one way that finishes the run.
     private void OpenGates()
     {
-        // An offer of Roguelite Buff items waits for the host: the gates stay shut until it is picked.
-        if (runs.Rogue != null && runs.Rogue.HasPendingOffer) { CloseGates(); return; }
+        // An offer of Roguelite Buff items waits for the host: there is no gate until it is picked.
+        if (runs.Rogue != null && runs.Rogue.HasPendingOffer || Flow.Phase != PNRoomPhase.Cleared || Piece != null && Piece.Running) return;
         var options = runs.Exits();
-        for (int i = 0; i < Definition.Exits.Count; i++)
-        {
-            var gate = Interactable(Definition.Exits[i]);
-            if (i < options.Count) gate.SetAvailable(true, PNRoomInteractions.KindKey(runs.KindOf(options[i])));
-            else if (i == 0 && options.Count == 0 && runs.IsLastRoom) gate.SetAvailable(true, PNRoomInteractions.FinishKey);
-            else gate.SetAvailable(false);
-        }
+        var choices = runs.IsLastRoom ? new List<PNRoomChoice> { new PNRoomChoice(0, PNRoomInteractions.FinishKey) }
+            : options.Select((room, index) => new PNRoomChoice(index, PNRoomInteractions.KindKey(runs.KindOf(room)))).ToList();
+        BeginPiece(Definition.Gate, choices);
     }
 
-    // The offer was picked: open the gates a cleared room shows.
+    // The offer was picked: the ways out of the cleared room appear.
     internal void RefreshGates() { if (cleared && !disposed) OpenGates(); }
-    public void CloseGates() { foreach (var key in Definition.Exits) Interactable(key)?.SetAvailable(false); }
 
-    // The switch was pressed. False when the room is not waiting for it.
-    public bool PressStart()
+    // A player used one of the room's interactables that belong to a piece (PNRoomPieceHandler).
+    internal bool CanUse(string key) => !disposed && runs.Phase == PNRunPhase.Playing && Piece != null && ByKey(key) is PNPlacedObject placed && Piece.Owns(placed.Id);
+    internal void Use(string key, long owner) { if (CanUse(key)) Piece.Use(ByKey(key).Id, owner); }
+    private PNPlacedObject ByKey(string key)
     {
-        if (!StartAvailable || Flow.Phase != PNRoomPhase.Waiting) return false;
-        StartAvailable = false; SetStartSwitch(false); Apply(Flow.StartPressed()); return true;
+        if (key == null || grid == null || Piece == null) return null;
+        foreach (var id in Piece.Things) { var placed = grid.Placements.Get(id); if (placed != null && placed.EffectiveKey == key) return placed; }
+        return null;
     }
 
-    private void SetStartSwitch(bool open)
+    private int Put(EveId placeable, string point, double x, double z, string labelKey)
     {
-        if (Definition.Start.Interactable.Length > 0) Interactable(Definition.Start.Interactable)?.SetAvailable(open);
+        var centre = PointOf(point); var definition = game.Session.Registry.Instances().GetEffectiveKind<PNPlaceableDefinition>(placeable); string reason = null;
+        foreach (var (cx, cz) in PNRoomSpots.Around(centre.x + x, centre.z + z, definition.Settings.Width, definition.Settings.Depth, grid.Data.CellSize))
+        {
+            if (!grid.Placements.TryPlace(definition, cx, cz, 0, out var placed, out var refused)) { reason = reason ?? refused; continue; }
+            grid.InteractableOf(placed.Id)?.SetAvailable(true, labelKey); return placed.Id;
+        }
+        throw new InvalidOperationException("Room " + Definition.Id + " has no free spot for " + placeable + " within " + PNRoomSpots.Reach + " m of '" + point + "': " + reason);
     }
+
+    int IPNRoomPieceWorld.Place(EveId placeable, string point, double x, double z, string labelKey) => Put(placeable, point, x, z, labelKey);
+    void IPNRoomPieceWorld.SetOpen(int thing, bool open, string labelKey) => grid?.InteractableOf(thing)?.SetAvailable(open, labelKey);
+    // The world may already be going away (the play is closing): then there is nothing left to take out of it.
+    void IPNRoomPieceWorld.Remove(int thing) { if (grid != null && PNGridWorldController.Find(World) == grid) grid.Placements.Remove(thing); }
+    IReadOnlyList<PNRoomPiecePlayer> IPNRoomPieceWorld.Players(string point)
+    {
+        var centre = PointOf(point); var found = new List<PNRoomPiecePlayer>();
+        foreach (var player in runs.Players(World))
+        {
+            var stat = player.GetComponent<PNStat>(); if (stat == null || stat.IsDead) continue;
+            var at = player.transform.position - centre; found.Add(new PNRoomPiecePlayer(player.LoadContext.Identity.OwnerId, at.x, at.z));
+        }
+        return found;
+    }
+    bool IPNRoomPieceWorld.StartRoom()
+    {
+        if (disposed || Flow.Phase != PNRoomPhase.Waiting) return false;
+        Apply(Flow.StartPressed()); return true;
+    }
+    bool IPNRoomPieceWorld.TakeExit(int choice) => runs.IsLastRoom ? runs.Complete() : runs.Advance(choice);
+    void IPNRoomPieceWorld.Fail(string reason) => runs.Fail(reason);
 
     public void Tick(float deltaTime)
     {
@@ -118,6 +158,8 @@ public sealed class PNRoomDirector : IDisposable
             Apply(Flow.EnemiesCleared(count));
         }
         Apply(Flow.Tick(deltaTime));
+        Piece?.Tick(Math.Max(0f, deltaTime));
+        if (disposed || !runs.IsActive) return;
         if (Time.unscaledTime >= nextPlayerCheck) { nextPlayerCheck = Time.unscaledTime + .25f; WatchPlayers(); }
     }
 
@@ -135,11 +177,11 @@ public sealed class PNRoomDirector : IDisposable
         {
             switch (command.Kind)
             {
-                case PNRoomCommandKind.EnableStart: StartAvailable = true; SetStartSwitch(true); break;
+                case PNRoomCommandKind.EnableStart: BeginPiece(Definition.Start.Piece, null); break;
                 case PNRoomCommandKind.StartCountdown: break;
                 case PNRoomCommandKind.SpawnWave: BeginWave(command.Wave); break;
                 case PNRoomCommandKind.RoomCleared: cleared = true; runs.OnRoomCleared(); OpenGates(); break;
-                case PNRoomCommandKind.Defeat: runs.OnDefeat(); break;
+                case PNRoomCommandKind.Defeat: StopPieces(); runs.OnDefeat(); break;
             }
             runs.Raise();
         }
@@ -254,9 +296,9 @@ public sealed class PNRoomDirector : IDisposable
 
     public void Dispose()
     {
-        disposed = true; pending.Clear(); enemies.Clear();
+        StopPieces(); disposed = true; pending.Clear(); enemies.Clear();
         // The room is being left or the run ended: nothing in it can be used any more (the world may already be going away).
-        foreach (var item in interactables.Values) { try { if (item != null && item.IsBound) item.SetAvailable(false); } catch (Exception error) { Debug.LogException(error); } }
+        foreach (var (_, id) in things) { try { var item = grid?.InteractableOf(id); if (item != null && item.IsBound) item.SetAvailable(false); } catch (Exception error) { Debug.LogException(error); } }
     }
 }
 #endif

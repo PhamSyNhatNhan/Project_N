@@ -58,57 +58,57 @@
           "id": "project_n:room_trial_1a",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 3, "group": "north" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_1b",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "north" }, { "character": "project_n:starkeeper", "count": 1, "group": "south" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_2a",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starkeeper", "count": 2, "group": "north" } ] },
             { "delay": 1.5, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "south" }, { "character": "project_n:starchanter", "count": 1, "group": "center" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_2b",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" } ] },
             { "delay": 1.5, "spawns": [ { "character": "project_n:starkeeper", "count": 2, "group": "south" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_3a",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
             { "delay": 2, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "south" }, { "character": "project_n:starchanter", "count": 1, "group": "north" } ] },
@@ -116,13 +116,13 @@
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_3b",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starkeeper", "count": 2, "group": "south" } ] },
             { "delay": 2, "spawns": [ { "character": "project_n:starchanter", "count": 1, "group": "south" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
@@ -130,20 +130,20 @@
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_4",
           "kind": "combat",
           "world": "project_n:map_trial_arena",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starkeeper", "count": 1, "group": "north" }, { "character": "project_n:starchanter", "count": 1, "group": "south" } ] },
             { "delay": 2, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "center" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
-          "exits": [ "gate_a", "gate_b", "gate_c" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         },
         {
           "id": "project_n:room_trial_shop",
@@ -151,19 +151,19 @@
           "world": "project_n:map_trial_shop",
           "start": { "mode": "none" },
           "clear": "none",
-          "exits": [ "gate_a" ],
-          "interactables": [ "shop_heal", "shop_rogue" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" },
+          "things": [ { "placeable": "project_n:placeable_shop_heal", "at": "shop_heal" }, { "placeable": "project_n:placeable_shop_rogue", "at": "shop_rogue" } ]
         },
         {
           "id": "project_n:room_trial_boss",
           "kind": "boss",
           "world": "project_n:map_trial_boss",
-          "start": { "mode": "interact", "interactable": "start_switch", "countdown": 3 },
+          "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starforger", "count": 1, "group": "center" } ] }
           ],
           "clear": "all_waves",
-          "exits": [ "gate_a" ]
+          "gate": { "piece": "project_n:gate.simple", "at": "gates" }
         }
       ]
     }

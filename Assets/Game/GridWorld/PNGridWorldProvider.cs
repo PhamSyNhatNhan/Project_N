@@ -18,6 +18,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
     public static int WholeWorldChunks = PNFloorHolds.WholeWorldChunks;   // a check sets it to measure a large world built whole against one built around its players
     private readonly PNGridWorldDescriptor defaultDescriptor;
     private PNGridWorldDescriptor used;
+    public PNGridWorldDescriptor DefaultDescriptor => defaultDescriptor;
 
     public PNGridWorldProvider(PNGridWorldDescriptor defaultDescriptor)
     { this.defaultDescriptor = defaultDescriptor ?? throw new ArgumentNullException(nameof(defaultDescriptor)); }

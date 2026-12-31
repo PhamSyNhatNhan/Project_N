@@ -6,7 +6,7 @@ using Newtonsoft.Json.Linq;
 
 // EN: The three temporary room maps of the Star Trial run (roadmap 5b3; user: "map ô dựng tạm"): a combat arena (24 x 24 m, a few rocks as cover), a small shop room (12 x 12 m) and a boss arena
 //     (32 x 32 m, four rock pillars). Like `PNRoomMaps` they are GENERATED grid maps (the same cells on every machine), 128 x 128 cells of 0.5 m, the floor starting at cell Inset + 1 with a ring of void
-//     around it (the border is terrain, see PNRoomMaps), and the interactables are placeables with a key the room director finds by name. The look is a placeholder: the real maps are drawn later with the map tool and
+//     around it (the border is terrain, see PNRoomMaps), and the points where a room puts its start piece, gates and stands are named groups. The look is a placeholder: the real maps are drawn later with the map tool and
 //     replace these by id. Ground comes in 2 m blocks (4 cells), so every floor size is a multiple of 4 cells.
 // VI: Ba map phòng tạm của run Star Trial: đấu trường chiến đấu 24 x 24 m (vài tảng đá làm vật cản), phòng cửa hàng nhỏ 12 x 12 m và đấu trường boss 32 x 32 m (bốn cột đá). Là map SINH như PNRoomMaps; map thật vẽ sau.
 public static class PNTrialMaps
@@ -18,7 +18,6 @@ public static class PNTrialMaps
     private sealed class Layout
     {
         public string MapId; public int Size;   // floor size in cells (a multiple of 4)
-        public (string placeable, string key, int x, int z)[] Things;
         public (int x, int z)[] Rocks;
         public (string name, int x, int z, double radius)[] Groups;
         public (int x, int z) Player;
@@ -30,30 +29,19 @@ public static class PNTrialMaps
         new Layout
         {
             MapId = ArenaMapId, Size = 48, Player = (48, 32),
-            Things = new[]
-            {
-                ("project_n:placeable_room_start", "start_switch", 48, 42),
-                ("project_n:placeable_room_exit", "gate_a", 35, 70), ("project_n:placeable_room_exit", "gate_b", 47, 70), ("project_n:placeable_room_exit", "gate_c", 59, 70)
-            },
             Rocks = new[] { (60, 50), (60, 56), (34, 62) },
-            Groups = new[] { ("north", 48, 62, 3.0), ("center", 48, 54, 2.5), ("south", 34, 50, 3.0) }
+            Groups = new[] { ("north", 48, 62, 3.0), ("center", 48, 54, 2.5), ("south", 34, 50, 3.0), ("start", 48, 42, .5), ("gates", 48, 70, .5) }
         },
         new Layout
         {
             MapId = ShopMapId, Size = 24, Player = (36, 28),
-            Things = new[]
-            {
-                ("project_n:placeable_shop_rogue", "shop_rogue", 30, 38), ("project_n:placeable_shop_heal", "shop_heal", 42, 38),
-                ("project_n:placeable_room_exit", "gate_a", 36, 44)
-            },
-            Rocks = new (int, int)[0], Groups = new (string, int, int, double)[0]
+            Rocks = new (int, int)[0], Groups = new[] { ("gates", 36, 44, .5), ("shop_rogue", 30, 38, .5), ("shop_heal", 42, 38, .5) }
         },
         new Layout
         {
             MapId = BossMapId, Size = 64, Player = (56, 32),
-            Things = new[] { ("project_n:placeable_room_start", "start_switch", 56, 42), ("project_n:placeable_room_exit", "gate_a", 56, 84) },
             Rocks = new[] { (38, 46), (74, 46), (38, 74), (74, 74) },
-            Groups = new[] { ("center", 56, 62, 3.0) }
+            Groups = new[] { ("center", 56, 62, 3.0), ("start", 56, 42, .5), ("gates", 56, 84, .5) }
         }
     };
 
@@ -96,7 +84,6 @@ public static class PNTrialMaps
             edits.Add(PNGridEdit.GroundStack(x, z, inside || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("trial room floor", edits);
-        foreach (var thing in layout.Things) doc.Place(thing.placeable, thing.x, thing.z, 0, thing.key);
         foreach (var rock in layout.Rocks) doc.Place(PNPlaceableIds.Rock.ToString(), rock.x, rock.z, 0);
     }
 }

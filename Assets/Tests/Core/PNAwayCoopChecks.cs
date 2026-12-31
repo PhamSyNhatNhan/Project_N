@@ -51,8 +51,6 @@ public sealed class PNAwayCoopChecks : PNHandCoopScript
 
     // ---- alone: a run ----
     private static PNRunDirector Runs => Game.Runs;
-    private static PNInteractable Item(PNRoomDirector room, string key)
-        => Game.Sync.ObjectsOf(room.World.InstanceId, room.World.Incarnation).Select(x => (x.Value as PNWorldObject)?.GetComponent<PNInteractable>()).First(x => x != null && x.Key == key);
     private static IEnumerator Use(PNInteractable item)
     {
         var body = Mine.GetComponent<Rigidbody>(); var target = item.AnchorPosition + new Vector3(0, 0, -1f); target.y = Mine.transform.position.y; Mine.transform.position = target; body.position = target; body.linearVelocity = Vector3.zero;
@@ -67,7 +65,7 @@ public sealed class PNAwayCoopChecks : PNHandCoopScript
     {
         yield return OpenRoom(); if (!Offline) { yield return Away("alone in the lobby", 20); PNGameFlow.StartRun(); }
         yield return Wait("the first room", () => EveRegistrySession.IsReady && Game != null && Game.Runs != null && Runs.Phase == PNRunPhase.Playing && Runs.Room != null && !PNGameFlow.Busy, 120); if (Runs.Room == null) { Verdict("the run began", false, Where); yield break; }
-        yield return Seconds(1f); var room = Runs.Room; yield return Use(Item(room, "start_switch"));
+        yield return Seconds(1f); var room = Runs.Room; yield return Use(room.PieceItems.Single());
         // The very frame in which the wave's enemies are being built: longer away than the 30 s an actor may take.
         int held = Game.Scheduler.ResidentCount, waiting = 0, building = 0;
         yield return Wait("a wave being built", () => { waiting = Game.Scheduler.PendingCount; building = Game.Scheduler.ResidentCount - held; return waiting + building > 0 && room.Enemies.Count < 2; }, 20);
@@ -78,7 +76,7 @@ public sealed class PNAwayCoopChecks : PNHandCoopScript
         float end = Time.realtimeSinceStartup + 60; while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
         Verdict("  the room can still be cleared", room.Flow.Phase == PNRoomPhase.Cleared, room.Flow.Phase.ToString()); if (room.Flow.Phase != PNRoomPhase.Cleared) yield break;
         yield return Seconds(.5f); if (Runs.Rogue != null && Runs.Rogue.HasPendingOffer) { PickOffer(); yield return Wait("the offer", () => !Runs.Rogue.HasPendingOffer, 5); yield return Seconds(.3f); }
-        yield return Use(Item(room, "gate_a")); yield return Wait("the room change", () => Runs.Phase != PNRunPhase.Playing, 10); Say("NOTE leaving in the room change: " + Runs.Phase);
+        yield return Use(room.PieceItems[0]); yield return Wait("the room change", () => Runs.Phase != PNRunPhase.Playing, 10); Say("NOTE leaving in the room change: " + Runs.Phase);
         Leave(65); yield return Wait("the next room", () => !InRoom || Runs.Phase == PNRunPhase.Playing && Runs.Room != null && Runs.Room.World != room.World, 60); yield return Seconds(2f);
         Verdict("alone in a room change, away 65 s: the run goes on in the next room", InRoom && Runs.Phase == PNRunPhase.Playing && Runs.Room.World != room.World && Plays(Mine), InRoom ? Where + ", run " + Runs.Phase : Where);
     }

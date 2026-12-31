@@ -137,7 +137,7 @@ public sealed class PNRunDirector : IDisposable
         if (Phase != PNRunPhase.Playing || Room == null || Room.Flow.Phase != PNRoomPhase.Cleared) return false;
         var options = planner.PrepareExits(State);
         if (option < 0 || option >= options.Count || !planner.Choose(State, option)) return false;
-        Room.Flow.ExitChosen(); Room.CloseGates();
+        Room.Flow.ExitChosen(); Room.StopPieces();
         source = Room.World;
         ChangeRoom(game.Session.Registry.RogueliteRooms().Get(State.Room));
         return true;
@@ -162,7 +162,7 @@ public sealed class PNRunDirector : IDisposable
     public bool Complete()
     {
         if (Phase != PNRunPhase.Playing || Room == null || Room.Flow.Phase != PNRoomPhase.Cleared || !IsLastRoom) return false;
-        Room.Flow.ExitChosen(); Room.CloseGates(); End(PNRunResult.Victory, null); return true;
+        Room.Flow.ExitChosen(); Room.StopPieces(); End(PNRunResult.Victory, null); return true;
     }
     public PNRoomKind KindOf(EveId room) => game.Session.Registry.RogueliteRooms().Get(room).Kind;
 
@@ -189,7 +189,7 @@ public sealed class PNRunDirector : IDisposable
         if (destination != null && destination != Room?.World) unloading.Add(destination);
         destination = null; nextRoom = null; receipt = null;
         Rogue?.Clear();
-        Phase = PNRunPhase.Ended; Raise();
+        Phase = PNRunPhase.Ended; Room?.StopPieces(); Raise();
     }
 
     // ---- room change ----

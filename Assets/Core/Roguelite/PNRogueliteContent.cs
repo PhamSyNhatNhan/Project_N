@@ -68,6 +68,12 @@ public sealed partial class PNBuffContentBatch
             foreach (var buff in floor.EnemyBuffs) context.Require<PNBuffDefinition>(buff, "floor " + floor.Id + " enemyBuffs");
         }
         foreach (var room in rogueliteRooms.Values)
+        {
+            if (room.Start.Piece != null) RequirePiece(room.Start.Piece, PNRoomPieceRole.Start, context, "room " + room.Id + " start");
+            RequirePiece(room.Gate, PNRoomPieceRole.Gate, context, "room " + room.Id + " gate");
+            // its things are checked with its map, in the gameplay module: what a room places is registered with the live game
+        }
+        foreach (var room in rogueliteRooms.Values)
             foreach (var wave in room.Waves)
                 foreach (var spawn in wave.Spawns)
                 {
@@ -76,6 +82,16 @@ public sealed partial class PNBuffContentBatch
                     context.Require<PNEntityDefinition>(spawn.Entity, path + " entity");
                     RequireSpawnPrefab(spawn, path, pendingDefinitions);
                 }
+    }
+
+    // The kind exists, is of the right role, and takes the params the room gives it.
+    private void RequirePiece(PNRoomPieceUse use, PNRoomPieceRole role, PNContentReferenceContext context, string path)
+    {
+        context.Require<PNRoomPieceDefinition>(use.Piece, path + " piece");
+        var piece = hub.RoomPieces().Get(use.Piece);
+        if (piece.Role != role) throw new FormatException(path + ": " + use.Piece + " is a " + piece.Role.ToString().ToLowerInvariant() + " piece.");
+        try { piece.CheckParams(use.Params); } catch (Exception error) when (error is FormatException || error is ArgumentException) { throw new FormatException(path + ": " + error.Message); }
+        piece.CheckReferences(use.Params, context, path);
     }
 
     private void RequireRoguelite<T>(EveId id, Dictionary<EveId, T> pending, EveRegistry<T> registry, EveContentExtensionDocument document, string what) where T : class, EveIIdentified

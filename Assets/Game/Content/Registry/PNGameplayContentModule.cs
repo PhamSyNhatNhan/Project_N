@@ -61,7 +61,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // spawns nothing by itself and despawns nothing (the room director does the enemies).
         PNRoomMaps.Register(hub);
         var roomDescriptor=PNRoomMaps.Descriptor();
-        worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_room_01"),PNWorldDefinition.HashContent("project_n:map_star_room_01/v2/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
+        worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_room_01"),PNWorldDefinition.HashContent("project_n:map_star_room_01/v3/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNRunFeatures.RunWorld})));
         worlds.RegisterBase(EveId.Parse("base:map_star_room_01"),EveId.Parse("project_n:map_star_room_01"),"project_n",compatible:(a,b)=>true);
         // The Star Trial run's temporary room maps (combat arena, shop room, boss arena): grid data like the star room, the real maps replace them later by id.
@@ -69,7 +69,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         foreach(var (worldName,trialMap) in new[]{("map_trial_arena",PNTrialMaps.ArenaMapId),("map_trial_shop",PNTrialMaps.ShopMapId),("map_trial_boss",PNTrialMaps.BossMapId)})
         {
             var trialDescriptor=PNTrialMaps.Descriptor(trialMap);var worldId=EveId.Parse("project_n:"+worldName);
-            worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent("project_n:"+worldName+"/v1/"+trialDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(trialDescriptor),
+            worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent("project_n:"+worldName+"/v2/"+trialDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(trialDescriptor),
                 new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNRunFeatures.RunWorld})));
             worlds.RegisterBase(EveId.Parse("base:"+worldName),worldId,"project_n",compatible:(a,b)=>true);
         }
@@ -96,6 +96,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         PNInstances.Create(hub);
         PNPlaceableContent.Register(hub);
         PNItemPartContent.Register(hub);
+        PNRoomPieceContent.Register(hub);
         PNForgeContent.Register(hub);
         PNAreaGameplayContent.Register(hub);
         PNBlastGameplayContent.Register(hub);
@@ -279,7 +280,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // The test_star room (PlaceablePlan PL11): a trial world beside the real star room, with scattered floating decor and petals; the real room is untouched.
         {
             var testStar=PNRoomMaps.TestStarDescriptor();var testStarId=EveId.Parse(PNRoomMaps.TestStarWorldId);
-            worlds.Register(new PNWorldDefinition(testStarId,PNWorldDefinition.HashContent(PNRoomMaps.TestStarWorldId+"/v1/"+testStar.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(testStar),
+            worlds.Register(new PNWorldDefinition(testStarId,PNWorldDefinition.HashContent(PNRoomMaps.TestStarWorldId+"/v2/"+testStar.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(testStar),
                 new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNRunFeatures.RunWorld})));
             worlds.RegisterBase(EveId.Parse("base:map_test_star_room"),testStarId,"project_n",compatible:(a,b)=>true);
         }
@@ -404,9 +405,16 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
             foreach(var id in world.Policy.ActorStateProviders.Concat(world.Policy.WorldStateProviders))hub.Get<PNWorldStateDefinition>().Get(id);
             foreach(var id in world.Policy.Features)if(!hub.Get<PNWorldFeatureDefinition>().TryGet(id,out _))throw new FormatException("World "+world.Id+" has unregistered feature "+id+".");
         }
-        // A room names the map it is played on: the world must be registered (that its keys exist in the map is checked when the world loads).
+        // A room names the map it is played on: the world must be registered, and a grid map must have every point and spawn group the room names (another kind of world is asked when the room is entered).
         foreach(var room in hub.RogueliteRooms().Snapshot().Values)
-            if(!hub.Get<PNWorldDefinition>().TryGet(room.World,out _))throw new FormatException("Room "+room.Id+" uses unknown world "+room.World+".");
+        {
+            if(!hub.Get<PNWorldDefinition>().TryGet(room.World,out var played))throw new FormatException("Room "+room.Id+" uses unknown world "+room.World+".");
+            foreach(var thing in room.Things)if(!hub.Instances().TryGetKind<PNPlaceableDefinition>(thing.Placeable,out _))throw new FormatException("Room "+room.Id+" things: unknown placeable "+thing.Placeable+".");
+            var map=played.Create() is PNGridWorldProvider provider?PNGridMaps.Find(hub,provider.DefaultDescriptor.Map)?.Meta:null;
+            if(map==null)continue;
+            foreach(var point in room.PointsUsed().Concat(room.Waves.SelectMany(w=>w.Spawns).Select(s=>s.Group)))
+                if(map.Groups.All(g=>g.Name!=point))throw new FormatException("Room "+room.Id+" names '"+point+"', which the map of "+room.World+" does not have.");
+        }
 #endif
         foreach (var action in hub.Actions().Snapshot().Values)
         {

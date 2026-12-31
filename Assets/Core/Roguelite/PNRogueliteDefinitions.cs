@@ -6,13 +6,13 @@ using Newtonsoft.Json.Linq;
 
 // EN: The three definitions of the roguelite frame (Docs/RogueliteFramePlan.md section 5, restructured by Docs/FloorRestructurePlan.md): a run (floors in order, rules), a floor (ONE stage:
 //     the rooms it may be played in by weight, how many gates offer them, the enemy Buffs of the stage) and a
-//     room (kind, map world, how it starts, waves, how it clears, reward, exits). All are immutable content read from `extensions.project_n`
+//     room (kind, map world, how it starts, waves, how it clears, reward, what leads out, the things in it). All are immutable content read from `extensions.project_n`
 //     (rogueliteRuns / rogueliteFloors / rogueliteRooms). Unknown fields are refused, every number is finite and inside the hard limits (refused, never clamped).
 //     A room is made from JSON alone; a map (a world with its scene and navigation) is code and Unity work.
 // VI: Ba định nghĩa của khung roguelite: run, tầng, phòng. Bất biến, đọc từ JSON; trường lạ bị từ chối, số phải hữu hạn trong giới hạn cứng.
 public static class PNRogueliteLimits
 {
-    public const int RunFloors = 64, FloorChoices = 3, FloorRooms = 16, RoomWaves = 16, WaveSpawns = 16, SpawnCount = 16, WaveEnemies = 32, RoomExits = 3, RoomInteractables = 16, FloorEnemyBuffs = 8, MaxShards = 100000, MaxDefinitionsPerDocument = 1024, MaxText = 128;
+    public const int RunFloors = 64, FloorChoices = 3, FloorRooms = 16, RoomWaves = 16, WaveSpawns = 16, SpawnCount = 16, WaveEnemies = 32, RoomThings = 16, FloorEnemyBuffs = 8, MaxShards = 100000, MaxDefinitionsPerDocument = 1024, MaxText = 128;
     public const double MaxCountdown = 10, MaxAutoDelay = 60, MaxWaveDelay = 30, MaxWeight = 1000, DefaultCountdown = 3;
     public static readonly EveId DefaultEntity = EveId.Parse("project_n:enemy");
 }
@@ -67,33 +67,34 @@ internal static class PNRogueliteParse
     }
 }
 
-// EN: How a room begins. interact: the player at the host presses the room's start switch (key `interactable`), then `countdown` seconds pass. auto: `delay` seconds after
+// EN: How a room begins. interact: the room's start piece (PNRoomPieces.cs; `piece`, `at`, `params`, by default the switch at the point `start`) says when, then `countdown` seconds pass. auto: `delay` seconds after
 //     entering, then `countdown`. none: the room acts at once (only for rooms without combat).
 public sealed class PNRoomStart
 {
     public PNRoomStartMode Mode { get; }
-    public string Interactable { get; }
+    // Mode interact: the piece that starts the room; null in the other modes.
+    public PNRoomPieceUse Piece { get; }
     public double Countdown { get; }
     public double Delay { get; }
-    public PNRoomStart(PNRoomStartMode mode, string interactable, double countdown, double delay)
+    public PNRoomStart(PNRoomStartMode mode, PNRoomPieceUse piece, double countdown, double delay)
     {
         if (!System.Enum.IsDefined(typeof(PNRoomStartMode), mode)) throw new FormatException("room start mode is unknown.");
         if (double.IsNaN(countdown) || double.IsInfinity(countdown) || countdown < 0 || countdown > PNRogueliteLimits.MaxCountdown) throw new FormatException("room start countdown must be in [0, " + PNRogueliteLimits.MaxCountdown + "].");
         if (double.IsNaN(delay) || double.IsInfinity(delay) || delay < 0 || delay > PNRogueliteLimits.MaxAutoDelay) throw new FormatException("room start delay must be in [0, " + PNRogueliteLimits.MaxAutoDelay + "].");
-        if (mode == PNRoomStartMode.Interact) PNSyncKey.Require(interactable, "room start interactable");
-        else if (!string.IsNullOrEmpty(interactable)) throw new FormatException("room start interactable is only for mode interact.");
+        if (mode == PNRoomStartMode.Interact != (piece != null)) throw new FormatException("a room that starts by interact, and only that one, has a start piece.");
         if (mode != PNRoomStartMode.Auto && delay != 0) throw new FormatException("room start delay is only for mode auto.");
         if (mode == PNRoomStartMode.None && countdown != 0) throw new FormatException("a room that starts at once has no countdown.");
-        Mode = mode; Interactable = interactable ?? ""; Countdown = countdown; Delay = delay;
+        Mode = mode; Piece = piece; Countdown = countdown; Delay = delay;
     }
     public static PNRoomStart Parse(JToken token)
     {
         var obj = PNBuffContentBatch.Object(token);
-        PNBuffContentBatch.Fields(obj, "mode", "interactable", "countdown", "delay");
+        PNBuffContentBatch.Fields(obj, "mode", "piece", "at", "params", "countdown", "delay");
         var mode = PNRogueliteParse.Enum(obj, "mode", ("interact", PNRoomStartMode.Interact), ("auto", PNRoomStartMode.Auto), ("none", PNRoomStartMode.None));
         double countdown = obj["countdown"] != null ? PNRogueliteParse.NumberIn(obj, "countdown", 0, PNRogueliteLimits.MaxCountdown) : mode == PNRoomStartMode.None ? 0 : PNRogueliteLimits.DefaultCountdown;
         double delay = obj["delay"] != null ? PNRogueliteParse.NumberIn(obj, "delay", 0, PNRogueliteLimits.MaxAutoDelay) : 0;
-        return new PNRoomStart(mode, PNBuffContentBatch.OptionalString(obj, "interactable"), countdown, delay);
+        if (mode != PNRoomStartMode.Interact && (obj["piece"] ?? obj["at"] ?? obj["params"]) != null) throw new FormatException("room start piece, at and params are only for mode interact.");
+        return new PNRoomStart(mode, mode == PNRoomStartMode.Interact ? PNRoomPieceUse.Read(obj, PNRoomPieceIds.Switch, PNRoomPieceIds.StartPoint) : null, countdown, delay);
     }
 }
 
@@ -203,12 +204,13 @@ public sealed class PNRoomDefinition : EveIIdentified
     public IReadOnlyList<PNRoomWave> Waves { get; }
     public PNRoomClear Clear { get; }
     public PNRoomReward Reward { get; }
-    public IReadOnlyList<string> Exits { get; }
-    public IReadOnlyList<string> Interactables { get; }
+    // What leads out once the room is cleared (by default the plain gates at the point `gates`). How many ways there are is the run's matter, not the room's.
+    public PNRoomPieceUse Gate { get; }
+    public IReadOnlyList<PNRoomThing> Things { get; }
     public PNRoomPlacement Placement { get; }
     public bool HasCombat => Kind == PNRoomKind.Combat || Kind == PNRoomKind.Boss;
 
-    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, IEnumerable<string> exits, IEnumerable<string> interactables, PNRoomPlacement placement = null)
+    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, PNRoomPieceUse gate = null, IEnumerable<PNRoomThing> things = null, PNRoomPlacement placement = null)
     {
         Placement = placement ?? PNRoomPlacement.Default;
         if (!id.IsValid || id.ToString().Length > PNRogueliteLimits.MaxText) throw new FormatException("a room needs a valid id.");
@@ -216,11 +218,10 @@ public sealed class PNRoomDefinition : EveIIdentified
         if (!world.IsValid) throw new FormatException("a room needs a world.");
         Id = id; Kind = kind; World = world; Start = start ?? throw new ArgumentNullException(nameof(start)); Clear = clear; Reward = reward ?? throw new ArgumentNullException(nameof(reward));
         Waves = (waves ?? throw new ArgumentNullException(nameof(waves))).ToList().AsReadOnly();
-        Exits = (exits ?? throw new ArgumentNullException(nameof(exits))).ToList().AsReadOnly();
-        Interactables = (interactables ?? Enumerable.Empty<string>()).ToList().AsReadOnly();
+        Gate = gate ?? new PNRoomPieceUse(PNRoomPieceIds.SimpleGate, PNRoomPieceIds.GatePoint);
+        Things = (things ?? Enumerable.Empty<PNRoomThing>()).ToList().AsReadOnly();
         if (Waves.Count > PNRogueliteLimits.RoomWaves) throw new FormatException("a room holds at most " + PNRogueliteLimits.RoomWaves + " waves.");
-        if (Exits.Count < 1 || Exits.Count > PNRogueliteLimits.RoomExits) throw new FormatException("a room has 1-" + PNRogueliteLimits.RoomExits + " exits.");
-        if (Interactables.Count > PNRogueliteLimits.RoomInteractables) throw new FormatException("a room lists at most " + PNRogueliteLimits.RoomInteractables + " interactables.");
+        if (Things.Count > PNRogueliteLimits.RoomThings) throw new FormatException("a room holds at most " + PNRogueliteLimits.RoomThings + " things.");
         if (HasCombat)
         {
             if (Start.Mode == PNRoomStartMode.None) throw new FormatException("a combat or boss room starts by interact or auto.");
@@ -233,20 +234,28 @@ public sealed class PNRoomDefinition : EveIIdentified
             if (Waves.Count != 0) throw new FormatException("a room without combat has no waves.");
             if (Clear != PNRoomClear.None) throw new FormatException("a room without combat has clear none.");
         }
-        var all = new List<string>(Exits); all.AddRange(Interactables); if (Start.Interactable.Length > 0) all.Add(Start.Interactable);
-        if (all.Distinct().Count() != all.Count) throw new FormatException("a key is used twice among the exits, interactables and start switch of room " + id + ".");
+    }
+
+    // Every named point of the map the pieces and the things of this room are put at.
+    public IEnumerable<string> PointsUsed()
+    {
+        if (Start.Piece != null) yield return Start.Piece.At;
+        yield return Gate.At;
+        foreach (var thing in Things) yield return thing.At;
     }
 
     public static PNRoomDefinition Parse(JObject obj, EveId id)
     {
-        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "exits", "interactables", "placement");
-        foreach (var required in new[] { "kind", "world", "start", "clear", "exits" }) if (obj[required] == null) throw new FormatException("room " + required + " is required.");
+        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "gate", "things", "placement");
+        foreach (var required in new[] { "kind", "world", "start", "clear" }) if (obj[required] == null) throw new FormatException("room " + required + " is required.");
         var kind = PNRogueliteParse.Enum(obj, "kind", ("combat", PNRoomKind.Combat), ("boss", PNRoomKind.Boss), ("rest", PNRoomKind.Rest), ("shop", PNRoomKind.Shop), ("event", PNRoomKind.Event));
         var clear = PNRogueliteParse.Enum(obj, "clear", ("all_waves", PNRoomClear.AllWaves), ("none", PNRoomClear.None));
         var waves = obj["waves"] == null ? Enumerable.Empty<PNRoomWave>() : PNRogueliteParse.ArrayIn(obj, "waves", 0, PNRogueliteLimits.RoomWaves).Select(PNRoomWave.Parse);
-        var interactables = obj["interactables"] == null ? (IReadOnlyList<string>)new string[0] : PNRogueliteParse.Keys(obj, "interactables", 0, PNRogueliteLimits.RoomInteractables, "room interactable");
+        var things = obj["things"] == null ? Enumerable.Empty<PNRoomThing>() : PNRogueliteParse.ArrayIn(obj, "things", 0, PNRogueliteLimits.RoomThings).Select(PNRoomThing.Parse);
+        PNRoomPieceUse gate = null;
+        if (obj["gate"] != null) { var g = PNBuffContentBatch.Object(obj["gate"]); PNBuffContentBatch.Fields(g, "piece", "at", "params"); gate = PNRoomPieceUse.Read(g, PNRoomPieceIds.SimpleGate, PNRoomPieceIds.GatePoint); }
         return new PNRoomDefinition(id, kind, PNRogueliteParse.Id(obj["world"], "room world"), PNRoomStart.Parse(obj["start"]), waves.ToList(), clear, PNRoomReward.Parse(obj["reward"]),
-            PNRogueliteParse.Keys(obj, "exits", 1, PNRogueliteLimits.RoomExits, "room exit"), interactables, PNRoomPlacement.Parse(obj["placement"]));
+            gate, things.ToList(), PNRoomPlacement.Parse(obj["placement"]));
     }
 }
 

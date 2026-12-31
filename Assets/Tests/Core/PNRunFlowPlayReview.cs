@@ -18,7 +18,7 @@ using Newtonsoft.Json.Linq;
 //     Start it with the flag `-pn-run-flow-review` (a Player) or `PNRunFlowPlayReview.Begin()` (Play Mode). Results: Debug log lines starting "RunFlow", <dir>/result.txt and PNG frames
 //     when `-pn-run-flow-output=<dir>` is given, and the static `Result` / `Finished`. Not production code.
 // VI: Review tùy chọn cho run roguelite trên luồng thật, dùng lệnh tương tác thật (công tắc, cổng, đài/cửa hàng hồi máu) và chụp khung hình.
-public sealed class PNRunFlowPlayReview : MonoBehaviour
+public sealed partial class PNRunFlowPlayReview : MonoBehaviour
 {
     public static string Result { get; private set; } = "";
     public static bool Finished { get; private set; }
@@ -94,8 +94,11 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     private static PNGameSession Game => FindAnyObjectByType<PNGameSession>();
     private static EveEntityLoader Player => Game.Session.Entities.Snapshot().First(x => x.IsReady && PNEntityRoles.IsPlayer(x));
     private static int Worlds(string definition) => Game.Session.Worlds.Snapshot().Count(x => x.DefinitionId.ToString() == definition && x.State != EveWorldState.Unloading && x.State != EveWorldState.Disposed);
-    private static PNInteractable Item(PNRoomDirector room, string key)
-        => Game.Sync.ObjectsOf(room.World.InstanceId, room.World.Incarnation).Select(x => (x.Value as PNWorldObject)?.GetComponent<PNInteractable>()).First(x => x != null && x.Key == key);
+    // The room's objects exist only while they are needed: the thing of its start piece, the gates of its gate piece (none before the clear), and its own things by the point they stand at.
+    private static PNInteractable StartItem(PNRoomDirector room) => room.PieceItems.Single();
+    private static IReadOnlyList<PNInteractable> Gates(PNRoomDirector room) => room.StartAvailable ? Array.Empty<PNInteractable>() : room.PieceItems;
+    private static PNInteractable[] Objects(PNRoomDirector room)
+        => Game.Sync.ObjectsOf(room.World.InstanceId, room.World.Incarnation).Select(x => (x.Value as PNWorldObject)?.GetComponent<PNInteractable>()).Where(x => x != null).ToArray();
 
     // Put the player's body next to an object (the room's floor is flat, so a straight move is enough) and give the scene a moment to settle.
     private IEnumerator WalkTo(PNInteractable item, float side = 0f)
@@ -144,7 +147,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             if (failed) { Finish(); yield break; }
             yield return Seconds(3.5f); yield return Shot("hall");
             { var view = PNCameraDirector.Current?.ViewCamera; var actor = PNLocalWorldContext.Current?.Actor; lines.Add("NOTE hall camera at " + (view == null ? "none" : view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor + " mask " + view.cullingMask) + "; actor at " + (actor == null ? "none" : actor.transform.position.ToString()) + "; viewed world " + (PNCameraDirector.Current?.ViewedWorld?.DefinitionId.ToString() ?? "none")); }   // the camera of the shell scene is the entry world's: the Hall is seen from the scene's own rig
-            if (Scenario != null && Scenario.StartsWith("trial", StringComparison.Ordinal)) PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:star_trial_run"));
+            if (Scenario != null && (Scenario.StartsWith("trial", StringComparison.Ordinal) || Scenario == "starload")) PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:star_trial_run"));
             if (Scenario == "sidus") PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:test_star_sidus_run"));     // needs --pn-content-test
             PNGameFlow.StartRoguelite(PNFlowMode.Offline); watchCover = true;
             yield return Until("the run is playing", () => EveRegistrySession.IsReady && Game != null && Game.Runs.Phase == PNRunPhase.Playing && Game.Runs.Room != null && !PNGameFlow.Busy, 90);
@@ -156,6 +159,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         else if (!failed && Scenario == "shadow") yield return Shadows();
         else if (!failed && (Scenario == "trial" || Scenario == "trial_fight")) yield return Trial(Scenario == "trial_fight");
         else if (!failed && Scenario == "sidus") yield return SidusTrial();
+        else if (!failed && Scenario == "starload") yield return StarLoad();
         else if (!failed && Scenario == "terrain") yield return Terrain();
         else if (!failed && Scenario == "bodies") yield return OtherBodies();
         else if (!failed && (Scenario == "gamepad" || Scenario == "touch")) yield return Devices(Scenario == "gamepad");
@@ -180,10 +184,10 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
 
         // ---- the start switch is the only open object ----
         yield return new WaitForSeconds(.2f);
-        var objects = Game.Sync.ObjectsOf(room.World.InstanceId, room.World.Incarnation).Select(x => (x.Value as PNWorldObject)?.GetComponent<PNInteractable>()).Where(x => x != null).ToArray();
-        var open = objects.Where(x => x.Available).Select(x => x.Key).ToArray();
-        Check(objects.Length == 7 && open.Length == 1 && open[0] == "start_switch", "of the seven interactables of the map only the start switch is open");
-        var start = Item(room, "start_switch");
+        var objects = Objects(room);
+        Check(objects.Length == 1 && objects[0].Available && Gates(room).Count == 0, "the room holds one interactable, its start switch: no gate exists yet (" + objects.Length + ")");
+        Check(PNGridWorldController.Find(room.World).Placements.All.Count(x => x.Definition.Settings.Interactable != null) == 1, "and one placed thing to use");
+        var start = StartItem(room);
         Check(start.Definition.Settings.Permission == PNInteractionPermission.Host && start.UsesLeft == 1, "it is a host-only, once-only switch");
         Game.Sync.Send(start.Target, PNInteractable.Command);
         Check(room.Flow.Phase == PNRoomPhase.Waiting, "used from the player's spawn (out of range) it does nothing");
@@ -195,7 +199,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         yield return Shot("switch_list");
         Check(scan.UseSelected(Game) && room.Flow.Phase == PNRoomPhase.Countdown && Math.Abs(room.Flow.CountdownRemaining - 3) < .6, "the host uses it: the 3 s countdown starts");
         yield return new WaitForSeconds(.3f);
-        Check(!start.Available && start.UsesLeft == 0, "and the switch is spent and closed");
+        Check(start == null && Objects(room).Length == 0, "and the switch is gone: nothing to use is left in the room");
         yield return Shot("countdown");
         float pressed = Time.realtimeSinceStartup;
         yield return Until("wave 1 spawned", () => room.Flow.Phase == PNRoomPhase.Combat && room.Enemies.Count == 2, 20);
@@ -244,13 +248,18 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         var rogueNow = runs.Rogue;
         if (rogueNow != null && rogueNow.HasPendingOffer)
         {
-            Check(!Item(room, "gate_a").Available && !Item(room, "gate_b").Available, "the gates stay shut while the offer of the cleared room waits");
+            Check(Gates(room).Count == 0 && Objects(room).Length == 0, "there is no gate, and no start switch any more, while the offer of the cleared room waits");
+            // The player stands where a gate is about to appear: it must neither push the body nor go elsewhere.
+            var map = PNGridWorldController.Find(room.World); var gatePoint = map.Meta.Groups.Single(g => g.Name == room.Definition.Gate.At); var standing = Player.GetComponent<Rigidbody>();
+            var under = new Vector3((gatePoint.X + .5f) * map.Data.CellSize - 1.25f, Player.transform.position.y, (gatePoint.Z + .5f) * map.Data.CellSize); Player.transform.position = under; standing.position = under; standing.linearVelocity = Vector3.zero;
+            yield return Seconds(.4f); under = Player.transform.position;
             RogueCommand(new { op = "pick", index = 0 });
             yield return Until("the offer is picked", () => !rogueNow.HasPendingOffer, 5);
             yield return new WaitForSeconds(.3f);
+            float pushed = (Player.transform.position - under).magnitude; Check(Gates(room).Count == 2 && (Gates(room)[0].AnchorPosition - under).magnitude < .8f && pushed < .05f, "a gate appears where the player stands and does not push the body (" + pushed.ToString("0.000") + " m)");
         }
-        var gates = new[] { "gate_a", "gate_b", "gate_c" }.Select(k => Item(room, k)).ToArray();
-        Check(gates[0].Available && gates[1].Available && !gates[2].Available && gates[0].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[0])) && gates[1].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[1])), "two gates open, each saying the kind of room behind it; the third stays closed");
+        var gates = Gates(room);
+        Check(gates.Count == 2 && Objects(room).Length == 2 && gates[0].Available && gates[1].Available && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).x - 2.5f) < .01f && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).z) < .01f && gates[0].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[0])) && gates[1].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[1])), "exactly two gates appeared, 2.5 m apart, each saying the kind of room behind it");
         yield return WalkTo(gates[0]);
         scan.Refresh(Game, Player);
         Check(scan.Entries.Count == 1 && scan.Entries[0].Item == gates[0] && scan.Entries[0].Usable, "next to the first gate the list shows it");
@@ -354,7 +363,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         var stat = Player.GetComponent<PNStat>(); var source = PNCombatSource.Capture(stat);
         stat.ReceiveDamage(source.Snapshot.CreateDamage(stat.GetMax(PNContentIds.Health) / 2, false, 0, PNContentIds.True));
         double ratio = stat.GetCurrent(PNContentIds.Health) / stat.GetMax(PNContentIds.Health);
-        var chosen = runs.Exits()[0]; var oldWorld = runs.Room.World; var gate = Item(runs.Room, "gate_a");
+        var chosen = runs.Exits()[0]; var oldWorld = runs.Room.World; var gate = Gates(runs.Room)[0];
         yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
         yield return Until("the next room is playing", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != oldWorld && !PNGameFlow.Busy, 60);
         if (failed) yield break;
@@ -405,7 +414,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(Math.Abs(replayed.GetCurrent(PNContentIds.Health) / replayed.GetMax(PNContentIds.Health) - ratio) < .02, "and the same health ratio");
 
         // ---- on to the last room, then a lost run deletes the save ----
-        var shopRoom = runs.Room; var shopWorld = shopRoom.World; var onward = Item(shopRoom, "gate_a");
+        var shopRoom = runs.Room; var shopWorld = shopRoom.World; var onward = Gates(shopRoom)[0];
         yield return WalkTo(onward); Game.Sync.Send(onward.Target, PNInteractable.Command);
         yield return Until("the last room is playing", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != shopWorld && !PNGameFlow.Busy, 60);
         if (failed) yield break;
@@ -425,7 +434,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         var stat = before.GetComponent<PNStat>(); var source = PNCombatSource.Capture(stat);
         stat.ReceiveDamage(source.Snapshot.CreateDamage(stat.GetMax(PNContentIds.Health) / 2, false, 0, PNContentIds.True));
         double ratio = stat.GetCurrent(PNContentIds.Health) / stat.GetMax(PNContentIds.Health);
-        var chosen = runs.Exits()[0]; var oldWorld = runs.Room.World; var gate = Item(runs.Room, "gate_a");
+        var chosen = runs.Exits()[0]; var oldWorld = runs.Room.World; var gate = Gates(runs.Room)[0];
         Game.Sync.Send(gate.Target, PNInteractable.Command);
         yield return Until("the next room is playing", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != oldWorld && !PNGameFlow.Busy, 60);
         if (failed) yield break;
@@ -438,8 +447,8 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(!failed, "only the new room's world is left");
         yield return new WaitForSeconds(.3f);
         var room = runs.Room; var kind = room.Definition.Kind;
-        var openGates = Enumerable.Range(0, 3).Select(i => Item(room, new[] { "gate_a", "gate_b", "gate_c" }[i])).Count(g => g.Available);
-        if (room.Definition.HasCombat) Check(openGates == 0, "a combat room's gates are closed until it is cleared");
+        var openGates = Gates(room).Count(g => g.Available);
+        if (room.Definition.HasCombat) Check(openGates == 0, "a combat room has no gate until it is cleared");
         else Check(room.Flow.Phase == PNRoomPhase.Cleared && openGates == runs.Exits().Count, "a room without combat is cleared at once and its gates (" + openGates + ") are open");
         yield return Shot("second_room");
         if (kind == PNRoomKind.Rest) yield return Fountain(room);
@@ -449,7 +458,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     // A rest room opens its fountain at once; it heals half of the maximum health, once.
     private IEnumerator Fountain(PNRoomDirector room)
     {
-        var fountain = Item(room, "fountain");
+        var fountain = room.Thing("fountain");
         Check(fountain.Available && room.Flow.Phase == PNRoomPhase.Cleared, "a rest room is cleared at once and its fountain is open");
         yield return WalkTo(fountain);
         var stat = Player.GetComponent<PNStat>(); double before = stat.GetCurrent(PNContentIds.Health), max = stat.GetMax(PNContentIds.Health);
@@ -460,7 +469,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     // A shop room opens its heal; it costs the team wallet (30 from the cleared room) and heals fully; with no shards left the entry is dimmed.
     private IEnumerator Shop(PNRoomDirector room)
     {
-        var shop = Item(room, "shop_heal"); var runs = Game.Runs;
+        var shop = room.Thing("shop_heal"); var runs = Game.Runs;
         Check(shop.Available && runs.State.Shards == 30, "a shop room opens its heal and the team holds 30");
         yield return WalkTo(shop);
         var stat = Player.GetComponent<PNStat>(); var scan = new PNInteractionScanner(); scan.Refresh(Game, Player);
@@ -479,7 +488,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     private bool keepOffer;   // the rogue scenarios look at the offer themselves; every other flow takes the first item so the gates open
     private IEnumerator ClearRoom(PNRoomDirector room)
     {
-        if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
+        if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
         float end = Time.realtimeSinceStartup + 90f;
         while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
         if (room.Flow.Phase != PNRoomPhase.Cleared) Fail("timeout: room cleared");
@@ -491,12 +500,13 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
     private IEnumerator Defeat()
     {
         var runs = Game.Runs; var room = runs.Room;
-        var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command);
+        var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command);
         yield return Until("combat", () => room.Flow.Phase == PNRoomPhase.Combat, 20);
         var stat = Player.GetComponent<PNStat>(); var source = PNCombatSource.Capture(stat);
         stat.ReceiveDamage(source.Snapshot.CreateDamage(1e12, false, 0, PNContentIds.True));
         float fell = Time.realtimeSinceStartup;
         yield return Until("the room sees every player dead", () => room.Flow.Phase == PNRoomPhase.Defeated, 5);
+        Check(Objects(room).Length == 0, "a fallen team leaves a room with nothing to use");
         Check(runs.Phase == PNRunPhase.Playing && runs.State.IsRunning && !EndShown(), "the last player fell: the run is not lost yet (the delay runs)");
         yield return Until("the run ended", () => runs.Phase == PNRunPhase.Ended, 8);
         Check(!failed && runs.State.Result == PNRunResult.Defeat && Time.realtimeSinceStartup - fell >= PNRunDirector.DefeatDelaySeconds - .25f, "after the delay the run is lost (failed=" + failed + ", result=" + runs.State.Result + ", elapsed=" + (Time.realtimeSinceStartup - fell).ToString("0.00") + ")");
@@ -590,7 +600,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         player.transform.position = away; if (body != null) { body.position = away; body.linearVelocity = Vector3.zero; }
         yield return Seconds(.3f);
         Check(shadow != null && shadow.Visible, "and still 4 m away from it (the old shadow needed the spawn cell's collider)");
-        var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command);
+        var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command);
         yield return Until("combat", () => room.Flow.Phase == PNRoomPhase.Combat, 20);
         yield return Until("the first wave stands in the room", () => room.Enemies.Any() && AllPresent(room), 20);
         yield return Seconds(.3f);
@@ -661,7 +671,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             var room = runs.Room;
             yield return ClearRoom(room);
             if (failed) yield break;
-            var gate = new[] { "gate_a", "gate_b", "gate_c" }.Select(k => Item(room, k)).FirstOrDefault(g => g.Available);
+            var gate = Gates(room).FirstOrDefault(g => g.Available);
             if (gate == null) { Fail("no open gate after " + room.Definition.Id); yield break; }
             bool last = runs.IsLastRoom; var old = room.World;
             yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
@@ -704,7 +714,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             var seen = new HashSet<string>();
             if (room.Definition.HasCombat)
             {
-                if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
+                if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
                 float end = Time.realtimeSinceStartup + 90f; bool shot = false;
                 while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end)
                 {
@@ -726,8 +736,8 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             }
             else
             {
-                Check(room.Flow.Phase == PNRoomPhase.Cleared && Item(room, "shop_heal").Available, "the shop is cleared at once and its heal is open");
-                var shop = Item(room, "shop_heal"); yield return WalkTo(shop); long before = runs.State.Shards; Game.Sync.Send(shop.Target, PNInteractable.Command);
+                Check(room.Flow.Phase == PNRoomPhase.Cleared && room.Thing("shop_heal").Available, "the shop is cleared at once and its heal is open");
+                var shop = room.Thing("shop_heal"); yield return WalkTo(shop); long before = runs.State.Shards; Game.Sync.Send(shop.Target, PNInteractable.Command);
                 Check(runs.State.Shards < before, "paying for the heal takes shards (" + before + " -> " + runs.State.Shards + ")");
                 yield return Shot("trial_shop");
             }
@@ -739,7 +749,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
                 pick = Enumerable.Range(0, exits.Count).First(i => rooms.Get(exits[i]).Kind == (fight ? PNRoomKind.Combat : PNRoomKind.Shop));
             }
             else if (!last) Check(exits.Count == 1, "behind floor " + (floor + 1) + " one gate leads on");
-            var gate = Item(room, new[] { "gate_a", "gate_b", "gate_c" }[pick]);
+            var gate = Gates(room)[pick];
             Check(gate.Available, "the gate is open");
             var old = room.World; yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
             if (last) break;
@@ -764,7 +774,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         {
             var room = runs.Room; var seen = new List<string>(); bool last = runs.IsLastRoom;
             { var stat = PlayerStat; stat.SetSource(EveId.Parse("test:tough"), new[] { new EveStatModifier(PNContentIds.Health, 1e7, 0) }); stat.SetCurrent(PNContentIds.Health, stat.GetMax(PNContentIds.Health)); }
-            if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = Item(room, "start_switch"); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
+            if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
             yield return Until("floor " + (floor + 1) + " fights", () => room.Flow.Phase == PNRoomPhase.Combat && room.Enemies.Count == 3, 20); if (failed) yield break;
             foreach (var enemy in room.Enemies) seen.Add(enemy.GetComponent<PNStat>().CharacterDefinitionId.Replace("project_n:", ""));
             Check(seen.Count(x => x == "starherald") == 1 && seen.Count(x => x == kinds[floor]) == 2, "floor " + (floor + 1) + " has a Starherald and two of " + kinds[floor] + " (" + string.Join(", ", seen) + ")");
@@ -805,7 +815,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
             if (failed) yield break;
             float end = Time.realtimeSinceStartup + 40f; while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
             Check(room.Flow.Phase == PNRoomPhase.Cleared, "floor " + (floor + 1) + " is cleared"); if (failed) yield break;
-            yield return Seconds(.3f); var gate = Item(room, "gate_a"); Check(gate.Available && (last || runs.Exits().Count == 1), "its one gate opens");
+            yield return Seconds(.3f); var gate = Gates(room)[0]; Check(gate.Available && (last || runs.Exits().Count == 1), "its one gate opens");
             var old = room.World; yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command); if (last) break;
             yield return Until("the next room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
         }
@@ -885,7 +895,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(offer.Count == 3 && offer.Select(x => x.Id).Distinct().Count() == 3, "clearing a room that offers items draws three different ones");
         var expectedOffer = PNRogueOffer.Draw(PNRogueOffer.Eligible(rogue.Catalog, new PNRogueSet(rogue.Catalog, new List<string>()), PNRogueRun.DefaultAllows), 3, new PNRunRandom(saved.Seed, saved.Streams));
         Check(string.Join(",", offer.Select(x => x.Id)) == string.Join(",", expectedOffer.Select(x => x.Id)), "the same three come out of the stream positions saved on entering the room (a continued run offers them again, nothing about them is saved)");
-        Check(new[] { "gate_a", "gate_b", "gate_c" }.All(k => !Item(runs.Room, k).Available), "while an offer waits every gate is shut");
+        Check(Gates(runs.Room).Count == 0, "while an offer waits there is no gate");
         var view = PNRogueStateSyncs.Current();
         yield return Until("the offer reaches the view", () => PNRogueStateSyncs.Current().HasOffer, 5);
         view = PNRogueStateSyncs.Current();
@@ -898,7 +908,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(rogue.HasPendingOffer && rogue.Set.Count == 0, "a pick sent by a player who is not the host is ignored");
         RogueCommand(new { op = "pick", index = 5 }); RogueCommand(new { op = "pick", index = -1 }); RogueCommand(new { op = "pick" }); RogueCommand(new { op = "dance" }); RogueCommand(new { op = "buy", index = 0 });
         yield return null;
-        Check(rogue.HasPendingOffer && rogue.Set.Count == 0 && new[] { "gate_a", "gate_b", "gate_c" }.All(k => !Item(runs.Room, k).Available), "a pick that is out of range, a missing index, an unknown operation and a purchase outside a shop change nothing");
+        Check(rogue.HasPendingOffer && rogue.Set.Count == 0 && Gates(runs.Room).Count == 0, "a pick that is out of range, a missing index, an unknown operation and a purchase outside a shop change nothing");
 
         // pick the first Spark (one stat), else the first item; D6: the player on this floor does not change
         var chosen = offer.FirstOrDefault(x => x is PNRogueSparkDefinition) ?? offer[0]; int index = offer.IndexOf(chosen);
@@ -906,7 +916,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         Check(RogueCommand(new { op = "pick", index }), "the host's pick is accepted");
         yield return Until("the pick is applied", () => !rogue.HasPendingOffer, 5);
         Check(rogue.Set.Ids.SequenceEqual(new[] { chosen.Id.ToString() }) && state.Loadout.SequenceEqual(new[] { chosen.Id.ToString() }), "the picked item is in the team's set (the run state's loadout)");
-        Check(runs.Room.Flow.Phase == PNRoomPhase.Cleared && runs.Exits().Count > 0 && new[] { "gate_a", "gate_b", "gate_c" }.Any(k => Item(runs.Room, k).Available), "and the gates open");
+        Check(runs.Room.Flow.Phase == PNRoomPhase.Cleared && runs.Exits().Count > 0 && Gates(runs.Room).Count == runs.Exits().Count, "and the gates appear");
         Check(before.All(pair => Math.Abs(PlayerStat.Evaluate(pair.Key) - pair.Value) < 1e-9) && manager.Runtime.Entries.Count == 0, "the player of this floor is NOT changed: the effect starts with the next floor");
         yield return Until("the set reaches the view", () => PNRogueStateSyncs.Current().Set.Length == 1 && !PNRogueStateSyncs.Current().HasOffer, 5);
         Check(PNRogueStateSyncs.Current().Set[0] == chosen.Id.ToString(), "and every machine sees it in the synced set");
@@ -926,7 +936,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         // ---- go to the shop behind a gate (seed 1 puts the shop behind the first gate) ----
         var options = runs.Exits().ToList(); int shopGate = options.FindIndex(x => runs.KindOf(x) == PNRoomKind.Shop);
         if (!Check(shopGate >= 0, "this seed puts a shop behind one of the gates (" + string.Join(",", options.Select(x => x.Path)) + ")")) yield break;
-        var old = runs.Room.World; var gate = Item(runs.Room, "gate_" + "abc"[shopGate]);
+        var old = runs.Room.World; var gate = Gates(runs.Room)[shopGate];
         yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
         yield return Until("the shop room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
         if (failed) yield break;
@@ -980,7 +990,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         // ---- leave: the next floor is built from the set as it is now ----
         yield return ClearRoom(runs.Room);
         if (failed) yield break;
-        var next = runs.Exits().ToList(); old = runs.Room.World; var exit = new[] { "gate_a", "gate_b", "gate_c" }.Select(k => Item(runs.Room, k)).First(g => g.Available);
+        var next = runs.Exits().ToList(); old = runs.Room.World; var exit = Gates(runs.Room).First(g => g.Available);
         yield return WalkTo(exit); Game.Sync.Send(exit.Target, PNInteractable.Command);
         yield return Until("the floor after the shop", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
         if (failed) yield break;
@@ -1160,12 +1170,12 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         // ---- the shop ----
         var options = runs.Exits().ToList(); int shopGate = options.FindIndex(x => runs.KindOf(x) == PNRoomKind.Shop);
         if (!Check(shopGate >= 0, "this seed puts a shop behind one of the gates (" + string.Join(",", options.Select(x => x.Path)) + ")")) yield break;
-        var old = runs.Room.World; var gate = Item(runs.Room, "gate_" + "abc"[shopGate]);
+        var old = runs.Room.World; var gate = Gates(runs.Room)[shopGate];
         yield return WalkTo(gate); Game.Sync.Send(gate.Target, PNInteractable.Command);
         yield return Until("the shop room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
         if (failed) yield break;
         state.AddShards(500, "review");
-        var shopObject = Item(runs.Room, "shop_rogue"); yield return WalkTo(shopObject); yield return Seconds(.4f);
+        var shopObject = runs.Room.Thing("shop_rogue"); yield return WalkTo(shopObject); yield return Seconds(.4f);
         // The shop is opened by the host's command (what the shop row sends): the row itself needs the window focus and is covered by the interaction-list scenarios.
         RogueCommand(new { op = "open" });
         yield return Until("the shop opens", () => rogue.ShopOpen, 5);
@@ -1223,7 +1233,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         yield return Seconds(.5f);
 
         // ---- the start switch from the list ----
-        var start = Item(room, "start_switch"); yield return WalkTo(start); yield return Seconds(.3f);
+        var start = StartItem(room); yield return WalkTo(start); yield return Seconds(.3f);
         var rows = Rows();
         Check(rows.Count == 1 && RowText(rows[0]).Length > 0, kind + ": next to the switch the list shows one row with a label");
         var keyLabel = rows.Count > 0 ? rows[0].Q<Label>(className: "pn-interact-key")?.text : null;
@@ -1236,8 +1246,8 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
         if (failed) yield break;
 
         // ---- two gates: move the selection, choose one ----
-        var a = Item(room, "gate_a"); var b = Item(room, "gate_b");
-        // The authored gates stand far apart, so the list would show one at a time: this disposable review moves the second one beside the first so the list has two rows to move through.
+        var a = Gates(room)[0]; var b = Gates(room)[1];
+        // The gates stand 2.5 m apart, so the list would show one at a time: this disposable review moves the second one beside the first so the list has two rows to move through.
         b.transform.position = a.transform.position + new Vector3(.9f, 0, 0);
         yield return WalkTo(a, .45f);
         yield return Seconds(.3f);
@@ -1268,7 +1278,7 @@ public sealed class PNRunFlowPlayReview : MonoBehaviour
 
         // ---- the end screen and its button ----
         var stat = Player.GetComponent<PNStat>(); var source = PNCombatSource.Capture(stat);
-        if (runs.Room.Flow.Phase == PNRoomPhase.Waiting && runs.Room.Definition.HasCombat) { var s2 = Item(runs.Room, "start_switch"); yield return WalkTo(s2); Game.Sync.Send(s2.Target, PNInteractable.Command); yield return Until("combat", () => runs.Room.Flow.Phase == PNRoomPhase.Combat, 20); }
+        if (runs.Room.Flow.Phase == PNRoomPhase.Waiting && runs.Room.Definition.HasCombat) { var s2 = StartItem(runs.Room); yield return WalkTo(s2); Game.Sync.Send(s2.Target, PNInteractable.Command); yield return Until("combat", () => runs.Room.Flow.Phase == PNRoomPhase.Combat, 20); }
         stat.ReceiveDamage(source.Snapshot.CreateDamage(1e12, false, 0, PNContentIds.True));
         yield return Until("the run ended", () => runs.Phase == PNRunPhase.Ended, 15);
         yield return Seconds(.6f);

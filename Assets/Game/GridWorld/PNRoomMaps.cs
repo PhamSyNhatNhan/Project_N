@@ -5,13 +5,13 @@ using System.Linq;
 using Newtonsoft.Json.Linq;
 
 // EN: The map of the roguelite rooms as grid data (Docs/SandboxPlan.md, step G10a). It replaces the scene PNRoomStarTest01 with the same room: a 24 x 24 m floor with a ring of void all around (G12: the border is terrain, not solid cells; a walker is stopped by the barrier the world builds there, a flyer is not), the player entry
-//     in the south, the three spawn places `north`, `center` and `south` (named points with a radius), and the seven interactables as placeables with a key: `start_switch`, the gates `gate_a`/`gate_b`/`gate_c`, the
-//     `fountain` and the two shop stands. It is a GENERATED map (a registered step, the same cells for every machine and every start), so it never goes stale when the ground types change, and a client that builds
+//     in the south, the three spawn places `north`, `center` and `south` (named points with a radius), and the points where a room puts its start piece, its gates and its things (`start`, `gates`, `fountain`, `shop_rogue`, `shop_heal`).
+//     It is a GENERATED map (a registered step, the same cells for every machine and every start), so it never goes stale when the ground types change, and a client that builds
 //     its own copy of the placements gets the same keys as the host. The look is a placeholder: art comes later.
 //     Cells are 0.5 m; a grid world is a whole number of 32-cell chunks, so the world is 128 x 128 cells with the room 10 m from the corner (the Lobby's floor sits around the world's origin). Ground comes in 2 m blocks
 //     (4 cells), so the floor is cells Inset+1 .. Last-1 (24..71, the 48 cells = 24 m) and the ring cells Inset (23) and Last (72) and everything outside are void. Things and places are written for a floor starting at cell 8 and shifted by `Shift`.
-// VI: Map phòng roguelite dưới dạng dữ liệu ô, thay cảnh PNRoomStarTest01: sàn 24 x 24 m có tường một ô, điểm vào ở phía nam, ba chỗ sinh quái (điểm có tên cộng bán kính) và bảy vật tương tác là vật đặt có khóa.
-//     Map SINH (bước đã đăng ký) nên luôn khớp loại đất hiện có và client dựng cùng khóa với host.
+// VI: Map phòng roguelite dưới dạng dữ liệu ô, thay cảnh PNRoomStarTest01: sàn 24 x 24 m có tường một ô, điểm vào ở phía nam, ba chỗ sinh quái (điểm có tên cộng bán kính) và các điểm có tên để phòng đặt vật.
+//     Map SINH (bước đã đăng ký) nên luôn khớp loại đất hiện có.
 public static class PNRoomMaps
 {
     public const string StarRoomMapId = "project_n:star_room_01";
@@ -19,17 +19,8 @@ public static class PNRoomMaps
     public const int Cells = 128, Inset = 23, Last = Inset + 49, Shift = Inset - 7;
     public const float CellSize = .5f;
 
-    // The room's things: placeable, key, origin cell. Positions follow the old scene (metres from the room's middle, 1 m = 2 cells).
-    private static readonly (string placeable, string key, int x, int z)[] Things =
-    {
-        ("project_n:placeable_room_start", "start_switch", 32, 26),
-        ("project_n:placeable_fountain", "fountain", 18, 26),
-        ("project_n:placeable_shop_rogue", "shop_rogue", 41, 25),
-        ("project_n:placeable_shop_heal", "shop_heal", 45, 25),
-        ("project_n:placeable_room_exit", "gate_a", 19, 54),
-        ("project_n:placeable_room_exit", "gate_b", 31, 54),
-        ("project_n:placeable_room_exit", "gate_c", 43, 54)
-    };
+    // The named points the rooms put their things at (Docs/FirstMapRoomPlan.md): the map holds the places only, the room places what it needs when it needs it.
+    private static readonly (string name, int x, int z)[] Points = { ("start", 32, 26), ("gates", 32, 54), ("fountain", 18, 26), ("shop_rogue", 41, 25), ("shop_heal", 45, 25) };
 
     public static PNGridMapMeta Meta()
     {
@@ -38,6 +29,7 @@ public static class PNRoomMaps
         meta.Groups.Add(new PNMapGroup { Name = "north", X = 32 + Shift, Z = 46 + Shift, Radius = 3 });
         meta.Groups.Add(new PNMapGroup { Name = "center", X = 32 + Shift, Z = 38 + Shift, Radius = 2.5 });
         meta.Groups.Add(new PNMapGroup { Name = "south", X = 18 + Shift, Z = 34 + Shift, Radius = 3 });
+        foreach (var (name, x, z) in Points) meta.Groups.Add(new PNMapGroup { Name = name, X = x + Shift, Z = z + Shift, Radius = .5 });
         return meta;
     }
 
@@ -85,6 +77,5 @@ public static class PNRoomMaps
             edits.Add(PNGridEdit.GroundStack(x, z, inside || nothing < 0 ? new[] { PNGroundLayer.Square((ushort)floor) } : Array.Empty<PNGroundLayer>()));   // one layer of floor; outside is an empty cell (GroundSurfacePlan GS1)
         }
         doc.Edit("room floor", edits);
-        foreach (var thing in Things) doc.Place(thing.placeable, thing.x + Shift, thing.z + Shift, 0, thing.key);
     }
 }

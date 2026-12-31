@@ -24,6 +24,8 @@ namespace EveEngine
         public static EveRegistry<PNRunDefinition> RogueliteRuns(this EveRegistryHub hub) => hub.Get<PNRunDefinition>();
         public static EveRegistry<PNFloorDefinition> RogueliteFloors(this EveRegistryHub hub) => hub.Get<PNFloorDefinition>();
         public static EveRegistry<PNRoomDefinition> RogueliteRooms(this EveRegistryHub hub) => hub.Get<PNRoomDefinition>();
+        // What starts a room and what leads out of it (Docs/FirstMapRoomPlan.md 3.2).
+        public static EveRegistry<PNRoomPieceDefinition> RoomPieces(this EveRegistryHub hub) => hub.Get<PNRoomPieceDefinition>();
         public static EveRegistry<PNRogueConstellationDefinition> RogueConstellations(this EveRegistryHub hub) => hub.Get<PNRogueConstellationDefinition>();
         public static EveRegistry<PNRogueSparkDefinition> RogueSparks(this EveRegistryHub hub) => hub.Get<PNRogueSparkDefinition>();
         public static EveRegistry<PNRogueLodestarDefinition> RogueLodestars(this EveRegistryHub hub) => hub.Get<PNRogueLodestarDefinition>();

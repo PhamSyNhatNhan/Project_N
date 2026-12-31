@@ -6,8 +6,8 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 // EN: The interactables of the roguelite rooms (Docs/RogueliteFramePlan.md F5), registered as `project_n:room_start`, `room_exit`, `rest_heal`, `shop_heal` (and `base:` aliases):
-//       room_start  the start switch of a combat or boss room: presses the room's start (host only).
-//       room_exit   a gate of a cleared room: takes the team through it (host only); the gate of the last room ends the run as a victory.
+//       room_start  a thing of the room's start piece (host only, once); room_exit   a thing of its gate piece (host only). Both only tell the running room piece that they were used
+//                   (PNRoomPieceHandler; the rule is the piece's, PNRoomPieces.cs). A mod derives its own from them to change the label, the range or who may use it.
 //       rest_heal   a fountain: heals every living player of the room by `params.ratio` of their maximum health (once, everyone).
 //       shop_heal   a shop heal: costs `params.cost` from the team wallet and heals by `params.ratio` (repeatable, host only).
 //       shop_rogue  the Roguelite Buff shop of a shop room: opens the shop screen on every machine (host only; the buying itself is the `project_n:rogue_command` command).
@@ -44,8 +44,8 @@ public static class PNRoomInteractions
     public static void Register(EveRegistryHub hub)
     {
         var instances = hub.Instances();
-        instances.Register(new PNInteractableDefinition(RoomStart, typeof(PNRoomStartHandler), () => new PNRoomStartHandler(), Data("host", "once", "project_n:interact.room_start")));
-        instances.Register(new PNInteractableDefinition(RoomExit, typeof(PNRoomExitHandler), () => new PNRoomExitHandler(), Data("host", "repeat", "project_n:interact.room_exit")));
+        instances.Register(new PNInteractableDefinition(RoomStart, typeof(PNRoomPieceHandler), () => new PNRoomPieceHandler(), Data("host", "once", "project_n:interact.room_start")));
+        instances.Register(new PNInteractableDefinition(RoomExit, typeof(PNRoomPieceHandler), () => new PNRoomPieceHandler(), Data("host", "repeat", "project_n:interact.room_exit")));
         instances.Register(new PNInteractableDefinition(RestHeal, typeof(PNRestHealHandler), () => new PNRestHealHandler(), Data("everyone", "once", "project_n:interact.rest_heal", new JObject { ["ratio"] = 0.5 }), PNHealParams.Validate));
         instances.Register(new PNInteractableDefinition(ShopHeal, typeof(PNShopHealHandler), () => new PNShopHealHandler(), Data("host", "repeat", "project_n:interact.shop_heal", new JObject { ["cost"] = 30, ["ratio"] = 1.0 }), PNHealParams.ValidateShop));
         instances.Register(new PNInteractableDefinition(ShopRogue, typeof(PNRogueShopHandler), () => new PNRogueShopHandler(), Data("host", "repeat", "project_n:interact.shop_rogue")));
@@ -94,35 +94,17 @@ internal static class PNHealParams
     }
 }
 
-public sealed class PNRoomStartHandler : IPNInteractionHandler
+// A thing a room piece placed was used: the piece decides what that means.
+public sealed class PNRoomPieceHandler : IPNInteractionHandler
 {
+    private static string Key(PNInteractionContext context) => (context.Owner as PNWorldObject)?.Key;
     public PNInteractionAvailability CanUse(PNInteractionContext context)
     {
-        var run = PNRunDirector.Find(context.Session);
-        if (run == null) return PNInteractionAvailability.Yes; // a machine that does not run the run cannot tell: the authority checks
+        if (PNRunDirector.Find(context.Session) == null) return PNInteractionAvailability.Yes; // a machine that does not run the run cannot tell: the authority checks
         var room = PNRoomInteractions.RoomOf(context);
-        return room != null && room.StartAvailable ? PNInteractionAvailability.Yes : PNInteractionAvailability.Denied();
+        return room != null && room.CanUse(Key(context)) ? PNInteractionAvailability.Yes : PNInteractionAvailability.Denied();
     }
-    public void Interact(PNInteractionContext context) { PNRoomInteractions.RoomOf(context)?.PressStart(); }
-}
-
-public sealed class PNRoomExitHandler : IPNInteractionHandler
-{
-    public PNInteractionAvailability CanUse(PNInteractionContext context)
-    {
-        var run = PNRunDirector.Find(context.Session);
-        if (run == null) return PNInteractionAvailability.Yes;
-        var room = PNRoomInteractions.RoomOf(context);
-        return room != null && room.Flow.Phase == PNRoomPhase.Cleared && run.Phase == PNRunPhase.Playing ? PNInteractionAvailability.Yes : PNInteractionAvailability.Denied();
-    }
-    public void Interact(PNInteractionContext context)
-    {
-        var run = PNRunDirector.Find(context.Session); var room = PNRoomInteractions.RoomOf(context);
-        if (run == null || room == null) return;
-        if (run.IsLastRoom) { run.Complete(); return; }
-        int gate = room.GateIndex((context.Owner as PNWorldObject)?.Key);
-        if (gate >= 0) run.Advance(gate);
-    }
+    public void Interact(PNInteractionContext context) { PNRoomInteractions.RoomOf(context)?.Use(Key(context), context.OwnerId); }
 }
 
 public sealed class PNRestHealHandler : IPNInteractionHandler
