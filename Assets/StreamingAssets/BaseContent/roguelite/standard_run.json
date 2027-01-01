@@ -36,11 +36,11 @@
         {
           "id": "project_n:room_star_combat_a",
           "kind": "combat",
-          "world": "project_n:map_star_room_01",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starweaver", "count": 2, "group": "north" } ] },
-            { "delay": 1.5, "spawns": [ { "character": "project_n:starkeeper", "count": 1, "group": "south" } ] }
+            { "delay": 1.5, "spawns": [ { "character": "project_n:starkeeper", "count": 1, "group": "west" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
@@ -49,10 +49,10 @@
         {
           "id": "project_n:room_star_combat_b",
           "kind": "combat",
-          "world": "project_n:map_star_room_01",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
-            { "delay": 0, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" }, { "character": "project_n:starchanter", "count": 1, "group": "south" } ] }
+            { "delay": 0, "spawns": [ { "character": "project_n:starreaper", "count": 1, "group": "north" }, { "character": "project_n:starchanter", "count": 1, "group": "west" } ] }
           ],
           "clear": "all_waves",
           "reward": { "shards": 30, "rogue": true },
@@ -61,7 +61,7 @@
         {
           "id": "project_n:room_rest",
           "kind": "rest",
-          "world": "project_n:map_star_room_01",
+          "world": "project_n:map_round_room",
           "start": { "mode": "none" },
           "clear": "none",
           "gate": { "piece": "project_n:gate.simple", "at": "gates" },
@@ -70,16 +70,16 @@
         {
           "id": "project_n:room_shop",
           "kind": "shop",
-          "world": "project_n:map_star_room_01",
+          "world": "project_n:map_round_shop",
           "start": { "mode": "none" },
           "clear": "none",
-          "gate": { "piece": "project_n:gate.simple", "at": "gates" },
+          "gate": { "piece": "project_n:gate.simple", "at": "gates", "params": { "along": "z" } },
           "things": [ { "placeable": "project_n:placeable_shop_heal", "at": "shop_heal" }, { "placeable": "project_n:placeable_shop_rogue", "at": "shop_rogue" } ]
         },
         {
           "id": "project_n:room_star_boss",
           "kind": "boss",
-          "world": "project_n:map_star_room_01",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starforger", "count": 1, "group": "center" } ] }

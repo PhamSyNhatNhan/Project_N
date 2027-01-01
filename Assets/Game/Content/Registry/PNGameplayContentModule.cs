@@ -55,23 +55,16 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:roguelite_lobby"),PNWorldDefinition.HashContent("project_n:roguelite_lobby/v2/"+lobbyDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(lobbyDescriptor),
             new PNWorldPolicy(PNEmptyWorldPolicy.Discard,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature}),ShellView));
         worlds.RegisterBase(EveId.Parse("base:roguelite_lobby"),EveId.Parse("project_n:roguelite_lobby"),"project_n",compatible:(a,b)=>true);
-        // A roguelite room map: one scene, a world of its own for every room played. Policy Continue (not Discard): a new room world is empty when it becomes ready and the team is only
-        // transferred in afterwards, so an empty-world discard would remove it first; the run director unloads the room the team has left.
-        // G10a: the room is grid data (PNRoomMaps), no longer a scene; the old scene PNRoomStarTest01 and the Recast path were removed in G14. The world has only the grid feature: a room world is not saved,
+        // The rooms of the roguelite: the round room and the smaller shop room (PNRoundRoomMaps), a world of its own for every room played. Policy Continue (not Discard): a new room world is empty when it becomes ready and the
+        // team is only transferred in afterwards, so an empty-world discard would remove it first; the run director unloads the room the team has left. The world has only the grid feature: a room world is not saved,
         // spawns nothing by itself and despawns nothing (the room director does the enemies).
-        PNRoomMaps.Register(hub);
-        var roomDescriptor=PNRoomMaps.Descriptor();
-        worlds.Register(new PNWorldDefinition(EveId.Parse("project_n:map_star_room_01"),PNWorldDefinition.HashContent("project_n:map_star_room_01/v3/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
-            new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNRunFeatures.RunWorld})));
-        worlds.RegisterBase(EveId.Parse("base:map_star_room_01"),EveId.Parse("project_n:map_star_room_01"),"project_n",compatible:(a,b)=>true);
-        // The Star Trial run's temporary room maps (combat arena, shop room, boss arena): grid data like the star room, the real maps replace them later by id.
-        PNTrialMaps.Register(hub);
-        foreach(var (worldName,trialMap) in new[]{("map_trial_arena",PNTrialMaps.ArenaMapId),("map_trial_shop",PNTrialMaps.ShopMapId),("map_trial_boss",PNTrialMaps.BossMapId)})
+        PNRoundRoomMaps.Register(hub);
+        foreach(var (roomWorld,roomMap) in PNRoundRoomMaps.Worlds)
         {
-            var trialDescriptor=PNTrialMaps.Descriptor(trialMap);var worldId=EveId.Parse("project_n:"+worldName);
-            worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent("project_n:"+worldName+"/v2/"+trialDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(trialDescriptor),
+            var roomDescriptor=PNRoundRoomMaps.Descriptor(roomMap);var worldId=EveId.Parse(roomWorld);
+            worlds.Register(new PNWorldDefinition(worldId,PNWorldDefinition.HashContent(roomWorld+"/v1/"+roomDescriptor.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(roomDescriptor),
                 new PNWorldPolicy(PNEmptyWorldPolicy.Continue,null,null,null,default(EveId),new[]{PNGridIds.GridWorldFeature,PNRunFeatures.RunWorld})));
-            worlds.RegisterBase(EveId.Parse("base:"+worldName),worldId,"project_n",compatible:(a,b)=>true);
+            worlds.RegisterBase(EveId.Parse("base:"+worldId.Path),worldId,"project_n",compatible:(a,b)=>true);
         }
         var modes=hub.GetOrCreate<PNModeDefinition>();
         hub.Lists().Register(new EveListDefinition(PNContentLists.Modes,typeof(PNModeDefinition)));
@@ -277,7 +270,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
 #endif
         PNRoomMaps.RegisterTest(hub);
         PNTestCopyShotBehavior.Register(hub);
-        // The test_star room (PlaceablePlan PL11): a trial world beside the real star room, with scattered floating decor and petals; the real room is untouched.
+        // The test_star room (PlaceablePlan PL11): a trial world with scattered floating decor and petals; no run plays on it.
         {
             var testStar=PNRoomMaps.TestStarDescriptor();var testStarId=EveId.Parse(PNRoomMaps.TestStarWorldId);
             worlds.Register(new PNWorldDefinition(testStarId,PNWorldDefinition.HashContent(PNRoomMaps.TestStarWorldId+"/v2/"+testStar.ToJson().ToString(Newtonsoft.Json.Formatting.None)),typeof(PNGridWorldProvider),()=>new PNGridWorldProvider(testStar),

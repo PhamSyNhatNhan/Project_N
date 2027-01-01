@@ -27,7 +27,7 @@
         {
           "id": "project_n:room_test_sidus_starkeeper",
           "kind": "combat",
-          "world": "project_n:map_trial_arena",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starkeeper", "count": 2, "group": "north" } ] }
@@ -38,7 +38,7 @@
         {
           "id": "project_n:room_test_sidus_starforger",
           "kind": "combat",
-          "world": "project_n:map_trial_arena",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starforger", "count": 2, "group": "north" } ] }
@@ -49,7 +49,7 @@
         {
           "id": "project_n:room_test_sidus_starchanter",
           "kind": "combat",
-          "world": "project_n:map_trial_arena",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starchanter", "count": 2, "group": "north" } ] }
@@ -60,7 +60,7 @@
         {
           "id": "project_n:room_test_sidus_starweaver",
           "kind": "combat",
-          "world": "project_n:map_trial_arena",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starweaver", "count": 2, "group": "north" } ] }
@@ -71,7 +71,7 @@
         {
           "id": "project_n:room_test_sidus_starreaper",
           "kind": "combat",
-          "world": "project_n:map_trial_arena",
+          "world": "project_n:map_round_room",
           "start": { "mode": "interact", "piece": "project_n:start.switch", "at": "start", "countdown": 3 },
           "waves": [
             { "delay": 0, "spawns": [ { "character": "project_n:starherald", "count": 1, "group": "center" }, { "character": "project_n:starreaper", "count": 2, "group": "north" } ] }

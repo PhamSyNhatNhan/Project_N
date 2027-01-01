@@ -231,12 +231,12 @@ public sealed class PNSwitchPiece : PNRoomPiece
 public sealed class PNSimpleGatePiece : PNRoomPiece
 {
     public const string DefaultPlaceable = "project_n:placeable_room_exit";
-    public const double DefaultSpacing = 2.5, MinSpacing = 1.5, MaxSpacing = 8;
+    public const double DefaultSpacing = 2, MinSpacing = 1.5, MaxSpacing = 8;
     private readonly Dictionary<int, int> choiceOf = new Dictionary<int, int>();
     public override void Begin()
     {
-        var placeable = PNRoomPieceContent.Placeable(Room.Params, DefaultPlaceable); double spacing = Room.Params["spacing"] != null ? (double)Room.Params["spacing"] : DefaultSpacing;
-        for (int i = 0; i < Room.Choices.Count; i++) choiceOf[Room.Place(placeable, (i - (Room.Choices.Count - 1) * .5) * spacing, 0, Room.Choices[i].LabelKey)] = Room.Choices[i].Index;
+        var placeable = PNRoomPieceContent.Placeable(Room.Params, DefaultPlaceable); double spacing = Room.Params["spacing"] != null ? (double)Room.Params["spacing"] : DefaultSpacing; bool north = (string)Room.Params["along"] == "z";
+        for (int i = 0; i < Room.Choices.Count; i++) { double off = (i - (Room.Choices.Count - 1) * .5) * spacing; choiceOf[Room.Place(placeable, north ? 0 : off, north ? -off : 0, Room.Choices[i].LabelKey)] = Room.Choices[i].Index; }   // along z: the first way out is the northern one
     }
     public override void Used(int thing, long owner) => Room.Take(choiceOf[thing]);
 }
@@ -250,15 +250,16 @@ public static class PNRoomPieceContent
     {
         var pieces = hub.RoomPieces();
         pieces.Register(new PNRoomPieceDefinition(PNRoomPieceIds.Switch, PNRoomPieceRole.Start, typeof(PNSwitchPiece), () => new PNSwitchPiece(), p => Check(p, false), PlaceableReference, "One thing to use: the room starts."));
-        pieces.Register(new PNRoomPieceDefinition(PNRoomPieceIds.SimpleGate, PNRoomPieceRole.Gate, typeof(PNSimpleGatePiece), () => new PNSimpleGatePiece(), p => Check(p, true), PlaceableReference, "A gate for each way out, side by side."));
+        pieces.Register(new PNRoomPieceDefinition(PNRoomPieceIds.SimpleGate, PNRoomPieceRole.Gate, typeof(PNSimpleGatePiece), () => new PNSimpleGatePiece(), p => Check(p, true), PlaceableReference, "A gate for each way out, side by side, along x or z."));
         pieces.RegisterBase(EveId.Parse("base:start.switch"), PNRoomPieceIds.Switch, "project_n", compatible: SameRole); pieces.RegisterBase(EveId.Parse("base:gate.simple"), PNRoomPieceIds.SimpleGate, "project_n", compatible: SameRole);
     }
     private static bool SameRole(PNRoomPieceDefinition original, PNRoomPieceDefinition replacement) => original.Role == replacement.Role;
     private static void Check(JObject given, bool spacing)
     {
-        if (spacing) PNBuffContentBatch.Fields(given, "placeable", "spacing"); else PNBuffContentBatch.Fields(given, "placeable");
+        if (spacing) PNBuffContentBatch.Fields(given, "placeable", "spacing", "along"); else PNBuffContentBatch.Fields(given, "placeable");
         if (given["placeable"] != null) PNRogueliteParse.Id(given["placeable"], "piece placeable");
         if (given["spacing"] != null) PNRogueliteParse.NumberIn(given, "spacing", PNSimpleGatePiece.MinSpacing, PNSimpleGatePiece.MaxSpacing);
+        if (given["along"] != null && !(given["along"].Type == JTokenType.String && ((string)given["along"] == "x" || (string)given["along"] == "z"))) throw new FormatException("A gate piece's along is x or z.");
     }
     private static void PlaceableReference(JObject given, PNContentReferenceContext context, string path) 
     {

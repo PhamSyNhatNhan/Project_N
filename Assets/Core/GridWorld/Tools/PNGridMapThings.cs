@@ -118,6 +118,7 @@ public sealed partial class PNGridMapDoc
         Meta2("steps after the build", m => { m.Steps.Clear(); foreach (var s in chain) m.Steps.Add(s.DeepClone()); });
     }
 
+    public void SetBackdrop(PNMapBackdrop backdrop) => Meta2("backdrop", m => m.Backdrop = backdrop);   // null = none
     public void AddAmbience(PNAmbienceZone zone) => Meta2("ambience " + zone.Kind, m => m.Ambience.Add(zone ?? throw new ArgumentNullException(nameof(zone))));
     public void SetAmbience(int index, PNAmbienceZone zone) => Meta2("ambience " + zone.Kind, m => { if (index < 0 || index >= m.Ambience.Count) throw new ArgumentException("No ambience zone " + index + "."); m.Ambience[index] = zone; });
     public void RemoveAmbience(int index) => Meta2("remove ambience", m => { if (index < 0 || index >= m.Ambience.Count) throw new ArgumentException("No ambience zone " + index + "."); m.Ambience.RemoveAt(index); });

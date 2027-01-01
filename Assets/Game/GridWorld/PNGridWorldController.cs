@@ -158,13 +158,23 @@ public sealed class PNGridWorldController : MonoBehaviour
         PNSyncWorldBinder.Find(World)?.AddLate(World, SlotId, worldObject);
     }
 
+    // How big the plain block of an interactable thing without a picture is, in metres, and how high it floats. A player is 0.4 m tall, so a thing is measured against that (Docs/Roadmap.md, the size standard), not
+    // against the cells it takes. Goes away with the blocks once the things have their pictures (`look.size`).
+    private static (Vector3 size, float lift) Block(EveId id, float areaX, float areaZ)
+        => id == PNPlaceableIds.RoomStart ? (new Vector3(.35f, .4f, .35f), .15f)
+         : id == PNPlaceableIds.RoomExit ? (new Vector3(.8f, .9f, .2f), .1f)
+         : id == PNPlaceableIds.Fountain ? (new Vector3(.5f, .5f, .5f), 0f)
+         : id == PNPlaceableIds.ShopHeal || id == PNPlaceableIds.ShopRogue ? (new Vector3(.6f, .55f, .4f), 0f)
+         : (new Vector3(Mathf.Min(areaX * .6f, .8f), .5f, Mathf.Min(areaZ * .6f, .8f)), 0f);
+
     private void AddInteractablePicture(PNPlacedObject placed, GameObject go)
     {
         EnsureMarkerRoot(); var area = placed.Area(Data.CellSize);
         var picture = GameObject.CreatePrimitive(PrimitiveType.Cube);
         var collider = picture.GetComponent<Collider>(); if (collider != null) DestroyImmediate(collider);
         picture.name = "picture"; picture.transform.SetParent(go.transform, false);
-        picture.transform.localPosition = new Vector3(0f, .5f, 0f); picture.transform.localScale = new Vector3(area.SizeX * .6f, 1f, area.SizeZ * .6f);
+        var (size, lift) = Block(placed.Definition.Id, area.SizeX, area.SizeZ);
+        picture.transform.localPosition = new Vector3(0f, lift + size.y * .5f, 0f); picture.transform.localScale = size;
         if (markerMaterial != null) picture.GetComponent<Renderer>().sharedMaterial = markerMaterial;
     }
 

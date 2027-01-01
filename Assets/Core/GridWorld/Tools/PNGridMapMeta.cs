@@ -19,6 +19,10 @@ public sealed class PNMapSpawn
     // kind "player": where players enter (entry name = Name); kind "monster": a fixed point a spawner may use.
     public string Name, Kind;
     public int X, Z;
+    // The point is the middle of the cell, or with `corner` its lower-left corner: the exact middle of a room with an even number of cells lies on a corner (FirstMapRoomPlan RM3).
+    public bool Corner;
+    public double CentreX => X + (Corner ? 0 : .5);   // in cells
+    public double CentreZ => Z + (Corner ? 0 : .5);
 }
 
 public sealed class PNMapGate
@@ -44,6 +48,9 @@ public sealed class PNMapGroup
     public const double DefaultRadius = 3, MaxRadius = 50;
     public string Name;
     public int X, Z;
+    public bool Corner;
+    public double CentreX => X + (Corner ? 0 : .5);   // in cells
+    public double CentreZ => Z + (Corner ? 0 : .5);
     public double Radius = DefaultRadius;
     public List<PNMapGroupEntry> Entries = new List<PNMapGroupEntry>();
 }
@@ -61,18 +68,21 @@ public sealed class PNGridMapMeta
     public List<PNAmbienceZone> Ambience { get; } = new List<PNAmbienceZone>();
     // PL9 (Docs/PlaceablePlan.md 3.11): generator steps run after the map is built (a file map: after it is read), on the host, with the WORLD's seed, so a drawn room gets its scatter per run. Full step ids; at most PNGridMapGen.MaxSteps.
     public JArray Steps { get; } = new JArray();
-    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0 && Ambience.Count == 0 && Steps.Count == 0;
+    // What shows where the map has no floor (PNMapBackdrop); optional, drawn by every machine.
+    public PNMapBackdrop Backdrop { get; set; }
+    public bool IsEmpty => Spawns.Count == 0 && Gates.Count == 0 && Zones.Count == 0 && Groups.Count == 0 && SurfaceWeights.Count == 0 && Ambience.Count == 0 && Steps.Count == 0 && Backdrop == null;
 
     public PNGridMapMeta Clone()
     {
         var copy = new PNGridMapMeta();
-        copy.Spawns.AddRange(Spawns.Select(x => new PNMapSpawn { Name = x.Name, Kind = x.Kind, X = x.X, Z = x.Z }));
+        copy.Spawns.AddRange(Spawns.Select(x => new PNMapSpawn { Name = x.Name, Kind = x.Kind, X = x.X, Z = x.Z, Corner = x.Corner }));
         copy.Gates.AddRange(Gates.Select(x => new PNMapGate { Name = x.Name, To = x.To, Region = x.Region }));
         copy.Zones.AddRange(Zones.Select(x => new PNMapZone { Name = x.Name, Region = x.Region, SpawnBlock = x.SpawnBlock, RateScale = x.RateScale }));
-        copy.Groups.AddRange(Groups.Select(x => new PNMapGroup { Name = x.Name, X = x.X, Z = x.Z, Radius = x.Radius, Entries = x.Entries.Select(e => new PNMapGroupEntry { Entity = e.Entity, Count = e.Count }).ToList() }));
+        copy.Groups.AddRange(Groups.Select(x => new PNMapGroup { Name = x.Name, X = x.X, Z = x.Z, Corner = x.Corner, Radius = x.Radius, Entries = x.Entries.Select(e => new PNMapGroupEntry { Entity = e.Entity, Count = e.Count }).ToList() }));
         foreach (var m in SurfaceWeights) copy.SurfaceWeights[m.Key] = new SortedDictionary<string, double>(m.Value, StringComparer.Ordinal);
         copy.Ambience.AddRange(Ambience);   // zones are immutable
         foreach (var step in Steps) copy.Steps.Add(step.DeepClone());
+        copy.Backdrop = Backdrop;   // immutable
         return copy;
     }
 
@@ -159,6 +169,8 @@ public sealed class PNGridMapMeta
             ["zones"] = new JArray(Zones.Select(x => new JObject { ["name"] = x.Name, ["x0"] = x.Region.X0, ["z0"] = x.Region.Z0, ["x1"] = x.Region.X1, ["z1"] = x.Region.Z1, ["spawnBlock"] = x.SpawnBlock, ["rateScale"] = x.RateScale })),
             ["groups"] = new JArray(Groups.Select(x => new JObject { ["name"] = x.Name, ["x"] = x.X, ["z"] = x.Z, ["radius"] = x.Radius, ["entries"] = new JArray(x.Entries.Select(e => new JObject { ["entity"] = e.Entity, ["count"] = e.Count })) }))
         };
+        for (int i = 0; i < Spawns.Count; i++) if (Spawns[i].Corner) json["spawns"][i]["corner"] = true;
+        for (int i = 0; i < Groups.Count; i++) if (Groups[i].Corner) json["groups"][i]["corner"] = true;
         if (SurfaceWeights.Count > 0)
         {
             var weights = new JObject();
@@ -167,19 +179,20 @@ public sealed class PNGridMapMeta
         }
         if (Ambience.Count > 0) json["ambience"] = new JArray(Ambience.Select(x => x.ToJson()));
         if (Steps.Count > 0) json["steps"] = Steps.DeepClone();
+        if (Backdrop != null) json["backdrop"] = Backdrop.ToJson();
         return json;
     }
 
     public static PNGridMapMeta Parse(JToken token, int width, int depth)
     {
         var obj = token as JObject ?? throw new FormatException("A map block is an object.");
-        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights" && p.Name != "ambience" && p.Name != "steps") throw new FormatException("Unknown map field: " + p.Name);
+        foreach (var p in obj.Properties()) if (p.Name != "spawns" && p.Name != "gates" && p.Name != "zones" && p.Name != "groups" && p.Name != "surfaceWeights" && p.Name != "ambience" && p.Name != "steps" && p.Name != "backdrop") throw new FormatException("Unknown map field: " + p.Name);
         JArray Items(string name) => obj[name] == null ? new JArray() : obj[name] as JArray ?? throw new FormatException("Map field " + name + " must be an array.");
         var meta = new PNGridMapMeta();
         foreach (var item in Items("spawns"))
         {
-            var o = Obj(item, "name", "kind", "x", "z");
-            meta.Spawns.Add(new PNMapSpawn { Name = Str(o, "name"), Kind = Str(o, "kind"), X = Int(o, "x"), Z = Int(o, "z") });
+            var o = Obj(item, new[] { "name", "kind", "x", "z" }, "corner");
+            meta.Spawns.Add(new PNMapSpawn { Name = Str(o, "name"), Kind = Str(o, "kind"), X = Int(o, "x"), Z = Int(o, "z"), Corner = Corner(o) });
         }
         foreach (var item in Items("gates"))
         {
@@ -195,8 +208,8 @@ public sealed class PNGridMapMeta
         }
         foreach (var item in Items("groups"))
         {
-            var o = Obj(item, new[] { "name", "x", "z", "entries" }, "radius");
-            var group = new PNMapGroup { Name = Str(o, "name"), X = Int(o, "x"), Z = Int(o, "z") };
+            var o = Obj(item, new[] { "name", "x", "z", "entries" }, "radius", "corner");
+            var group = new PNMapGroup { Name = Str(o, "name"), X = Int(o, "x"), Z = Int(o, "z"), Corner = Corner(o) };
             if (o["radius"] != null)
             {
                 if (o["radius"].Type != JTokenType.Integer && o["radius"].Type != JTokenType.Float) throw new FormatException("Group radius must be a number.");
@@ -225,12 +238,14 @@ public sealed class PNGridMapMeta
                 meta.SurfaceWeights[m.Name] = map;
             }
         }
+        if (obj["backdrop"] != null) meta.Backdrop = new PNMapBackdrop(obj["backdrop"]);
         if (obj["ambience"] != null) meta.Ambience.AddRange(PNAmbienceZone.ParseList(obj["ambience"], false));
         if (obj["steps"] != null) { if (!(obj["steps"] is JArray steps)) throw new FormatException("Map field steps must be an array."); foreach (var step in steps) meta.Steps.Add(step.DeepClone()); }
         meta.CheckShape(width, depth);
         return meta;
     }
 
+    private static bool Corner(JObject o) => o["corner"] != null && (o["corner"].Type == JTokenType.Boolean ? (bool)o["corner"] : throw new FormatException("A map point's corner is true or false."));
     private static JObject Obj(JToken token, params string[] fields) => Obj(token, fields, new string[0]);
     // `optional` fields may be missing; any other field not in `fields` is refused.
     private static JObject Obj(JToken token, string[] fields, params string[] optional)

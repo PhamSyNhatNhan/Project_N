@@ -735,6 +735,230 @@
       ]
      },
      "description": "Concave fillet facing south-west (2 x 2 cells, radius 4 m)."
+    },
+    {
+     "id": "project_n:shape.disc16_ne",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      4,
+      4
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 1024,
+         "from": 0,
+         "to": 90
+        }
+       }
+      ]
+     },
+     "description": "The north-east quarter of a round floor 16 m across (4 x 4 cells)."
+    },
+    {
+     "id": "project_n:shape.disc16_nw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      4,
+      4
+     ],
+     "params": {
+      "outline": [
+       [
+        1024,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          1024,
+          0
+         ],
+         "radius": 1024,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "The north-west quarter of a round floor 16 m across (4 x 4 cells)."
+    },
+    {
+     "id": "project_n:shape.disc16_sw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      4,
+      4
+     ],
+     "params": {
+      "outline": [
+       [
+        1024,
+        1024
+       ],
+       {
+        "arc": {
+         "center": [
+          1024,
+          1024
+         ],
+         "radius": 1024,
+         "from": 180,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "The south-west quarter of a round floor 16 m across (4 x 4 cells)."
+    },
+    {
+     "id": "project_n:shape.disc16_se",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      4,
+      4
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        1024
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          1024
+         ],
+         "radius": 1024,
+         "from": 270,
+         "to": 360
+        }
+       }
+      ]
+     },
+     "description": "The south-east quarter of a round floor 16 m across (4 x 4 cells)."
+    },
+    {
+     "id": "project_n:shape.disc10_ne",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      3,
+      3
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          0
+         ],
+         "radius": 640,
+         "from": 0,
+         "to": 90
+        }
+       }
+      ]
+     },
+     "description": "The north-east quarter of a round floor 10 m across (3 x 3 cells)."
+    },
+    {
+     "id": "project_n:shape.disc10_nw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      3,
+      3
+     ],
+     "params": {
+      "outline": [
+       [
+        768,
+        0
+       ],
+       {
+        "arc": {
+         "center": [
+          768,
+          0
+         ],
+         "radius": 640,
+         "from": 90,
+         "to": 180
+        }
+       }
+      ]
+     },
+     "description": "The north-west quarter of a round floor 10 m across (3 x 3 cells)."
+    },
+    {
+     "id": "project_n:shape.disc10_sw",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      3,
+      3
+     ],
+     "params": {
+      "outline": [
+       [
+        768,
+        768
+       ],
+       {
+        "arc": {
+         "center": [
+          768,
+          768
+         ],
+         "radius": 640,
+         "from": 180,
+         "to": 270
+        }
+       }
+      ]
+     },
+     "description": "The south-west quarter of a round floor 10 m across (3 x 3 cells)."
+    },
+    {
+     "id": "project_n:shape.disc10_se",
+     "factoryId": "project_n:shape_polygon",
+     "size": [
+      3,
+      3
+     ],
+     "params": {
+      "outline": [
+       [
+        0,
+        768
+       ],
+       {
+        "arc": {
+         "center": [
+          0,
+          768
+         ],
+         "radius": 640,
+         "from": 270,
+         "to": 360
+        }
+       }
+      ]
+     },
+     "description": "The south-east quarter of a round floor 10 m across (3 x 3 cells)."
     }
    ],
    "groundShapeRules": [
@@ -950,6 +1174,50 @@
       ]
      },
      "description": "Floor of the roguelite room maps."
+    },
+    {
+     "id": "project_n:glass_floor",
+     "terrain": "project_n:land",
+     "mapColor": "#2c4070",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "visible": false,
+     "description": "A floor one walks on that has no picture of its own: what it looks like is a piece of the map's backdrop, so what lies under it can show through (the roguelite shop)."
+    },
+    {
+     "id": "project_n:star_floor",
+     "terrain": "project_n:land",
+     "mapColor": "#3c3e50",
+     "shapes": [
+      "project_n:shape.*"
+     ],
+     "order": 100,
+     "look": {
+      "mode": "drawn",
+      "ink": null,
+      "drawn": {
+       "kind": "strokes",
+       "strokes": {
+        "straight": "world/ground/star_floor_straight.png",
+        "convex": "world/ground/star_floor_convex.png",
+        "concave": "world/ground/star_floor_concave.png",
+        "width": 0.5
+       }
+      },
+      "edge": {
+       "soften": 0,
+       "noise": 0,
+       "shadow": 0
+      },
+      "surfaces": [
+       {
+        "image": "world/ground/star_floor.png",
+        "weight": 1
+       }
+      ]
+     },
+     "description": "Slabs laid in rings round a clock face with a thin silver rim: the floor of the round roguelite rooms. One picture of 16 m, so a room's middle lies on a multiple of 16 m."
     },
     {
      "id": "project_n:water",
@@ -1226,6 +1494,13 @@
      "mapColor": "#1e2028",
      "visible": false,
      "description": "Nothing: no floor, cannot be walked on. An empty ground cell; format 1 maps and saves write empty cells with this id."
+    },
+    {
+     "id": "project_n:open_sky",
+     "terrain": "project_n:void",
+     "mapColor": "#141829",
+     "visible": false,
+     "description": "Open space round and under a floor: no picture, cannot be walked on. Unlike void it may be the full layer a shaped floor lies on."
     }
    ]
   }

@@ -179,7 +179,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         Check(PNGameFlow.Phase == PNFlowPhase.Run, "the flow reports the Run phase in a map world");
         Check(room.Definition.Id.ToString() == "project_n:room_star_combat_a" && room.Flow.Phase == PNRoomPhase.Waiting && room.StartAvailable, "the first room is the only room of floor 0 and waits for its switch");
         yield return Until("the lobby is gone", () => Worlds("project_n:roguelite_lobby") == 0, 20);
-        Check(Worlds("project_n:map_star_room_01") == 1 && Player.LoadContext.Identity.World.DefinitionId.ToString() == "project_n:map_star_room_01", "one map world is loaded and the player stands in it");
+        Check(Worlds("project_n:map_round_room") == 1 && Player.LoadContext.Identity.World.DefinitionId.ToString() == "project_n:map_round_room", "one map world is loaded and the player stands in it");
         Check(Player.GetComponent<PNStat>().CharacterDefinitionId == "project_n:eve" && PNLocalWorldContext.Current.Actor == Player, "the player is the picked character and the local view follows it (character " + Player.GetComponent<PNStat>().CharacterDefinitionId + ", local actor " + (PNLocalWorldContext.Current.Actor == null ? "none" : PNLocalWorldContext.Current.Actor.name) + ", player " + Player.name + ")");
 
         // ---- the start switch is the only open object ----
@@ -259,7 +259,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
             float pushed = (Player.transform.position - under).magnitude; Check(Gates(room).Count == 2 && (Gates(room)[0].AnchorPosition - under).magnitude < .8f && pushed < .05f, "a gate appears where the player stands and does not push the body (" + pushed.ToString("0.000") + " m)");
         }
         var gates = Gates(room);
-        Check(gates.Count == 2 && Objects(room).Length == 2 && gates[0].Available && gates[1].Available && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).x - 2.5f) < .01f && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).z) < .01f && gates[0].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[0])) && gates[1].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[1])), "exactly two gates appeared, 2.5 m apart, each saying the kind of room behind it");
+        Check(gates.Count == 2 && Objects(room).Length == 2 && gates[0].Available && gates[1].Available && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).x - 2f) < .01f && Mathf.Abs((gates[1].AnchorPosition + gates[0].AnchorPosition).x * .5f - PNRoundRoomMaps.Middle * PNRoundRoomMaps.CellSize) < .01f && Mathf.Abs((gates[1].AnchorPosition - gates[0].AnchorPosition).z) < .01f && gates[0].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[0])) && gates[1].LabelKey == PNRoomInteractions.KindKey(runs.KindOf(exits[1])), "exactly two gates appeared, 2 m apart and even about the middle of the floor, each saying the kind of room behind it");
         yield return WalkTo(gates[0]);
         scan.Refresh(Game, Player);
         Check(scan.Entries.Count == 1 && scan.Entries[0].Item == gates[0] && scan.Entries[0].Usable, "next to the first gate the list shows it");
@@ -434,23 +434,24 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         var stat = before.GetComponent<PNStat>(); var source = PNCombatSource.Capture(stat);
         stat.ReceiveDamage(source.Snapshot.CreateDamage(stat.GetMax(PNContentIds.Health) / 2, false, 0, PNContentIds.True));
         double ratio = stat.GetCurrent(PNContentIds.Health) / stat.GetMax(PNContentIds.Health);
-        var chosen = runs.Exits()[0]; var oldWorld = runs.Room.World; var gate = Gates(runs.Room)[0];
+        var ways = runs.Exits(); int way = 0; for (int i = 0; i < ways.Count; i++) if (runs.KindOf(ways[i]) == PNRoomKind.Rest) way = i;   // a rest room when there is one, so that it is looked at too
+        var chosen = ways[way]; var oldWorld = runs.Room.World; var gate = Gates(runs.Room)[way];
         Game.Sync.Send(gate.Target, PNInteractable.Command);
         yield return Until("the next room is playing", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != oldWorld && !PNGameFlow.Busy, 60);
         if (failed) yield break;
         var after = Player; var afterStat = after.GetComponent<PNStat>();
-        Check(runs.Room.Definition.Id == chosen && runs.State.Floor == 1, "the first gate leads to the room that was drawn behind it");
+        Check(runs.Room.Definition.Id == chosen && runs.State.Floor == 1, "the gate leads to the room that was drawn behind it");
         Check(after.LoadContext.Identity.Id.Value != oldId && !ReferenceEquals(after, before), "the player was rebuilt: a new entity");
         Check(Math.Abs(afterStat.GetCurrent(PNContentIds.Health) / afterStat.GetMax(PNContentIds.Health) - ratio) < .02, "and it kept its health ratio (" + ratio.ToString("0.00") + ")");
         Check(PNLocalWorldContext.Current.Actor == after && after.LoadContext.Identity.World == runs.Room.World, "the local view follows the new player in the new world");
-        yield return Until("the old room is unloaded", () => Worlds("project_n:map_star_room_01") == 1, 20);
+        yield return Until("the old room is unloaded", () => Worlds(PNRoundRoomMaps.RoomWorldId) + Worlds(PNRoundRoomMaps.ShopWorldId) == 1, 20);
         Check(!failed, "only the new room's world is left");
         yield return new WaitForSeconds(.3f);
         var room = runs.Room; var kind = room.Definition.Kind;
         var openGates = Gates(room).Count(g => g.Available);
         if (room.Definition.HasCombat) Check(openGates == 0, "a combat room has no gate until it is cleared");
         else Check(room.Flow.Phase == PNRoomPhase.Cleared && openGates == runs.Exits().Count, "a room without combat is cleared at once and its gates (" + openGates + ") are open");
-        yield return Shot("second_room");
+        yield return Seconds(1.2f); yield return Shot("second_room");   // the loading cover is gone by then
         if (kind == PNRoomKind.Rest) yield return Fountain(room);
         else if (kind == PNRoomKind.Shop) yield return Shop(room);
     }
@@ -471,6 +472,8 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
     {
         var shop = room.Thing("shop_heal"); var runs = Game.Runs;
         Check(shop.Available && runs.State.Shards == 30, "a shop room opens its heal and the team holds 30");
+        var hall = GameObject.FindObjectsByType<PNMapBackdropView>(FindObjectsSortMode.None); Check(hall.Length == 1 && hall[0].Shown && hall[0].transform.childCount == PNGridWorldController.Find(room.World).Meta.Backdrop.Pieces.Count + 1, "the shop's glass floor, wheels and moons are drawn: every piece of its backdrop and the sky");
+        yield return Shot("shop_entry");
         yield return WalkTo(shop);
         var stat = Player.GetComponent<PNStat>(); var scan = new PNInteractionScanner(); scan.Refresh(Game, Player);
         Check(scan.Entries.Count == 1 && scan.Entries[0].Usable, "with the shards, the entry is usable");
@@ -618,7 +621,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         var controller = PNGridWorldController.Find(player.GetComponent<EveEntityIdentity>().World);
         Check(traversal != null && controller != null && controller.Host != null, "the player has a traversal and its world is a grid world");
         if (failed) yield break;
-        var host = controller.Host; float cell = controller.Data.CellSize, edge = PNRoomMaps.Last * cell, middle = (PNRoomMaps.Inset + PNRoomMaps.Last) * .5f * cell;
+        var host = controller.Host; float cell = controller.Data.CellSize, middle = PNRoundRoomMaps.Middle * cell, edge = middle + 8f;
         var stat = player.GetComponent<PNStat>(); double health = stat.GetCurrent(PNContentIds.Health);
         Check(traversal.Effective == PNTerrainIds.Ground && traversal.Own == PNTerrainIds.Ground && host.BarrierObjectCount > 0 && host.BarrierLayers.ContainsKey(PNTerrainIds.Void), "a player walks (ground) and the world has barrier objects on the void layer (" + host.BarrierObjectCount + ")");
         int voidLayer = host.BarrierLayers[PNTerrainIds.Void];
@@ -707,10 +710,10 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         {
             var room = runs.Room; var id = room.Definition.Id.ToString().Replace("project_n:room_", ""); played.Add(id);
             Check(runs.State.Floor == floor && room.Definition.Kind == expectedKinds[floor], "floor " + (floor + 1) + " plays " + id + " (" + room.Definition.Kind + ")");
-            var expectedWorld = expectedKinds[floor] == PNRoomKind.Shop ? "project_n:map_trial_shop" : expectedKinds[floor] == PNRoomKind.Boss ? "project_n:map_trial_boss" : "project_n:map_trial_arena";
+            var expectedWorld = expectedKinds[floor] == PNRoomKind.Shop ? PNRoundRoomMaps.ShopWorldId : PNRoundRoomMaps.RoomWorldId;
             Check(room.World.DefinitionId.ToString() == expectedWorld && Player.LoadContext.Identity.World == room.World, "floor " + (floor + 1) + " is played on " + expectedWorld + " and the player stands in it");
             yield return Seconds(.3f);
-            if (floor == 0 || floor == 2 || floor == 3 || floor == 4) yield return Shot("trial_floor" + (floor + 1));
+            if (floor == 0 || floor == 2 || floor == 3 || floor == 4) { yield return Seconds(1f); yield return Shot("trial_floor" + (floor + 1)); }
             var seen = new HashSet<string>();
             if (room.Definition.HasCombat)
             {
@@ -1247,7 +1250,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
 
         // ---- two gates: move the selection, choose one ----
         var a = Gates(room)[0]; var b = Gates(room)[1];
-        // The gates stand 2.5 m apart, so the list would show one at a time: this disposable review moves the second one beside the first so the list has two rows to move through.
+        // The gates stand 2 m apart, so the list would show one at a time: this disposable review moves the second one beside the first so the list has two rows to move through.
         b.transform.position = a.transform.position + new Vector3(.9f, 0, 0);
         yield return WalkTo(a, .45f);
         yield return Seconds(.3f);

@@ -82,8 +82,7 @@ public static class PNSyncWorldChecks
         Check(hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_combat_a")).Reward.Rogue && hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_combat_b")).Reward.Rogue && !hub.RogueliteRooms().Get(EveId.Parse("project_n:room_star_boss")).Reward.Rogue && !hub.RogueliteRooms().Get(EveId.Parse("project_n:room_rest")).Reward.Rogue, "the combat rooms offer items, the others do not");
         var rooms = hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").ToArray();
         Check(rooms.Length == 14 && rooms.All(x => hub.Get<PNWorldDefinition>().TryGet(x.World, out _)), "its fourteen rooms (five of the sample run, nine of the Star Trial) are played on registered map worlds");
-        var worldOf = rooms.ToDictionary(x => x.Id.ToString(), x => x.World.ToString());
-        Check(rooms.Where(x => !x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_star_room_01")) && worldOf["project_n:room_trial_shop"] == "project_n:map_trial_shop" && worldOf["project_n:room_trial_boss"] == "project_n:map_trial_boss" && rooms.Where(x => x.Kind == PNRoomKind.Combat && x.Id.ToString().Contains("room_trial_")).All(x => x.World == EveId.Parse("project_n:map_trial_arena")), "the sample run stays on the star room map; the Star Trial has its own arena, shop room and boss arena");
+        Check(rooms.All(x => x.World.ToString() == (x.Kind == PNRoomKind.Shop ? PNRoundRoomMaps.ShopWorldId : PNRoundRoomMaps.RoomWorldId)), "every room is played on the round room, a shop on the smaller round one");
         var trial = hub.RogueliteRuns().Get(EveId.Parse("project_n:star_trial_run"));
         Check(trial.Floors.Count == 5 && trial.Floors.Take(3).All(f => hub.RogueliteFloors().Get(f).Choices == 1 && hub.RogueliteFloors().Get(f).Rooms.Count == 2) && hub.RogueliteFloors().Get(trial.Floors[3]).Choices == 2 && hub.RogueliteFloors().Get(trial.Floors[3]).Rooms.Any(r => hub.RogueliteRooms().Get(r.Room).Kind == PNRoomKind.Shop) && hub.RogueliteRooms().Get(hub.RogueliteFloors().Get(trial.Floors[4]).Rooms[0].Room).Kind == PNRoomKind.Boss, "the Star Trial run has five floors: three combat floors of two rooms, a shop-or-fight floor, then the boss");
         {
@@ -102,17 +101,17 @@ public static class PNSyncWorldChecks
                 if (length == 5 && hub.RogueliteRooms().Get(walk.Room).Kind == PNRoomKind.Boss) bosses++;
             }
             Check(gates && bosses == 200 && shops > 0 && fights > 0, "200 seeds walk the Star Trial: right gate counts, a shop and a fight both reachable on floor 4 (" + shops + "/" + fights + "), the boss at the end");
-            var groups = new HashSet<string> { "north", "south", "center" };
+            var groups = new HashSet<string> { "north", "west", "east", "center" };
             Check(hub.RogueliteRooms().Snapshot().Values.Where(x => x.Id.Namespace == "project_n").SelectMany(x => x.Waves).SelectMany(w => w.Spawns).All(s => groups.Contains(s.Group)), "every wave of the base rooms names a spawn group the room map has");
         }
-        var mapDefinition = hub.Get<PNWorldDefinition>().Get(EveId.Parse("project_n:map_star_room_01"));
-        Check(mapDefinition.Policy.Empty == PNEmptyWorldPolicy.Continue && hub.Get<PNWorldDefinition>().Get(EveId.Parse("base:map_star_room_01")) == mapDefinition, "the map world is not discarded when empty (a new room is empty until the team arrives) and has its base: alias");
+        var mapDefinition = hub.Get<PNWorldDefinition>().Get(EveId.Parse("project_n:map_round_room"));
+        Check(mapDefinition.Policy.Empty == PNEmptyWorldPolicy.Continue && hub.Get<PNWorldDefinition>().Get(EveId.Parse("base:map_round_room")) == mapDefinition, "the map world is not discarded when empty (a new room is empty until the team arrives) and has its base: alias");
         var unknownWorld = new JObject { ["schemaVersion"] = 1, ["extensions"] = new JObject { ["project_n"] = new JObject { ["rogueliteRooms"] = new JArray(new JObject {
             ["id"] = "test:orphan", ["kind"] = "rest", ["world"] = "test:no_such_map", ["start"] = new JObject { ["mode"] = "none" }, ["clear"] = "none" }) } } };
         Reject(() => new EveContentBootstrap().Build(modules, baseDocs.Concat(new[] { new EveContentDocument("orphan", unknownWorld.ToString(), "test", dependencies: new[] { "project_n" }) }).ToArray()), "a room on a world nobody registered is refused when the content loads");
         // A point the room names must be in its map (a grid map's meta), before anybody plays it.
         EveContentDocument OnStarMap(string id, JObject gate, JArray things) => new EveContentDocument(id, new JObject { ["schemaVersion"] = 1, ["extensions"] = new JObject { ["project_n"] = new JObject { ["rogueliteRooms"] = new JArray(new JObject {
-            ["id"] = "test:" + id, ["kind"] = "rest", ["world"] = "project_n:map_star_room_01", ["start"] = new JObject { ["mode"] = "none" }, ["clear"] = "none", ["gate"] = gate, ["things"] = things }) } } }.ToString(), "test", dependencies: new[] { "project_n" });
+            ["id"] = "test:" + id, ["kind"] = "rest", ["world"] = "project_n:map_round_room", ["start"] = new JObject { ["mode"] = "none" }, ["clear"] = "none", ["gate"] = gate, ["things"] = things }) } } }.ToString(), "test", dependencies: new[] { "project_n" });
         EveRegistryHub WithRoom(string gateAt, string thingAt, string placeable = "project_n:placeable_fountain") => new EveContentBootstrap().Build(modules, baseDocs.Concat(new[] { OnStarMap("pointed", new JObject { ["at"] = gateAt }, new JArray(new JObject { ["placeable"] = placeable, ["at"] = thingAt })) }).ToArray());
         Check(WithRoom("gates", "fountain").RogueliteRooms().Get(EveId.Parse("test:pointed")).Things.Count == 1, "a room whose points are in its map loads");
         Reject(() => WithRoom("nowhere", "fountain"), "a gate at a point the map does not have is refused when the content loads"); Reject(() => WithRoom("gates", "nowhere"), "and so is a thing at one"); Reject(() => WithRoom("gates", "fountain", "project_n:rest_heal"), "a thing that is no placeable is refused too");

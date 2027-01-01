@@ -17,7 +17,7 @@ public static class PNShaderWarmupContent
     private static readonly string[] Names =
     {
         "PN/StarweaverEffects", "PN/StarreaperWeapon", "PN/StarreaperPierce", "PN/StarchanterHealingField", "Project_N/VFX/GlassShard", "Project_N/VFX/GlassGlint", "Project_N/VFX/EveEnergy", "Project_N/VFX/EveBlade", "Project_N/VFX/ProjectileTrail", "Project_N/VFX/GuraWater", "Project_N/VFX/GuraEcho", "Project_N/VFX/GuraWave", "Project_N/VFX/GuraSlashComet", "Project_N/VFX/GuraTidePool", "Project_N/VFX/BuffElemental",
-        "Project_N/VFX/TimeScaleArea", "Project_N/VFX/TimeScaleDust", "Project_N/Environment/SpriteGroundDepth", "Hidden/PN/GroundBake", "PN/GroundSurface", "ProjectN/DamagePopupSDF", "ProjectN/DamagePopupSprite"
+        "Project_N/VFX/TimeScaleArea", "Project_N/VFX/TimeScaleDust", "Project_N/Environment/SpriteGroundDepth", "Hidden/PN/GroundBake", "PN/GroundSurface", "PN/MapBackdrop", "PN/MapBackdropTurning", "PN/MapBackdropPiece", "ProjectN/DamagePopupSDF", "ProjectN/DamagePopupSprite"
     };
     public static void Register(EveRegistryHub hub)
     {

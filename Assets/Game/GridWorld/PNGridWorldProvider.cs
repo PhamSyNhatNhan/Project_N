@@ -215,6 +215,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
             var carryWorld = context.World; context.Own(() => carry.Disable(carryWorld));
         }
         if (keeper != null) while (!keeper.Work(8)) yield return null;
+        // What shows where the map has no floor: one picture a frame, under the loading cover; every machine draws it by itself.
+        if (meta?.Backdrop != null) { var backdrop = PNMapBackdropView.Create(host.transform, meta.Backdrop); while (!backdrop.Work()) yield return null; }
         // The baked ground (Docs/GroundSurfacePlan.md GS5): the looks of the registered materials (shared by the session) and the first ring of chunk pictures, under the loading cover. Every machine bakes
         // its own cells; nothing is sent. A run without a GPU (headless) keeps the placeholder colours.
         if (PNGroundView.CanBake && host.GroundMaterial != null && host.GroundMaterial.shader.name == "PN/GroundSurface")
@@ -253,8 +255,8 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var named = meta?.Spawns.Where(x => x.Kind == PNGridMapMeta.PlayerKind).ToList();
         if (named != null && named.Count > 0)
         {
-            foreach (var spawn in named) MakeSpawn(host, prefab, spawn.Name, (spawn.X + .5f) * data.CellSize, (spawn.Z + .5f) * data.CellSize);
-            if (!named.Any(x => x.Name == PlayerSpawnEntry)) MakeSpawn(host, prefab, PlayerSpawnEntry, (named[0].X + .5f) * data.CellSize, (named[0].Z + .5f) * data.CellSize);
+            foreach (var spawn in named) MakeSpawn(host, prefab, spawn.Name, (float)spawn.CentreX * data.CellSize, (float)spawn.CentreZ * data.CellSize);
+            if (!named.Any(x => x.Name == PlayerSpawnEntry)) MakeSpawn(host, prefab, PlayerSpawnEntry, (float)named[0].CentreX * data.CellSize, (float)named[0].CentreZ * data.CellSize);
             return;
         }
         if (!PNGridBodies.FindFreeSpot(data, data.Width * data.CellSize / 2f, data.Depth * data.CellSize / 2f, out float x, out float z)) { Debug.LogWarning("Grid world: no player spawn point (no free ground near the middle)."); return; }
@@ -265,7 +267,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
     private static Vector3 GroundFocus(PNGridWorldData data, PNGridMapMeta meta)
     {
         var spawn = meta?.Spawns.FirstOrDefault(x => x.Kind == PNGridMapMeta.PlayerKind);
-        if (spawn != null) return new Vector3((spawn.X + .5f) * data.CellSize, 0, (spawn.Z + .5f) * data.CellSize);
+        if (spawn != null) return new Vector3((float)spawn.CentreX * data.CellSize, 0, (float)spawn.CentreZ * data.CellSize);
         return new Vector3(data.Width * data.CellSize / 2f, 0, data.Depth * data.CellSize / 2f);
     }
 

@@ -29,7 +29,7 @@ public static class PNFixedGroups
                 { Debug.LogWarning("Fixed group " + group.Name + ": character " + entry.Entity + " is not registered, skipped."); index += entry.Count; continue; }
                 for (int i = 0; i < entry.Count; i++, index++)
                 {
-                    float x = (group.X + .5f) * data.CellSize, z = (group.Z + .5f) * data.CellSize;
+                    float x = (float)group.CentreX * data.CellSize, z = (float)group.CentreZ * data.CellSize;
                     if (total > 1) { double angle = Math.PI * 2 * index / total; x += (float)(Math.Cos(angle) * group.Radius); z += (float)(Math.Sin(angle) * group.Radius); }
                     yield return new PNEntityRequest
                     {

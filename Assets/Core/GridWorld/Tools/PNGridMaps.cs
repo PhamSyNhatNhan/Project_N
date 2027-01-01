@@ -48,6 +48,9 @@ public sealed class PNGridMapEntry
             foreach (var z in Meta.Zones) doc.SetZone(z.Name, z.Region, z.SpawnBlock, z.RateScale);
             foreach (var g in Meta.Groups) doc.SetGroup(g.Name, g.X, g.Z, g.Entries.Select(e => (e.Entity, e.Count)), g.Radius);
             foreach (var a in Meta.Ambience) doc.Meta.Ambience.Add(a);   // PL11: the world takes its meta from this snapshot, so the ambience zones go with it (they are read-only data)
+            doc.Meta.Backdrop = Meta.Backdrop;
+            foreach (var s in Meta.Spawns) if (s.Corner) doc.Meta.Spawns.First(x => x.Name == s.Name).Corner = true;
+            foreach (var g in Meta.Groups) if (g.Corner) doc.Meta.Groups.First(x => x.Name == g.Name).Corner = true;
             RunAfter(doc, descriptor.Seed, content, stop);
         }
         return doc.ToSnapshot();

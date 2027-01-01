@@ -60,7 +60,7 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
             foreach (var group in grid.Meta.Groups)
             {
                 if (groups.ContainsKey(group.Name)) continue;
-                var data = grid.Data; var centre = new Vector3((group.X + .5f) * data.CellSize, 0f, (group.Z + .5f) * data.CellSize); double radius = group.Radius;
+                var data = grid.Data; var centre = new Vector3((float)group.CentreX * data.CellSize, 0f, (float)group.CentreZ * data.CellSize); double radius = group.Radius;
                 groups[group.Name] = new GroupPlace { Slot = PNGridWorldController.SlotId, Pick = random => PickInDisc(random, centre, radius), Point = centre };
             }
         // A room is only as good as its map: every group a wave names has to be there.

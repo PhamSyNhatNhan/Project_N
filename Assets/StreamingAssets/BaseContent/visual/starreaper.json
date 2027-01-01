@@ -162,11 +162,11 @@
         -120,
         100
        ],
-       "stiffness": 95,
-       "damping": 7.5,
+       "stiffness": 420,
+       "damping": 28,
        "gravity": 0,
-       "inertia": 0.65,
-       "limit": 6
+       "inertia": 0.25,
+       "limit": 4
       },
       {
        "bone": "hat_tail_b",
@@ -175,11 +175,11 @@
         -5,
         125
        ],
-       "stiffness": 62,
-       "damping": 7.5,
+       "stiffness": 380,
+       "damping": 28,
        "gravity": 0,
-       "inertia": 0.65,
-       "limit": 13
+       "inertia": 0.25,
+       "limit": 6
       },
       {
        "bone": "hat_tail_c",
@@ -188,11 +188,11 @@
         0,
         55
        ],
-       "stiffness": 46,
-       "damping": 7.5,
+       "stiffness": 340,
+       "damping": 28,
        "gravity": 0,
-       "inertia": 0.65,
-       "limit": 19
+       "inertia": 0.25,
+       "limit": 6
       },
       {
        "bone": "coat_left_a",

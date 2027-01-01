@@ -22,8 +22,8 @@ public static class PNGroundTerrainChecks
             var grounds = session.Registry.Get<PNGroundDefinition>().Snapshot().Values.OrderBy(x => x.Id.ToString(), StringComparer.Ordinal).ToArray();
             var terrainOf = grounds.ToDictionary(x => x.Id.ToString(), x => x.Terrain.ToString());
             var known = session.Registry.Instances();
-            var maps = new List<PNGridWorldDescriptor> { PNHallMaps.HallDescriptor(), PNHallMaps.LobbyDescriptor(), PNRoomMaps.Descriptor(), PNArenaMaps.Descriptor() };
-            foreach (var id in new[] { PNTrialMaps.ArenaMapId, PNTrialMaps.ShopMapId, PNTrialMaps.BossMapId }) maps.Add(PNTrialMaps.Descriptor(id));
+            var maps = new List<PNGridWorldDescriptor> { PNHallMaps.HallDescriptor(), PNHallMaps.LobbyDescriptor(), PNArenaMaps.Descriptor() };
+            foreach (var id in new[] { PNRoundRoomMaps.RoomMapId, PNRoundRoomMaps.ShopMapId }) maps.Add(PNRoundRoomMaps.Descriptor(id));
             maps.Add(new PNGridWorldDescriptor(96, 64, .5f, PNGridIds.TestMazeMap.ToString(), 1));
             maps.Add(new PNGridWorldDescriptor(64, 64, .5f, PNGridIds.FlatMap.ToString(), 1));
             foreach (var descriptor in maps)
@@ -32,8 +32,8 @@ public static class PNGroundTerrainChecks
                 var entry = PNGridMaps.Find(session.Registry, descriptor.Map);
                 if (entry != null)
                 {
-                    var restored = entry.Build(descriptor, data.Palette, grounds.Select(x => x.Walkable).ToArray(), s => EveId.TryParse(s, out var p) ? known.GetEffectiveKind<PNPlaceableDefinition>(p) : null);
-                    restored.ApplyAll(data);
+                    var restored = entry.Build(descriptor, data.Palette, grounds.Select(x => x.Walkable).ToArray(), s => EveId.TryParse(s, out var p) ? known.GetEffectiveKind<PNPlaceableDefinition>(p) : null, PNGridMapContent.From(session.Registry));
+                    restored.ApplyAll(data, PNGridMapContent.From(session.Registry).Shape);
                 }
                 else PNGridTestMaps.Fill(data, descriptor.Map, descriptor.Seed);
                 ulong hash = 1469598103934665603UL; var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
