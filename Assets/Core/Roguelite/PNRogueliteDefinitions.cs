@@ -12,7 +12,7 @@ using Newtonsoft.Json.Linq;
 // VI: Ba định nghĩa của khung roguelite: run, tầng, phòng. Bất biến, đọc từ JSON; trường lạ bị từ chối, số phải hữu hạn trong giới hạn cứng.
 public static class PNRogueliteLimits
 {
-    public const int RunFloors = 64, FloorChoices = 3, FloorRooms = 16, RoomWaves = 16, WaveSpawns = 16, SpawnCount = 16, WaveEnemies = 32, RoomThings = 16, FloorEnemyBuffs = 8, MaxShards = 100000, MaxDefinitionsPerDocument = 1024, MaxText = 128;
+    public const int RunFloors = 64, FloorChoices = 3, FloorRooms = 16, RoomWaves = 16, WaveSpawns = 16, SpawnCount = 16, WaveEnemies = 32, RoomThings = 16, RoomNpcs = 8, FloorEnemyBuffs = 8, MaxShards = 100000, MaxDefinitionsPerDocument = 1024, MaxText = 128;
     public const double MaxCountdown = 10, MaxAutoDelay = 60, MaxWaveDelay = 30, MaxWeight = 1000, DefaultCountdown = 3;
     public static readonly EveId DefaultEntity = EveId.Parse("project_n:enemy");
 }
@@ -195,6 +195,32 @@ public sealed class PNRoomPlacement
     }
 }
 
+// EN: Somebody who stands in the room from the moment it is entered: `character` (registered), `at` a named point of the map; optional `entity` its role (default project_n:npc) and `height`, metres above the floor (0 to 4).
+//     An entity like any other (the host builds it, clients receive it). It does not count for the clear.
+// VI: Nhân vật đứng sẵn trong phòng (người bán hàng): là entity thật, không tính vào số quái phải diệt.
+public sealed class PNRoomNpc
+{
+    public const double MaxHeight = 4;
+    public static readonly EveId DefaultEntity = EveId.Parse("project_n:npc");
+    public EveId Character { get; }
+    public EveId Entity { get; }
+    public string At { get; }
+    public double Height { get; }
+    public PNRoomNpc(EveId character, EveId entity, string at, double height = 0)
+    {
+        if (!character.IsValid || !entity.IsValid) throw new FormatException("a room npc needs a character and an entity role.");
+        if (double.IsNaN(height) || height < 0 || height > MaxHeight) throw new FormatException("a room npc's height is 0 to " + MaxHeight + " m.");
+        Character = character; Entity = entity; At = PNSyncKey.Require(at, "room point"); Height = height;
+    }
+    public static PNRoomNpc Parse(JToken token)
+    {
+        var obj = PNBuffContentBatch.Object(token); PNBuffContentBatch.Fields(obj, "character", "entity", "at", "height");
+        foreach (var required in new[] { "character", "at" }) if (obj[required] == null) throw new FormatException("a room npc needs " + required + ".");
+        return new PNRoomNpc(PNRogueliteParse.Id(obj["character"], "npc character"), obj["entity"] != null ? PNRogueliteParse.Id(obj["entity"], "npc entity") : DefaultEntity,
+            PNBuffContentBatch.String(obj, "at"), obj["height"] != null ? PNBuffContentBatch.Number(obj, "height") : 0);
+    }
+}
+
 public sealed class PNRoomDefinition : EveIIdentified
 {
     public EveId Id { get; }
@@ -207,10 +233,12 @@ public sealed class PNRoomDefinition : EveIIdentified
     // What leads out once the room is cleared (by default the plain gates at the point `gates`). How many ways there are is the run's matter, not the room's.
     public PNRoomPieceUse Gate { get; }
     public IReadOnlyList<PNRoomThing> Things { get; }
+    // Who stands in the room from the start (a shopkeeper): entities, never counted as enemies.
+    public IReadOnlyList<PNRoomNpc> Npcs { get; }
     public PNRoomPlacement Placement { get; }
     public bool HasCombat => Kind == PNRoomKind.Combat || Kind == PNRoomKind.Boss;
 
-    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, PNRoomPieceUse gate = null, IEnumerable<PNRoomThing> things = null, PNRoomPlacement placement = null)
+    public PNRoomDefinition(EveId id, PNRoomKind kind, EveId world, PNRoomStart start, IEnumerable<PNRoomWave> waves, PNRoomClear clear, PNRoomReward reward, PNRoomPieceUse gate = null, IEnumerable<PNRoomThing> things = null, PNRoomPlacement placement = null, IEnumerable<PNRoomNpc> npcs = null)
     {
         Placement = placement ?? PNRoomPlacement.Default;
         if (!id.IsValid || id.ToString().Length > PNRogueliteLimits.MaxText) throw new FormatException("a room needs a valid id.");
@@ -221,6 +249,8 @@ public sealed class PNRoomDefinition : EveIIdentified
         Gate = gate ?? new PNRoomPieceUse(PNRoomPieceIds.SimpleGate, PNRoomPieceIds.GatePoint);
         Things = (things ?? Enumerable.Empty<PNRoomThing>()).ToList().AsReadOnly();
         if (Waves.Count > PNRogueliteLimits.RoomWaves) throw new FormatException("a room holds at most " + PNRogueliteLimits.RoomWaves + " waves.");
+        Npcs = (npcs ?? Enumerable.Empty<PNRoomNpc>()).ToList().AsReadOnly();
+        if (Npcs.Count > PNRogueliteLimits.RoomNpcs) throw new FormatException("a room holds at most " + PNRogueliteLimits.RoomNpcs + " npcs.");
         if (Things.Count > PNRogueliteLimits.RoomThings) throw new FormatException("a room holds at most " + PNRogueliteLimits.RoomThings + " things.");
         if (HasCombat)
         {
@@ -242,20 +272,22 @@ public sealed class PNRoomDefinition : EveIIdentified
         if (Start.Piece != null) yield return Start.Piece.At;
         yield return Gate.At;
         foreach (var thing in Things) yield return thing.At;
+        foreach (var npc in Npcs) yield return npc.At;
     }
 
     public static PNRoomDefinition Parse(JObject obj, EveId id)
     {
-        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "gate", "things", "placement");
+        PNBuffContentBatch.Fields(obj, "id", "kind", "world", "start", "waves", "clear", "reward", "gate", "things", "npcs", "placement");
         foreach (var required in new[] { "kind", "world", "start", "clear" }) if (obj[required] == null) throw new FormatException("room " + required + " is required.");
         var kind = PNRogueliteParse.Enum(obj, "kind", ("combat", PNRoomKind.Combat), ("boss", PNRoomKind.Boss), ("rest", PNRoomKind.Rest), ("shop", PNRoomKind.Shop), ("event", PNRoomKind.Event));
         var clear = PNRogueliteParse.Enum(obj, "clear", ("all_waves", PNRoomClear.AllWaves), ("none", PNRoomClear.None));
         var waves = obj["waves"] == null ? Enumerable.Empty<PNRoomWave>() : PNRogueliteParse.ArrayIn(obj, "waves", 0, PNRogueliteLimits.RoomWaves).Select(PNRoomWave.Parse);
         var things = obj["things"] == null ? Enumerable.Empty<PNRoomThing>() : PNRogueliteParse.ArrayIn(obj, "things", 0, PNRogueliteLimits.RoomThings).Select(PNRoomThing.Parse);
+        var npcs = obj["npcs"] == null ? Enumerable.Empty<PNRoomNpc>() : PNRogueliteParse.ArrayIn(obj, "npcs", 0, PNRogueliteLimits.RoomNpcs).Select(PNRoomNpc.Parse);
         PNRoomPieceUse gate = null;
         if (obj["gate"] != null) { var g = PNBuffContentBatch.Object(obj["gate"]); PNBuffContentBatch.Fields(g, "piece", "at", "params"); gate = PNRoomPieceUse.Read(g, PNRoomPieceIds.SimpleGate, PNRoomPieceIds.GatePoint); }
         return new PNRoomDefinition(id, kind, PNRogueliteParse.Id(obj["world"], "room world"), PNRoomStart.Parse(obj["start"]), waves.ToList(), clear, PNRoomReward.Parse(obj["reward"]),
-            gate, things.ToList(), PNRoomPlacement.Parse(obj["placement"]));
+            gate, things.ToList(), PNRoomPlacement.Parse(obj["placement"]), npcs.ToList());
     }
 }
 

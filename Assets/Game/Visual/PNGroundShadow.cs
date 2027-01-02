@@ -7,7 +7,7 @@ using UnityEngine;
 //     (13: scene floors and grid chunks), triggers ignored. The shadow shrinks and fades with the height of the capsule's bottom over the ground, so a body in the air needs no setting.
 //     `PNGroundShadow.Ensure` gives every spawned character one (size from the capsule) unless its prefab has a shadow already or its `body.shadow` is false; `body.shadow` scale/opacity multiply the result.
 //     Serialized names match PNCharacterShadow, so the prefabs that had it keep their values. The sprite is one shared soft ellipse.
-//     Drawn shadows (PNDrawnShadows, Docs/PlaceablePlan.md 10.13-10.14): when `PNDrawnShadows.Puppets` is on and the body has a PNVisualActor, its mesh is drawn once more through a matrix that
+//     Drawn shadows (PNDrawnShadows, Docs/PlaceablePlan.md 10.13-10.14): when `PNDrawnShadows.Puppets` is on and the body has a picture (IPNBodyPicture: a puppet or a 3D body), its mesh is drawn once more through a matrix that
 //     lays it on the found ground from the feet, leaned by the light (Hidden/PN/VisualShade): its slanted shadow, following every pose, and the soft ellipse is NOT drawn (the user found two
 //     shadows odd, 10.14). A body without an actor (an old sprite body), or with puppet shadows off, keeps the ellipse. Both are off with `body.shadow` false or Suppressed; `opacity` scales
 //     both; the slanted one moves away with the feet's height (a jump). `Visible` = a shadow of either kind shows.
@@ -34,9 +34,7 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
     private bool suppressed;
     // the slanted shadow (PNDrawnShadows): the ground found this frame under the drawn feet, the body's puppet
     private bool hasGround, shown; private Vector3 groundPoint;
-    private PNVisualActor actor; private bool actorLooked;
-    private static Material slantedMaterial; private static MaterialPropertyBlock slantedBlock;
-    private static readonly int MainTexId = Shader.PropertyToID("_MainTex"), StrengthId = Shader.PropertyToID("_Strength");
+    private IPNBodyPicture actor; private bool actorLooked;
     private static readonly System.Collections.Generic.List<PNGroundShadow> live = new System.Collections.Generic.List<PNGroundShadow>();
 
     public void BindGround(Collider value) { ground = value; UpdateShadow(); }
@@ -80,49 +78,22 @@ public sealed class PNGroundShadow : MonoBehaviour, IPNSceneEntityVisual
         UpdateShadow();
     }
 
-    private void OnDisable() { live.Remove(this); hasGround = shown = false; if (shadowRenderer != null) shadowRenderer.enabled = false; }
+    private void OnDisable() { live.Remove(this); hasGround = shown = false; if (PNBodyPictures.Alive(actor)) actor.Cast(false, default, 0f, null); if (shadowRenderer != null) shadowRenderer.enabled = false; }
     private void LateUpdate() { UpdateShadow(); DrawSlanted(); }
 
     // Puppet shadows are on and this body has a drawable puppet with an atlas.
     private bool SlantedOn()
     {
         if (!PNDrawnShadows.Enabled || !PNDrawnShadows.Puppets) return false;
-        if (!actorLooked || !ReferenceEquals(actor, null) && actor == null) { actor = target != null ? target.GetComponentInChildren<PNVisualActor>() : null; actorLooked = true; }   // once (again only when it was destroyed)
-        if (actor == null || actor.Mesh == null || actor.Renderer == null || !actor.Renderer.enabled || !actor.gameObject.activeInHierarchy) return false;
-        var material = actor.Renderer.sharedMaterial;
-        return material != null && material.GetTexture(MainTexId) != null;
+        if (!actorLooked || actor != null && !PNBodyPictures.Alive(actor)) { actor = target != null ? target.GetComponentInChildren<IPNBodyPicture>() : null; actorLooked = true; }   // once (again only when it was destroyed)
+        return PNBodyPictures.Alive(actor) && actor.CanCast;
     }
 
     // Draws the slanted shadow of every live body for one camera: a check that renders a camera by hand (draws queued in LateUpdate do not reach a manual Render).
     public static void DrawSlantedAll(Camera camera) { foreach (var shadow in live) if (shadow != null) shadow.DrawSlanted(camera); }
 
-    // The puppet's mesh laid on the ground: object x along the ground (the actor's own x axis, flattened), object y = height leaned by PNDrawnShadows.Direction, from the ground under the feet
-    // plus the feet's own height over it. The mesh origin is the feet (PNVisualActor.Bind). `camera` null: every camera.
-    public void DrawSlanted(Camera camera = null)
-    {
-        if (!shown || !SlantedOn()) return;
-        var atlas = actor.Renderer.sharedMaterial.GetTexture(MainTexId);
-        if (slantedMaterial == null)
-        {
-            var shader = Shader.Find("Hidden/PN/VisualShade"); if (shader == null) return;
-            slantedMaterial = new Material(shader) { name = "PN Visual Shade", hideFlags = HideFlags.HideAndDontSave };
-            slantedBlock = new MaterialPropertyBlock();
-        }
-        PNDrawnShadows.SetGlobals();
-        var t = actor.transform;
-        Vector3 right = t.TransformVector(Vector3.right); right.y = 0f;
-        float up = t.TransformVector(Vector3.up).magnitude;
-        var lean = new Vector3(PNDrawnShadows.Direction.x, 0f, PNDrawnShadows.Direction.y) * up;
-        Vector3 feet = t.position;
-        float above = Mathf.Max(0f, feet.y - groundPoint.y);
-        var origin = new Vector3(feet.x, groundPoint.y + .02f, feet.z) + lean / Mathf.Max(up, 1e-4f) * above;
-        var matrix = new Matrix4x4(new Vector4(right.x, 0, right.z, 0), new Vector4(lean.x, 0, lean.z, 0), new Vector4(0, 1e-3f, 0, 0), new Vector4(origin.x, origin.y, origin.z, 1));
-        slantedBlock.SetTexture(MainTexId, atlas); slantedBlock.SetFloat(StrengthId, opacityMultiplier);
-        var reach = actor.CapsuleHeight * 2f + 2f;
-        var rp = new RenderParams(slantedMaterial) { worldBounds = new Bounds(origin, new Vector3(reach * 2, 1f, reach * 2)), matProps = slantedBlock, layer = actor.gameObject.layer, camera = camera,
-            shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false };
-        for (int s = 0; s < actor.Mesh.subMeshCount; s++) Graphics.RenderMesh(rp, actor.Mesh, s, matrix);
-    }
+    // The body lays its own picture on the ground that was found (IPNBodyPicture.Cast); told every frame, so a body that keeps its shadow on itself also learns that there is none. `camera` null: every camera.
+    public void DrawSlanted(Camera camera = null) { bool on = SlantedOn() && shown; if (PNBodyPictures.Alive(actor)) actor.Cast(on, groundPoint, opacityMultiplier, camera); }
 
     private bool FindGround(Vector3 origin, out Vector3 point, out Vector3 normal)
     {

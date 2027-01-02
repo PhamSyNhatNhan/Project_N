@@ -73,8 +73,8 @@
           "world": "project_n:map_round_shop",
           "start": { "mode": "none" },
           "clear": "none",
-          "gate": { "piece": "project_n:gate.simple", "at": "gates", "params": { "along": "z" } },
-          "things": [ { "placeable": "project_n:placeable_shop_heal", "at": "shop_heal" }, { "placeable": "project_n:placeable_shop_rogue", "at": "shop_rogue" } ]
+          "things": [ { "placeable": "project_n:placeable_shop_rogue", "at": "counter" }, { "placeable": "project_n:placeable_shop_heal", "at": "goods" } ],
+          "npcs": [ { "character": "project_n:kronii", "at": "keeper", "height": 0.28 }, { "character": "project_n:orlo", "at": "friend" }, { "character": "project_n:boros", "at": "friend_b" } ]
         },
         {
           "id": "project_n:room_star_boss",

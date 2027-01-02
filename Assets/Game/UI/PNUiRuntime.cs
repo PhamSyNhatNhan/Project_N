@@ -464,7 +464,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         private readonly ProgressBar health;
         private readonly bool player;   // the role is part of how the entity was built
         private BoxCollider collider; private PNBuffManager buffManager; private float buffHeight=float.NaN; private bool shown;
-        private SpriteRenderer characterSprite; private PNVisualActor rigActor;
+        private SpriteRenderer characterSprite; private IPNBodyPicture rigActor;
         private readonly PNBuffView buffs;
         // Enemies draw their Buff row in a second document above the health ring, so a Buff appearing or disappearing never changes the document that holds the bar.
         private readonly GameObject buffObj; private readonly UIDocument buffDocument; private readonly VisualElement buffRoot;
@@ -532,7 +532,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         }
         // The sprite the bars sit above: the first one that is not a floor shadow (a body's "Ground Shadow" / the ErMode shadow is a SpriteRenderer at the feet; taking it put every bar at body height).
         // A body drawn by a rig puppet (the Star enemies: "PN Visual Actor") has no body sprite; the puppet gives its head on its own axis (BodyTopLocal).
-        private static PNVisualActor RigActor(PNStat stat) { var body=stat.GetComponent<PNVisualBody>(); return body!=null?body.Actor:null; }   // the body's own puppet, not an echo or effect puppet under it
+        private static IPNBodyPicture RigActor(PNStat stat) { var body=stat.GetComponent<PNVisualBody>(); return body!=null?body.Picture:null; }   // the body's own picture (2D or 3D), not an echo or effect puppet under it
         private static SpriteRenderer BodySprite(PNStat stat)
         {
             foreach(var renderer in stat.GetComponentsInChildren<SpriteRenderer>(true))
@@ -575,7 +575,7 @@ public sealed class PNUiRuntime : MonoBehaviour
                 if(lift>0) top+=camera.WorldToScreenPoint(drawn+stat.transform.up*lift).y-anchor.y;   // room reserved over the head (PNOverheadSpace)
                 anchor.x=(left+right)*.5f; anchor.y=top+gap; position=camera.ScreenToWorldPoint(anchor);
             }
-            else if(camera!=null && rigActor!=null && rigActor.isActiveAndEnabled)
+            else if(camera!=null && PNBodyPictures.Alive(rigActor) && rigActor.isActiveAndEnabled)
             {
                 // The head on the puppet's own axis, in its local space (feet = origin), carried by its transform: it tilts with the camera facing like the drawn body, so the bar sits over the head at any
                 // view angle and does not jump when the puppet turns. (The renderer's bounds are a padded culling box, and a world-vertical point above the feet drifts with perspective.)
@@ -604,7 +604,7 @@ public sealed class PNUiRuntime : MonoBehaviour
         public void Refresh(Camera camera)
         {
             if(characterSprite==null) characterSprite=BodySprite(stat);   // a visual built after this view was made
-            if(characterSprite==null && rigActor==null) rigActor=RigActor(stat);
+            if(characterSprite==null && !PNBodyPictures.Alive(rigActor)) rigActor=RigActor(stat);
             if(buffs!=null)
             {
                 if(buffManager==null) buffManager=stat.GetComponent<PNBuffManager>();

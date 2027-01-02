@@ -77,6 +77,7 @@ public sealed class PNRogueRun
             case "close": changed = Shop != null && ShopOpen && !(ShopOpen = false); break;
             default: changed = false; break;
         }
+        if (changed && op == "buy") PNWorldMoments.Tell(director.Room?.World, PNWorldMoments.Sale);
         if (changed) director.Raise();
         return changed;
     }

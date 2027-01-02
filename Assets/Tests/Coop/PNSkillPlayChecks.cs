@@ -12,7 +12,7 @@ namespace ProjectN.Coop.Tests
     // Checks: the owner receives its own `project_n:skill_owner` block; the OTHER client receives none (owner-only); the owner's Dash press travels as `project_n:skill_input`, the host casts it
     // (the dash charge is consumed on the host), and the owner learns it through the replica Ability and `skill_cast_result`; the other client sees no result for that entity.
     [DefaultExecutionOrder(-20000)]
-    public sealed class PNSkillPlayChecks : MonoBehaviour
+    public sealed partial class PNSkillPlayChecks : MonoBehaviour
     {
         private string folder, name; private int checks; private bool failed;
         private static string Arg(string prefix) => Environment.GetCommandLineArgs().FirstOrDefault(x => x.StartsWith(prefix, StringComparison.Ordinal))?.Substring(prefix.Length);
@@ -122,6 +122,7 @@ namespace ProjectN.Coop.Tests
             try { PNGameBootstrap.OpenRoom(PNGameBootstrap.Config); } catch (Exception e) { Fail(e); yield break; }
             yield return Wait(() => NetworkClient.isConnected && NetworkClient.connection.isAuthenticated, "room connection"); if (failed) yield break;
             var manager = (PNNetworkManager)NetworkManager.singleton; Mark(name + "-lobby");
+            if (Environment.GetCommandLineArgs().Contains("--pn-stroll-coop")) { yield return StrollCoop(host, manager); yield break; }
             if (Environment.GetCommandLineArgs().Contains("--pn-late-join")) { yield return LateJoin(host, manager); yield break; }
             yield return Wait(() => host ? Has("client1-lobby") && Has("client2-lobby") : Has("host-lobby"), "lobby"); if (failed) yield break;
             if (host) { yield return Wait(() => manager.CanBeginPlay, "begin play"); if (failed) yield break; try { PNGameBootstrap.BeginPlay("roguelite"); } catch (Exception e) { Fail(e); yield break; } }
@@ -793,7 +794,7 @@ namespace ProjectN.Coop.Tests
         // Client2 must draw what is under way from where it is (seek) and take no failure; the observers' view counters say how.
         private IEnumerator LateJoin(bool host, PNNetworkManager manager)
         {
-            var characters = new[] { "project_n:starkeeper", "project_n:starforger", "project_n:starreaper", "project_n:starweaver", "project_n:starchanter", "project_n:starherald" };
+            var characters = new[] { "project_n:starkeeper", "project_n:starforger", "project_n:starreaper", "project_n:starweaver", "project_n:starchanter", "project_n:starherald" }; if (Environment.GetCommandLineArgs().Contains("--pn-content-test")) characters = characters.Append("project_n:test_orlo_keeper").ToArray();      // one whose body is in 3D
             var shots = Path.Combine(folder, "shots"); Directory.CreateDirectory(shots);
             if (host)
             {
@@ -859,6 +860,11 @@ namespace ProjectN.Coop.Tests
             try
             {
                 Check(failuresMax == 0, "no view failed (" + failuresMax + ")");
+                if (Environment.GetCommandLineArgs().Contains("--pn-content-test"))
+                {
+                    var solid = FindObjectsByType<PNVisualBody>().Where(x => x.Picture is PNModelActor && x.gameObject.layer == PNLayers.Enemy).ToArray(); Check(solid.Length == 1 && solid[0].Actor == null, name + " sees the monster with a 3D body (" + solid.Length + ")"); var drawn3 = (PNModelActor)solid[0].Picture;
+                    Check(!drawn3.Broken && drawn3.Dissolve < .01f && drawn3.Grey < .01f && drawn3.Fade > .99f && drawn3.Renderer.enabled, name + " sees it whole (state " + drawn3.Animator.State + ")");
+                }
                 Check(totalViewed >= 1, name + " drew the enemies' runs (" + totalViewed + ")");
                 // The enemies arrived (and the Starweaver's entrance ended) before client2 was in: it must see them Active and targetable, no star left drawn, no body stuck in an entrance phase.
                 var stuck = PNEntityPresence.Live.Count(x => x != null && x.Configured && x.isActiveAndEnabled && (x.Phase != PNPresencePhase.Active || x.AwaitingImage || (x.GetComponent<PNStat>() != null && x.GetComponent<PNStat>().Absent)));

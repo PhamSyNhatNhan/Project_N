@@ -45,5 +45,10 @@ A world built from cell data (`Core/GridWorld/PNGridWorldREADME.md`) declares it
 ## Locomotion (G12b)
 Cells carry a terrain tag (`PNTerrainLayers.Tags`: land 0, others in barrier-layer order); a cell is walkable when it is in bounds and not solid. Each request carries the tag mask of the body's effective locomotion (`PNWorldNavigationLease.MaskOf(body)`), and the search tests the tags of the tables against it. `PNEnemyMove` re-paths when `IPNLocomotionSource.LocomotionRevision` changes and its obstacle cast ignores `Body.excludeLayers`. `solid` blocks every locomotion. The spawner service still prepares with the ground mask.
 
+## Round bodies, and the end of a route (2027-01-02, Docs/Entity3DPlan.md E3)
+A placed thing with a `round` body keeps its cells open, so path finding asks `PNGridNavigationSource.Closures` (`PNPathClosures`, counted per cell, kept by `PNGridWorldController`) as well: routes lead round it. Cells, collision and picture of the world do not change.
+A route may end up to `EndpointTolerance` before a goal at the edge of a wall. The easing of `PNLocomotionOptions.SlowDistance` counts that gap; before, the body slowed to nothing short of the end and was reported stuck.
+Friction: a body that walks below about 0.12 m/s is held by the default friction of the floor; `npc_walker` therefore has a material without any.
+
 ## Checks
 `Tests/EveEngine/PNGridPathSearchTests.cs` (the search, routes walked in a small simulation), `Assets/Tests/Core/PNGridNavPlayReview.cs` (real enemies on the grid), `PNWalkRulesPlayReview.cs` (straight ways, goals out of reach, wide bodies; with `|arena` the monsters round an island) and `PNNavigationPlayReview.cs` (24 bodies after a walking goal and what that costs a frame; `|reviews` runs the existing reviews of cells and monsters in one Play Mode).

@@ -48,7 +48,8 @@
      "dryFiber": 0.12,
      "scale": 1
     },
-    {
+    { "id": "project_n:ink.placeable_large", "description": "For a large placed thing or piece of scenery (from about 2 m: a counter, a wheel): the same ink drawn with a bigger hand and pressed unevenly, so the shaky contour still reads from afar.", "color": "#291f33", "paper": 0.025, "paperScale": 3, "outline": 1.21, "sketch": 0.12, "drawn": 1, "dryInk": 0.9, "hatch": 0, "hatchCoverage": 1, "pigment": 0.3, "wobble": 0.7, "loose": 0.32, "dryFiber": 0.12, "scale": 2.5, "pressure": 1 },
+        {
      "id": "project_n:ink.ground_light",
      "description": "Light ink for soft grounds (approved in the GS4 review, 2026-12-07).",
      "outline": 0.35,

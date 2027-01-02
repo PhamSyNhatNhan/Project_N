@@ -49,7 +49,7 @@ public static class PNVisualInkSwapCheck
             ShaderUtil.allowAsyncCompilation = false; PNVisualRuntime.InkPageLimitOverride = 4;
             PNVisualPaperSettings.BakeInk = true; PNVisualPaperSettings.Ink = PNInkMode.Baked; PNVisualPaperSettings.Mode = PNPaperShadowMode.Off; PNVisualSystem.Prune(); PNVisualRuntime.Release();
             var hub = PNInkBaseline.Hub(); PNVisualInkSwapDefinition charmed = hub.VisualInkSwaps().Get(EveId.Parse("project_n:test_charmed_ink")), cursed = hub.VisualInkSwaps().Get(EveId.Parse("project_n:test_cursed_ink"));
-            var characters = hub.Get<EveCharacterDefinition>().Snapshot().Values.Where(x => { try { return PNBodySettings.Parse(x.Data).Visual.HasValue; } catch { return false; } }).GroupBy(x => PNBodySettings.Parse(x.Data).Visual.Value).Select(x => x.First().Id.ToString()).OrderBy(x => x, StringComparer.Ordinal).ToList();      // one per appearance
+            var characters = hub.Get<EveCharacterDefinition>().Snapshot().Values.Where(x => { try { return PNBodySettings.Parse(x.Data).Visual is EveId look && hub.Get<PNVisualAppearanceDefinition>().TryGet(look, out _); } catch { return false; } }).GroupBy(x => PNBodySettings.Parse(x.Data).Visual.Value).Select(x => x.First().Id.ToString()).OrderBy(x => x, StringComparer.Ordinal).ToList();      // one per appearance
 
             // ---- every puppet: there and back (only the pages step, so the pose stands still) ----
             foreach (var character in characters)

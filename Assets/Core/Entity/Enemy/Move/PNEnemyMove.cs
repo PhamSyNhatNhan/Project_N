@@ -244,7 +244,8 @@ public class PNEnemyMove : PNMove
             var options = request.Options;
             float remaining = distance;
             for (int i = request.Corner + 1; i < request.Route.Length; i++) remaining += PlanarDistance(request.Route[i - 1], request.Route[i]);
-            if (request.Staged) remaining += PlanarDistance(request.Route[request.Route.Length - 1], request.Goal);
+            // A route may end a little before its goal (a goal at the very edge of a wall, where this body has no room): without that gap the stop distance was taken off twice and it slowed to nothing before its end.
+            if (request.Staged || !request.Short) remaining += PlanarDistance(request.Route[request.Route.Length - 1], request.Goal);
             // a route that ends short of its goal is walked to its end
             if (!request.Short) remaining = Mathf.Max(0, remaining - request.StopDistance);
             float maximum = CurrentMoveSpeed * options.SpeedFraction; float desired = maximum;

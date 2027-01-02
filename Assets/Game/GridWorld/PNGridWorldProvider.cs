@@ -115,10 +115,11 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         var host = PNGridWorldHost.Create(data, placeholders, terrains, barrierLayers);
         context.Own(host.Dispose);   // registered before the chunk objects exist, so a failed or cancelled load cannot leak them
         context.SetGridWorld(data, descriptor);
+        PNGridNavigationSource paths = null;
         if (!replica)
         {
             var terrainTags = PNTerrainLayers.Tags(context.World.Session.Registry.Get<PNTerrainDefinition>().Snapshot().Values.Select(x => x.Id));
-            context.SetNavigation(new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), 0, 0, definitions.Select(x => (byte)terrainTags[x.Terrain]).ToArray(), terrainTags));
+            context.SetNavigation(paths = new PNGridNavigationSource(data, definitions.Select(x => x.Walkable).ToArray(), 0, 0, definitions.Select(x => (byte)terrainTags[x.Terrain]).ToArray(), terrainTags));
         }
 
         // A small world is built whole. A larger one gets floor and pictures only around its players (PNGridFloorKeeper, WN4); what the first of them needs is built below, once the cells and the things on them are there.
@@ -134,7 +135,7 @@ public sealed class PNGridWorldProvider : IPNWorldProvider, IPNPortableWorldProv
         controller.Placements.Content = PNPlacementContent.From(context.World.Session.Registry);   // the placement rules and ground tags (Docs/PlaceablePlan.md PL1)
         controller.Placements.Dislodges = !replica;   // PL3: only the host breaks things that lost their support; a client only applies the removals it is sent
         context.Own(controller.Dispose);
-        controller.Meta = meta;
+        controller.Meta = meta; controller.Closures = paths?.Closures;
         controller.Editor.GroundRules = groundRules;
         // The first real edit is then as quick as the next ones. Nothing depends on it: content it cannot try out only leaves that edit slower.
         if (!replica) try { if (PNGridWorldHost.Rehearse(data, groundRules, placeholders, terrains, barrierLayers)) { controller.Pump(); controller.PushOutOfSolid(new List<PNGridRegion> { PNGridRegion.Cell(0, 0) }); } } catch (Exception error) { Debug.LogWarning("The trial edits of the ground failed: " + error); }

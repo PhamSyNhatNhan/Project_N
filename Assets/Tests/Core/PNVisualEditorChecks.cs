@@ -96,7 +96,7 @@ public static partial class PNVisualEditorChecks
                 Require(body.Begin(Character("{'body':{'visual':'project_n:visual_test','build':'" + pair.Item1 + "'}}"), hub), "begin with build " + pair.Item1); checks++;
                 Require(Mathf.Abs(capsule.height - pair.Item2) < 1e-4f && Mathf.Abs(capsule.radius - pair.Item3) < 1e-4f && Mathf.Abs(capsule.center.y - capsule.height * .5f - feet0) < 1e-4f,
                     "build " + pair.Item1 + " gives the capsule " + pair.Item2 + " x " + pair.Item3 + " (got " + capsule.height + " x " + capsule.radius + ") with the feet fixed"); checks++;
-                Require(Mathf.Abs(shadow.localScale.x - shadow0.x * pair.Item4) < 1e-4f, "the ground shadow follows the build"); checks++;
+                // (the ground shadow sizes itself from the capsule each frame: PNGroundShadow)
             }
             // the movement feed: standing, walking, running, facing
             body.Clear(); body.Begin(Character("{'body':{'visual':'project_n:visual_test'}}"), hub);

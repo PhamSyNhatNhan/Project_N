@@ -20,7 +20,7 @@ public sealed class PNLoricaPresentation:MonoBehaviour
         if(emit)
         {
             var body=GetComponent<PNVisualBody>();
-            if(body!=null && body.Actor!=null)PNLoricaShatter.PlayRig(gameObject.scene,body.Actor,GetComponent<EveTimeScale>(),camera);
+            if(body!=null && body.Active)PNLoricaShatter.PlayRig(gameObject.scene,body.Picture,GetComponent<EveTimeScale>(),camera);
             else
             {
                 var sprite=GetComponentInChildren<SpriteRenderer>();

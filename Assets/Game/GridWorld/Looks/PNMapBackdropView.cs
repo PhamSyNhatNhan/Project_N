@@ -12,18 +12,21 @@ public sealed class PNMapBackdropView : MonoBehaviour
 {
     // The floor is drawn by its sorting order, below everything else: the sky goes one under it, the openings with it but after it (a later queue), the cracks of dug ground over both.
     private const int SkyOrder = PNGridWorldHost.GroundSortingOrder - 1, OpeningsOrder = PNGridWorldHost.GroundSortingOrder, SkyQueue = 3000, OpeningsQueue = 3001, PieceQueue = 3002;
+    private const int StandOrder = -1;   // before the characters (order 0), which test the depth a solid piece wrote
     private const float Lift = .003f;
     private sealed class Shared { public Texture2D Texture; public int Uses; }
     private static readonly Dictionary<string, Shared> pictures = new Dictionary<string, Shared>(StringComparer.Ordinal);
     private static readonly int Clock = Shader.PropertyToID("_Clock"), AboutId = Shader.PropertyToID("_About");
 
-    private PNMapBackdrop backdrop;
+    private PNMapBackdrop backdrop;                       // null: the pieces of a placed thing
+    private IReadOnlyList<PNMapBackdropPiece> pieces;
     private readonly Queue<(PNLookPicture picture, bool wraps)> waiting = new Queue<(PNLookPicture, bool)>();
     private readonly List<string> held = new List<string>();
     private readonly List<Material> materials = new List<Material>();
     private readonly List<Mesh> meshes = new List<Mesh>();
     private readonly List<(Transform holder, PNMapBackdropPiece piece)> turning = new List<(Transform, PNMapBackdropPiece)>();
-    private bool disposed;
+    private readonly List<(Transform holder, Material material, PNMapBackdropPiece piece)> moving = new List<(Transform, Material, PNMapBackdropPiece)>();
+    private bool disposed, failed;
 
     public bool Shown => materials.Count > 0;
     public static int PicturesHeld => pictures.Count;
@@ -31,10 +34,16 @@ public sealed class PNMapBackdropView : MonoBehaviour
     public static PNMapBackdropView Create(Transform parent, PNMapBackdrop backdrop)
     {
         var go = new GameObject("Backdrop"); go.transform.SetParent(parent, false); var view = go.AddComponent<PNMapBackdropView>();
-        view.backdrop = backdrop ?? throw new ArgumentNullException(nameof(backdrop));
+        view.backdrop = backdrop ?? throw new ArgumentNullException(nameof(backdrop)); view.pieces = backdrop.Pieces;
         view.waiting.Enqueue((backdrop.Sky, true)); view.waiting.Enqueue((backdrop.Stars, true)); if (backdrop.Openings.HasValue) view.waiting.Enqueue((backdrop.Openings.Value, false));
-        foreach (var piece in backdrop.Pieces) { var entry = (piece.Image, false); if (!view.waiting.Contains(entry)) view.waiting.Enqueue(entry); }
-        return view;
+        view.Ask(); return view;
+    }
+    private void Ask() { foreach (var piece in pieces) { var entry = (piece.Image, false); if (!waiting.Contains(entry)) waiting.Enqueue(entry); } }
+
+    // The pieces of a placed thing (PNPlaceableSettings.Pieces), counted from its middle. It reads one picture a frame by itself and then shows them all.
+    public static PNMapBackdropView CreateThing(Transform parent, IReadOnlyList<PNMapBackdropPiece> pieces)
+    {
+        var go = new GameObject("Pieces"); go.transform.SetParent(parent, false); var view = go.AddComponent<PNMapBackdropView>(); view.pieces = pieces ?? throw new ArgumentNullException(nameof(pieces)); view.Ask(); return view;
     }
 
     // Reads one picture; true once everything is there. A picture that cannot be read leaves the map without a backdrop (said once), never without the map.
@@ -46,10 +55,10 @@ public sealed class PNMapBackdropView : MonoBehaviour
             var (picture, wraps) = waiting.Dequeue(); string key = picture.ToString();
             try { Hold(key, picture, wraps); }
             catch (Exception error) when (error is IOException || error is InvalidDataException || error is InvalidOperationException || error is ArgumentException || error is UnauthorizedAccessException)
-            { PNAmbienceView.Warn("Backdrop picture " + key + " could not be read (" + error.Message + "); the map has no backdrop."); waiting.Clear(); Let(); return true; }
+            { PNAmbienceView.Warn("Backdrop picture " + key + " could not be read (" + error.Message + "); it is not drawn."); waiting.Clear(); Let(); failed = true; return true; }
             if (waiting.Count > 0) return false;
         }
-        if (!Shown) Build();
+        if (!Shown && !failed) Build();
         return true;
     }
 
@@ -72,6 +81,11 @@ public sealed class PNMapBackdropView : MonoBehaviour
 
     private void Build()
     {
+        if (backdrop == null)
+        {
+            var own = Shader.Find("PN/MapBackdropPiece"); if (own == null) { failed = true; PNAmbienceView.Warn("The shader PN/MapBackdropPiece is missing; a thing is not drawn."); return; }
+            for (int i = 0; i < pieces.Count; i++) Hang(pieces[i], own, i); At(Time.time); return;
+        }
         string name = backdrop.Turning ? "PN/MapBackdropTurning" : "PN/MapBackdrop"; var shader = Shader.Find(name); var hung = Shader.Find("PN/MapBackdropPiece");
         if (shader == null || hung == null) { PNAmbienceView.Warn("The shader " + (shader == null ? name : "PN/MapBackdropPiece") + " is missing; the map has no backdrop."); return; }
         Quad("sky", shader, 0, SkyQueue, SkyOrder, new[] { new Vector3(-1, -1), new Vector3(1, -1), new Vector3(1, 1), new Vector3(-1, 1) }, new Bounds(Vector3.zero, Vector3.one * 1e5f));
@@ -102,14 +116,14 @@ public sealed class PNMapBackdropView : MonoBehaviour
     }
 
     // The middle of the scene and the floor's height in the scene's own metres (a world may stand away from the origin), and the clear circle.
-    private Vector4 About() { var p = transform.TransformPoint(new Vector3((float)backdrop.MiddleX, 0, (float)backdrop.MiddleZ)); return new Vector4(p.x, p.z, backdrop.HasMiddle ? (float)backdrop.Clear : 1, p.y); }
+    private Vector4 About() { if (backdrop == null) return new Vector4(0, 0, 1, 0); var p = transform.TransformPoint(new Vector3((float)backdrop.MiddleX, 0, (float)backdrop.MiddleZ)); return new Vector4(p.x, p.z, backdrop.HasMiddle ? (float)backdrop.Clear : 1, p.y); }
 
     private void Hang(PNMapBackdropPiece piece, Shader shader, int index)
     {
-        bool ring = piece.Kind == PNBackdropPieceKind.Ring, facing = piece.Kind == PNBackdropPieceKind.Facing || piece.FacesCamera, floor = piece.Layer == PNBackdropLayer.Floor; string name = "piece " + index;
-        var material = new Material(shader) { name = "Backdrop " + name, hideFlags = HideFlags.HideAndDontSave, renderQueue = PieceQueue + index }; materials.Add(material);
+        bool ring = piece.Kind == PNBackdropPieceKind.Ring, facing = piece.Kind == PNBackdropPieceKind.Facing || piece.FacesCamera, floor = piece.Layer == PNBackdropLayer.Floor, stand = piece.Layer == PNBackdropLayer.Stand; string name = "piece " + index;
+        var material = new Material(shader) { name = "Backdrop " + name, hideFlags = HideFlags.HideAndDontSave, renderQueue = PieceQueue + (stand ? 2 * Mathf.Min(900, Mathf.RoundToInt(Mathf.Max(0, (float)piece.Y) * 200)) : index) }; materials.Add(material);   // among the things the lower one first (by half centimetres), so what lies on a counter comes after it whoever placed it
         material.SetTexture("_Picture", pictures[piece.Image.ToString()].Texture); material.SetColor("_Tint", new Color32((byte)(piece.Tint >> 24), (byte)(piece.Tint >> 16), (byte)(piece.Tint >> 8), (byte)piece.Tint)); material.SetFloat("_Light", piece.Light ? 1 : 0);
-        material.SetFloat("_Facing", !facing ? 0 : ring ? 2 : 1); material.SetFloat("_Beyond", (float)piece.Beyond); material.SetVector(AboutId, About());
+        material.SetFloat("_Facing", !facing ? 0 : ring ? 2 : 1); material.SetFloat("_Beyond", (float)piece.Beyond); material.SetVector(AboutId, About()); material.SetFloat("_Pearl", piece.Pearl ? 1 : 0); material.SetFloat("_Veil", piece.Veil ? 1 : 0); if (stand) material.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
         var points = new List<Vector3>(); var along = new List<Vector3>(); var uv = new List<Vector2>(); var off = new List<Vector2>(); var triangles = new List<int>(); float width = (float)piece.Width, height = (float)piece.Height;
         if (ring)
         {
@@ -123,26 +137,49 @@ public sealed class PNMapBackdropView : MonoBehaviour
                 if (i < steps) { int n = points.Count - 2; triangles.AddRange(new[] { n, n + 1, n + 2, n + 2, n + 1, n + 3 }); }
             }
         }
+        else if (piece.Kind == PNBackdropPieceKind.Wall)
+        {
+            int steps = Mathf.Max(1, Mathf.CeilToInt((float)(piece.ArcTo - piece.ArcFrom) / 3));
+            for (int i = 0; i <= steps; i++)
+            {
+                float u = i / (float)steps, a = Mathf.Lerp((float)piece.ArcFrom, (float)piece.ArcTo, u) * Mathf.Deg2Rad; var way = new Vector3(Mathf.Sin(a), 0, Mathf.Cos(a));
+                for (int k = 0; k < 2; k++) { points.Add(way * (float)(k == 0 ? piece.Foot : piece.Radius) + Vector3.up * (k * height)); along.Add(way); uv.Add(new Vector2(u, k)); off.Add(Vector2.zero); }
+                if (i < steps) { int n = points.Count - 2; triangles.AddRange(new[] { n, n + 1, n + 2, n + 2, n + 1, n + 3 }); }
+            }
+        }
         else
         {
-            for (int k = 0; k < 4; k++) { float x = (k % 2 - .5f) * width, y = (k / 2 - .5f) * height; points.Add(facing ? Vector3.zero : new Vector3(x, 0, y)); along.Add(Vector3.right); uv.Add(new Vector2(k % 2, k / 2)); off.Add(new Vector2(x, y)); }
+            for (int k = 0; k < 4; k++) { float x = (k % 2 - (facing ? (float)piece.PivotX : .5f)) * width, y = (k / 2 - (facing ? (float)piece.PivotY : .5f)) * height; points.Add(facing ? Vector3.zero : new Vector3(x, 0, y)); along.Add(Vector3.right); uv.Add(new Vector2(k % 2, k / 2)); off.Add(new Vector2(x, y)); }
             triangles.AddRange(new[] { 0, 2, 1, 1, 2, 3 });
         }
         var mesh = new Mesh { name = "Backdrop " + name, hideFlags = HideFlags.HideAndDontSave }; mesh.SetVertices(points); mesh.SetNormals(along); mesh.SetUVs(0, uv); mesh.SetUVs(1, off); mesh.SetTriangles(triangles, 0); mesh.RecalculateBounds();
         if (facing) { var bounds = mesh.bounds; bounds.Expand(2 * Mathf.Max(width, height)); mesh.bounds = bounds; }
         meshes.Add(mesh);
-        var holder = Show(name, mesh, material, floor ? OpeningsOrder : SkyOrder); holder.localPosition = new Vector3((float)piece.X, (float)piece.Y, (float)piece.Z); if (piece.Turns) turning.Add((holder, piece));
+        var holder = Show(name, mesh, material, stand ? StandOrder : floor ? (backdrop == null ? OpeningsOrder + 1 : OpeningsOrder) : SkyOrder);
+        if (piece.Solid)
+        {
+            var depth = new Material(material) { name = material.name + " depth", hideFlags = HideFlags.HideAndDontSave, renderQueue = material.renderQueue + 1 }; depth.SetFloat("_ColorMask", 0); depth.SetFloat("_ZWrite", 1); depth.SetFloat("_Cut", .5f); depth.SetVector("_Foot", transform.position); materials.Add(depth);
+            var twin = Show(name + " depth", mesh, depth, StandOrder); twin.SetParent(holder, false);
+        }
+        if (piece.Moves) moving.Add((holder, material, piece));
+        holder.localPosition = new Vector3((float)piece.X, (float)piece.Y, (float)piece.Z); if (piece.Turns) turning.Add((holder, piece));
     }
 
-    private void Update() => At(Time.time);
+    private void Update() { if (backdrop == null && !Shown && !failed) Work(); At(Time.time); }
     // Reviews: the moment to draw, in seconds.
-    public void At(double seconds) { float clock = (float)(seconds * backdrop.Drift); foreach (var m in materials) if (m.HasProperty(Clock)) m.SetFloat(Clock, clock); foreach (var (holder, piece) in turning) holder.localRotation = Quaternion.Euler(0, (float)piece.DegreesAt(seconds), 0); }
+    public void At(double seconds) { float clock = (float)(seconds * (backdrop?.Drift ?? 1)); foreach (var m in materials) if (m.HasProperty(Clock)) m.SetFloat(Clock, clock); foreach (var (holder, piece) in turning) holder.localRotation = Quaternion.Euler(0, (float)piece.DegreesAt(seconds), 0);
+        foreach (var (holder, material, piece) in moving)
+        {
+            float up = (float)piece.Bob.At(seconds); if (piece.Rise.On) { float u = (float)piece.Rise.Share(seconds); up += u * (float)piece.Rise.Size; material.SetFloat("_Fade", Mathf.Sin(u * Mathf.PI)); }
+            holder.localPosition = new Vector3((float)piece.X, (float)piece.Y + up, (float)piece.Z); if (piece.Swing.On) material.SetFloat("_Swing", (float)piece.Swing.At(seconds) * Mathf.Deg2Rad);
+        }
+    }
 
     public void Dispose()
     {
         if (disposed) return; disposed = true;
         foreach (var m in materials) DestroyImmediate(m); foreach (var m in meshes) DestroyImmediate(m);
-        materials.Clear(); meshes.Clear(); turning.Clear(); waiting.Clear(); Let();
+        materials.Clear(); meshes.Clear(); turning.Clear(); moving.Clear(); waiting.Clear(); Let();
     }
     private void OnDestroy() => Dispose();
 }

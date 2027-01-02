@@ -10,7 +10,7 @@ using Newtonsoft.Json.Linq;
 // VI: JSON của các registry Visual trong `extensions.project_n`. Trường lạ bị từ chối, số phải hữu hạn trong giới hạn cứng, tham chiếu được kiểm theo phụ thuộc pack.
 public sealed partial class PNBuffContentBatch
 {
-    public static readonly string[] VisualFields = { "visualRigs", "visualParts", "visualBuilds", "visualMotions", "visualMotionSets", "visualExpressions", "visualAppearances", "visualStringShapes", "visualStringColors", "visualStringStyles", "visualGlows", "visualInkSwaps" };
+    public static readonly string[] VisualFields = { "visualRigs", "visualParts", "visualBuilds", "visualMotions", "visualMotionSets", "visualExpressions", "visualAppearances", "visualStringShapes", "visualStringColors", "visualStringStyles", "visualGlows", "visualInkSwaps", "visualWorn", "visualModels" };
     private readonly Dictionary<EveId, PNVisualRigDefinition> visualRigs = new Dictionary<EveId, PNVisualRigDefinition>();
     private readonly Dictionary<EveId, PNVisualPartDefinition> visualParts = new Dictionary<EveId, PNVisualPartDefinition>();
     private readonly Dictionary<EveId, PNVisualBuildDefinition> visualBuilds = new Dictionary<EveId, PNVisualBuildDefinition>();
@@ -20,7 +20,7 @@ public sealed partial class PNBuffContentBatch
     private readonly Dictionary<EveId, PNVisualAppearanceDefinition> visualAppearances = new Dictionary<EveId, PNVisualAppearanceDefinition>();
 
     private IEnumerable<EveIIdentified> VisualDefinitions => visualRigs.Values.Cast<EveIIdentified>().Concat(visualParts.Values).Concat(visualBuilds.Values).Concat(visualMotions.Values)
-        .Concat(visualMotionSets.Values).Concat(visualExpressions.Values).Concat(visualAppearances.Values).Concat(VisualStringDefinitions).Concat(VisualGlowDefinitions).Concat(VisualInkSwapDefinitions);
+        .Concat(visualMotionSets.Values).Concat(visualExpressions.Values).Concat(visualAppearances.Values).Concat(VisualStringDefinitions).Concat(VisualGlowDefinitions).Concat(VisualInkSwapDefinitions).Concat(VisualWornDefinitions).Concat(VisualModelDefinitions);
 
     private void CommitVisual()
     {
@@ -32,7 +32,7 @@ public sealed partial class PNBuffContentBatch
         foreach (var d in visualExpressions.Values) hub.Get<PNVisualExpressionDefinition>().Register(d);
         foreach (var d in visualAppearances.Values) hub.Get<PNVisualAppearanceDefinition>().Register(d);
         CommitVisualStrings();
-        CommitVisualGlows(); CommitVisualInkSwaps();
+        CommitVisualGlows(); CommitVisualInkSwaps(); CommitVisualWorn(); CommitVisualModels();
     }
 
     private void ParseVisual(JObject root, EveContentExtensionDocument document)
@@ -44,8 +44,9 @@ public sealed partial class PNBuffContentBatch
         foreach (var token in Array(root["visualMotionSets"])) AddVisual(visualMotionSets, ParseMotionSet(Object(token), document), hub.Get<PNVisualMotionSetDefinition>());
         foreach (var token in Array(root["visualExpressions"])) AddVisual(visualExpressions, ParseExpression(Object(token), document), hub.Get<PNVisualExpressionDefinition>());
         ParseVisualStrings(root, document);
-        ParseVisualGlows(root, document); ParseVisualInkSwaps(root, document);
+        ParseVisualGlows(root, document); ParseVisualInkSwaps(root, document); ParseVisualWorn(root, document);
         foreach (var token in Array(root["visualAppearances"])) AddVisual(visualAppearances, ParseAppearance(Object(token), document), hub.Get<PNVisualAppearanceDefinition>());
+        ParseVisualModels(root, document); checks.Add(CheckBodyIds);
     }
 
     private static void AddVisual<T>(Dictionary<EveId, T> pending, T definition, EveRegistry<T> registry) where T : class, EveIIdentified
@@ -319,7 +320,7 @@ public sealed partial class PNBuffContentBatch
 
     private PNVisualAppearanceDefinition ParseAppearance(JObject obj, EveContentExtensionDocument document)
     {
-        Fields(obj, "id", "rig", "motionSet", "build", "expression", "colors", "slots", "free", "hide", "blushAlpha", "sockets", "strings", "ink");
+        Fields(obj, "id", "rig", "motionSet", "build", "expression", "colors", "slots", "free", "hide", "blushAlpha", "sockets", "strings", "ink", "worn");
         var id = Owned(String(obj, "id"), document); var rigId = EveId.Parse(String(obj, "rig")); Reference(rigId, document, hub.Get<PNVisualRigDefinition>());
         var colors = new Dictionary<string, PNVisualColor>();
         if (obj["colors"] != null) foreach (var p in Object(obj["colors"]).Properties()) colors.Add(p.Name, PNVisualColor.Parse(p.Value.Type == JTokenType.String ? p.Value.Value<string>() : throw new FormatException("colour string required.")));
@@ -333,12 +334,14 @@ public sealed partial class PNBuffContentBatch
         if (obj["expression"] != null && obj["expression"].Type != JTokenType.Null) expression = EveId.Parse(String(obj, "expression"));
         EveId? ink = null;
         if (obj["ink"] != null) { ink = obj["ink"].Type == JTokenType.Null ? default(EveId) : EveId.Parse(String(obj, "ink")); if (ink.Value.IsValid) Reference(ink.Value, document, hub.Inks()); }
-        var appearance = new PNVisualAppearanceDefinition(id, rigId, EveId.Parse(String(obj, "motionSet")), EveId.Parse(String(obj, "build")), expression, colors, slots, free, Names(obj["hide"]), Float(obj, "blushAlpha", 1f), sockets, strings, ink);
+        var appearance = new PNVisualAppearanceDefinition(id, rigId, EveId.Parse(String(obj, "motionSet")), EveId.Parse(String(obj, "build")), expression, colors, slots, free, Names(obj["hide"]), Float(obj, "blushAlpha", 1f), sockets, strings, ink, Names(obj["worn"]).Select(x => EveId.Parse(x)));
+        foreach (var worn in appearance.Worn) Reference(worn, document, hub.GetOrCreate<PNVisualWornDefinition>());
         checks.Add(() =>
         {
             var rig = RigOf(rigId, document, "appearance " + id);
             var set = Require(visualMotionSets, appearance.MotionSet, document, "appearance " + id); if (set.Rig != rigId) throw new FormatException("appearance " + id + " uses a motion set of another rig.");
             Require(visualBuilds, appearance.Build, document, "appearance " + id);
+            foreach (var w in appearance.Worn) { var thing = FindVisual(visualWorn, w) ?? throw new FormatException("appearance " + id + " wears unknown " + w); if (rig.SocketIndex(thing.Socket) < 0) throw new FormatException("appearance " + id + " has no socket " + thing.Socket + " for " + w + "."); }
             if (appearance.Expression.IsValid) { var e = Require(visualExpressions, appearance.Expression, document, "appearance " + id); if (e.Rig != rigId) throw new FormatException("appearance " + id + " uses an expression of another rig."); }
             foreach (var pair in appearance.Slots) { if (rig.SlotIndex(pair.Key) < 0) throw new FormatException("appearance " + id + " fills unknown slot " + pair.Key); Require(visualParts, pair.Value, document, "appearance " + id + " slot " + pair.Key); }
             foreach (var f in appearance.Free) { if (rig.BoneIndex(f.Bone) < 0) throw new FormatException("appearance " + id + " free part uses unknown bone " + f.Bone); var fp = Require(visualParts, f.Part, document, "appearance " + id + " free part"); if (fp.HasGrid) throw new FormatException("appearance " + id + " free part " + f.Part + " is a grid part: a grid part needs a slot."); }

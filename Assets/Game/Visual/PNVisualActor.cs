@@ -214,7 +214,7 @@ public struct PNVisualGlow
 // VI: Một con rối rig vẽ bằng MỘT mesh trên trang ảnh của diện mạo. Không đụng gameplay: entity chỉ gửi trạng thái, pha, hướng và hiệu ứng.
 [ExecuteAlways]                                   // OnDestroy (mesh and registration cleanup) must also run in Edit Mode: previews and checks create actors there
 [DisallowMultipleComponent]
-public sealed class PNVisualActor : MonoBehaviour
+public sealed partial class PNVisualActor : MonoBehaviour
 {
     private struct Drawable
     {
@@ -298,6 +298,10 @@ public sealed class PNVisualActor : MonoBehaviour
     // ---- strings (Docs/VisualInkStringsPlan.md): what the stars hang this puppet by. Drawn by PNVisualStringSystem, one mesh for every puppet. Presentation only. ----
     private PNVisualStringSet strings;
     public PNVisualStringSet Strings => strings;
+    // ---- the solid things it wears (PNVisualWorn.cs), children of this object ----
+    private PNVisualWornView[] worn;
+    public IReadOnlyList<PNVisualWornView> Worn => worn ?? Array.Empty<PNVisualWornView>();
+    private void DropWorn() { if (worn != null) foreach (var thing in worn) thing.Dispose(); worn = null; }
     public bool HasStrings => strings != null && strings.HasStrings;
     public bool FacingLeft => animator != null && animator.FacingLeft;
     private PNVisualStringSet EnsureStrings() => strings ?? (strings = new PNVisualStringSet(hubUsed, appearance.Id.ToString(), null));
@@ -380,6 +384,7 @@ public sealed class PNVisualActor : MonoBehaviour
         facingTarget.FootOffset = 0f; facingTarget.FootAnchor = feetLocal; facing = facingTarget;
         clock = GetComponentInParent<EveTimeScale>();
         if (appearance.Strings.Count > 0) strings = new PNVisualStringSet(hub, appearance.Id.ToString(), appearance.Strings);
+        DropWorn(); worn = PNVisualWornView.Wear(this, hub, appearance);
         PNVisualSystem.Register(this);
         animator.Evaluate(); PrepareSkins(rigDef); WriteMesh(); FitBounds(rigDef);
         if (casterDrawable != null && casterDrawable.Length > 0) { restVertices = (Vector3[])vertices.Clone(); restUv = (Vector2[])uv0.Clone(); ApplyShadowMode(); }     // the rest pose: the pre-baked shadow is computed from it
@@ -588,21 +593,14 @@ public sealed class PNVisualActor : MonoBehaviour
     }
 
     // Lights on the puppet's own paint (see PNVisualGlow). Any number at once; on one part the higher priority wins, then the newer. View only.
-    private sealed class GlowEntry
-    {
-        public int Id; public PNVisualGlow Glow; public bool[] Bones, Slots;
-        public float Age, Released = -1f, Blink, Strength;
-        public Vector4 Settings, Key, Colour, Core;
-    }
-    private static int glowIds;         // unique for the process: a handle of a destroyed puppet never touches another
-    private readonly List<GlowEntry> glows = new List<GlowEntry>();
+    private readonly List<PNBodyGlow> glows = new List<PNBodyGlow>();
     private Vector4[][] glowData;       // uv4..uv7, made the first time an actor glows: others keep their vertex layout
     public int GlowCount => glows.Count;
 
     public int AddGlow(in PNVisualGlow value)
     {
         if (rig == null) return 0;
-        var entry = new GlowEntry { Id = ++glowIds, Glow = value };
+        var entry = new PNBodyGlow(value);
         if (value.Parts != null)
         {
             entry.Bones = new bool[rig.Bones.Count]; entry.Slots = new bool[rig.Slots.Count];
@@ -613,66 +611,25 @@ public sealed class PNVisualActor : MonoBehaviour
                 if (slot >= 0) entry.Slots[slot] = true;
             }
         }
-        entry.Key = Paint(value.Key ?? Color.white); entry.Key.w = value.Spread > 0f ? value.Spread : 1f;
-        entry.Colour = Paint(value.Color); entry.Core = Paint(value.Core);
-        glows.Add(entry); Settle(entry, 0f); dirty = true;
+        glows.Add(entry); entry.Settle(0f); dirty = true;
         return entry.Id;
     }
     // Changes how strong a glow is (its other settings stay). False when the handle is gone.
     public bool SetGlowAmount(int handle, float amount)
     {
         for (int i = 0; i < glows.Count; i++)
-            if (glows[i].Id == handle) { glows[i].Glow.Amount = Mathf.Clamp01(amount); Settle(glows[i], 0f); dirty = true; return true; }
+            if (glows[i].Id == handle) { glows[i].Glow.Amount = Mathf.Clamp01(amount); glows[i].Settle(0f); dirty = true; return true; }
         return false;
     }
     // Lets a glow go: it fades over its `Release` seconds, or vanishes at once with `now`.
-    public void RemoveGlow(int handle, bool now = false)
-    {
-        for (int i = 0; i < glows.Count; i++)
-        {
-            if (glows[i].Id != handle) continue;
-            if (now || glows[i].Glow.Release <= 0f) glows.RemoveAt(i);
-            else if (glows[i].Released < 0f) glows[i].Released = 0f;
-            dirty = true; return;
-        }
-    }
+    public void RemoveGlow(int handle, bool now = false) { if (PNBodyGlow.Remove(glows, handle, now)) dirty = true; }
     public void ClearGlows() { if (glows.Count > 0) { glows.Clear(); dirty = true; } }
 
-    private static void Settle(GlowEntry entry, float dt)
-    {
-        var glow = entry.Glow;
-        entry.Age += dt;
-        if (entry.Released >= 0f) entry.Released += dt;
-        float strength = Mathf.Clamp01(glow.Amount);
-        if (glow.Rise > 0f) strength *= Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(entry.Age / glow.Rise));
-        if (entry.Released >= 0f) strength *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(entry.Released / Mathf.Max(.001f, glow.Release)));
-        if (glow.PulseDepth > 0f) strength *= 1f - glow.PulseDepth * (.5f - .5f * Mathf.Sin(entry.Age * glow.PulseRate * 2f * Mathf.PI));
-        double? left = entry.Released < 0f && glow.Remaining != null ? glow.Remaining() : null;
-        if (left.HasValue && left.Value > 0d && left.Value < glow.Warning)
-        {
-            entry.Blink += dt * Mathf.Lerp(30f, 14f, (float)left.Value / glow.Warning);
-            strength *= Mathf.Lerp(.15f, 1f, .5f + .5f * Mathf.Cos(entry.Blink));
-        }
-        else entry.Blink = 0f;
-        entry.Strength = strength;
-        entry.Settings = new Vector4(strength, Mathf.Clamp01(glow.Spill), glow.Tolerance > 0f ? glow.Tolerance : .5f, glow.Key.HasValue ? 1f : 0f);
-    }
-
-    private void AdvanceGlows(float dt)
-    {
-        if (glows.Count == 0 || dt <= 0f) return;
-        for (int i = glows.Count - 1; i >= 0; i--)
-        {
-            var entry = glows[i];
-            Settle(entry, dt);
-            if (entry.Released >= 0f && entry.Released >= entry.Glow.Release) glows.RemoveAt(i);
-        }
-        dirty = true;
-    }
+    private void AdvanceGlows(float dt) { if (PNBodyGlow.Advance(glows, dt)) dirty = true; }
 
     private void WriteGlow(in Drawable d, int first, int count)
     {
-        GlowEntry best = null;
+        PNBodyGlow best = null;
         for (int i = 0; i < glows.Count; i++)
         {
             var entry = glows[i];
@@ -684,7 +641,6 @@ public sealed class PNVisualActor : MonoBehaviour
         if (best != null) { settings = best.Settings; key = best.Key; colour = best.Colour; core = best.Core; }
         for (int k = first; k < first + count; k++) { glowData[0][k] = settings; glowData[1][k] = key; glowData[2][k] = colour; glowData[3][k] = core; }
     }
-    private static Vector4 Paint(Color c) => QualitySettings.activeColorSpace == ColorSpace.Linear ? c.linear : c;     // authored as sRGB, like part colours
 
     // Socket position in the actor's local space (metres), or false when the rig has no such socket.
     public bool TryGetSocketLocal(string id, out Vector3 position)
@@ -729,6 +685,7 @@ public sealed class PNVisualActor : MonoBehaviour
         AdvanceGlows(dt);
         if (writeMesh) { animator.Evaluate(); poseDirty = false; WriteMesh(); }
         else poseDirty = true;                                 // evaluated on demand (EnsurePose) or on re-entry
+        if (worn != null) foreach (var thing in worn) thing.Advance(dt, writeMesh);
     }
 
     // The movement of the object since the last tick, in this puppet's plane, for the bones that trail behind (spring chains). A jump of more than 3 m in one tick is a teleport.
@@ -1015,7 +972,7 @@ public sealed class PNVisualActor : MonoBehaviour
 
     private void OnDestroy()
     {
-        PNVisualSystem.Unregister(this); DropPage();
+        PNVisualSystem.Unregister(this); DropPage(); DropWorn();
         if (mesh != null) { if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh); mesh = null; }
     }
 }

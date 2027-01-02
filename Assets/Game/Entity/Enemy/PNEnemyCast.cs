@@ -21,6 +21,7 @@ internal static class PNEnemyCast
         c.Skill.GetComponent<PNEnemyMove>()?.TryFaceSkill(new Vector2(direction.x, direction.z));
         var actor = body != null ? body.Actor : null;
         if (actor != null) { var camera = PNViewCamera.Current; actor.SetFacingLeft(Vector3.Dot(direction, camera != null ? camera.transform.right : Vector3.right) < 0); }
+        else if (body != null) body.FaceAction(direction);     // a 3D body turns there
     }
     // How far a jump toward `direction` goes: to the target, at most `range`, never into a wall.
     public static float JumpLength(Component owner, Vector3 direction, float toTarget, float range)

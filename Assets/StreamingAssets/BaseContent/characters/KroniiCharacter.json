@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "characters": [
+    {
+      "id": "project_n:kronii",
+      "portraitPath": "",
+      "data": {
+        "body": {
+          "prefab": "project_n:npc",
+          "visual": "project_n:kronii",
+          "aggro": "ignored",
+          "healthBar": "hidden"
+        }
+      },
+      "stats": [],
+      "skill": []
+    }
+  ]
+}

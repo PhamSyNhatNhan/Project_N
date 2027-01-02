@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 // EN: Finds the interactables the local player can use right now and keeps the entry the player chose (Docs/InteractablePlan.md I3). Local to one machine: it reads the objects of the
 //     player's world from the sync service and each object's published state (open or closed), measures the flat distance to the player, and orders the ones in range by distance
-//     (at most 16 are examined, at most 5 listed). The nearest entry is selected until the player chooses another one; that choice sticks, by target, while the entry stays in range.
+//     (at most 16 are examined, at most 5 listed). An interactable's `order` goes before the distance. The first entry is selected until the player chooses another one; that choice sticks, by target, while the entry stays in range.
 //     TW5: the placed things of a grid world a bare hand can take (`pickup`) are listed with them, without an object of their own (PNThingPickups); using one sends its own command.
 //     An entry is Usable when the permission allows this machine and the handler's own CanUse says yes; otherwise it is listed but dimmed.
 // VI: Tìm các vật tương tác người chơi cục bộ dùng được lúc này và giữ mục người chơi đã chọn: theo khoảng cách, tối đa 5 mục; mục gần nhất được chọn sẵn, lựa chọn tay giữ nguyên khi mục còn trong tầm.
@@ -23,6 +23,7 @@ public sealed class PNInteractionScanner
         public float Distance;
         public bool Usable;
         public string LabelKey;
+        public int Order => Item != null ? Item.Definition.Settings.Order : 0;
         // What the player's choice sticks to, and what the list view compares: the object, or the KIND of thing (the next flower takes the place of the one just taken).
         public bool Same(in Entry other) => Thing != null ? other.Thing != null && ReferenceEquals(Thing.Definition, other.Thing.Definition) : other.Item != null && Item.Target == other.Item.Target;
         public string Key => Thing != null ? Thing.Definition.Id.ToString() : Item.Target.ToString();
@@ -31,7 +32,7 @@ public sealed class PNInteractionScanner
     private readonly List<Entry> entries = new List<Entry>();
     private readonly List<Entry> found = new List<Entry>();
     private readonly List<(PNPlacedObject Thing, float Distance)> things = new List<(PNPlacedObject, float)>();
-    private static readonly Comparison<Entry> Nearest = (a, b) => a.Distance.CompareTo(b.Distance);
+    private static readonly Comparison<Entry> Nearest = (a, b) => { int c = a.Order.CompareTo(b.Order); return c != 0 ? c : a.Distance.CompareTo(b.Distance); };
     private EveWorldContext scanned;
     private Entry chosen;
     private bool manual;

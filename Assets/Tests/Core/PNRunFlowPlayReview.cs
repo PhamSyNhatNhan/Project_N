@@ -101,10 +101,10 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         => Game.Sync.ObjectsOf(room.World.InstanceId, room.World.Incarnation).Select(x => (x.Value as PNWorldObject)?.GetComponent<PNInteractable>()).Where(x => x != null).ToArray();
 
     // Put the player's body next to an object (the room's floor is flat, so a straight move is enough) and give the scene a moment to settle.
-    private IEnumerator WalkTo(PNInteractable item, float side = 0f)
+    private IEnumerator WalkTo(PNInteractable item, float side = 0f, float back = 1f)
     {
         var player = Player; var body = player.GetComponent<Rigidbody>();
-        var target = item.AnchorPosition + new Vector3(side, 0, -1f); target.y = player.transform.position.y;
+        var target = item.AnchorPosition + new Vector3(side, 0, -back); target.y = player.transform.position.y;
         player.transform.position = target; if (body != null) { body.position = target; body.linearVelocity = Vector3.zero; }
         yield return Seconds(.4f);
     }
@@ -138,7 +138,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         saveStore = new PNRunSaveStore(saveFolder); PNRunSaveService.Use(saveStore);
         // Nor the real profile: a run that ends pays stella into the profile, so the review keeps its own (removed at the end).
         profileFolder = Path.Combine(Application.temporaryCachePath, "RunFlowProfile_" + Guid.NewGuid().ToString("N"));
-        PNPlayerProfileService.Load(new PNProfileStore(profileFolder)); PNStellaService.ResetStatics(); PNPlayerProfileService.SetLastCharacter("project_n:eve");   // G13: the Hall player is made when the Hall world is ready (after this), so the fresh profile must name the character the checks expect
+        PNPlayerProfileService.Load(new PNProfileStore(profileFolder)); PNStellaService.ResetStatics(); PNPlayerProfileService.SetLastCharacter(Scenario == "body3d" ? "project_n:gura" : "project_n:eve");   // G13: the Hall player is made when the Hall world is ready (after this), so the fresh profile must name the character the checks expect
         yield return Until("the Hall is up", () => EveRegistrySession.IsReady && PNGameFlow.Phase == PNFlowPhase.Hall && !PNGameFlow.Busy, 90);
         if (!failed && Scenario != "ui")
         {
@@ -149,6 +149,8 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
             { var view = PNCameraDirector.Current?.ViewCamera; var actor = PNLocalWorldContext.Current?.Actor; lines.Add("NOTE hall camera at " + (view == null ? "none" : view.transform.position + " rot " + view.transform.rotation.eulerAngles + " bg " + view.backgroundColor + " mask " + view.cullingMask) + "; actor at " + (actor == null ? "none" : actor.transform.position.ToString()) + "; viewed world " + (PNCameraDirector.Current?.ViewedWorld?.DefinitionId.ToString() ?? "none")); }   // the camera of the shell scene is the entry world's: the Hall is seen from the scene's own rig
             if (Scenario != null && (Scenario.StartsWith("trial", StringComparison.Ordinal) || Scenario == "starload")) PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:star_trial_run"));
             if (Scenario == "sidus") PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:test_star_sidus_run"));     // needs --pn-content-test
+            if (Scenario == "orlo") PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:test_body3d_run"));         // the same: monsters whose body is in 3D
+            if (Scenario == "stroll") PNGameFlow.NextRun = PNRunRequest.New(EveId.Parse("project_n:test_stroll_run"));       // the same: Orlo about the shop
             PNGameFlow.StartRoguelite(PNFlowMode.Offline); watchCover = true;
             yield return Until("the run is playing", () => EveRegistrySession.IsReady && Game != null && Game.Runs.Phase == PNRunPhase.Playing && Game.Runs.Room != null && !PNGameFlow.Busy, 90);
         }
@@ -159,7 +161,10 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         else if (!failed && Scenario == "shadow") yield return Shadows();
         else if (!failed && (Scenario == "trial" || Scenario == "trial_fight")) yield return Trial(Scenario == "trial_fight");
         else if (!failed && Scenario == "sidus") yield return SidusTrial();
+        else if (!failed && Scenario == "orlo") yield return SidusTrial("test_orlo_keeper");
+        else if (!failed && Scenario == "stroll") yield return Stroll();
         else if (!failed && Scenario == "starload") yield return StarLoad();
+        else if (!failed && Scenario == "body3d") yield return Bodies3D();
         else if (!failed && Scenario == "terrain") yield return Terrain();
         else if (!failed && Scenario == "bodies") yield return OtherBodies();
         else if (!failed && (Scenario == "gamepad" || Scenario == "touch")) yield return Devices(Scenario == "gamepad");
@@ -470,18 +475,29 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
     // A shop room opens its heal; it costs the team wallet (30 from the cleared room) and heals fully; with no shards left the entry is dimmed.
     private IEnumerator Shop(PNRoomDirector room)
     {
-        var shop = room.Thing("shop_heal"); var runs = Game.Runs;
+        var shop = room.Thing("goods"); var runs = Game.Runs;
         Check(shop.Available && runs.State.Shards == 30, "a shop room opens its heal and the team holds 30");
-        var hall = GameObject.FindObjectsByType<PNMapBackdropView>(FindObjectsSortMode.None); Check(hall.Length == 1 && hall[0].Shown && hall[0].transform.childCount == PNGridWorldController.Find(room.World).Meta.Backdrop.Pieces.Count + 1, "the shop's glass floor, wheels and moons are drawn: every piece of its backdrop and the sky");
+        var hall = GameObject.FindObjectsByType<PNMapBackdropView>(FindObjectsSortMode.None).Where(x => x.name == "Backdrop").ToArray(); Check(hall.Length == 1 && hall[0].Shown && hall[0].transform.childCount == PNGridWorldController.Find(room.World).Meta.Backdrop.Pieces.Count + 1, "the shop's glass floor, wheels and moons are drawn: every piece of its backdrop and the sky");
+        for (float until = Time.realtimeSinceStartup + 15; Time.realtimeSinceStartup < until && room.Npcs.Count < 3;) yield return null;
+        var keeper = room.Npcs.FirstOrDefault(x => x.GetComponent<PNStat>().CharacterId.ToString() == "project_n:kronii"); var friend = room.Npcs.FirstOrDefault(x => x.GetComponent<PNStat>().CharacterId.ToString() == "project_n:orlo"); var middle = new Vector3(16, 0, 16); var snake = room.Npcs.FirstOrDefault(x => x.GetComponent<PNStat>().CharacterId.ToString() == "project_n:boros"); Check(snake != null && snake.GetComponent<PNVisualBody>().Picture is PNModelActor white && !white.Broken && snake.gameObject.layer == PNLayers.Npc, "Boros is about the shop too"); Check(room.Npcs.Count == 3 && friend != null && friend.GetComponent<PNVisualBody>().Picture is PNModelActor && !friend.GetComponent<PNStat>().HasHealth && friend.gameObject.layer == PNLayers.Npc, "Orlo is about the shop, an npc with a body in 3D"); Check(keeper != null && keeper.GetComponent<PNEntityRole>().Entity == "project_n:npc" && !keeper.GetComponent<PNStat>().HasHealth && !PNEntityRoles.IsPlayer(keeper) && room.Enemies.Count == 0, "Kronii keeps the shop as an entity: an npc without health, neither a player nor an enemy");
+        var puppet = keeper.GetComponent<PNVisualBody>().Actor; var clock = puppet == null || puppet.Worn.Count != 1 ? Array.Empty<MeshRenderer>() : puppet.Worn[0].Root.GetComponentsInChildren<MeshRenderer>();
+        Check(clock.Length == 4 && clock.All(x => x.enabled && x.sharedMaterial.shader.isSupported), "her clock is behind her"); Check(new Vector2(keeper.transform.position.x - middle.x, keeper.transform.position.z - middle.z).magnitude < .02f, "she is in the very middle of the room (" + keeper.transform.position + ")");
+        var drawn = GameObject.FindObjectsByType<PNMapBackdropView>(FindObjectsSortMode.None).Where(x => x.name == "Pieces").ToArray(); for (float until = Time.realtimeSinceStartup + 5; Time.realtimeSinceStartup < until && !drawn.All(x => x.Shown);) yield return null; Check(drawn.Length == 2 && drawn.All(x => x.Shown), "the moon counter and the good on it are drawn");
         yield return Shot("shop_entry");
-        yield return WalkTo(shop);
+        yield return WalkTo(shop, 0, .6f);
         var stat = Player.GetComponent<PNStat>(); var scan = new PNInteractionScanner(); scan.Refresh(Game, Player);
-        Check(scan.Entries.Count == 1 && scan.Entries[0].Usable, "with the shards, the entry is usable");
+        Check(scan.Entries.Count == 2 && scan.Entries[0].Usable && scan.Entries[0].Item == shop && scan.Entries[1].Item == room.Thing("counter"), "right beside the good it comes first, usable with the shards; opening the shop comes last");
+        yield return WalkTo(shop, 0, .15f); yield return Seconds(.4f);   // into the counter: its round body pushes them out again
+        float from = new Vector2(Player.transform.position.x - middle.x, Player.transform.position.z - middle.z + .1f).magnitude; Check(from > 1.3f, "the counter keeps the player out of its circle (" + from.ToString("F2") + " m from its middle)"); yield return Shot("shop_beside");
         Game.Sync.Send(shop.Target, PNInteractable.Command);
         Check(runs.State.Shards == 0 && Math.Abs(stat.GetCurrent(PNContentIds.Health) - stat.GetMax(PNContentIds.Health)) < 2, "paying 30 heals to full and empties the wallet");
+        yield return Until("Orlo is glad of the sale", () => friend.GetComponent<PNStrollBehavior>().Doing == "project_n:orlo_joy", 8); yield return Until("and so is Boros", () => snake.GetComponent<PNStrollBehavior>().Doing == "project_n:boros_joy", 8); StartCoroutine(ShotAt("shop_joy", friend.transform.position));
         yield return new WaitForSeconds(.2f); scan.Refresh(Game, Player);
-        Check(scan.Entries.Count == 1 && !scan.Entries[0].Usable, "with no shards left the entry is dimmed");
+        Check(scan.Entries.Count == 2 && !scan.Entries[0].Usable, "with no shards left the entry is dimmed");
         yield return Shot("shop_dimmed");
+        // Beside and behind the counter: drawn whole, or hidden by it, never cut across.
+        foreach (var (place, name) in new[] { (new Vector3(17.45f, 0, 15.8f), "shop_side"), (new Vector3(15.3f, 0, 17.3f), "shop_behind") })
+        { var self = Player.GetComponent<Rigidbody>(); var spot = new Vector3(place.x, Player.transform.position.y, place.z); Player.transform.position = spot; self.position = spot; self.linearVelocity = Vector3.zero; yield return Seconds(1f); yield return Shot(name); }
     }
 
     // ---- end of run (phase E) ----
@@ -739,8 +755,8 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
             }
             else
             {
-                Check(room.Flow.Phase == PNRoomPhase.Cleared && room.Thing("shop_heal").Available, "the shop is cleared at once and its heal is open");
-                var shop = room.Thing("shop_heal"); yield return WalkTo(shop); long before = runs.State.Shards; Game.Sync.Send(shop.Target, PNInteractable.Command);
+                Check(room.Flow.Phase == PNRoomPhase.Cleared && room.Thing("goods").Available, "the shop is cleared at once and its heal is open");
+                var shop = room.Thing("goods"); yield return WalkTo(shop, 0, .6f); long before = runs.State.Shards; Game.Sync.Send(shop.Target, PNInteractable.Command);
                 Check(runs.State.Shards < before, "paying for the heal takes shards (" + before + " -> " + runs.State.Shards + ")");
                 yield return Shot("trial_shop");
             }
@@ -770,18 +786,19 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
 
     // ---- the blessed Star test run (Docs/StarSidusSkillsPlan.md): one room per Star, each with a Starherald. In every room they fight a very tough
     // player on their own AI until every Sidus skill was used.
-    private IEnumerator SidusTrial()
+    private IEnumerator SidusTrial(params string[] only)
     {
-        var runs = Game.Runs; var kinds = new[] { "starkeeper", "starforger", "starchanter", "starweaver", "starreaper" };
+        var runs = Game.Runs; var kinds = new[] { "starkeeper", "starforger", "starchanter", "starweaver", "starreaper" }; if (only.Length > 0) kinds = only;
         for (int floor = 0; floor < kinds.Length && !failed; floor++)
         {
             var room = runs.Room; var seen = new List<string>(); bool last = runs.IsLastRoom;
             { var stat = PlayerStat; stat.SetSource(EveId.Parse("test:tough"), new[] { new EveStatModifier(PNContentIds.Health, 1e7, 0) }); stat.SetCurrent(PNContentIds.Health, stat.GetMax(PNContentIds.Health)); }
             if (room.Flow.Phase == PNRoomPhase.Waiting) { var start = StartItem(room); yield return WalkTo(start); Game.Sync.Send(start.Target, PNInteractable.Command); }
             yield return Until("floor " + (floor + 1) + " fights", () => room.Flow.Phase == PNRoomPhase.Combat && room.Enemies.Count == 3, 20); if (failed) yield break;
-            foreach (var enemy in room.Enemies) seen.Add(enemy.GetComponent<PNStat>().CharacterDefinitionId.Replace("project_n:", ""));
+            foreach (var enemy in room.Enemies) seen.Add(enemy.GetComponent<PNStat>().CharacterId.ToString().Replace("project_n:", ""));   // the one it was spawned as, not the one its prefab was made with
             Check(seen.Count(x => x == "starherald") == 1 && seen.Count(x => x == kinds[floor]) == 2, "floor " + (floor + 1) + " has a Starherald and two of " + kinds[floor] + " (" + string.Join(", ", seen) + ")");
-            if (floor == 0) yield return WatchBlessed(room, "starkeeper", new Dictionary<string, int> { ["starkeeper_star_sweep_sidus"] = 3, ["starkeeper_star_point_sidus"] = 2 }, new[]
+            if (kinds[floor] == "test_orlo_keeper") StartCoroutine(SolidArrives(room));
+            if (floor == 0) yield return WatchBlessed(room, kinds[0], new Dictionary<string, int> { ["starkeeper_star_sweep_sidus"] = 3, ["starkeeper_star_point_sidus"] = 2 }, new[]
             {
                 ("starkeeper_star_sweep_sidus", .46f, "keeper_arc"), ("starkeeper_star_sweep_sidus", 1.0f, "keeper_sweep"), ("starkeeper_star_sweep_sidus", 1.21f, "keeper_thrust"), ("starkeeper_star_point_sidus", 1.75f, "keeper_point")
             });
@@ -815,6 +832,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
                 ("starreaper_ring", 1.0f, "reaper_ring"), ("starreaper_ring", 1.6f, "reaper_ring_shots"), ("starreaper_moon_cut", .95f, "reaper_moon_1"), ("starreaper_moon_cut", 1.95f, "reaper_moon_3"), ("starreaper_eclipse", .9f, "reaper_disc"), ("starreaper_eclipse", 1.56f, "reaper_cut"),
                 ("starreaper_eclipse", 2.1f, "reaper_waning"), ("starreaper_rush", .6f, "reaper_gather"), ("starreaper_rush", 1.05f, "reaper_arrive"), ("starreaper_rush", 1.28f, "reaper_swing"), ("starreaper_reap", .95f, "reaper_sweep"), ("starreaper_grand_reap", .9f, "reaper_warn"), ("starreaper_grand_reap", 1.25f, "reaper_hook")
             }, 160f);
+            if (!failed && kinds[floor] == "test_orlo_keeper") yield return SolidSuffers(room);
             if (failed) yield break;
             float end = Time.realtimeSinceStartup + 40f; while (room.Flow.Phase != PNRoomPhase.Cleared && Time.realtimeSinceStartup < end) { Kill(room); yield return null; }
             Check(room.Flow.Phase == PNRoomPhase.Cleared, "floor " + (floor + 1) + " is cleared"); if (failed) yield break;
@@ -829,7 +847,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
     private IEnumerator WatchBlessed(PNRoomDirector room, string kind, Dictionary<string, int> need, (string Id, float After, string Name)[] pictures, float limit = 75f, System.Action<PNBehaviorSkill[], Dictionary<string, int>> each = null, string bothForms = null)
     {
         yield return Until("everyone has arrived", () => AllPresent(room), 15); if (failed) yield break;
-        var keepers = room.Enemies.Where(x => x.GetComponent<PNStat>().CharacterDefinitionId.ToString() == "project_n:" + kind).Select(x => x.GetComponent<PNBehaviorSkill>()).ToArray(); var casts = new Dictionary<string, int>(); var last = new Dictionary<PNSkill, long>(); var wrong = new List<string>(); var shots = new HashSet<string>(); var due = new List<(float At, string Id, PNSkill Who)>(); var was = new Dictionary<PNSkill, bool>();
+        var keepers = room.Enemies.Where(x => x.GetComponent<PNStat>().CharacterId.ToString() == "project_n:" + kind).Select(x => x.GetComponent<PNBehaviorSkill>()).ToArray(); var casts = new Dictionary<string, int>(); var last = new Dictionary<PNSkill, long>(); var wrong = new List<string>(); var shots = new HashSet<string>(); var due = new List<(float At, string Id, PNSkill Who)>(); var was = new Dictionary<PNSkill, bool>();
         var nav = PNWorldNavigation.Find(room.World); if (!Check(nav != null, "the room has navigation")) yield break;
         float began = Time.realtimeSinceStartup, moveAt = 0f; int side = 0; var home = Player.transform.position; var blessedFor = 0f; var gap = new Dictionary<PNSkill, float>(); float firstSidus = -1f, blessedAt = -1f;
         while (Time.realtimeSinceStartup - began < limit && !need.All(x => casts.TryGetValue(x.Key, out var had) && had >= x.Value))
@@ -1178,7 +1196,7 @@ public sealed partial class PNRunFlowPlayReview : MonoBehaviour
         yield return Until("the shop room", () => runs.Phase == PNRunPhase.Playing && runs.Room != null && runs.Room.World != old && !PNGameFlow.Busy, 60);
         if (failed) yield break;
         state.AddShards(500, "review");
-        var shopObject = runs.Room.Thing("shop_rogue"); yield return WalkTo(shopObject); yield return Seconds(.4f);
+        var shopObject = runs.Room.Thing("counter"); yield return WalkTo(shopObject, 0, 1.9f); yield return Seconds(.4f);
         // The shop is opened by the host's command (what the shop row sends): the row itself needs the window focus and is covered by the interaction-list scenarios.
         RogueCommand(new { op = "open" });
         yield return Until("the shop opens", () => rogue.ShopOpen, 5);

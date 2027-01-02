@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 // EN: The maps of the first roguelite map's rooms (Docs/FirstMapRoomPlan.md 3.1): a bare round floor in open space, 16 m across for every fight, rest and boss room and 10 m, of glass, for the shop. The floor is four quarter-disc ground
 //     shapes on a layer of `open_sky` (nothing to stand on, no picture), so both the picture and the barrier round it are a true circle; what shows outside and through the rifts of the floor is the map's backdrop.
 //     The world is 32 x 32 m with the room's middle at (16, 16) m: the floor picture is laid by world position and repeats every 16 m, so the clock face falls in the middle of the room. Another size keeps that middle.
-//     The map places nothing: `start`, `gates`, `fountain`, `shop_rogue`, `shop_heal` are the points a room names, `north`, `west`, `east`, `center` the places enemies come in.
+//     The map places nothing: `start`, `gates`, `fountain`, `shop_rogue`, `shop_heal` (the shop: `keeper`, `counter`, `goods`, `friend`, `friend_b`) are the points a room names, `north`, `west`, `east`, `center` the places enemies come in.
 // VI: Map phòng của map roguelite đầu tiên: sàn tròn trống giữa trời sao, 16 m cho phòng đánh, nghỉ, boss và 10 m cho phòng chợ. Tâm phòng phải ở (16, 16) m vì ảnh sàn neo theo thế giới, lặp mỗi 16 m. Map không đặt vật, chỉ có điểm tên.
 public static class PNRoundRoomMaps
 {
@@ -24,7 +24,7 @@ public static class PNRoundRoomMaps
         bool shop = mapId == ShopMapId; var meta = new PNGridMapMeta();
         meta.Spawns.Add(new PNMapSpawn { Name = "player", Kind = PNGridMapMeta.PlayerKind, X = Middle, Z = Middle - 4, Corner = true });   // 2 m below the middle, so that the gates above it are in the picture on entering
         void Point(string name, int x, int z, double radius = .5) => meta.Groups.Add(new PNMapGroup { Name = name, X = Middle + x, Z = Middle + z, Corner = true, Radius = radius });   // on cell corners, as the room's middle is
-        if (shop) { Point("gates", 8, 0); Point("shop_rogue", -4, 0); Point("shop_heal", 4, 0); }
+        if (shop) { Point("keeper", 0, 0); Point("counter", 0, 0); Point("goods", 0, -2); Point("gates", 0, 7); Point("friend", -6, 2); Point("friend_b", 6, 2); }   // the keeper in the middle, her counter round her, what is for sale on its front, the way out behind her, and where the two small ones who stroll about begin
         else
         {
             Point("start", 0, 0); Point("gates", 0, 4); Point("fountain", 0, 0); Point("shop_rogue", -4, 0); Point("shop_heal", 4, 0);

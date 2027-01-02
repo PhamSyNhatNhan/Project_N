@@ -34,9 +34,10 @@ public static class PNRoomInteractions
         return icon;
     }
 
-    private static JObject Data(string permission, string uses, string label, JObject handlerParams = null)
+    private static JObject Data(string permission, string uses, string label, JObject handlerParams = null, double range = 1.6, int order = 0)
     {
-        var data = new JObject { ["range"] = 1.6, ["permission"] = permission, ["uses"] = uses, ["label"] = label };
+        var data = new JObject { ["range"] = range, ["permission"] = permission, ["uses"] = uses, ["label"] = label };
+        if (order != 0) data["order"] = order;
         if (handlerParams != null) data["params"] = handlerParams;
         return data;
     }
@@ -47,8 +48,8 @@ public static class PNRoomInteractions
         instances.Register(new PNInteractableDefinition(RoomStart, typeof(PNRoomPieceHandler), () => new PNRoomPieceHandler(), Data("host", "once", "project_n:interact.room_start")));
         instances.Register(new PNInteractableDefinition(RoomExit, typeof(PNRoomPieceHandler), () => new PNRoomPieceHandler(), Data("host", "repeat", "project_n:interact.room_exit")));
         instances.Register(new PNInteractableDefinition(RestHeal, typeof(PNRestHealHandler), () => new PNRestHealHandler(), Data("everyone", "once", "project_n:interact.rest_heal", new JObject { ["ratio"] = 0.5 }), PNHealParams.Validate));
-        instances.Register(new PNInteractableDefinition(ShopHeal, typeof(PNShopHealHandler), () => new PNShopHealHandler(), Data("host", "repeat", "project_n:interact.shop_heal", new JObject { ["cost"] = 30, ["ratio"] = 1.0 }), PNHealParams.ValidateShop));
-        instances.Register(new PNInteractableDefinition(ShopRogue, typeof(PNRogueShopHandler), () => new PNRogueShopHandler(), Data("host", "repeat", "project_n:interact.shop_rogue")));
+        instances.Register(new PNInteractableDefinition(ShopHeal, typeof(PNShopHealHandler), () => new PNShopHealHandler(), Data("host", "repeat", "project_n:interact.shop_heal", new JObject { ["cost"] = 30, ["ratio"] = 1.0 }, .9), PNHealParams.ValidateShop));
+        instances.Register(new PNInteractableDefinition(ShopRogue, typeof(PNRogueShopHandler), () => new PNRogueShopHandler(), Data("host", "repeat", "project_n:interact.shop_rogue", null, 2.2, 10)));
         foreach (var id in new[] { RoomStart, RoomExit, RestHeal, ShopHeal, ShopRogue })
             instances.RegisterBase<PNInteractableDefinition>(new EveId("base", id.Path), id, "project_n", compatible: (original, replacement) => true);
     }
@@ -127,6 +128,7 @@ public sealed class PNShopHealHandler : IPNInteractionHandler
         if (run == null || run.State == null || !run.State.IsRunning) return;
         var settings = context.Definition.Settings;
         if (!run.State.TrySpendShards(settings.Params.Value<int>("cost"), "shop_heal")) return;
+        PNWorldMoments.Tell(context.World, PNWorldMoments.Sale);
         PNHealParams.HealTeam(context, settings.Params.Value<double>("ratio"));
         run.Raise();
     }

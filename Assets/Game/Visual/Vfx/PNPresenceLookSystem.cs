@@ -76,7 +76,7 @@ public sealed class PNPresenceLookSystem : MonoBehaviour
     private static void Size(PNEntityPresence p, out float height, out float length)
     {
         var body = p.GetComponent<PNVisualBody>();
-        if (body != null && body.Active) { height = LyingHeight; length = LyingLength; return; }
+        if (body != null && body.Actor != null) { height = LyingHeight; length = LyingLength; return; }
         var capsule = p.GetComponent<CapsuleCollider>();
         height = capsule != null ? Mathf.Clamp(capsule.height, .2f, 3f) : 1f; length = capsule != null ? Mathf.Clamp(capsule.radius * 2f, .2f, 2f) : .5f;
     }

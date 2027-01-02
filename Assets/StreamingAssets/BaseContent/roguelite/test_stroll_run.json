@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "rogueliteRuns": [
+        {
+          "id": "project_n:test_stroll_run",
+          "name": "project_n:run.test_stroll.name",
+          "description": "project_n:run.test_stroll.description",
+          "art": "UI/Gates/map_trial",
+          "accent": [
+            232,
+            206,
+            140
+          ],
+          "floors": [
+            "project_n:floor_test_stroll"
+          ],
+          "startShards": 60,
+          "reviveHealth": 1,
+          "victory": "last_room_cleared"
+        }
+      ],
+      "rogueliteFloors": [
+        {
+          "id": "project_n:floor_test_stroll",
+          "choices": 1,
+          "rooms": [
+            {
+              "room": "project_n:room_test_stroll",
+              "weight": 1
+            }
+          ]
+        }
+      ],
+      "rogueliteRooms": [
+        {
+          "id": "project_n:room_test_stroll",
+          "kind": "shop",
+          "world": "project_n:map_round_shop",
+          "start": {
+            "mode": "none"
+          },
+          "clear": "none",
+          "things": [
+            {
+              "placeable": "project_n:placeable_shop_heal",
+              "at": "goods"
+            },
+            {
+              "placeable": "project_n:placeable_shop_rogue",
+              "at": "counter"
+            }
+          ],
+          "npcs": [
+            {
+              "character": "project_n:kronii",
+              "at": "keeper",
+              "height": 0.28
+            },
+            {
+              "character": "project_n:orlo",
+              "at": "friend"
+            },
+            {
+              "character": "project_n:boros",
+              "at": "friend_b"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

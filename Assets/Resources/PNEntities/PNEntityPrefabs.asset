@@ -47,3 +47,7 @@ MonoBehaviour:
     Prefab: {fileID: 4508174443292714787, guid: c18718c8761a4c30a4a82fce007bcf21, type: 3}
   - Key: project_n:test_crow
     Prefab: {fileID: 8059214730017314496, guid: 404574b9f5cb4b15acce5a03be4c9038, type: 3}
+  - Key: project_n:npc
+    Prefab: {fileID: 6681912045746051106, guid: 9790f1fd4d9b2e441b5f95431277a826, type: 3}
+  - Key: project_n:npc_walker
+    Prefab: {fileID: 1688605622188108833, guid: 9614f41edf09b93439fc19c2268f14fd, type: 3}

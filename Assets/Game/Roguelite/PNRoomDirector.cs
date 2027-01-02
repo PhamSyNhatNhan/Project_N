@@ -13,7 +13,7 @@ using UnityEngine;
 // VI: Chơi một phòng: máy PNRoomFlow quyết định, lớp này thực hiện lệnh trong world của phòng (sinh wave quái ở nhóm điểm trên navigation, áp Buff của tầng, đếm quái chết, theo dõi người chơi, trả thưởng).
 public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
 {
-    public const string EnemySceneKey = "roguelite:enemy";
+    public const string EnemySceneKey = "roguelite:enemy", NpcSceneKey = "roguelite:npc";
     // A spawn waiting for its turn: `At` is the room time (seconds of Tick) from which it may be built (the wave's stagger spreads the entrances).
     private struct PendingSpawn { public PNRoomSpawn Spawn; public Vector3 Position; public string Slot; public double At; }
     // Tries for a place that keeps the distances before the best one found is taken.
@@ -28,6 +28,8 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
     private readonly List<(string At, int Id)> things = new List<(string, int)>();
     private readonly Queue<PendingSpawn> pending = new Queue<PendingSpawn>();
     private readonly List<EveEntityLoader> enemies = new List<EveEntityLoader>();
+    private readonly Queue<PNRoomNpc> waitingNpcs = new Queue<PNRoomNpc>();
+    private readonly List<EveEntityLoader> npcs = new List<EveEntityLoader>();
     private int deaths, inFlight;
     private double clock;
     private float nextPlayerCheck;
@@ -46,6 +48,8 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
     // The room's own thing that was placed for the point `at`.
     public PNInteractable Thing(string at) => things.Where(x => x.At == at).Select(x => grid?.InteractableOf(x.Id)).FirstOrDefault(x => x != null);
     public IReadOnlyList<EveEntityLoader> Enemies => enemies;
+    // Who stands in the room (Definition.Npcs), in the order they were built.
+    public IReadOnlyList<EveEntityLoader> Npcs => npcs;
     public int EnemiesSpawned { get; private set; }
 
     public PNRoomDirector(PNRunDirector runs, PNGameSession game, EveWorldContext world, PNRoomDefinition definition, string slot)
@@ -75,6 +79,7 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
     public void Enter()
     {
         foreach (var thing in Definition.Things) things.Add((thing.At, Put(thing.Placeable, thing.At, 0, 0, "")));
+        foreach (var npc in Definition.Npcs) waitingNpcs.Enqueue(npc);
         Apply(Flow.Entered());
     }
 
@@ -151,7 +156,7 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
     {
         if (disposed || !runs.IsActive) return;
         clock += Math.Max(0f, deltaTime);
-        DrainSpawns();
+        DrainNpcs(); DrainSpawns();
         if (deaths > 0 && Flow.Phase == PNRoomPhase.Combat && Flow.Alive > 0)
         {
             int count = Math.Min(deaths, Flow.Alive); deaths -= count; runs.State.Stats.AddKills(count);
@@ -245,6 +250,23 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
         return new Vector3(centre.x + (float)(Math.Cos(angle) * distance), centre.y, centre.z + (float)(Math.Sin(angle) * distance));
     }
 
+    // The room's own people, through the same host as the enemies (a coop host enrols them); one that the host cannot take yet waits for the next tick.
+    private void DrainNpcs()
+    {
+        while (waitingNpcs.Count > 0)
+        {
+            var npc = waitingNpcs.Peek(); string role = npc.Entity.ToString();
+            var request = new PNEntityRequest
+            {
+                Entity = role, Template = role, Character = npc.Character.ToString(), World = World, WorldIncarnation = World.Incarnation, ContentSlot = groups[npc.At].Slot, SceneKey = NpcSceneKey, EntityKey = "",
+                Position = PointOf(npc.At) + Vector3.up * (float)npc.Height
+            };
+            var candidate = PNEntityHosts.For(game.Session).TrySpawn(request, null, loader => { if (!disposed) npcs.Add(loader); }, error => { Debug.LogException(error); runs.Fail("The npc " + npc.Character + " of room " + Definition.Id + " could not be built: " + error.Message); });
+            if (candidate == null) break;
+            waitingNpcs.Dequeue();
+        }
+    }
+
     private void DrainSpawns()
     {
         var host = PNEntityHosts.For(game.Session);
@@ -296,7 +318,7 @@ public sealed class PNRoomDirector : IDisposable, IPNRoomPieceWorld
 
     public void Dispose()
     {
-        StopPieces(); disposed = true; pending.Clear(); enemies.Clear();
+        StopPieces(); disposed = true; pending.Clear(); enemies.Clear(); waitingNpcs.Clear(); npcs.Clear();
         // The room is being left or the run ended: nothing in it can be used any more (the world may already be going away).
         foreach (var (_, id) in things) { try { var item = grid?.InteractableOf(id); if (item != null && item.IsBound) item.SetAvailable(false); } catch (Exception error) { Debug.LogException(error); } }
     }

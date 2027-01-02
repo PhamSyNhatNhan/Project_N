@@ -35,6 +35,13 @@ public sealed class PNGridWorldController : MonoBehaviour
     public PNGridMapMeta Meta { get; set; }
     // This world has the feature `project_n:item_tools`, on the host and on every client alike (PNGridWorldProvider): its things are outlined for a held tool.
     public bool ItemTools { get; set; }
+    // Where the round bodies of placed things are told to the path finding; null on a client, which has none.
+    public PNPathClosures Closures { get; set; }
+    private void Close(PNPlacedObject placed, bool close)
+    {
+        var round = placed.Definition.Settings.Round; if (round == null || Closures == null) return; var area = placed.Area(Data.CellSize);
+        PNWorldNavigation.Find(World)?.ApplyGridChanges(new[] { Closures.Disc(area.X + round.X, area.Z + round.Z, round.Radius, Data.CellSize, close) });
+    }
     public int TicksWithEdits { get; private set; }
     public int CellsPerFrameLimit { get; set; } = CellsPerFrame;
     // The time one frame may spend applying edits (0 turns the time budget off and applies exactly CellsPerFrameLimit).
@@ -58,7 +65,7 @@ public sealed class PNGridWorldController : MonoBehaviour
         var instances = world.Session.Registry.Instances();
         controller.Looks = PNPlaceableLookView.Create(host.transform, host.Data, controller.Placements, id => EveId.TryParse(id, out var decorId) ? instances.GetEffectiveKind<PNPlaceableDefinition>(decorId) : null);   // PL7: and the map's decor
         PNPlaceableLooks.Changed += controller.OnPictures;
-        host.HideWall = (x, z) => { var p = controller.Placements.AtTier(x, z, PNPlaceTier.Stand); return p != null && p.Definition.Settings.BlocksPath && PNPlaceableLookView.Draws(p); };
+        host.HideWall = (x, z) => { var p = controller.Placements.AtTier(x, z, PNPlaceTier.Stand); return p != null && p.Definition.Settings.BlocksPath && Pictured(p); };
         controller.Ambience = PNAmbienceView.Create(host.transform, world, controller);   // PL8: each machine draws the ambience zones by itself
         controllers[world] = controller; return controller;
     }
@@ -154,7 +161,7 @@ public sealed class PNGridWorldController : MonoBehaviour
         var worldObject = go.AddComponent<PNWorldObject>(); worldObject.Configure(placed.EffectiveKey);
         go.AddComponent<PNInteractable>().Configure(placed.Definition.Settings.Interactable);
         interactables[placed.Id] = go;
-        if (!placed.Definition.Settings.BlocksPath && !PNPlaceableLookView.Draws(placed)) AddInteractablePicture(placed, go);
+        if (!placed.Definition.Settings.BlocksPath && !Pictured(placed)) AddInteractablePicture(placed, go);
         PNSyncWorldBinder.Find(World)?.AddLate(World, SlotId, worldObject);
     }
 
@@ -164,7 +171,6 @@ public sealed class PNGridWorldController : MonoBehaviour
         => id == PNPlaceableIds.RoomStart ? (new Vector3(.35f, .4f, .35f), .15f)
          : id == PNPlaceableIds.RoomExit ? (new Vector3(.8f, .9f, .2f), .1f)
          : id == PNPlaceableIds.Fountain ? (new Vector3(.5f, .5f, .5f), 0f)
-         : id == PNPlaceableIds.ShopHeal || id == PNPlaceableIds.ShopRogue ? (new Vector3(.6f, .55f, .4f), 0f)
          : (new Vector3(Mathf.Min(areaX * .6f, .8f), .5f, Mathf.Min(areaZ * .6f, .8f)), 0f);
 
     private void AddInteractablePicture(PNPlacedObject placed, GameObject go)
@@ -204,9 +210,26 @@ public sealed class PNGridWorldController : MonoBehaviour
     public PNPlaceableLookView Looks { get; private set; }
     public PNAmbienceView Ambience { get; private set; }
 
+    // It is drawn: by its look, or by its pieces.
+    private static bool Pictured(PNPlacedObject placed) => placed.Definition.Settings.Pieces.Count > 0 || PNPlaceableLookView.Draws(placed);
+    // What a thing with pieces or a round body has in the world, on every machine.
+    private readonly Dictionary<int, GameObject> stood = new Dictionary<int, GameObject>();
+    private void Stand(PNPlacedObject placed)
+    {
+        var settings = placed.Definition.Settings; var area = placed.Area(Data.CellSize); var go = new GameObject("thing " + placed.Id); go.transform.SetParent(Host.transform, false); go.transform.localPosition = new Vector3(area.X, 0f, area.Z); stood[placed.Id] = go;
+        if (settings.Round != null)
+        {
+            // An upright cylinder from below the floor to above any jump: the round ends of the capsule lie outside that stretch
+            go.layer = PNGridWorldHost.WallLayer; float r = (float)settings.Round.Radius, high = PNGridWorldLimits.WallHeight + 1f; var body = go.AddComponent<CapsuleCollider>();
+            body.radius = r; body.height = high + 2f * r; body.center = new Vector3((float)settings.Round.X, high * .5f - .5f, (float)settings.Round.Z);
+        }
+        if (settings.Pieces.Count > 0) PNMapBackdropView.CreateThing(go.transform, settings.Pieces);
+    }
     private void OnAdded(PNPlacedObject placed)
     {
-        if (PNPlaceableLookView.Draws(placed))
+        if (placed.Definition.Settings.Pieces.Count > 0 || placed.Definition.Settings.Round != null) Stand(placed);
+        Close(placed, true);
+        if (Pictured(placed))
         {
             if (placed.Definition.Settings.BlocksPath) Host.MarkChunks(placed.Region);
             if (placed.Definition.Settings.Interactable != null) AddInteractable(placed);
@@ -232,7 +255,9 @@ public sealed class PNGridWorldController : MonoBehaviour
 
     private void OnRemoved(PNPlacedObject placed)
     {
-        if (placed.Definition.Settings.BlocksPath && PNPlaceableLookView.Draws(placed)) Host.MarkChunks(placed.Region);
+        Close(placed, false);
+        if (placed.Definition.Settings.BlocksPath && Pictured(placed)) Host.MarkChunks(placed.Region);
+        if (stood.TryGetValue(placed.Id, out var thing)) { stood.Remove(placed.Id); if (thing != null) DestroyImmediate(thing); }
         RemoveMarker(placed);
         RemoveInteractable(placed);
     }
@@ -263,7 +288,7 @@ public sealed class PNGridWorldController : MonoBehaviour
         if (World != null) controllers.Remove(World);
         PNPlaceableLooks.Changed -= OnPictures;
         if (Placements != null) { Placements.Added -= OnAdded; Placements.Removed -= OnRemoved; }
-        markers.Clear(); interactables.Clear();
+        markers.Clear(); interactables.Clear(); foreach (var thing in stood.Values) if (thing != null) DestroyImmediate(thing); stood.Clear();
         if (Looks != null) { Looks.Dispose(); if (Looks != null) DestroyImmediate(Looks.gameObject); Looks = null; }
         if (Ambience != null) { Ambience.Dispose(); if (Ambience != null) DestroyImmediate(Ambience.gameObject); Ambience = null; }
         if (markerRoot != null) DestroyImmediate(markerRoot);

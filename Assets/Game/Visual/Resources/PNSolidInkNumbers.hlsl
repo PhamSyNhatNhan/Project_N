@@ -1,0 +1,2 @@
+// The numbers of an ink in a UnityPerMaterial buffer (PNInkBake.ApplyLive sets them by these names); see PNSolidInk.hlsl.
+#define PN_SOLID_INK_NUMBERS float _PaperStrength, _PaperScale, _OutlineWidth, _SketchStrength, _DrawnAmount, _DryInk, _HatchStrength, _HatchCoverage, _PigmentStrength, _LineWobble, _LooseOutline, _DryFiber, _InkScale, _Pressure; float4 _OutlineColor, _HatchPattern, _HatchShape, _HatchColour, _HatchCross;

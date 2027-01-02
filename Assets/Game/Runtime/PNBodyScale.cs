@@ -24,7 +24,7 @@ public sealed class PNBodyScale : MonoBehaviour
     private PNCombatSourceSnapshot read; private float readValue = 1f, wait;
     private bool looked, started, moving, written; private float from = 1f, elapsed;
     private float baseHeight, baseRadius, setHeight, setRadius, setFor = 1f; private Vector3 baseCenter, setCenter;
-    private PNVisualActor sized; private readonly List<Picture> pictures = new List<Picture>(); private bool picturesLooked;
+    private IPNBodyPicture sized; private readonly List<Picture> pictures = new List<Picture>(); private bool picturesLooked;
 
     // The size drawn and collided with now, and the size it is going to.
     public float Shown { get; private set; } = 1f;
@@ -114,11 +114,11 @@ public sealed class PNBodyScale : MonoBehaviour
     private static bool Near(float a, float b) => Mathf.Abs(a - b) < 1e-5f;
     private float HalfHeight => capsule.direction == 1 ? Mathf.Max(baseHeight * .5f, baseRadius) : baseRadius;   // from the capsule's centre down to its lowest point
 
-    // The rig puppet turns about its feet, so its scale is enough. A body without one: its sprite (which its camera facing keeps on its foot anchor) or placeholder mesh.
+    // The drawn body (a puppet or a 3D body) turns about its feet, so its scale is enough. A body without one: its sprite (which its camera facing keeps on its foot anchor) or placeholder mesh.
     private void WritePictures(bool own)
     {
-        var actor = visualBody != null ? visualBody.Actor : null;
-        if (actor != null) { if (!ReferenceEquals(actor, sized) || !Near(actor.transform.localScale.x, Shown)) { sized = actor; actor.transform.localScale = Vector3.one * (own ? 1f : Shown); } return; }
+        var actor = visualBody != null ? visualBody.Picture : null;
+        if (PNBodyPictures.Alive(actor)) { if (!ReferenceEquals(actor, sized) || !Near(actor.transform.localScale.x, Shown)) { sized = actor; actor.transform.localScale = Vector3.one * (own ? 1f : Shown); } return; }
         if (!picturesLooked)
         {
             picturesLooked = true; pictures.Clear();

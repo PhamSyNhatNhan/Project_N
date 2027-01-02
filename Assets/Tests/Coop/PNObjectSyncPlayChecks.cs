@@ -13,7 +13,7 @@ namespace ProjectN.Coop.Tests
     // Client2 (and client1) must see the host's projectiles as copies through the object channel, and see the pet at the same size and near its owner (PNMove + summon_scale).
     public static class PNObjectSyncPlayChecks
     {
-        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSidus || DodgeSidusForger || DodgeSidusChanter || DodgeSidusWeaver || DodgeSidusReaper || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
+        public static bool Enabled => Environment.GetCommandLineArgs().Contains("--pn-object-sync") || O4 || Refuse || NoGuess || O6 || SharedScenario || Enemy || Melee || Quiet || O5 || O5b || Load || Hits || Dodge || DodgeBlast || DodgeMelee || DodgeSidus || DodgeOrlo || DodgeSidusForger || DodgeSidusChanter || DodgeSidusWeaver || DodgeSidusReaper || DodgeSlam || DodgePoint || DodgeDash || Grace || BindingChange || WorldChange || MeleeMany || Strike || StrikeAll || Crown || PresenceScenario || Slow || TraitScenario || MultiStrike || Push;
         private static bool Dodge => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodge");
         // V2 variant of the dodge fixture: the host drops a cylinder blast where it sees the player (plan 4.4c); the machine of the player decides whether it hurt him.
         // O7 (--pn-object-sync-strike): the host spawns a Starkeeper next to the players and its AI sweeps them; every other machine must replay the sweep from the enemy's `skill_cast` block.
@@ -31,6 +31,8 @@ namespace ProjectN.Coop.Tests
         private static bool DodgeBlast => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeblast");
         private static bool DodgeMelee => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgemelee");
         // --pn-object-sync-dodgesidus (Docs/StarSidusSkillsPlan.md, SS1): the melee dodge with a Starkeeper the host keeps blessed: its thrust and its second lunge are judged on the player's machine and drawn on all.
+        // --pn-object-sync-dodgeorlo (Docs/Entity3DPlan.md, E2; needs --pn-content-test): the same monster with a body in 3D: each machine writes which states it showed and where it looked.
+        private static bool DodgeOrlo => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgeorlo");
         private static bool DodgeSidus => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidus");
         // --pn-object-sync-dodgesidusforger (SS2): the same with a blessed Starforger: its two extra hammers are judged on the player's machine, its struck stars are projectiles every machine flies itself.
         private static bool DodgeSidusForger => Environment.GetCommandLineArgs().Contains("--pn-object-sync-dodgesidusforger");
@@ -122,6 +124,7 @@ namespace ProjectN.Coop.Tests
             if (Hits) { yield return HitsBody(folder, name, e1, log); yield break; }
             if (Dodge || DodgeBlast) { yield return DodgeBody(folder, name, e1, log); yield break; }
             if (DodgeMelee) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper"); yield break; }
+            if (DodgeOrlo) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:test_orlo_keeper", "tarkeeper", true, false, true); yield break; }
             if (DodgeSidus) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starkeeper", "tarkeeper", true, false, true); yield break; }
             if (DodgeSidusForger) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starforger", "tarforger", false, false, true); yield break; }
             if (DodgeSidusChanter) { yield return DodgeMeleeBody(folder, name, e1, log, "project_n:starchanter", "tarchanter", false, false, true); yield break; }
@@ -1297,12 +1300,18 @@ namespace ProjectN.Coop.Tests
                 // What a guest's own machine saw of each lunge: how far the copy of the monster stood from this player, frame by frame, from the moment the contact door was watched.
                 var lunges = new System.Text.StringBuilder(); int seenWatches = PNMeleeDoorClaims.ContactWatchesStarted; double lungeAt = -1; int lungeCount = 0;
                 var watch = new System.Text.StringBuilder(); double nextWatch = 0; string watchedState = "";
+                // A body in 3D: the states it showed here, and how often it looked along its own path while it walked.
+                var solidStates = new SortedSet<string>(StringComparer.Ordinal); int solidSteps = 0, solidAlong = 0; float solidFor = 0; var solidAt = Vector3.zero;
                 bool weakened = false; double longestSilence = 0; var claimPolicy = PNHurtClaimBooks.Find(EveRegistrySession.Context)?.Policy as PNHurtClaimPolicy; var guestStats = guests?.Select(x => x.GetComponent<PNStat>()).ToArray();
                 int placed = 0; float Planar(Vector3 a, Vector3 b) { a.y = b.y; return Vector3.Distance(a, b); }
                 double until = Time.realtimeSinceStartupAsDouble + seconds, nextKey = 0; int keyIndex = 0; double nextDash = until - seconds + 4, dashOff = 0, lastT = Time.realtimeSinceStartupAsDouble; Vector3 lastPos = e1.transform.position; int dashes = 0, dashesDone = 0; bool wasDashing = false; var lastKey = UnityEngine.InputSystem.Key.None; var dashSkill = e1.GetComponent<PNRogueliteSkill>();
                 while (Time.realtimeSinceStartupAsDouble < until)
                 {
                     double now = Time.realtimeSinceStartupAsDouble; var position = e1.transform.position; low = Vector3.Min(low, position); high = Vector3.Max(high, position);
+                    if (DodgeOrlo && monster != null && monster.GetComponent<PNVisualBody>().Picture is PNModelActor solid && !solid.Broken)
+                    {
+                        solidStates.Add(solid.Animator.State); solidFor = solid.Animator.State == "walk" || solid.Animator.State == "run" ? solidFor + Time.deltaTime : 0; var step = solid.transform.position - solidAt; step.y = 0; /* every 5 cm of a walk, once it has had time to turn: a step a frame counts only the long frames of a quick machine */ if (solidFor < .35f) solidAt = solid.transform.position; else if (step.magnitude > .05f) { solidAt = solid.transform.position; solidSteps++; if (Vector3.Dot(-solid.transform.GetChild(0).forward, step.normalized) > .5f) solidAlong++; }
+                    }
                     if (host && guestStats != null)
                     {   // how long a guest's machine was silent (past PNHurtClaimLimits.SilenceSeconds the host decides his hits itself), and the killing blow
                         foreach (var guest in guestStats) if (guest != null && claimPolicy?.SilentSeconds != null) longestSilence = Math.Max(longestSilence, claimPolicy.SilentSeconds(guest.GetComponent<EveEntityLoader>().LoadContext.Identity.OwnerId));
@@ -1404,6 +1413,11 @@ namespace ProjectN.Coop.Tests
                 if (blessed)
                 {
                     var viewed = monster.ViewedBySkill; log.Append(name + " blessed views[" + string.Join(",", viewed.Select(x => x.Key + "=" + x.Value)) + "] published=" + monster.ActionRunsPublished + " viewFailures=" + monster.ActionViewFailures + (host ? " casts[" + string.Join(", ", casts) + "]" : "") + "; ");
+                    if (DodgeOrlo)
+                    {
+                        log.Append(name + " blessed views of a body in 3D: states[" + string.Join(",", solidStates) + "] along its path " + solidAlong + " of " + solidSteps + " steps; ");
+                        if (!solidStates.Contains("idle") || !solidStates.Contains("walk") || solidSteps < 10 || solidAlong < solidSteps * .7f) throw new Exception("the 3D body stands, walks and looks along its way " + log);
+                    }
                     if (!host) foreach (var id in blessedSkills) if (!viewed.Any(x => x.Key.EndsWith(id) && x.Value > 0)) throw new Exception("this machine never drew " + id + " " + log);
                     if (forger) File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows));
                     if (chanter) { File.WriteAllText(Path.Combine(folder, name + ".blows"), string.Join(";", blows)); File.WriteAllText(Path.Combine(folder, name + ".forks"), string.Join(";", forks)); log.Append(name + " forks flown/rung here=" + thrown.Count + "/" + forks.Count + "; "); if (thrown.Count < 1) throw new Exception("this machine saw " + thrown.Count + " thrown forks " + log); }

@@ -56,6 +56,8 @@ public sealed class PNGridNavigationSource : IPNNavigationSource
     public float OriginZ { get; }
     public bool IsFlat => data.IsFlat();
     public PNGridWorldData Data => data;
+    // Cells closed to every way by something that is no wall (the round bodies of placed things).
+    public PNPathClosures Closures { get; } = new PNPathClosures();
     // The default walker stands on land only (tag 0).
     public uint GroundMask => 1u;
 
@@ -77,6 +79,6 @@ public sealed class PNGridNavigationSource : IPNNavigationSource
     private int TagOf(int x, int z) { int g = data.GroundAt(x, z); return g < groundTag.Length ? groundTag[g] : voidTag; }
     public int Tag(int x, int z) => data.InBounds(x, z) ? TagOf(x, z) : 0;
     public uint MaskOf(PNLocomotionDefinition locomotion) => locomotion == null ? GroundMask : PNTerrainLayers.TagMask(locomotion, terrainTags);
-    public bool BlocksFor(int x, int z, uint mask) => !data.InBounds(x, z) || data.IsSolid(x, z) || (mask >> TagOf(x, z) & 1u) == 0;
+    public bool BlocksFor(int x, int z, uint mask) => !data.InBounds(x, z) || data.IsSolid(x, z) || Closures.Closed(x, z) || (mask >> TagOf(x, z) & 1u) == 0;
     public bool Blocks(int x, int z) => BlocksFor(x, z, GroundMask);
 }

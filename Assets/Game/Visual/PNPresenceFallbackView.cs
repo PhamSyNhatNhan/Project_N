@@ -83,7 +83,7 @@ public sealed class PNPresenceFallbackView : MonoBehaviour
         hidden = hide;
         if (hide)
         {
-            var drawn = puppet ? body.Actor.transform : null;
+            var drawn = puppet ? body.Picture.transform : null;
             foreach (var renderer in GetComponentsInChildren<Renderer>())
             {
                 if (renderer.GetComponent<PNGroundShadow>() != null || drawn != null && renderer.transform.IsChildOf(drawn)) continue;

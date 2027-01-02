@@ -57,10 +57,10 @@ public sealed class PNInkDefinition : EveIIdentified
 
 public static class PNInkIds
 {
-    public static readonly EveId Puppet = EveId.Parse("project_n:ink.puppet"), Placeable = EveId.Parse("project_n:ink.placeable"),
+    public static readonly EveId Puppet = EveId.Parse("project_n:ink.puppet"), Placeable = EveId.Parse("project_n:ink.placeable"), PlaceableLarge = EveId.Parse("project_n:ink.placeable_large"),
         GroundLight = EveId.Parse("project_n:ink.ground_light"), GroundMedium = EveId.Parse("project_n:ink.ground_medium"), GroundStrong = EveId.Parse("project_n:ink.ground_strong");
     // The inks of the base pack a mod may replace (`base:ink.*`). They are JSON, so the concept is published before the definition is read (PublishBases).
-    public static readonly EveId[] Base = { Puppet, Placeable, GroundLight, GroundMedium, GroundStrong };
+    public static readonly EveId[] Base = { Puppet, Placeable, PlaceableLarge, GroundLight, GroundMedium, GroundStrong };
 }
 
 public static class PNInks

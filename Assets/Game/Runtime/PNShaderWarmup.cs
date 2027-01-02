@@ -40,7 +40,7 @@ public static class PNShaderWarmupContent
     private static readonly (string slug, string shader, string[] keywords)[] Keyworded =
     {
         ("placeablelook", "PN/PlaceableLook", new string[0]), ("placeablelook_flat", "PN/PlaceableLook", new[] { "_PN_LOOK_FLAT" }),   // PL4 pictures of placed things
-        ("visualactor", "PN/VisualActor", new string[0]), ("visualactor_baked", "PN/VisualActor", new[] { "PN_BAKED" }), ("visualinkbake", "Hidden/PN/VisualInkBake", new string[0]), ("visualstrings", "PN/VisualStrings", new string[0]), ("visualshadebake", "Hidden/PN/VisualShadeBake", new string[0]),
+        ("visualactor", "PN/VisualActor", new string[0]), ("visualactor_baked", "PN/VisualActor", new[] { "PN_BAKED" }), ("visualinkbake", "Hidden/PN/VisualInkBake", new string[0]), ("visualstrings", "PN/VisualStrings", new string[0]), ("visualworn", "PN/VisualWorn", new string[0]), ("visualmodel", "PN/VisualModel", new string[0]), ("visualmodelshade", "Hidden/PN/VisualModelShade", new string[0]), ("visualshadebake", "Hidden/PN/VisualShadeBake", new string[0]),
     };
 }
 
@@ -138,6 +138,8 @@ public static class PNShaderWarmup
                 foreach (var entry in registry.Get<PNPrewarmDefinition>().Snapshot().Values.OrderBy(x => x.Order).ThenBy(x => x.Id.ToString(), StringComparer.Ordinal)) { prewarm.Enqueue(entry); prewarmTotal++; }
         }
         catch (Exception error) { Debug.LogException(error); }
+        // The 3D bodies (visualModels). Not registered like the entries above: a registered step is part of the content's identity, which reads through everything it holds, so it must never hold the hub.
+        if (registry.Snapshot().ContainsKey(typeof(PNVisualModelDefinition))) { prewarm.Enqueue(new PNPrewarmDefinition(EveId.Parse("project_n:prewarm_body_models"), budget => PNBodyModels.Prepare(registry, budget))); prewarmTotal++; }
         try { PNVisualRuntime.BeginPreload(registry); } catch (Exception error) { Debug.LogException(error); }      // the puppet pages (and their ink bake) are built under the cover, a few ms per frame (Pump)
         LoadStates();
     }

@@ -18,7 +18,7 @@ public enum PNVisualDynamicsChannel { Rot, Bend }
 
 public static class PNVisualLimits
 {
-    public const int MaxGridCells = 16, MaxGridVertices = 289, MinLattice = 2, MaxLattice = 6, MaxSkinBones = 8, MaxSkinVerticesPerActor = 4096, MaxDeform = 64, MaxIk = 8, MaxDynamics = 32, MaxBones = 64, MaxSlots = 64, MaxSockets = 32, MaxKeys = 256, MaxTracks = 64, MaxEvents = 32, MaxFrames = 256, MaxVariants = 16, MaxFree = 32, MaxMask = 64, MaxSegments = 16, TrackKinds = 7;
+    public const int MaxGridCells = 16, MaxGridVertices = 289, MinLattice = 2, MaxLattice = 6, MaxSkinBones = 8, MaxSkinVerticesPerActor = 4096, MaxDeform = 64, MaxIk = 8, MaxDynamics = 64, MaxBones = 96, MaxSlots = 64, MaxSockets = 32, MaxKeys = 256, MaxTracks = 64, MaxEvents = 32, MaxFrames = 256, MaxVariants = 16, MaxFree = 32, MaxMask = 64, MaxSegments = 16, TrackKinds = 7;
     public const float MinPixelsPerMeter = 10f, MaxPixelsPerMeter = 10000f, MaxCoordinate = 100000f, MaxAngle = 1080f, MaxScale = 8f, MaxDuration = 600f, MaxBlend = .5f, MaxFrequency = 20f, MaxBendAngle = 360f, MaxSpringStiffness = 2000f, MaxSpringDamping = 50f, MaxSpringGravity = 5000f, MaxSpringInertia = 4f, MaxSpringLimit = 180f, MaxSpringTip = 2000f;
     public const int MaxLayer = 1000;
     public static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -524,11 +524,14 @@ public sealed class PNVisualAppearanceDefinition : EveIIdentified
     public IReadOnlyList<PNVisualStringEntry> Strings { get; }
     // The ink this puppet is drawn with (registry `inks`); no field = the ink of all puppets, null = none (an invalid id). Read with PNInks.Of.
     public EveId Ink { get; }
+    // The solid things this puppet wears (registry `visualWorn`, PNVisualWorn.cs).
+    public IReadOnlyList<EveId> Worn { get; }
     public PNVisualAppearanceDefinition(EveId id, EveId rig, EveId motionSet, EveId build, EveId expression, IDictionary<string, PNVisualColor> colors, IDictionary<string, EveId> slots,
-        IEnumerable<PNVisualFreePart> free, IEnumerable<string> hide, float blushAlpha, IDictionary<string, float[]> socketOverrides, IEnumerable<PNVisualStringEntry> strings = null, EveId? ink = null)
+        IEnumerable<PNVisualFreePart> free, IEnumerable<string> hide, float blushAlpha, IDictionary<string, float[]> socketOverrides, IEnumerable<PNVisualStringEntry> strings = null, EveId? ink = null, IEnumerable<EveId> worn = null)
     {
         if (!id.IsValid || !rig.IsValid || !motionSet.IsValid || !build.IsValid) throw new FormatException("appearance needs an id, rig, motionSet and build.");
         Id = id; Rig = rig; MotionSet = motionSet; Build = build; Expression = expression; Ink = ink ?? PNInkIds.Puppet;
+        Worn = (worn ?? Enumerable.Empty<EveId>()).ToArray(); if (Worn.Count > PNVisualWornDefinition.MaxPerPuppet || Worn.Distinct().Count() != Worn.Count || Worn.Any(x => !x.IsValid)) throw new FormatException("appearance " + id + " wears at most " + PNVisualWornDefinition.MaxPerPuppet + " different things.");
         var c = new Dictionary<string, PNVisualColor>(); if (colors != null) foreach (var p in colors) c.Add(PNVisualLimits.Name(p.Key, "color channel"), p.Value);
         Colors = c;
         var s = new Dictionary<string, EveId>(); if (slots != null) foreach (var p in slots) { if (!p.Value.IsValid) throw new FormatException("appearance slot needs a part id."); s.Add(PNVisualLimits.Name(p.Key, "appearance slot"), p.Value); }

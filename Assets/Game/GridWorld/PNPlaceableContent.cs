@@ -82,7 +82,7 @@ public static class PNPlaceableContent
             => instances.Register(new PNPlaceableDefinition(id, typeof(PNPlaceableVanishLogic), () => new PNPlaceableVanishLogic(),
                 new JObject { ["footprint"] = new JObject { ["width"] = width, ["depth"] = depth }, ["blocksPath"] = false, ["breakable"] = false, ["interactable"] = interactable }));
         Room(PNPlaceableIds.RoomStart, "project_n:room_start", 2, 2); Room(PNPlaceableIds.RoomExit, "project_n:room_exit", 2, 2);
-        Room(PNPlaceableIds.ShopHeal, "project_n:shop_heal", 2, 2); Room(PNPlaceableIds.ShopRogue, "project_n:shop_rogue", 2, 2);
+        PNShopThings.Register(instances);
         foreach (var id in new[] { PNPlaceableIds.Fountain, PNPlaceableIds.RoomStart, PNPlaceableIds.RoomExit, PNPlaceableIds.ShopHeal, PNPlaceableIds.ShopRogue })
             instances.RegisterBase<PNPlaceableDefinition>(new EveId("base", id.Path), id, "project_n", compatible: (original, replacement) => true);
     }

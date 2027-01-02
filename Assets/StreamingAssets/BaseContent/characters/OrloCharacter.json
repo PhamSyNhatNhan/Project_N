@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "stage": "release",
+  "characters": [
+    {
+      "id": "project_n:orlo",
+      "portraitPath": "",
+      "data": {
+        "body": {
+          "prefab": "project_n:npc_walker",
+          "visual": "project_n:orlo",
+          "aggro": "ignored",
+          "healthBar": "hidden"
+        },
+        "stroll": {
+          "radius": 5.5,
+          "walk": [
+            0.8,
+            3
+          ],
+          "rest": [
+            1.5,
+            5
+          ],
+          "pace": 1,
+          "activities": [
+            {
+              "skill": "project_n:orlo_joy",
+              "when": "moment",
+              "moment": "project_n:moment.sale"
+            },
+            {
+              "skill": "project_n:orlo_greet",
+              "when": "near",
+              "range": 1.4,
+              "pause": 14
+            },
+            {
+              "skill": "project_n:orlo_doze",
+              "when": "alone",
+              "range": 3.5,
+              "after": 25
+            },
+            {
+              "skill": "project_n:orlo_look",
+              "when": "rest",
+              "chance": 0.35
+            }
+          ]
+        }
+      },
+      "stats": [
+        {
+          "statId": "base:move_speed",
+          "base": 0.55
+        },
+        {
+          "statId": "base:jump_speed",
+          "base": 3
+        }
+      ],
+      "skill": [
+        {
+          "id": "project_n:orlo_greet",
+          "data": {
+            "categoryIds": [
+              "base:skill"
+            ],
+            "affectedByAttackSpeed": false,
+            "action": {
+              "id": "project_n:emote",
+              "start": {},
+              "perform": {
+                "motion": "greet",
+                "seconds": 1.5,
+                "turn": true
+              },
+              "exit": {},
+              "cancel": {}
+            }
+          }
+        },
+        {
+          "id": "project_n:orlo_joy",
+          "data": {
+            "categoryIds": [
+              "base:skill"
+            ],
+            "affectedByAttackSpeed": false,
+            "action": {
+              "id": "project_n:emote",
+              "start": {},
+              "perform": {
+                "motion": "joy",
+                "seconds": 1.35,
+                "turn": true
+              },
+              "exit": {},
+              "cancel": {}
+            }
+          }
+        },
+        {
+          "id": "project_n:orlo_look",
+          "data": {
+            "categoryIds": [
+              "base:skill"
+            ],
+            "affectedByAttackSpeed": false,
+            "action": {
+              "id": "project_n:emote",
+              "start": {},
+              "perform": {
+                "motion": "look",
+                "seconds": 3.2,
+                "turn": false
+              },
+              "exit": {},
+              "cancel": {}
+            }
+          }
+        },
+        {
+          "id": "project_n:orlo_doze",
+          "data": {
+            "categoryIds": [
+              "base:skill"
+            ],
+            "affectedByAttackSpeed": false,
+            "action": {
+              "id": "project_n:emote",
+              "start": {},
+              "perform": {
+                "motion": "doze",
+                "seconds": 40,
+                "turn": false
+              },
+              "exit": {},
+              "cancel": {}
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

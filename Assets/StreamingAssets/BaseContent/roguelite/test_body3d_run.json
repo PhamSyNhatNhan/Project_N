@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "rogueliteRuns": [
+        {
+          "id": "project_n:test_body3d_run",
+          "name": "project_n:run.test_body3d.name",
+          "description": "project_n:run.test_body3d.description",
+          "art": "UI/Gates/map_trial",
+          "accent": [
+            232,
+            206,
+            140
+          ],
+          "floors": [
+            "project_n:floor_test_body3d"
+          ],
+          "startShards": 0,
+          "reviveHealth": 1,
+          "victory": "last_room_cleared"
+        }
+      ],
+      "rogueliteFloors": [
+        {
+          "id": "project_n:floor_test_body3d",
+          "choices": 1,
+          "rooms": [
+            {
+              "room": "project_n:room_test_body3d",
+              "weight": 1
+            }
+          ]
+        }
+      ],
+      "rogueliteRooms": [
+        {
+          "id": "project_n:room_test_body3d",
+          "kind": "combat",
+          "world": "project_n:map_round_room",
+          "start": {
+            "mode": "interact",
+            "piece": "project_n:start.switch",
+            "at": "start",
+            "countdown": 3
+          },
+          "waves": [
+            {
+              "delay": 0,
+              "spawns": [
+                {
+                  "character": "project_n:starherald",
+                  "count": 1,
+                  "group": "center"
+                },
+                {
+                  "character": "project_n:test_orlo_keeper",
+                  "count": 2,
+                  "group": "north"
+                }
+              ]
+            }
+          ],
+          "clear": "all_waves",
+          "gate": {
+            "piece": "project_n:gate.simple",
+            "at": "gates"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -161,6 +161,8 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
         hub.GetOrCreate<PNVisualStringStyleDefinition>(); hub.NameRegistry<PNVisualStringStyleDefinition>("visual_string_styles");
         hub.GetOrCreate<PNVisualGlowDefinition>(); hub.NameRegistry<PNVisualGlowDefinition>("visual_glows");
         hub.GetOrCreate<PNVisualInkSwapDefinition>(); hub.NameRegistry<PNVisualInkSwapDefinition>("visual_ink_swaps");
+        hub.GetOrCreate<PNVisualWornDefinition>(); hub.NameRegistry<PNVisualWornDefinition>("visual_worn");
+        hub.GetOrCreate<PNVisualModelDefinition>(); hub.NameRegistry<PNVisualModelDefinition>("visual_models");
         hub.GetOrCreate<PNSyncStateDefinition>(); hub.GetOrCreate<PNSyncCommandDefinition>();
         hub.GetOrCreate<PNSharedValueDefinition>(); hub.NameRegistry<PNSharedValueDefinition>("shared_values");
         hub.GetOrCreate<PNRunDefinition>(); hub.NameRegistry<PNRunDefinition>("roguelite_runs");
@@ -286,6 +288,7 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             // The character screen's Skills tab (Docs/CharacterScreenPlan.md C2): every reference of the page resolves now, not when the screen opens.
             PNSkillPage.Parse(character.Data)?.Validate(hub, character);
             PNCombatSettings.Parse(character.Data);
+            PNStrollSettings.Validate(character, hub);
             var body = PNBodySettings.Read(character);
             if (!hub.Get<PNLocomotionDefinition>().TryGet(body.Locomotion, out _)) throw new System.FormatException("Character " + character.Id + ": body locomotion " + body.Locomotion + " is not registered.");
             // IT3: `body.loot` names a registered loot table.
@@ -304,7 +307,9 @@ public class PNContentModule : EveIContentModule, EveIContentFinalizeModule, Eve
             if (body.Visual.HasValue)
             {
                 var appearance = hub.Get<PNVisualAppearanceDefinition>();
-                if (!appearance.TryGet(body.Visual.Value, out _)) throw new System.FormatException("Character " + character.Id + ": body visual " + body.Visual.Value + " is not a registered appearance.");
+                bool solid = hub.Snapshot().ContainsKey(typeof(PNVisualModelDefinition)) && hub.Get<PNVisualModelDefinition>().TryGet(body.Visual.Value, out _);      // a 3D body (visualModels)
+                if (!solid && !appearance.TryGet(body.Visual.Value, out _)) throw new System.FormatException("Character " + character.Id + ": body visual " + body.Visual.Value + " is not a registered appearance or 3D body.");
+                if (solid && body.BuildOverride.HasValue) throw new System.FormatException("Character " + character.Id + ": a 3D body has no build (" + body.Build + "); its size is the `height` of " + body.Visual.Value + ".");
                 if (body.BuildOverride.HasValue && !hub.Get<PNVisualBuildDefinition>().TryGet(body.BuildOverride.Value, out _)) throw new System.FormatException("Character " + character.Id + ": build " + body.Build + " is not registered.");
             }
         }

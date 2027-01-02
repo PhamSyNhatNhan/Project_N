@@ -145,21 +145,21 @@ public static class PNLoricaShatter
         if(sprite!=null)rect=new Rect(rect.x/sprite.texture.width,rect.y/sprite.texture.height,rect.width/sprite.texture.width,rect.height/sprite.texture.height);
         PlayCore(scene,center,size,clock,sortingLayerId,sortingOrder,toward,sprite!=null?sprite.texture:null,rect,flipX,null,Quaternion.identity);
     }
-    public static void PlayRig(Scene scene,PNVisualActor actor,EveTimeScale clock,Camera camera)
+    public static void PlayRig(Scene scene,IPNBodyPicture actor,EveTimeScale clock,Camera camera)
     {
-        if(active>=MaxActive || actor==null || camera==null)return;
+        if(active>=MaxActive || !PNBodyPictures.Alive(actor) || camera==null)return;
         PNVisualReflectionCapture snapshot=null;
         try
         {
-            snapshot=PNVisualReflectionCapture.Capture(actor,camera);
+            snapshot=actor.Reflect(camera);
             if(snapshot==null)return;
-            PlayCore(scene,snapshot.Center,snapshot.Size,clock,actor.Renderer.sortingLayerID,actor.Renderer.sortingOrder+5,-camera.transform.forward*.03f,
-                snapshot.Texture,new Rect(0,0,1,1),false,snapshot,camera.transform.rotation,actor.GetComponentInParent<EveEntityIdentity>()?.World);
+            PlayCore(scene,snapshot.Center,snapshot.Size,clock,actor.SortingLayer,actor.SortingOrder+5,-camera.transform.forward*.03f,
+                snapshot.Texture,new Rect(0,0,1,1),false,snapshot,camera.transform.rotation,actor.gameObject.GetComponentInParent<EveEntityIdentity>()?.World);
             snapshot=null; // ownership transferred, including a cap rejection
         }
         catch(System.Exception error)
         {
-            Debug.LogWarning("Lorica rig reflection failed, using glass: "+error.Message,actor);
+            Debug.LogWarning("Lorica rig reflection failed, using glass: "+error.Message,actor.gameObject);
             snapshot?.Dispose();snapshot=null;
             PlayCore(scene,actor.transform.position+Vector3.up*actor.CapsuleHeight*.5f,new Vector3(actor.CapsuleHeight,actor.CapsuleHeight,0),clock,0,5,-camera.transform.forward*.03f,null,default,false,null,camera.transform.rotation);
         }

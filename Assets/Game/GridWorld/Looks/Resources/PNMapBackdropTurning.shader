@@ -31,7 +31,7 @@ Shader "PN/MapBackdropTurning"
                 float n = 2 + floor(ring * .4), phase = H(float2(ring, seed)), q = frac(a + phase + speed * _Clock) * n, k = floor(q), u = frac(q);
                 float h = H(float2(ring * 7.1 + seed, k + 3)), on = step(1 - share, h), len = lerp(.25, .85, H(float2(k, ring + seed * 3)));
                 float line_ = (ring + lerp(.2, .8, H(float2(ring + 9, k + seed)))) * gap, thick = lerp(.014, .034, h * h);
-                float body = saturate(1 - (abs(r - line_) - thick) / soft); float tail = u < len ? pow(saturate(u / len), 1.6) : 0;
+                float body = saturate(1 - (abs(r - line_) - thick) / soft); float tail = u < len ? pow(saturate(1 - u / len), 1.6) * smoothstep(0, .03, u) : 0;      // the sky goes toward smaller angles, so the bright end is the low one: it leads, the rest fades behind
                 return body * tail * on * lerp(.35, 1, H(float2(k + 5, ring)));
             }
             half4 frag(V i) : SV_Target

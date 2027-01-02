@@ -30,6 +30,19 @@ public static class PNPlaceableLimits
 //     PL7: decor (false; true = only to look at: small, floor, none of interactable/station/requires/provides/dislodge/blocks*/spawn*; see Decor). A decor may name health and loot (breakable then
 //     defaults to true): they apply to a player's placed copy only, so a player can break what they put down; map decor has no id and is never hit.
 //     blocksSight, spawnBlock, spawnRateScale and safetyRadius are data for the spawner and the sight rules of later steps; this step only stores and validates them.
+public sealed class PNPlaceableRound
+{
+    public const double MaxRadius = 8;
+    public double Radius { get; } public double X { get; } public double Z { get; }
+    public PNPlaceableRound(JToken token)
+    {
+        var obj = token as JObject ?? throw new FormatException("placeable round is an object."); foreach (var p in obj.Properties()) if (p.Name != "radius" && p.Name != "at") throw new FormatException("Unknown placeable round field: " + p.Name);
+        Radius = Metres(obj["radius"]); if (Radius < .05 || Radius > MaxRadius) throw new FormatException("placeable round.radius is 0.05 to " + MaxRadius + " m.");
+        if (obj["at"] == null) return; if (!(obj["at"] is JArray at) || at.Count != 2) throw new FormatException("placeable round.at is [x, z]."); X = Metres(at[0]); Z = Metres(at[1]); if (Math.Abs(X) > MaxRadius || Math.Abs(Z) > MaxRadius) throw new FormatException("placeable round.at is within " + MaxRadius + " m of the middle.");
+    }
+    private static double Metres(JToken t) => t != null && (t.Type == JTokenType.Integer || t.Type == JTokenType.Float) && !double.IsNaN((double)t) && !double.IsInfinity((double)t) ? (double)t : throw new FormatException("placeable round is in metres.");
+}
+
 public sealed class PNPlaceableSettings
 {
     public int Width { get; }
@@ -64,6 +77,12 @@ public sealed class PNPlaceableSettings
     public PNDislodge Dislodge { get; }
     // PL4: its 2D picture (Docs/PlaceablePlan.md 3.6); null = the placeholder marker as before.
     [JsonIgnore] public PNPlaceableLook Look { get; }
+    // Instead of a look: several pictures hung round its middle, some of them moving (a floating counter, something for sale). The same pieces a map's backdrop is made of (PNMapBackdropPiece), `at` counted from the middle of the
+    // thing in metres; drawn by every machine from its own clock. Empty when it has none.
+    public const int MaxPieces = 48;
+    [JsonIgnore] public IReadOnlyList<PNMapBackdropPiece> Pieces { get; } = Array.Empty<PNMapBackdropPiece>();
+    // A round body nobody walks through, in metres: { "radius", "at": [x, z] from the middle }; null = none. For a thing that keeps its cells open (`blocksPath` false); path finding leads round it (PNPathClosures), nothing else of the cells changes.
+    [JsonIgnore] public PNPlaceableRound Round { get; }
     // PL7 (Docs/PlaceablePlan.md 3.9): only to look at. A decor is small (placed by a fine position), lies on the floor, takes no room (other things and decor overlap it), blocks nothing, has no
     // conditions; it has no interactable or station. From a map or a scatter step it goes into the chunk's decor list (PNGridWorldData, no id, no code, never broken); a player's goes
     // into the placed list like any thing, needs only reach and room in the world's count, and breaks by its health (and drops its loot) like any thing when the decor names them.
@@ -139,6 +158,12 @@ public sealed class PNPlaceableSettings
         Provides = ParseProvides(obj["provides"], Tier);
         Requires = ParseRequires(obj["requires"]);
         if (obj["look"] != null) Look = new PNPlaceableLook(obj["look"], pack);
+        if (obj["pieces"] != null)
+        {
+            if (!(obj["pieces"] is JArray list) || list.Count < 1 || list.Count > MaxPieces) throw new FormatException("placeable pieces is a list of 1 to " + MaxPieces + " pictures."); if (Look != null || Small != null || Decor) throw new FormatException("a placeable with pieces stands on cells and has no look.");
+            Pieces = list.Select(x => new PNMapBackdropPiece(x)).ToArray(); if (Pieces.Any(x => x.Layer == PNBackdropLayer.Under || x.Beyond != 1)) throw new FormatException("a placeable's piece has the layer floor or stand, and no beyond.");
+        }
+        if (obj["round"] != null) { Round = new PNPlaceableRound(obj["round"]); if (BlocksPath || Small != null || Decor) throw new FormatException("a placeable with a round body takes cells and keeps them open (blocksPath false)."); }
         if (obj["dislodge"] == null) Dislodge = PNDislodge.Drop;
         else if (obj["dislodge"].Type == JTokenType.String && (string)obj["dislodge"] == "drop") Dislodge = PNDislodge.Drop;
         else if (obj["dislodge"].Type == JTokenType.String && (string)obj["dislodge"] == "vanish") Dislodge = PNDislodge.Vanish;
@@ -196,7 +221,7 @@ public sealed class PNPlaceableSettings
         }
         return result.AsReadOnly();
     }
-    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params", "tier", "provides", "requires", "origin", "small", "dislodge", "look", "decor", "ambience", "becomes", "pickup" };
+    private static readonly string[] Fields = { "footprint", "blocksPath", "blocksSight", "breakable", "health", "spawnBlock", "spawnRateScale", "safetyRadius", "work", "interactable", "loot", "station", "params", "tier", "provides", "requires", "origin", "small", "dislodge", "look", "decor", "ambience", "becomes", "pickup", "pieces", "round" };
     private static int Int(JObject obj, string field, string name)
         => obj[field]?.Type == JTokenType.Integer ? checked(obj[field].Value<int>()) : throw new FormatException("placeable " + name + " must be an integer.");
     private static bool Bool(JObject obj, string field, bool fallback)

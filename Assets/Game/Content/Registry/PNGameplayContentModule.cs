@@ -197,6 +197,7 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         // Puts a locomotion on the skill body for a while (Docs/SandboxPlan.md G12): the registered way for a skill to fly or cross a hole. Not wired into any existing skill.
         hub.Actions().Register(new PNSkillActionDefinition(LocomotionAction, typeof(PNLocomotionAction), ValidateEffectAction, PNSkillContextRequirements.None).NoView());
 #endif
+        PNEmote.Register(hub);     // a motion for a while: what an NPC does to pass the time
         var sweep = new PNSkillActionDefinition(SweepAction, typeof(EveSweepAction), ValidateEffectAction, PNSkillContextRequirements.Direction).WithDriverProgress();
 #if UNITY_5_3_OR_NEWER
         sweep.WithView(EveSweepVisual.CreateView,PNContentIds.MeleeScale); // PV5: one view for Authority, Predicted and Observed
@@ -403,6 +404,12 @@ public class PNGameplayContentModule : EveIContentModule, EveIContentFinalizeMod
         {
             if(!hub.Get<PNWorldDefinition>().TryGet(room.World,out var played))throw new FormatException("Room "+room.Id+" uses unknown world "+room.World+".");
             foreach(var thing in room.Things)if(!hub.Instances().TryGetKind<PNPlaceableDefinition>(thing.Placeable,out _))throw new FormatException("Room "+room.Id+" things: unknown placeable "+thing.Placeable+".");
+            foreach(var npc in room.Npcs)
+            {
+                hub.Characters.Get(npc.Character);
+                if(!hub.Instances().TryGetKind<PNEntityDefinition>(npc.Entity,out var role))throw new FormatException("Room "+room.Id+" npcs: unknown entity role "+npc.Entity+".");
+                if(role.IsPlayer)throw new FormatException("Room "+room.Id+" npcs: "+npc.Entity+" is a player role.");
+            }
             var map=played.Create() is PNGridWorldProvider provider?PNGridMaps.Find(hub,provider.DefaultDescriptor.Map)?.Meta:null;
             if(map==null)continue;
             foreach(var point in room.PointsUsed().Concat(room.Waves.SelectMany(w=>w.Spawns).Select(s=>s.Group)))

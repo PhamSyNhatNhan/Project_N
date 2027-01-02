@@ -179,6 +179,15 @@ Content, `extensions.project_n.visualGlows`:
 - A puppet that never glowed keeps its vertex layout (uv4..uv7 are made on the first glow).
 - A body without a puppet draws nothing.
 
+## Worn solids
+
+`extensions.project_n.visualWorn`: a 3D thing made of flat rings, bars and darts that hangs at a socket of the puppet, behind it (a clock, a halo). An appearance names up to 4 in `worn`. All fields with their meaning: the head of `PNVisualWorn.cs`; example: Kronii's clock in `BaseContent/visual/kronii.json`.
+
+## Bodies in 3D (2027-01-02, RulesVersion 290-292, Mod API 17)
+
+`extensions.project_n.visualModels[]`: `id`, `description`, `model` (a `.glb` of the pack with bones, weights and clips; `PNGltf.ReadBody`), `height` (metres), `capsule`, `ink` (a registered puppet ink; a large body wants a larger one), `anchor` and `sockets` (bones), `lean` (how far it leans to the camera), `states` (`clip`, `loop`, `speed`, `stride`, `blend`). Limits: `PNBodyLimits` (12,000 vertices, 64 bones, 32 clips). `body.visual` of a character names an appearance or one of these ids; `body.build` is refused with a 3D body.
+`IPNBodyPicture` is what draws a body: `PNVisualActor` (puppet) or `PNModelActor` (3D). `PNVisualBody.Picture` is either; `PNVisualBody.Actor` is the puppet or null. State names are the puppets' (`idle`, `walk`, `hurt`, `stun`, `die` ...); a missing one falls back. Paper and contour come from the shared ink (`PNSolidInk.hlsl`), worked out on the body itself; its picture is sorted by one depth, that of its feet. A model that cannot be read is drawn as a plain block. Example: `visual/orlo.json`, model made by `ArtSource/Body3D/build_orlo.py`.
+
 ## Ink swaps: another ink for a while (2026-12-17, RulesVersion 274, InkPlan IK4)
 
 Content, `extensions.project_n.visualInkSwaps`: `{ "id": "my_pack:charmed_ink", "ink": "my_pack:ink.charmed", "priority": 10 }` (`priority` -100..100, default 0; at most 256 swaps).

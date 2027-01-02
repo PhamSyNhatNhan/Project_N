@@ -1,0 +1,64 @@
+{
+ "schemaVersion": 1,
+ "stage": "release",
+ "extensions": {
+  "project_n": {
+   "visualModels": [
+    {
+     "id": "project_n:boros",
+     "description": "Boros, Ouro Kronii's small white snake, who strolls about her shop. Model: ArtSource/Body3D/build_boros.py.",
+     "model": "visual/boros/boros.glb",
+     "height": 0.29,
+     "capsule": {
+      "height": 0.26,
+      "radius": 0.1
+     },
+     "ink": "project_n:ink.puppet",
+     "anchor": "Body",
+     "lean": 0.63,
+     "turn": 360,
+     "states": {
+      "idle": {
+       "clip": "Idle",
+       "blend": 0.15
+      },
+      "walk": {
+       "clip": "Walk",
+       "stride": 0.3,
+       "blend": 0.15
+      },
+      "greet": {
+       "clip": "Greet",
+       "loop": false,
+       "blend": 0.15
+      },
+      "doze": {
+       "clip": "Doze",
+       "blend": 0.4
+      },
+      "look": {
+       "clip": "Look",
+       "loop": false,
+       "blend": 0.15
+      },
+      "joy": {
+       "clip": "Joy",
+       "loop": false,
+       "blend": 0.15
+      }
+     },
+     "sockets": {
+      "head_top": {
+       "bone": "Head",
+       "at": [
+        0,
+        0.14,
+        0
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

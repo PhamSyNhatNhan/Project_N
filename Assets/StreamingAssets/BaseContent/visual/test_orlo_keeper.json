@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "stage": "test",
+  "extensions": {
+    "project_n": {
+      "visualModels": [
+        {
+          "id": "project_n:test_orlo_keeper",
+          "description": "Orlo's model as the body of a fighting monster (Docs/Entity3DPlan.md E2), checks only: a hit borrows the greeting, played fast.",
+          "model": "visual/orlo/orlo.glb",
+          "height": 0.6,
+          "capsule": {
+            "height": 0.55,
+            "radius": 0.2
+          },
+          "ink": "project_n:ink.puppet",
+          "anchor": "Body",
+          "lean": 0.63,
+          "states": {
+            "idle": {
+              "clip": "Idle"
+            },
+            "walk": {
+              "clip": "Walk",
+              "stride": 0.68
+            },
+            "hurt": {
+              "clip": "Greet",
+              "loop": false,
+              "speed": 4,
+              "blend": 0.05
+            },
+            "stun": {
+              "clip": "Doze",
+              "blend": 0.3
+            },
+            "dead": {
+              "clip": "Doze",
+              "loop": false,
+              "blend": 0.2
+            }
+          },
+          "sockets": {
+            "head_top": {
+              "bone": "Head",
+              "at": [
+                0,
+                0.17,
+                0
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

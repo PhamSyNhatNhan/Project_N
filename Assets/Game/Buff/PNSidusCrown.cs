@@ -116,7 +116,7 @@ internal sealed class PNSidusCrownView : IPNCameraFacing, IDisposable
 {
     private readonly PNStat target; private readonly PNSidusCrownPresenter presenter;
     private readonly PNHeraldArt.Lease art; private readonly PNHeraldQuads above, floor;
-    private PNVisualActor actor; private bool disposed, drawn; private PNSidusCrownPose last;
+    private IPNBodyPicture actor; private bool disposed, drawn; private PNSidusCrownPose last;
     private readonly float[] lit = new float[PNSidusCrownTimeline.Stars];
     public PNSidusCrownView(PNStat target, PNSidusCrownPresenter presenter)
     {
@@ -132,8 +132,8 @@ internal sealed class PNSidusCrownView : IPNCameraFacing, IDisposable
     // Head: the puppet's head_top socket, else its body top, else the sprite top, else the entity plus 1.6 m.
     private Vector3 Head(Vector3 feet)
     {
-        if (actor == null) actor = target.GetComponentInChildren<PNVisualActor>();
-        if (actor != null && actor.isActiveAndEnabled)
+        if (!PNBodyPictures.Alive(actor)) actor = target.GetComponentInChildren<IPNBodyPicture>();
+        if (PNBodyPictures.Alive(actor) && actor.isActiveAndEnabled)
         {
             if (actor.TryGetSocketWorld("head_top", out var socket)) return socket;
             return actor.transform.TransformPoint(new Vector3(0f, actor.BodyTopLocal, 0f));

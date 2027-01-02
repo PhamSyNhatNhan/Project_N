@@ -9,7 +9,8 @@ using Newtonsoft.Json.Linq;
 public enum PNInteractionPermission { Host, Everyone }
 public enum PNInteractionUses { Once, Repeat }
 
-// EN: The `data` payload of an interactable. Required: range, permission, uses, label. Optional: icon, params.
+// EN: The `data` payload of an interactable. Required: range, permission, uses, label. Optional: icon, params, order.
+//       order: a whole number, default 0: its place in the list of things in reach, lower first, then the nearer one (the counter of a shop comes after what lies on it)
 //       range: metres in [0.3, 6], flat distance from the player to the object's anchor       permission: "host" (host and offline only; others see the entry dimmed) | "everyone"
 //       uses: "once" (the object switches itself off after the first successful use) | "repeat"       label: localization key, namespaced, at most 128 characters
 //       icon: Resources path, at most 128 characters (empty = the default icon)       params: an object only the handler understands, checked by the handler's own validator
@@ -18,14 +19,17 @@ public sealed class PNInteractionSettings
 {
     public const double MinRange = 0.3, MaxRange = 6.0;
     public const int MaxText = 128;
+    public const int MaxOrder = 100;
     public double Range { get; }
+    // Its place in the list: lower first, then the nearer one.
+    public int Order { get; }
     public PNInteractionPermission Permission { get; }
     public PNInteractionUses Uses { get; }
     public string Label { get; }
     public string Icon { get; }
     [JsonIgnore] public JToken Params { get; }
 
-    public PNInteractionSettings(double range, PNInteractionPermission permission, PNInteractionUses uses, string label, string icon, JToken handlerParams)
+    public PNInteractionSettings(double range, PNInteractionPermission permission, PNInteractionUses uses, string label, string icon, JToken handlerParams, int order = 0)
     {
         if (double.IsNaN(range) || double.IsInfinity(range) || range < MinRange || range > MaxRange) throw new FormatException("interactable range must be a number in [" + MinRange + ", " + MaxRange + "].");
         if (!Enum.IsDefined(typeof(PNInteractionPermission), permission)) throw new FormatException("interactable permission must be host or everyone.");
@@ -33,13 +37,14 @@ public sealed class PNInteractionSettings
         if (string.IsNullOrEmpty(label) || label.Length > MaxText || !EveId.TryParse(label, out _)) throw new FormatException("interactable label must be a namespaced localization key of at most " + MaxText + " characters.");
         icon = icon ?? "";
         if (icon.Length > MaxText) throw new FormatException("interactable icon is at most " + MaxText + " characters.");
-        Range = range; Permission = permission; Uses = uses; Label = label; Icon = icon; Params = handlerParams?.DeepClone();
+        if (order < -MaxOrder || order > MaxOrder) throw new FormatException("interactable order is a whole number within " + MaxOrder + ".");
+        Order = order; Range = range; Permission = permission; Uses = uses; Label = label; Icon = icon; Params = handlerParams?.DeepClone();
     }
 
     public static PNInteractionSettings Parse(JToken data)
     {
         var obj = PNBuffContentBatch.Object(data);
-        PNBuffContentBatch.Fields(obj, "range", "permission", "uses", "label", "icon", "params");
+        PNBuffContentBatch.Fields(obj, "range", "permission", "uses", "label", "icon", "params", "order");
         foreach (var required in new[] { "range", "permission", "uses", "label" })
             if (obj[required] == null) throw new FormatException("interactable " + required + " is required.");
         PNInteractionPermission permission;
@@ -57,7 +62,7 @@ public sealed class PNInteractionSettings
             default: throw new FormatException("interactable uses must be once or repeat.");
         }
         if (obj["params"] != null && !(obj["params"] is JObject)) throw new FormatException("interactable params must be an object.");
-        return new PNInteractionSettings(PNBuffContentBatch.Number(obj, "range"), permission, uses, PNBuffContentBatch.String(obj, "label"), PNBuffContentBatch.OptionalString(obj, "icon"), obj["params"]);
+        return new PNInteractionSettings(PNBuffContentBatch.Number(obj, "range"), permission, uses, PNBuffContentBatch.String(obj, "label"), PNBuffContentBatch.OptionalString(obj, "icon"), obj["params"], obj["order"] == null ? 0 : PNBuffContentBatch.Integer(obj, "order"));
     }
 }
 

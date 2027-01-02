@@ -76,11 +76,13 @@ public sealed class PNModelData
 }
 
 // Reads a glTF 2.0 file (.glb, or .gltf with embedded or relative buffers and images) into PNModelData. `readRelative` reads a file next to it (a buffer or image uri), inside the same pack.
-public static class PNGltf
+public static partial class PNGltf
 {
     private const uint Magic = 0x46546C67, ChunkJson = 0x4E4F534A, ChunkBin = 0x004E4942;
 
-    public static PNModelData Read(byte[] file, Func<string, byte[]> readRelative, string what)
+    public static PNModelData Read(byte[] file, Func<string, byte[]> readRelative, string what) { var (json, bin) = Open(file, what); return Build(json, bin, readRelative, what); }
+
+    private static (JObject Json, byte[] Bin) Open(byte[] file, string what)
     {
         if (file == null) throw new ArgumentNullException(nameof(file));
         if (file.LongLength > PNModelLimits.MaxFileBytes) throw new FormatException(what + " is larger than " + (PNModelLimits.MaxFileBytes >> 20) + " MB.");
@@ -100,7 +102,7 @@ public static class PNGltf
             if (json == null) throw new FormatException(what + " has no JSON chunk.");
         }
         else json = Parse(Encoding.UTF8.GetString(file), what);
-        return Build(json, bin, readRelative, what);
+        return (json, bin);
     }
 
     private static JObject Parse(string text, string what)
@@ -116,12 +118,12 @@ public static class PNGltf
         public long Read;
     }
 
-    private static PNModelData Build(JObject json, byte[] bin, Func<string, byte[]> readRelative, string what)
+    // What every glTF file must be, its nodes, and the nodes its scene starts from.
+    private static (JArray Nodes, IEnumerable<int> Roots) Nodes(JObject json, string what)
     {
         var asset = json["asset"] as JObject;
         if (asset == null || !((string)asset["version"] ?? "").StartsWith("2")) throw new FormatException(what + " is not glTF 2.");
         if (json["extensionsRequired"] is JArray required && required.Count > 0) throw new FormatException(what + " requires an extension (" + string.Join(", ", required.Select(x => (string)x)) + "); export without it.");
-        var c = new Context { Json = json, Bin = bin, ReadRelative = readRelative, What = what };
         var nodes = json["nodes"] as JArray ?? new JArray();
         if (nodes.Count > PNModelLimits.MaxNodes) throw new FormatException(what + " has more than " + PNModelLimits.MaxNodes + " nodes.");
         // the roots: the default scene's (or the first scene's), else every node no other node names as a child
@@ -138,6 +140,12 @@ public static class PNGltf
             var children = new HashSet<int>(nodes.SelectMany(n => (n["children"] as JArray ?? new JArray()).Select(x => (int)x)));
             roots = Enumerable.Range(0, nodes.Count).Where(i => !children.Contains(i)).ToList();
         }
+        return (nodes, roots);
+    }
+
+    private static PNModelData Build(JObject json, byte[] bin, Func<string, byte[]> readRelative, string what)
+    {
+        var (nodes, roots) = Nodes(json, what); var c = new Context { Json = json, Bin = bin, ReadRelative = readRelative, What = what };
         var positions = new List<float>(); var normals = new List<float>(); var uvs = new List<float>();
         bool anyNormals = false, anyUvs = false, missingNormals = false;
         var byMaterial = new Dictionary<int, List<int>>();   // glTF material index (-1: none) -> indices
@@ -308,7 +316,7 @@ public static class PNGltf
         return (data, (int)offset, (int)length, stride);
     }
 
-    // The values of an accessor as floats (components per element: 1, 2 or 3); normalized integers are scaled to 0..1.
+    // The values of an accessor as floats (components per element: 1 to 4, or 16); normalized integers are scaled to 0..1.
     private static float[] Accessor(Context c, int index, int components)
     {
         var accessors = c.Json["accessors"] as JArray;
@@ -317,7 +325,7 @@ public static class PNGltf
         if (a["sparse"] != null) throw new FormatException(c.What + " has a sparse accessor; export without it.");
         if (a["bufferView"] == null) throw new FormatException(c.What + " has an accessor without data.");
         string type = (string)a["type"];
-        int want = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : -1;
+        int want = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : type == "MAT4" ? 16 : -1;
         if (want != components) throw new FormatException(c.What + " has an accessor of type " + type + " where " + components + " components are expected.");
         int componentType = (int)a["componentType"], count = (int)a["count"];
         bool normalized = a["normalized"] != null && (bool)a["normalized"];
@@ -354,6 +362,10 @@ public static class PNGltf
         double[] t = node["translation"] is JArray ta && ta.Count == 3 ? ta.Select(x => (double)x).ToArray() : new double[] { 0, 0, 0 };
         double[] r = node["rotation"] is JArray ra && ra.Count == 4 ? ra.Select(x => (double)x).ToArray() : new double[] { 0, 0, 0, 1 };
         double[] s = node["scale"] is JArray sa && sa.Count == 3 ? sa.Select(x => (double)x).ToArray() : new double[] { 1, 1, 1 };
+        return Compose(t, r, s);
+    }
+    internal static double[] Compose(double[] t, double[] r, double[] s)
+    {
         double x = r[0], y = r[1], z = r[2], w = r[3];
         double[] rot = { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0, 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0, 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0, 0, 0, 0, 1 };
         var result = new double[16];
@@ -361,13 +373,13 @@ public static class PNGltf
         result[12] = t[0]; result[13] = t[1]; result[14] = t[2]; result[15] = 1;
         return result;
     }
-    private static double[] Multiply(double[] a, double[] b)
+    internal static double[] Multiply(double[] a, double[] b)
     {
         var r = new double[16];
         for (int col = 0; col < 4; col++) for (int row = 0; row < 4; row++) { double v = 0; for (int k = 0; k < 4; k++) v += a[k * 4 + row] * b[col * 4 + k]; r[col * 4 + row] = v; }
         return r;
     }
-    private static (double X, double Y, double Z) Transform(double[] m, double x, double y, double z, double w)
+    internal static (double X, double Y, double Z) Transform(double[] m, double x, double y, double z, double w)
         => (m[0] * x + m[4] * y + m[8] * z + m[12] * w, m[1] * x + m[5] * y + m[9] * z + m[13] * w, m[2] * x + m[6] * y + m[10] * z + m[14] * w);
     private static double Determinant(double[] m)
         => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
